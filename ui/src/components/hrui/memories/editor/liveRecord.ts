@@ -31,6 +31,9 @@ export class LiveRecord {
   private es: EventSource | null = null;
   private epoch = '';
   private pending: Uint8Array[] = [];
+  // every edit of this browser's the server hasn't answered 204 to; a 409 keeps them (the hello resends them
+  // to a live stream), and a closing page sends them once more, since a stream's end and its last POST race
+  private unacked: Uint8Array[] = [];
   private awarenessDue = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sending = false;
@@ -44,6 +47,8 @@ export class LiveRecord {
     this.doc.on('update', (u: Uint8Array, origin: unknown) => {
       if (origin === REMOTE) return;
       this.pending.push(u);
+      this.unacked.push(u);
+      this.guard();
       this.flushSoon();
     });
     this.awareness.on('update', (_c: unknown, origin: unknown) => {
@@ -54,13 +59,27 @@ export class LiveRecord {
     this.awareness.on('change', () => this.readPeople());
     this.stopAlive = keepPresenceAlive(this.awareness as never);
     this.connect();
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', this.sendLast);   // a closed tab runs no cleanup
   }
 
   subscribe = (fn: () => void) => { this.fns.add(fn); return () => { this.fns.delete(fn); }; };
   snapshot = () => this.state;
   private set(next: Partial<LiveState>) {
+    if (this.dead) return;
     this.state = { ...this.state, ...next };
     this.fns.forEach((f) => f());
+    this.guard();
+  }
+
+  // Typing the server can't take now (the stream is down, or the last POST failed) is lost if the tab goes, so the
+  // browser asks first. Only while that's so: a page with this listener can be kept out of the back/forward cache.
+  private warning = false;
+  private warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+  private guard() {
+    const at = !this.dead && this.unacked.length > 0 && (this.state.link !== 'live' || this.state.saving === 'unsaved');
+    if (at === this.warning || typeof window === 'undefined') return;
+    this.warning = at;
+    if (at) window.addEventListener('beforeunload', this.warn); else window.removeEventListener('beforeunload', this.warn);
   }
 
   private readPeople() {
@@ -77,7 +96,7 @@ export class LiveRecord {
     if (this.dead) return;
     const es = new EventSource(`${this.url}?c=${enc(this.c)}`);
     this.es = es;
-    const on = <T,>(name: string, fn: (d: T) => void) => es.addEventListener(name, (e) => fn(JSON.parse((e as MessageEvent).data) as T));
+    const on = <T,>(name: string, fn: (d: T) => void) => es.addEventListener(name, (e) => { if (!this.dead) fn(JSON.parse((e as MessageEvent).data) as T); });
     on<{ epoch: string; state: string; sv: string; awareness: string; version: number | null; canWrite: boolean; gone: boolean }>('hello', (d) => {
       if (this.epoch && this.epoch !== d.epoch) {
         // the server restarted, so this is a new document with the same words: merging would double them
@@ -91,6 +110,7 @@ export class LiveRecord {
       this.set({ link: 'live', synced: true, version: d.version, canWrite: d.canWrite, gone: d.gone });
       // what this browser has and the server doesn't (typed while the connection was down)
       const missing = Y.encodeStateAsUpdate(this.doc, fromB64(d.sv));
+      this.unacked = missing.length > 2 ? [missing] : [];
       if (missing.length > 2) this.pending.push(missing);
       this.awarenessDue = true;
       this.flushSoon();
@@ -137,11 +157,13 @@ export class LiveRecord {
     let failed = false;
     try {
       const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: JSON.stringify(body).length < 60_000 });
+      if (r.ok) { this.unacked = this.unacked.filter((x) => !ups.includes(x)); this.guard(); }
       if (r.status === 403) this.set({ canWrite: false });
       // 409: the server has lost this connection for a moment; the stream's hello sends what it's missing
       failed = !r.ok && r.status !== 403 && r.status !== 409;
     } catch { failed = true; }
     this.sending = false;
+    if (this.dead) return;
     if (failed) {
       this.pending = [...ups, ...this.pending];
       this.awarenessDue = this.awarenessDue || aw;
@@ -152,12 +174,24 @@ export class LiveRecord {
     }
   }
 
+  /** What the server hasn't confirmed, in one keepalive POST: a page that is closing can't wait for an answer. */
+  private sendLast = () => {
+    if (!this.state.synced || this.state.gone || !this.unacked.length) return;
+    const ups = this.unacked;
+    this.unacked = [];
+    this.pending = this.pending.filter((x) => !ups.includes(x));
+    const body = JSON.stringify({ c: this.c, u: toB64(ups.length === 1 ? ups[0] : Y.mergeUpdates(ups)) });
+    void fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => undefined);
+  };
+
   destroy() {
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.sendLast);
+    this.sendLast();
     this.dead = true;
     if (this.timer) clearTimeout(this.timer);
     this.stopAlive();
     this.es?.close();
-    void this.flush();
+    this.guard();
     this.awareness.destroy();
     this.doc.destroy();
   }

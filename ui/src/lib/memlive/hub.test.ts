@@ -330,3 +330,28 @@ describe('merging', () => {
     expect(mergeTitle('old', 'old', 'theirs')).toBe('theirs');
   });
 });
+
+describe('a page’s last edit, behind the end of its stream', () => {
+  const late = (j: Awaited<ReturnType<typeof join>>) => typeInto(j, (d) => { d.getText(TITLE).insert(4, '!'); });
+  const status = (f: () => void) => { try { f(); return 0; } catch (e) { return (e as Refused).status; } };
+  test('lands within 10 s of the stream ending, and is saved', async () => {
+    const j = await join();
+    j.leave();
+    await tick(9_000);
+    late(j);
+    await tick(2_000);
+    expect(patches().at(-1)?.body).toEqual({ title: 'Acme!' });
+  });
+  test('is refused after 10 s', async () => {
+    const j = await join();
+    j.leave();
+    await tick(10_001);
+    expect(status(() => late(j))).toBe(409);
+  });
+  test('is refused at once when the stream ended because the access was taken away', async () => {
+    const j = await join();
+    privileges = [];
+    await tick(60_000);                          // the recheck ends it
+    expect(status(() => late(j))).toBe(409);
+  });
+});
