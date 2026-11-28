@@ -16520,6 +16520,23 @@ def _jsonrpc_result(rid, result: dict) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+def _jsonrpc_request(body: bytes) -> tuple[str, object, dict]:
+    """The JSON-RPC body of a hosted MCP call as (method, id, params); 400 when it is not an object or its params is not one."""
+    try:
+        req = json.loads(body or b"{}")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "malformed JSON-RPC request") from None
+    if not isinstance(req, dict):
+        raise HTTPException(400, "malformed JSON-RPC request")
+    method, rid, params = str(req.get("method") or ""), req.get("id"), req.get("params")
+    # JSON-RPC 2.0 allows `params` by position: an empty array is a call with no parameters, as
+    # 0.41.29 read it. A non-empty one names nothing these servers take, and is malformed.
+    params = {} if params is None or params == [] else params
+    if not isinstance(params, dict):
+        raise HTTPException(400, "malformed JSON-RPC request")
+    return method, rid, params
+
+
 def _tool_text(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
@@ -16536,11 +16553,7 @@ async def database_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, _sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -16573,6 +16586,7 @@ async def database_mcp(request: Request):
             "again — you cannot connect it yourself.", True))
     name = params.get("name") or ""
     args = params.get("arguments") or {}
+    args = args if isinstance(args, dict) else {}
     try:
         if name == "schema":
             out = await sql_plane.introspect(rec["engine"], rec["dsn"],
@@ -18984,11 +18998,7 @@ async def media_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -20488,11 +20498,7 @@ async def plugs_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -20628,7 +20634,28 @@ async def session_browser_control(sid: str, body: BrowserControlBody, request: R
     return {"session_id": sid, "open": True, "control": who}
 
 
-_browser_open_locks: dict[str, asyncio.Lock] = {}
+_browser_open_locks: dict[str, list] = {}
+
+
+@contextlib.asynccontextmanager
+async def _browser_open_lock(sid: str):
+    """A lock per session that exists only while someone holds or waits for it."""
+    held = _browser_open_locks.setdefault(sid, [asyncio.Lock(), 0])
+    held[1] += 1
+    try:
+        await held[0].acquire()
+    except BaseException:
+        held[1] -= 1
+        if not held[1] and _browser_open_locks.get(sid) is held:
+            del _browser_open_locks[sid]
+        raise
+    try:
+        yield
+    finally:
+        held[0].release()
+        held[1] -= 1
+        if not held[1] and _browser_open_locks.get(sid) is held:
+            del _browser_open_locks[sid]
 # How long one held browser call waits for the person to hand the browser back before answering
 # that it is still theirs (under the MCP clients' 60 s request timeout), and how often it looks.
 BROWSER_HOLD_SLICE_S = float(os.environ.get("HR_BROWSER_HOLD_SLICE_S", "45"))
@@ -20667,7 +20694,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
         return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
     s = None
     if rec is None:
-        async with _browser_open_locks.setdefault(sid, asyncio.Lock()):
+        async with _browser_open_lock(sid):
             rec = await browser_plane.registry.get(sid)     # the call that waited finds the browser the first one opened
             if rec is None:
                 # The first call opens the browser: the estimate is written on the row for the record
@@ -20771,7 +20798,6 @@ async def _browser_close(sid: str, reason: str) -> None:
         if s is not None:
             await browser_plane.detach(s)
         return
-    _browser_open_locks.pop(sid, None)
     _browser_notice(sid, "closed", hid=str(rec.get("hid") or ""), org=str(rec.get("org") or ""), reason=reason)
     try:
         fig = await browser_plane.close_session_browser(rec, s)
@@ -23297,11 +23323,7 @@ async def memories_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "memories", "version": "1"}})
