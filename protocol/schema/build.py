@@ -43,8 +43,13 @@ def rewrite_refs(node):
     return node
 
 
+# JSON Schema keywords whose value may itself be null: `default: null` and `const: null` are schema.
+_NULL_OK = frozenset({"default", "const", "example"})
+
+
 def find_null_keys(node, path: str = "") -> list[str]:
-    """Return paths of any mapping entry whose key or value is null.
+    """Return paths of any mapping entry whose key is null, or whose value is null where JSON Schema
+    gives null no meaning.
 
     An unquoted comma inside a YAML flow mapping (e.g. `{ type: string, description: a, b }`)
     splits the scalar and leaves PyYAML with a stray `b: null` key.
@@ -53,7 +58,7 @@ def find_null_keys(node, path: str = "") -> list[str]:
     if isinstance(node, dict):
         for k, v in node.items():
             p = f"{path}.{k}" if path else str(k)
-            if k is None or v is None:
+            if k is None or (v is None and k not in _NULL_OK):
                 hits.append(p)
             hits.extend(find_null_keys(v, p))
     elif isinstance(node, list):
