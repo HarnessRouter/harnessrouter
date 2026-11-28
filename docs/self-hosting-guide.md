@@ -1024,7 +1024,9 @@ image's own `python3` and `npm` and the network, for at most `HR_ENV_BUILD_TIMEO
 (2 GiB). The source as a whole may hold `HR_ENV_SOURCE_MAX_BYTES` (2 GiB) in
 `HR_ENV_SOURCE_MAX_ENTRIES` entries (100,000), across every write and import; past it a change is
 refused and the source stays as it was. While a git import checks out, its download and its tree are
-both in `/tmp`: up to `HR_ENV_GIT_MAX_BYTES` plus `HR_ENV_ARCHIVE_MAX_BYTES` (4 GiB) per import.
+both in `/tmp`: up to `HR_ENV_GIT_MAX_BYTES` plus `HR_ENV_ARCHIVE_MAX_BYTES` (4 GiB) per import. A
+git import needs git 2.36 or newer where the runner runs; the image has it, and a runner run from
+source on an older git refuses every git import ("the commit's tree could not be read").
 System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a `setup.sh` runs with the build's privileges, so it is yours to trust. The API is under
 `/v1/environments`, in the [API reference](#using-the-api) and in the
 [Environments chapter](../protocol/versions/2026-09-28/environments.md) of the protocol.
