@@ -2054,7 +2054,7 @@ components:
       properties:
         name:
           type: string
-          pattern: '^(?!.*(--|\.\.))[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+          pattern: '^[a-z0-9]+(?:(?:\.(?:-\.)*-?|-(?:\.-)*\.?)[a-z0-9]+)*$'
           maxLength: 64
           description: The manifest's `name`. Present on read; optional on write via `PluginWrite` (if sent it must equal the manifest's).
         enabled:
