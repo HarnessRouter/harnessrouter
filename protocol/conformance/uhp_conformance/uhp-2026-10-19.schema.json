@@ -434,11 +434,64 @@
       "required": [
         "name"
       ],
-      "description": "An Agent Plugins package installed into a harness: `plugin.json` at the root, MCP servers in\n`mcp.json`, skills under `skills/`. A client writes `files` (or passes back `blob`) and\noptionally `name` and `enabled`; the server derives `manifest`, `mcpServers`, `skills` and\n`skipped` from the package on every write and ignores those fields on input. A refused\npackage leaves the harness unchanged.\n",
+      "description": "An Agent Plugins package installed into a harness: `plugin.json` at the root, MCP servers in\n`mcp.json`, skills under `skills/`. Returned on reads (`Harness.plugins`,\n`exportHarnessPlugin`) with server-derived `name`, `manifest`, `mcpServers`, `skills` and\n`skipped`. Writes (`HarnessCreate.plugins`) use `PluginWrite`, where `name` is optional.\n",
       "properties": {
         "name": {
           "type": "string",
-          "pattern": "^(?!.*(--|\\.\\.))[a-z0-9]([a-z0-9.-]*[a-z0-9])?$",
+          "pattern": "^[a-z0-9]+(?:(?:\\.(?:-\\.)*-?|-(?:\\.-)*\\.?)[a-z0-9]+)*$",
+          "maxLength": 64,
+          "description": "The manifest's `name`. Present on read; optional on write via `PluginWrite` (if sent it must equal the manifest's)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false keeps the plugin installed and inert; nothing in it is materialised or contacted."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillFile"
+          },
+          "description": "The package. Must contain `plugin.json` at its root."
+        },
+        "blob": {
+          "type": "string",
+          "description": "Server-assigned handle for a package stored out of line. A client passes it back unchanged\nand reads the files from the plugin files endpoint.\n"
+        },
+        "manifest": {
+          "$ref": "#/$defs/PluginManifest"
+        },
+        "mcpServers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginMcpServer"
+          },
+          "description": "Derived from `mcp.json`. Placeholders are reported unexpanded; `enabled` is always true,\nthe plugin's own `enabled` governs.\n"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSkill"
+          },
+          "description": "Derived from `skills/`, one entry per immediate child directory with a SKILL.md."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginSkipped"
+          },
+          "description": "What the server found and could not load. Present on every plugin object the server\nreturns, empty when nothing was skipped.\n"
+        }
+      },
+      "additionalProperties": true
+    },
+    "PluginWrite": {
+      "type": "object",
+      "description": "Write shape of `Plugin` in `HarnessCreate.plugins`: a client sends `files` (or passes back\na `blob` handle) and optionally `name` and `enabled`. If `name` is sent it must equal the\nmanifest's `name`; the server derives `name`, `manifest`, `mcpServers`, `skills` and\n`skipped` from the package on every write and ignores derived fields on input. A refused\npackage leaves the harness unchanged.\n",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:(?:\\.(?:-\\.)*-?|-(?:\\.-)*\\.?)[a-z0-9]+)*$",
           "maxLength": 64,
           "description": "The manifest's `name`. Optional on write; if sent it must equal the manifest's."
         },
@@ -501,7 +554,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "pattern": "^(?!.*(--|\\.\\.))[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+          "pattern": "^[a-z0-9]+(?:(?:\\.(?:-\\.)*-?|-(?:\\.-)*\\.?)[a-z0-9]+)*$"
         },
         "version": {
           "type": "string"
@@ -557,8 +610,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The SKILL.md frontmatter name",
-          "equal to the directory name.": null
+          "description": "The SKILL.md frontmatter name, equal to the directory name."
         },
         "description": {
           "type": "string"
@@ -621,14 +673,13 @@
         "plugins": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/Plugin"
+            "$ref": "#/$defs/PluginWrite"
           },
           "description": "Requires the `plugins` capability. Each item needs `files` or `blob`."
         },
         "environment": {
           "type": "string",
-          "description": "An environment id of the caller's scope",
-          "or empty. Requires the `environments` capability.": null
+          "description": "An environment id of the caller's scope, or empty. Requires the `environments` capability."
         },
         "disabled_tools": {
           "type": "array",
@@ -812,8 +863,7 @@
         },
         "statusReason": {
           "type": "string",
-          "description": "Why the base is not ready",
-          "in words. Present only when `status` is not `ready`.": null
+          "description": "Why the base is not ready, in words. Present only when `status` is not `ready`."
         },
         "systemPrompt": {
           "type": "string",
@@ -872,8 +922,7 @@
         },
         "available": {
           "type": "boolean",
-          "description": "Computed",
-          "as on `Model`.": null
+          "description": "Computed, as on `Model`."
         },
         "default": {
           "type": "boolean"
@@ -1234,8 +1283,7 @@
         },
         "arguments": {
           "type": "string",
-          "description": "JSON",
-          "as a string": null
+          "description": "JSON, as a string"
         },
         "output": {
           "type": "string"
@@ -1557,8 +1605,7 @@
             "integer",
             "null"
           ],
-          "description": "The active build",
-          "the one sessions read; null until one is ready.": null
+          "description": "The active build, the one sessions read; null until one is ready."
         },
         "latestVersion": {
           "type": [
@@ -2004,8 +2051,7 @@
         },
         "count": {
           "type": "integer",
-          "description": "Files",
-          "not directories.": null
+          "description": "Files, not directories."
         },
         "bytes": {
           "type": "integer"
@@ -2048,8 +2094,7 @@
         },
         "skipped": {
           "type": "integer",
-          "description": "Members that must not land (links",
-          "escapes) and were dropped.": null
+          "description": "Members that must not land (links, escapes) and were dropped."
         },
         "count": {
           "type": "integer"
@@ -2099,8 +2144,7 @@
         },
         "environment": {
           "type": "string",
-          "description": "The environment the session's turns read",
-          "when one did.": null
+          "description": "The environment the session's turns read, when one did."
         },
         "title": {
           "type": "string"
