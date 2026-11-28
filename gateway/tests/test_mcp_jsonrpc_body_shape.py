@@ -92,3 +92,11 @@ def test_empty_body_stays_a_notification(client, path, _name):
     response = post(client, path, b"")
     assert response.status_code == 202
     assert response.content == b""
+
+
+@pytest.mark.parametrize("path,_name", ENDPOINTS)
+@pytest.mark.parametrize("method", [b"5", b"true", b"[1]", b'{"a":1}'])
+def test_a_method_that_is_not_a_string_is_not_found_not_a_500(client, path, _name, method):
+    response = post(client, path, b'{"jsonrpc":"2.0","id":1,"method":' + method + b',"params":{}}')
+    assert response.status_code == 200
+    assert response.json()["error"]["code"] == -32601
