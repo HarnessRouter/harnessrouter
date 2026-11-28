@@ -16529,7 +16529,9 @@ def _jsonrpc_request(body: bytes) -> tuple[str, object, dict]:
     if not isinstance(req, dict):
         raise HTTPException(400, "malformed JSON-RPC request")
     method, rid, params = req.get("method") or "", req.get("id"), req.get("params")
-    params = {} if params is None else params
+    # JSON-RPC 2.0 allows `params` by position: an empty array is a call with no parameters, as
+    # 0.41.29 read it. A non-empty one names nothing these servers take, and is malformed.
+    params = {} if params is None or params == [] else params
     if not isinstance(params, dict):
         raise HTTPException(400, "malformed JSON-RPC request")
     return method, rid, params

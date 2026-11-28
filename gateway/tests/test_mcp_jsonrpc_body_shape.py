@@ -44,7 +44,6 @@ def test_non_object_json_rpc_body_is_malformed(client, path, _name, body):
 @pytest.mark.parametrize(
     "body",
     [
-        b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":[]}',
         b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":false}',
         b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":0}',
         b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":""}',
@@ -79,6 +78,7 @@ def test_initialize_still_returns_the_endpoint_name(client, path, name):
     [
         b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":null}',
         b'{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+        b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":[]}',   # by position, none
     ],
 )
 def test_initialize_accepts_null_or_missing_params(client, path, name, body):
