@@ -93,3 +93,26 @@ def test_schema_matches_build_and_conformance_bundle():
     assert build.OUT.read_text() == built
     bundled = _ROOT / "protocol" / "conformance" / "uhp_conformance" / build.OUT.name
     assert bundled.read_bytes() == build.OUT.read_bytes()
+
+
+def test_every_published_version_has_no_null_valued_keys():
+    """The same unquoted commas were in every earlier version's OpenAPI document (2026-08-11 to
+    2026-10-04), and 2026-10-04 is the version a server answers by default."""
+    found = sorted(p.name for p in _ROOT.joinpath("protocol").rglob("*.schema.json"))
+    assert len(found) >= 9, found
+    for path in _ROOT.joinpath("protocol").rglob("*.schema.json"):
+        assert build.find_null_keys(json.loads(path.read_text())) == [], path.name
+    for path in _SCHEMA_DIR.glob("uhp-*.openapi.yaml"):
+        import yaml
+        assert build.find_null_keys(yaml.safe_load(path.read_text())) == [], path.name
+
+
+def test_every_bundled_schema_is_the_specifications():
+    for bundled in _ROOT.joinpath("protocol", "conformance", "uhp_conformance").glob("uhp-*.schema.json"):
+        assert bundled.read_bytes() == (_SCHEMA_DIR / bundled.name).read_bytes(), bundled.name
+
+
+def test_a_null_default_or_const_is_schema_not_a_stray_key():
+    doc = {"$defs": {"X": {"type": ["string", "null"], "default": None, "const": None, "example": None}}}
+    assert build.find_null_keys(doc) == []
+    assert build.find_null_keys({"$defs": {"X": {"description": "a", "b.": None}}}) == ["$defs.X.b."]
