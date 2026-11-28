@@ -746,7 +746,8 @@ def _git_step(cmd: list[str], env: dict, deadline: float, err_path: str, *, watc
     nobody reads fills and stalls git). With `watch`, the bytes under that directory are measured
     every _GIT_POLL seconds and the group is killed past `watch_max`: git has no cap on what a
     clone downloads (receive.maxInputSize is the server's, on a push). Past the deadline the group
-    is killed too. Whatever happens, the group is gone when this returns."""
+    is killed too. Whatever happens, the group is gone when this returns. The watch is a poll, so a
+    fast link can land up to one interval's worth of bytes past `watch_max` before the kill."""
     with open(err_path, "wb") as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                 env=env, start_new_session=True)
@@ -803,6 +804,7 @@ def _tree_within_caps(repo: str, env: dict, deadline: float) -> bool:
     a single file is checked out, and refuse it past ARCHIVE_MAX_MEMBERS or ARCHIVE_MAX_BYTES as an
     archive is. The listing is read as it comes and cut off at the cap: a tree that names one tree
     ten times, ten levels deep, downloads in a few kilobytes and lists ten billion entries.
+    `ls-tree --format` needs git 2.36 or newer (the image has 2.47); older git cannot read the tree.
     False for a repository with no commit, which has nothing to check out."""
     try:
         head = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", "HEAD^{tree}"],
