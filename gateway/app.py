@@ -7833,8 +7833,16 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
         # A base that cannot use a skill it was given (the realtime base has no shell, so a skill
         # that runs scripts is not offered to the model) says which, and why, in the driver's own
         # words: without this a person sees a skill enabled on the harness and never used.
+        # Not the image's own default skills: every harness carries them, and on a base with no shell the
+        # ones that run scripts are always left out (docs/realtime.md). Named on every reply, they were a
+        # paragraph in front of each answer, read by every API client as part of it (sslip, 2026-11-29). A
+        # skill the person gave the harness is still named when it is left out.
+        try:
+            builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+        except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+            builtin = set()
         left = [(str(s.get("name") or ""), str(s.get("reason") or "")) for s in ev.get("skills") or []
-                if isinstance(s, dict) and s.get("name")]
+                if isinstance(s, dict) and s.get("name") and str(s.get("name")) not in builtin]
         if left:
             said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
             more = f", and {len(left) - 12} more" if len(left) > 12 else ""

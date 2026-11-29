@@ -160,6 +160,28 @@ def server_entries(mcp_servers: list | None) -> tuple[list[dict], list[dict]]:
     return usable, dropped
 
 
+def split_disabled(names: list | None, servers: list[dict]) -> list[str]:
+    """A harness's disabled tools, made the way the Realtime Harness reads them, which is by the server's own tool
+    name. The harness's settings and the turn's trace name an MCP tool `mcp__<server>__<tool>` (the name every
+    base shows, and the one a person disables it by); that entry becomes the server's own `disabled_tools`, and
+    a bare name stays one for every server. Without this a tool disabled by the name the person saw was still
+    offered (sslip, 2026-11-29). -> the bare names; the servers' lists are filled in place."""
+    by_name = {s["name"]: s for s in servers}
+    bare: list[str] = []
+    for t in names or []:
+        t = str(t).strip()
+        if t.startswith("mcp__") and "__" in t[5:]:
+            server, _, tool = t[5:].partition("__")
+            server = _SERVER_NAME_RE.sub("_", server)[:40]
+            if server in by_name and tool:
+                if tool not in by_name[server]["disabled_tools"]:
+                    by_name[server]["disabled_tools"].append(tool)
+                continue
+        if t:
+            bare.append(t)
+    return bare
+
+
 def transport_of(server: dict, url: str) -> str:
     """How a server is reached: SSE when its entry says so or its address's path ends in /sse, the
     runner's own rule for every base (server.py _mcp_through_relay); Streamable HTTP otherwise. A
@@ -542,13 +564,14 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     started = time.monotonic() if started is None else started
 
     usable, dropped = server_entries(job.get("mcp_servers"))
+    disabled = split_disabled(job.get("tools_disabled"), usable)
     if dropped:
         emit({"type": "system", "subtype": "mcp_unavailable", "servers": dropped})
     harness = HarnessConfig(
         id="turn", name="turn", instructions=str(job.get("agent_doc") or ""),
         mcp_servers=[McpServer(name=s["name"], url=s["url"], transport=s["transport"], headers=s["headers"],
                                enabled=s["enabled"], disabled_tools=s["disabled_tools"]) for s in usable],
-        disabled_tools=[str(t) for t in (job.get("tools_disabled") or [])],
+        disabled_tools=disabled,
         **({"tool_timeout_seconds": float(job["tool_timeout_seconds"])} if job.get("tool_timeout_seconds") else {}))
     stored, unreplayable = load_items(cwd, sid) if resume and sid == resume else ([], 0)
     text = str(job.get("prompt") or "")

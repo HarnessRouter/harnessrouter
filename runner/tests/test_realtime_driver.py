@@ -393,6 +393,28 @@ def test_a_disabled_tool_is_not_offered_and_a_call_to_it_is_refused_not_run(tmp_
     assert result["subtype"] == "success"
 
 
+def test_a_tool_disabled_by_the_name_a_person_sees_is_not_offered(tmp_path, mint, mcp_url):
+    """The settings and the trace name an MCP tool mcp__<server>__<tool>; disabled by that name, it was still
+    offered and run on a live instance (sslip, 2026-11-29), because the harness matches a server's own tool name."""
+    script = [("call", "delete_account", {"user": "ada"}), ("say", "I cannot do that.")]
+    with FakeRealtime(script) as fake:
+        events, result = turn(tmp_path, fake, mint, mcp_servers=[{"name": "desk", "url": mcp_url}],
+                              tools_disabled=["mcp__desk__delete_account"])
+        offered = fake.sessions[0]["tools"]
+    assert "delete_account" not in offered and "weather" in offered
+    res = next(c for e in events if e["type"] == "user" for c in e["message"]["content"])
+    assert res["is_error"] is True and "refused" in res["content"]
+
+
+def test_split_disabled_names_a_servers_tool_by_its_own_name_and_keeps_bare_names():
+    servers = [{"name": "desk", "disabled_tools": []}, {"name": "weather_desk", "disabled_tools": ["x"]}]
+    bare = drv.split_disabled(["mcp__desk__delete_account", "mcp__weather desk__forecast", "load_skill",
+                                           "mcp__nowhere__thing", "mcp__desk__delete_account"], servers)
+    assert servers[0]["disabled_tools"] == ["delete_account"]
+    assert servers[1]["disabled_tools"] == ["x", "forecast"]
+    assert bare == ["load_skill", "mcp__nowhere__thing"]
+
+
 def test_a_stdio_server_and_an_unreachable_one_are_named_and_the_turn_still_runs(tmp_path, mint, mcp_url):
     with FakeRealtime() as fake:
         events, result = turn(tmp_path, fake, mint, mcp_servers=[
