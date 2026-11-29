@@ -82,7 +82,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ mid: strin
   try { b = JSON.parse(raw); } catch { return say(400, 'Not an update.'); }
   if (!b.c || !CONN.test(b.c)) return say(400, 'Not an update.');
   try {
-    hub.update(mid, rid, b.c, b.u ? new Uint8Array(Buffer.from(b.u, 'base64')) : undefined, b.a ? new Uint8Array(Buffer.from(b.a, 'base64')) : undefined);
+    await hub.update(mid, rid, b.c, b.u ? new Uint8Array(Buffer.from(b.u, 'base64')) : undefined, b.a ? new Uint8Array(Buffer.from(b.a, 'base64')) : undefined);
     return new Response(null, { status: 204 });
   } catch (e) {
     if (e instanceof Refused) return refusal(e);
