@@ -6,8 +6,9 @@ tools. This page is the design of record for the self-hosted server.
 
 **Status.** The three routes are in the gateway and are off until the operator turns them on.
 Calls have been placed through them on a live Azure resource with a Microsoft Entra sign-in, driven
-by a script in typed text. A spoken call from a browser has not, and the console has no page that
-places one: a client is written against the routes below. See
+by a script in typed text. A spoken call from a browser has not. The console places a call that a
+Realtime Harness relays (a harness's **Call**, [below](#calling-from-the-console)); a direct call is
+placed by a client written against the routes below. See
 [What is verified, and what is not](#what-is-verified-and-what-is-not).
 
 ## What the gateway does, and what it does not
@@ -285,6 +286,36 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
 This image does not start the harness yet. And the harness's other transport, WebRTC, is not used:
 its media library's wheels bundle GPL codecs.
 
+## Calling from the console
+
+A harness's page has a **Call** button where the instance serves calls the console can carry: relayed
+ones. The console learns that from `GET /v1/bases`, which it reads anyway:
+
+```json
+{"bases": […], "voiceCalls": {"transport": "websocket"}}
+```
+
+`voiceCalls` is `null` while `HR_REALTIME` is off, and `{"transport": "webrtc"}` for direct calls, which
+the console does not place. It is not under `capabilities`, which repeats the protocol's own list.
+
+Call opens a sheet that asks for the microphone, places the call with the instance's defaults (voice,
+`max_minutes`), and connects to `connect_url?token=<client_secret>`. It sends the microphone as PCM16
+mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what it has not played on
+`realtime.output_audio.cleared`, and shows what each side said and which tools ran. Mute sends
+`realtime.input.mute` and stops sending audio. Hang up, closing the sheet and leaving the page each send
+`realtime.session.end`, close the socket with 1000 and call the end route, so the call is metered; the
+microphone is let go with it. A socket that drops mid-call goes back to the same call with its resume
+token, three times, before the call is said to be lost.
+
+What the browser needs:
+
+- **The microphone.** The console's pages send `Permissions-Policy: microphone=(self)`; the relays, a
+  task's files and a kit's framed app keep `microphone=()`. A browser gives a page the microphone only
+  over https (or on `localhost`).
+- **The harness's address.** The socket goes to `HR_REALTIME_HARNESS_PUBLIC_URL`, another origin than
+  the console's. The console sends no `connect-src`, so nothing there blocks it. A console on https
+  needs a `wss://` address: a browser refuses `ws://` from an https page.
+
 ## Settings
 
 | Variable | Default | |
@@ -333,7 +364,12 @@ Not verified:
   audio and a browser were not part of it.
 - **A tool run on a live call.** The harness in the run had no plugs, so a call's tool was listed
   and run only in the tests, with the plugs server stood in.
-- **A browser client.** None ships here; "The browser's part" is written from Microsoft's guide and
-  the routes, not from a client run against them.
+- **A browser client of a direct call.** None ships here; "The browser's part" is written from
+  Microsoft's guide and the routes, not from a client run against them.
+- **The console's Call against a running harness.** Its audio framing, its handling of the call's events
+  and every way it ends are tested with stand-ins (`ui/src/components/hrui/call`), and the sheet was
+  drawn against a mocked call; no spoken call has gone through it. Nor has echo with speakers: the
+  console asks the browser for echo cancellation, and how well a browser cancels audio played this way
+  has not been measured.
 - The measurements quoted in `gateway/realtime_plane.py` (what `session.update` changes, the
   secret's lifetime) were taken on Azure with the same code in the hosted service, not here.
