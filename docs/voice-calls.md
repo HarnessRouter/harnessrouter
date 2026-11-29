@@ -268,7 +268,8 @@ call on the harness with the call's own configuration: the gateway harness's ins
 the call's limit as `max_call_minutes`, and the plugs server's address with the credential a text
 turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
 and the plugs server refuses it as soon as the call has ended (it reads the call's record for a
-voice call's credential, and for no other), so no plug tool runs after the hang-up. The answer's `transport` is `websocket`, `connect_url` is where the device opens its socket, and
+voice call's credential, and for no other), so no plug tool runs after the hang-up. The answer's
+`transport` is `websocket`, `connect_url` is where the device opens its socket, and
 `client_secret` is the harness's connect token, good for one connection within about a minute.
 (A direct call answers `transport: "webrtc"`, and `webrtc_url` beside `connect_url`.) What the device
 sends and receives on that socket is the harness's device protocol, in its README.
@@ -300,8 +301,8 @@ ways:
 - **By the clock**, as a direct call, in every other case: the record cannot be read, or it holds
   turns or words with no usage, or it does not say whether anything was used. A harness that keeps
   no call total cannot say so: there, a caller who cuts off every answer before its first word leaves
-  a record with no turn (the provider transcribed and generated all the same), and the call is billed
-  by the clock. So a call is never free because a read failed or a record could not tell.
+  a record with no turn (though the provider may have transcribed and generated), and the call is
+  billed by the clock. So a call is never free because a read failed or a record could not tell.
 
 The line that logs a call's end says which (`billed_by=tokens` or `billed_by=clock`; a call billed
 nothing logs `billed_by=tokens` with `turns=0`).
@@ -377,3 +378,8 @@ Not verified:
   the routes, not from a client run against them.
 - The measurements quoted in `gateway/realtime_plane.py` (what `session.update` changes, the
   secret's lifetime) were taken on Azure with the same code in the hosted service, not here.
+- **What changed after that run** is covered by the tests only: `max_cost_usd` as where a call
+  stops (and the sweep's spend check on a relayed call), what makes a relayed call free, the plugs
+  credential's lifetime and its refusal once the call has ended, the four credentials counted under
+  a lock, a record that cannot be written refusing the call or its end, and the sweep on an instance
+  with the switch off.
