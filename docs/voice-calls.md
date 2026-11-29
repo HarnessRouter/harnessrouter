@@ -176,7 +176,11 @@ with the credential a text turn's agent is given for it, so a tool is listed, re
 run exactly as on a text turn. A harness with no plugs has a call with no tools. At most 128 tools
 reach the model, and a description is cut to 1,024 characters.
 
-A harness's MCP servers other than plugs, its skills and its files are not part of a call.
+A direct call's tools are the plugs alone: the harness's other MCP servers, its skills and its files are not
+part of it. A **relayed** call is also given the harness's own MCP servers, the ones its text turns are
+given, resolved the same way (the address checked, a stored secret read for the harness's workspace), so
+a call and a typed turn have the same tools. A server started as a process is left out; a tool the harness
+disables (`mcp__<server>__<tool>`) is not offered. Skills and files are not part of a call.
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
