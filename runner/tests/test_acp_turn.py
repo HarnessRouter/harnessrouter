@@ -88,6 +88,98 @@ def test_the_terminal_runs_in_the_session_and_can_be_killed(tmp_path):
     assert t.status()["signal"] == "SIGKILL"
 
 
+def _client(tmp_path):
+    """An Acp with the shell on, whose replies are kept instead of written to the agent."""
+    acp = A.Acp([sys.executable, "-c", "import sys; sys.stdin.read()"], str(tmp_path), dict(os.environ),
+                terminal=True)
+    replies = {}
+    acp._send = lambda m: replies.__setitem__(m["id"], m)
+    return acp, replies
+
+
+_SLEEP = {"command": "/bin/sh", "args": ["-c", "sleep 30"]}
+
+
+def test_a_released_terminal_never_hands_its_id_to_a_new_one_over_a_live_one(tmp_path):
+    """create, create, release the first, create: the third used to be given the second's id, the
+    second dropped from the table while it ran, and close() never killed it."""
+    acp, replies = _client(tmp_path)
+    made = []
+    try:
+        for i in (1, 2):
+            acp._terminal({"id": i}, "terminal/create", _SLEEP)
+        first, second = (replies[i]["result"]["terminalId"] for i in (1, 2))
+        made = [acp._terms[first], acp._terms[second]]
+        acp._terminal({"id": 3}, "terminal/release", {"terminalId": first})
+        acp._terminal({"id": 4}, "terminal/create", _SLEEP)
+        third = replies[4]["result"]["terminalId"]
+        made.append(acp._terms[third])
+        assert len({first, second, third}) == 3
+        assert acp._terms[second] is made[1] and made[1].proc.poll() is None
+        acp._terminal({"id": 5}, "terminal/output", {"terminalId": first})
+        assert replies[5]["error"]["message"] == "no such terminal"
+        acp.close()
+        assert all(t.done.wait(10) for t in made)
+    finally:
+        for t in made:
+            t.kill()
+        acp.close()
+
+
+def test_terminals_created_at_once_each_get_their_own_id(tmp_path):
+    """Each request is answered on its own thread. An id read from the table's size let two creates
+    both read it before either was added and take the same id, the second over the first. The table
+    here holds each create at that read until the other has reached it too."""
+    import threading
+    acp, replies = _client(tmp_path)
+    both = threading.Barrier(2, timeout=5)
+
+    class Table(dict):
+        def __len__(self):
+            n = super().__len__()
+            if threading.current_thread() is not threading.main_thread():
+                both.wait()             # each has read the size; neither has added its terminal
+            return n
+    acp._terms = Table()
+    try:
+        ts = [threading.Thread(target=acp._terminal, args=({"id": i}, "terminal/create", _SLEEP)) for i in (1, 2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(10)
+        ids = {replies[i]["result"]["terminalId"] for i in (1, 2)}
+        assert len(ids) == 2 and set(acp._terms) == ids
+        running = list(acp._terms.values())
+        acp.close()
+        assert all(t.done.wait(10) for t in running)
+    finally:
+        acp.close()
+
+
+def test_a_terminal_created_while_the_client_closes_is_killed_and_refused(tmp_path, monkeypatch):
+    """close() between a command starting and its id being taken: the command must not outlive the turn."""
+    acp, replies = _client(tmp_path)
+    real, made = A._Terminal, []
+
+    def closed_meanwhile(*a, **k):
+        t = real(*a, **k)
+        made.append(t)
+        acp.close()
+        return t
+    monkeypatch.setattr(A, "_Terminal", closed_meanwhile)
+    try:
+        acp._terminal({"id": 1}, "terminal/create", _SLEEP)
+        assert replies[1]["error"]["message"] == "the client is closing"
+        assert made[0].done.wait(10) and made[0].status()["signal"] == "SIGKILL"
+        assert acp._terms == {}
+        acp._terminal({"id": 2}, "terminal/create", _SLEEP)     # after close: nothing starts
+        assert replies[2]["error"]["message"] == "the client is closing" and len(made) == 1
+    finally:
+        for t in made:
+            t.kill()
+        acp.close()
+
+
 # ── fast-agent's driver, against the fake agent ────────────────────────────────────────────────
 def _drive(tmp_path, mode, terminal=True):
     log = tmp_path / "asked.ndjson"
