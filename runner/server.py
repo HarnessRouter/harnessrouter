@@ -4965,6 +4965,29 @@ def _has_platform_memory(servers: list[dict] | None) -> bool:
     return False
 
 
+def _is_platform_memory(s: dict | None) -> bool:
+    """Whether this one entry, as the gateway sent it (before the relay), is the platform's memory server: the
+    gateway says so on the entry (`platform: "memories"`, gateway/app.py _harness_plugins). A gateway from before that
+    said it by address only: the memories path, with a credential that gateway mints for the servers it hosts and for
+    no other (`hrs_`, _mint_hosted_cred), so a person's own server at that path on another host is still theirs."""
+    s = s or {}
+    if str(s.get("platform") or "") == "memories":
+        return True
+    try:
+        path = urllib.parse.urlsplit(str(s.get("url") or "")).path
+    except ValueError:
+        return False
+    return path.rstrip("/") == _PLATFORM_MEMORY_PATH and str(s.get("auth") or "").startswith("hrs_")
+
+
+def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | None, bool]:
+    """(the servers without the platform's memory, whether it was among them), read as the gateway sent them."""
+    if not servers:
+        return servers, False
+    kept = [s for s in servers if not _is_platform_memory(s)]
+    return kept, len(kept) < len(servers)
+
+
 # A base's own persistent memory tools, withheld when the platform's memory is attached: with two memories the model
 # also saved into the one only the base can read, which the console never shows (Hermes on sslip, 11-09; hermes is
 # switched off in its own config, _hermes_prepare_env). Only bases whose switch withholds the tool from the model are
@@ -12479,7 +12502,7 @@ def _build_systemone(provider: str, auth: Auth, model: str, prompt: str, cwd: st
                      resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                      tools_disabled: list[str] | None = None, max_turns: int | None = None,
                      timeout_seconds: int | None = None, agent_doc: str = "",
-                     metadata: dict | None = None) -> list[str]:
+                     metadata: dict | None = None, memory_withheld: bool = False) -> list[str]:
     """The System One Harness, one turn: the job rides argv as JSON, the driver emits claude-shaped
     stream-json. The harness's MCP servers ARE the environment (the first one; the driver says so
     in the trace when there are more); with none, the built-in order desk. `tools_disabled` are
@@ -12497,10 +12520,19 @@ def _build_systemone(provider: str, auth: Auth, model: str, prompt: str, cwd: st
         relay_base, relay_tok = _systemone_relay_route(pr, auth.base_url, auth.api_key)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["SYSTEMONE_API_KEY"] = auth.api_key or ""
+    # The platform's memory server is attached to every harness given a memory, and it is not an
+    # environment: its tools take free text (a memory's name, a query), which System One's compiler
+    # refuses, so as the first server it compiled to no action and failed every turn before the model
+    # was asked (#783). A turn takes it out before the relay (_start_turn, `memory_withheld`): the
+    # addresses this builder is handed there are the relay's own, and say nothing of what is behind
+    # them. The same check here is for a caller that hands the entries as the gateway sent them. The
+    # driver says so on the turn.
+    targets = [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")]
+    servers = [s for s in targets if not _is_platform_memory(s)]
     job = {"cwd": cwd, "model": model, "prompt": prompt, "provider": pr,
            "base_url": auth.base_url, "api_key": auth.api_key,
            "resume_session_id": resume_session_id,
-           "mcp_servers": [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")],
+           "mcp_servers": servers, "memory_withheld": memory_withheld or len(servers) < len(targets),
            "tools_disabled": list(tools_disabled or []),
            "max_turns": max_turns, "timeout_seconds": timeout_seconds,
            "agent_doc": agent_doc or "", "metadata": metadata or None}
@@ -18668,6 +18700,13 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         # Installed plugin packages, whole, at their roots; then every stdio server a plugin declares
         # becomes a launcher every backend writer below already knows how to hand to its CLI.
         plugin_roots = _write_plugins(cwd, req.plugins)
+        # System One takes its first server as its environment, and the platform's memory is not one: its tools take
+        # free text, none compiles to an action, and as the first server it failed every turn (#783). Taken out here,
+        # before the relay below gives every server a loopback address and the memory can no longer be told apart.
+        # The one read of the servers before the relay, and it writes nothing (test_mcp_through_relay).
+        memory_withheld = False
+        if backend == "systemone":
+            req.mcp_servers, memory_withheld = _without_platform_memory(req.mcp_servers)
         servers = (req.mcp_servers if req.backend in _MCP_AGENT_RUNS_ELSEWHERE else
                    _mcp_through_relay(req.mcp_servers,
                                       stable_for=((identifier or "", os.path.realpath(cwd))
@@ -18923,7 +18962,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                    resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                    tools_disabled=req.tools_disabled, max_turns=req.max_turns,
                                    timeout_seconds=req.timeout_seconds, agent_doc=agent_doc,
-                                   metadata=req.metadata)
+                                   metadata=req.metadata, memory_withheld=memory_withheld)
         elif backend == "gemini":
             model = model or GEMINI_DEFAULT_MODEL
             cmd = _build_gemini(req.provider, auth, model, req.prompt, cwd, env,

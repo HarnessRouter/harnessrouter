@@ -296,7 +296,10 @@ def test_every_writer_is_downstream_of_the_relay():
                       "                   _mcp_through_relay(req.mcp_servers,")
     assert seam < body.index("req.mcp_servers = _sse_bridges(cwd, _plugin_launchers(cwd, servers), req.backend)")
     assert seam < body.index("mcp_servers=req.mcp_servers")
-    assert "req.mcp_servers" not in body[:seam], "nothing reads the servers before the relay has them"
+    # One read comes first, and it writes nothing: a System One turn leaves the platform's memory out while the
+    # entries still say which one it is (#783); after the relay every address is a loopback one.
+    before = body[:seam].replace("req.mcp_servers, memory_withheld = _without_platform_memory(req.mcp_servers)", "", 1)
+    assert "req.mcp_servers" not in before, "nothing reads the servers before the relay has them"
 
 
 def test_only_a_runtime_that_is_not_a_process_here_keeps_the_real_address():

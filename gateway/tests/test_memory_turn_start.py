@@ -66,7 +66,7 @@ def agent(client):
     return hid, mid
 
 
-def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.example"):
+def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.example", backend: str = "claude"):
     """_resp_execute up to its runner, with the real memory work against the slow engine and a restore of
     `hydrate_s`. Returns (seconds until the runner was asked to start, what it was given, the turn's record, its
     translator, its session)."""
@@ -91,7 +91,8 @@ def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.exam
         await asyncio.sleep(hydrate_s)
 
     async def connection(org, name):
-        return ({"provider": "anthropic", "base_url": "https://proxy.example/v1"}, "tenant-1")
+        provider = "openrouter" if backend == "systemone" else "anthropic"     # one that can drive the base
+        return ({"provider": provider, "base_url": "https://proxy.example/v1"}, "tenant-1")
 
     async def plugins(*a, **kw):
         return ([], [], [], [], [])
@@ -122,7 +123,7 @@ def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.exam
     async def go():
         t0 = time.monotonic()
         status, _, rec = await gw._resp_execute(
-            tr, org=ORG, member="me@local", sid=sid, backend="claude", chain=["anthropic"], prompt="hi", files_in=[], resume=None,
+            tr, org=ORG, member="me@local", sid=sid, backend=backend, chain=["anthropic"], prompt="hi", files_in=[], resume=None,
             harness_id=hid, hv=hv, emit=lambda ev: asyncio.sleep(0), user_text="When is breakfast served?",
             task_person={"user": user})
         assert status == "completed", rec.get("tried")
@@ -145,6 +146,18 @@ def test_a_turns_start_waits_on_the_longer_of_its_restore_and_its_memory_never_t
     # the guest's memory and the agent's are searched at once, and each memory's standing records asked beside the
     # search: one engine round in all, beside the restore. Nothing asks a count (only memory_list shows one).
     assert "count" not in Slow.asked and Slow.asked.count("recall") == 2 and Slow.asked.count("prime") == 2
+
+
+def test_a_system_one_turn_is_not_told_to_use_a_memory_it_is_not_offered(client, agent, monkeypatch):
+    # the runner leaves the memory server out of a System One turn (#783): a Memory section would name memory_recall,
+    # which it does not have, and nothing is recalled for it either
+    hid, _ = agent
+    _turn(monkeypatch, hid, 0.0, user="fay@guests.example")       # the guest's own memory, made on their first task
+    Slow.asked.clear()
+    _, doc, rec, tr, _ = _turn(monkeypatch, hid, 0.0, user="fay@guests.example", backend="systemone")
+    assert "## Memory" not in doc and "memory_recall" not in doc and "Breakfast is served until ten." not in doc
+    assert "memories" not in rec and Slow.asked == []
+    assert not (tr.memory_note or {}).get("recalled_at_start")
 
 
 def test_how_many_findings_were_recalled_at_the_start_is_kept_on_the_turn(client, agent, monkeypatch):

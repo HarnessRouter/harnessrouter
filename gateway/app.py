@@ -4381,10 +4381,17 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 print(f"[mcp] '{s.get('name')}' on {harness_id} points here but names no record "
                       f"this server holds — not offered this turn.", flush=True)
                 continue
-            mcp_out.append({"name": s.get("name") or s.get("id") or "mcp",
-                            "url": _own_origins()[0] + hosted,
-                            "transport": s.get("transport") or "http",
-                            "auth": _mint_hosted_cred(harness_id, sid, key)})
+            entry = {"name": s.get("name") or s.get("id") or "mcp",
+                     "url": _own_origins()[0] + hosted,
+                     "transport": s.get("transport") or "http",
+                     "auth": _mint_hosted_cred(harness_id, sid, key)}
+            if hosted == _HOSTED_MCP_PREFIX + _MEMORIES_SERVER:
+                # Said on the entry, for the runner: the relay gives every server a loopback address of its own, after
+                # which the address no longer says this is the platform's memory, and a base that cannot use it
+                # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
+                # person's own server never carries it.
+                entry["platform"] = _MEMORIES_SERVER
+            mcp_out.append(entry)
             continue
 
         # Same rule the console's Test connection applies. Enforced here too, because this is the
@@ -11302,7 +11309,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     if task_memory:
         await _vertex_upsert(sid, {"memory": task_memory})     # the session keeps it: its tools and its observation read it
     await _memories_person_begin(org, harness_id, hv, sid, task_person or {}, translator, rec)
-    _mem_start = asyncio.create_task(_memories_turn_start(harness_id, org, hv, sid, user_text)) if harness_id else None
+    # Not on System One: the runner leaves the memory server out of its turn (#783), so a section telling the agent
+    # to call memory_recall would name tools it does not have; the turn says the memory is not offered instead.
+    _mem_start = (asyncio.create_task(_memories_turn_start(harness_id, org, hv, sid, user_text))
+                  if harness_id and backend not in _MEMORY_TOOLS_WITHHELD else None)
     if _mem_start is not None:
         _mem_start.add_done_callback(lambda t: t.cancelled() or t.exception())   # a turn that ended first never reads it
     # Under the session's change lock: an app's PUT, delete, mkdir or move that passed its busy check
@@ -22878,6 +22888,10 @@ memory_plane.REDACT = _memory_redact
 # principal `member:<harness id>`: an agent is a member like a person, and its reach is its grants.
 _MEMORIES_SERVER = "memories"
 _MEMORIES_ENTRY = {"name": "memories", "id": "mcp.memories"}
+# The backends whose runner leaves the memories server out of the turn: System One chooses among enumerable actions and
+# the memory tools take free text, so none of them could be offered (runner/server.py _start_turn, #783). Their turns
+# get no Memory section in the instructions.
+_MEMORY_TOOLS_WITHHELD = frozenset({"systemone"})
 
 
 def _is_memories_entry(s: dict) -> bool:
@@ -24209,7 +24223,7 @@ async def environment_delete_file(env_id: str, path: str, request: Request) -> d
 
 class EnvironmentImportBody(BaseModel):
     git: dict | None = None    # {"url": ..., "ref": ...}
-    replace: bool = False
+    replace: bool | None = False   # null reads as false, as an absent field does
 
 
 async def _git_url_refused(url: str) -> tuple[str | None, str]:
@@ -24258,8 +24272,39 @@ async def environment_import(env_id: str, request: Request, replace: int = 0) ->
     await _owned_environment(request, env_id)
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if ctype == "application/json":
-        body = EnvironmentImportBody(**(await request.json() or {}))
+        message = ('The body must be a JSON object such as {"git": {"url": ..., "ref": ...}, '
+                   '"replace": false}.')
+        try:
+            data = await request.json()
+        except (ValueError, RecursionError):
+            raise uhp_error(422, "environment_invalid", message) from None
+        data = data or {}
+        if not isinstance(data, dict):
+            raise uhp_error(422, "environment_invalid", message)
+        try:
+            body = EnvironmentImportBody(**data)
+        except ValueError as e:
+            loc = (e.errors()[0].get("loc") or ()) if e.errors() else ()
+            param = str(loc[0]) if loc else None
+            field_message = {
+                "git": '`git` is an object such as {"url": ..., "ref": ...}.',
+                "replace": "`replace` is true or false.",
+            }.get(param, message)
+            raise uhp_error(422, "environment_invalid", field_message, param) from None
         git = body.git or {}
+        for field in ("url", "ref"):
+            value = git.get(field)
+            # A url or ref that is not text was sent on as its Python text: {"url": 123} reached the runner as "123",
+            # ["https://…"] as "['https://…']", and a ref {"a": 1} became the branch "{'a': 1}".
+            if value is not None and not isinstance(value, str):
+                param = f"git.{field}"
+                raise uhp_error(422, "environment_invalid", f"`{param}` is text.", param)
+            if isinstance(value, str):
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    param = f"git.{field}"
+                    raise uhp_error(422, "environment_invalid", f"`{param}` must contain valid Unicode.", param) from None
         if not str(git.get("url") or ""):
             raise uhp_error(422, "environment_invalid", "Name a git url, or send an archive as the body.", "git.url")
         refused, pin = await _git_url_refused(str(git.get("url")))
