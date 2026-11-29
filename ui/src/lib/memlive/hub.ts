@@ -19,7 +19,7 @@ const SAVE_IDLE_MS = 1500;       // a pause in typing
 const SAVE_MAX_MS = 10_000;      // and no longer than this behind someone who never pauses
 const DROP_AFTER_MS = 60_000;    // a document nobody has open
 // a page's last POST and the end of its stream race (a closed tab, a reload, another record): its edits still land
-// this long after the stream has gone, under the access it had
+// this long after the stream has gone, if the gateway says its access still allows them
 const LEFT_GRACE_MS = 10_000;
 const RECHECK_MS = 60_000;       // a privilege taken away ends the connection within this
 const HEARTBEAT_MS = 15_000;
@@ -416,7 +416,7 @@ class Hub {
     return () => d.leave(connId, true);
   }
 
-  update(mid: string, rid: string, connId: string, update?: Uint8Array, aw?: Uint8Array) {
+  async update(mid: string, rid: string, connId: string, update?: Uint8Array, aw?: Uint8Array) {
     const d = this.docs.get(this.key(mid, rid));
     const late = d?.left.get(connId);
     const c = d?.conns.get(connId) || (late && late.until > Date.now() ? late.conn : undefined);
@@ -424,9 +424,20 @@ class Hub {
       if (!update) return;     // only who's here, from a page that's gone or still connecting: nothing is lost
       throw new Refused(409, 'reconnect');
     }
+    if (c === late?.conn) {
+      // a page that has gone: who's here from it is nobody. Nothing rechecks a stream that has ended, so its edit asks
+      // the gateway again rather than trust what the stream was allowed; a gateway that can't say refuses it
+      if (!update) return;
+      const p = await this.privileges(mid, c.who).catch(() => [] as string[]);
+      if (!p.includes('read') || this.docs.get(this.key(mid, rid)) !== d) throw new Refused(409, 'reconnect');
+      if (!p.includes('write')) throw new Refused(403);
+      if (d.gone) throw new Refused(409, 'gone');
+      d.apply(connId, update);
+      return;
+    }
     if (update && !c.canWrite) throw new Refused(403);
     if (update && d.gone) throw new Refused(409, 'gone');
-    d.apply(connId, update, c === late?.conn ? undefined : aw);    // who's here, from a page that has gone: nobody
+    d.apply(connId, update, aw);
   }
 }
 
