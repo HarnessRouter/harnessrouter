@@ -24134,7 +24134,7 @@ async def environment_delete_file(env_id: str, path: str, request: Request) -> d
 
 class EnvironmentImportBody(BaseModel):
     git: dict | None = None    # {"url": ..., "ref": ...}
-    replace: bool = False
+    replace: bool | None = False   # null reads as false, as an absent field does
 
 
 async def _git_url_refused(url: str) -> tuple[str | None, str]:
@@ -24183,8 +24183,39 @@ async def environment_import(env_id: str, request: Request, replace: int = 0) ->
     await _owned_environment(request, env_id)
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if ctype == "application/json":
-        body = EnvironmentImportBody(**(await request.json() or {}))
+        message = ('The body must be a JSON object such as {"git": {"url": ..., "ref": ...}, '
+                   '"replace": false}.')
+        try:
+            data = await request.json()
+        except (ValueError, RecursionError):
+            raise uhp_error(422, "environment_invalid", message) from None
+        data = data or {}
+        if not isinstance(data, dict):
+            raise uhp_error(422, "environment_invalid", message)
+        try:
+            body = EnvironmentImportBody(**data)
+        except ValueError as e:
+            loc = (e.errors()[0].get("loc") or ()) if e.errors() else ()
+            param = str(loc[0]) if loc else None
+            field_message = {
+                "git": '`git` is an object such as {"url": ..., "ref": ...}.',
+                "replace": "`replace` is true or false.",
+            }.get(param, message)
+            raise uhp_error(422, "environment_invalid", field_message, param) from None
         git = body.git or {}
+        for field in ("url", "ref"):
+            value = git.get(field)
+            # A url or ref that is not text was sent on as its Python text: {"url": 123} reached the runner as "123",
+            # ["https://…"] as "['https://…']", and a ref {"a": 1} became the branch "{'a': 1}".
+            if value is not None and not isinstance(value, str):
+                param = f"git.{field}"
+                raise uhp_error(422, "environment_invalid", f"`{param}` is text.", param)
+            if isinstance(value, str):
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    param = f"git.{field}"
+                    raise uhp_error(422, "environment_invalid", f"`{param}` must contain valid Unicode.", param) from None
         if not str(git.get("url") or ""):
             raise uhp_error(422, "environment_invalid", "Name a git url, or send an archive as the body.", "git.url")
         refused, pin = await _git_url_refused(str(git.get("url")))
