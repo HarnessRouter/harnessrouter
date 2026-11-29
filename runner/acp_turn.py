@@ -82,11 +82,14 @@ class _Terminal:
         return {"exitCode": rc if rc >= 0 else None, "signal": signal.Signals(-rc).name if rc < 0 else None}
 
     def kill(self) -> None:
-        if self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
+        # The whole process group, whether or not its leader is still running: a command like
+        # `sh -c "x & echo started"` exits at once and leaves `x` behind in the group, which a check of the
+        # leader alone never reached, so it outlived close(). The group is the terminal's own session (it
+        # was started in a new one), and a group with nobody left in it answers ESRCH, which is ignored.
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 class Acp:
@@ -107,7 +110,14 @@ class Acp:
         self._id = 0
         self._lock = threading.Lock()
         self._pending: dict[int, list] = {}
+        # The agent's terminals, by id. Each request is answered on its own thread, so the table,
+        # its counter and `_closing` change only under _terms_lock. An id is never handed out twice:
+        # one built from the table's size repeated a live terminal's after a release, and the
+        # terminal it replaced was never killed, so its command outlived the turn.
         self._terms: dict[str, _Terminal] = {}
+        self._terms_lock = threading.Lock()
+        self._last_term = 0
+        self._closing = False
         self.on_update = on_update
         self.recording = False
         self.errtail: list[str] = []
@@ -173,8 +183,13 @@ class Acp:
         turn after them was refused its own thread ("Thread … is open elsewhere"). End of input is
         how an ACP client ends the agent; one that has not gone in _END_GRACE is killed with its
         group. The runner holds the turn's result until this process exits, so the next turn starts
-        only once the agent is gone. A command still running in the client's terminal goes too."""
-        for t in list(self._terms.values()):
+        only once the agent is gone. A command still running in the client's terminal goes too, and
+        none starts after this."""
+        with self._terms_lock:
+            self._closing = True
+            terms = list(self._terms.values())
+            self._terms.clear()
+        for t in terms:
             t.kill()
         p = self.proc
         if p.poll() is None:
@@ -232,6 +247,9 @@ class Acp:
             if not cmd:
                 self._reply(msg, error="terminal/create needs a command")
                 return
+            if self._closing:
+                self._reply(msg, error="the client is closing")
+                return
             env = dict(self.env)
             for e in params.get("env") or []:
                 if isinstance(e, dict) and e.get("name"):
@@ -242,11 +260,21 @@ class Acp:
             except OSError as e:
                 self._reply(msg, error=f"the command could not start: {e}")
                 return
-            tid = f"term-{len(self._terms) + 1}"
-            self._terms[tid] = t
+            with self._terms_lock:
+                closing = self._closing
+                if not closing:
+                    self._last_term += 1
+                    tid = f"term-{self._last_term}"
+                    self._terms[tid] = t
+            if closing:             # close() ran while the command started: it would outlive the turn
+                t.kill()
+                self._reply(msg, error="the client is closing")
+                return
             self._reply(msg, {"terminalId": tid})
             return
-        t = self._terms.get(str(params.get("terminalId") or ""))
+        tid = str(params.get("terminalId") or "")
+        with self._terms_lock:
+            t = self._terms.get(tid)
         if t is None:
             self._reply(msg, error="no such terminal")
             return
@@ -259,8 +287,9 @@ class Acp:
             t.kill()
             self._reply(msg, {})
         elif method == "terminal/release":
+            with self._terms_lock:
+                self._terms.pop(tid, None)
             t.kill()
-            self._terms.pop(str(params.get("terminalId") or ""), None)
             self._reply(msg, {})
         else:
             self._send({"jsonrpc": "2.0", "id": msg["id"],
