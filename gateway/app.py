@@ -16490,15 +16490,18 @@ _DB_MCP_TOOLS = [
 ]
 
 
-def _mint_hosted_cred(hid: str, sid: str, key: str) -> str:
+def _mint_hosted_cred(hid: str, sid: str, key: str, ttl_s: int | None = None) -> str:
     """Per-turn credential for a server this gateway hosts: harness.session.record.exp.hmac.
 
     The same HMAC construction as the model broker's turn credential (_mint_turn_cred) and
     deliberately a different prefix and a different claim set: this one authorises reading one
     record on one harness and nothing else, so a token lifted out of a sandbox cannot be replayed
     at the broker, and one lifted from the broker cannot read a database.
+
+    It lives _BROKER_TTL_S (longer than a turn), or `ttl_s` for a session that ends sooner: a voice
+    call's credential ends with the call's own limit.
     """
-    exp = str(int(time.time()) + _BROKER_TTL_S)
+    exp = str(int(time.time()) + (_BROKER_TTL_S if ttl_s is None else max(1, int(ttl_s))))
     body = f"{hid}|{sid}|{key}|{exp}"
     sig = hmac.new(_signing_key(), body.encode(), hashlib.sha256).hexdigest()
     return f"hrs_{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
@@ -20502,6 +20505,10 @@ async def plugs_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
+    if sid.startswith(realtime_plane.SID_PREFIX) and not await _realtime_call_open(sid):
+        # a voice call's credential is good while its call is: a harness, or whoever holds what it was handed,
+        # runs no plug tool after the hang-up (a text turn's session is not read here)
+        raise HTTPException(401, "invalid or expired turn credential")
     method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
@@ -27232,15 +27239,28 @@ def _realtime_upstream_of(sid: str) -> tuple[str, str]:
     return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
 
 
-async def _realtime_servers(hid: str, sid: str) -> list[dict]:
+async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
     """The MCP servers a relayed call's tools are reached at: the harness's plugs, at the plugs server, with the
-    credential a text turn's agent is given for it (this harness, this call, its plugs record). None for a
-    harness with no plugs."""
+    credential a text turn's agent is given for it (this harness, this call, its plugs record), lasting until
+    the call's own limit (`until`, epoch seconds) and not a turn's hours. None for a harness with no plugs."""
     key = _realtime_plugs_key(await _harness_vertex(hid))
     if not key:
         return []
+    cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
     return [{"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER, "transport": "http",
-             "headers": {"Authorization": f"Bearer {_mint_hosted_cred(hid, sid, key)}"}}]
+             "headers": {"Authorization": f"Bearer {cred}"}}]
+
+
+async def _realtime_call_open(sid: str) -> bool:
+    """Whether a voice call's plugs credential still opens the plugs server: the call is being placed or is
+    live, and within its limit. One read of the call's record; an unread record opens nothing."""
+    try:
+        v = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not open
+        return False
+    return bool(v) and str(v.get("kind") or "") == realtime_plane.KIND and str(v.get("rt_open")) == "1" \
+        and str(v.get("status") or "") in (realtime_plane.LIVE, "minting") \
+        and realtime_plane.clock() < realtime_plane._f(v.get("rt_deadline"))
 
 
 # What a relayed call's turn keeps of each item the harness recorded. A turn is what was SAID and which tools

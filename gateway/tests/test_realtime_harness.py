@@ -96,8 +96,8 @@ class Relay(World):
         ports.servers, ports.turns = self.servers, self.turns
         self.svc = rp.Service(self.provider, ports)
 
-    async def servers(self, hid, sid):
-        self.servers_for.append((hid, sid))
+    async def servers(self, hid, sid, until):
+        self.servers_for.append((hid, sid, until))
         return [dict(s) for s in SERVERS]
 
     async def turns(self, sid, rec, responses):
@@ -130,7 +130,7 @@ def test_a_relayed_call_is_created_on_the_harness_with_the_gateways_configuratio
     assert h["id"] == HID and h["name"] == "Neo" and h["voice"] == "cedar" and h["max_call_minutes"] == 7
     assert h["instructions"] == f"{PROMPT}\n\n{rp.CALL_NOTE}" and h["mcp_servers"] == SERVERS
     assert body["upstream"] == {"url": f"http://127.0.0.1:8080/v1/realtime/upstream?for={sid}", "token": UPSTREAM_TOKEN}
-    assert r.servers_for == [(HID, sid)]
+    assert r.servers_for == [(HID, sid, T0 + 7 * 60)]                   # its credential lasts as long as the call
     assert r.az.calls == []                                   # the provider is asked when the harness connects, not now
     # the caller is answered the harness's connect token and the address a device reaches the harness at
     assert out["transport"] == "websocket" and out["connect_url"] == PUBLIC + "/v1/realtime/connect"
@@ -143,6 +143,11 @@ def test_a_relayed_call_is_created_on_the_harness_with_the_gateways_configuratio
     for secret in (OPERATOR_KEY, UPSTREAM_TOKEN, PLUGS_CRED, AZURE_KEY):
         assert secret not in kept
     assert CONNECT_TOKEN not in json.dumps(r.records) + json.dumps(r.cards, default=str)
+
+
+def test_the_plugs_credential_of_a_call_with_a_cost_limit_lasts_until_that_limit(r):
+    sid = r.create(max_minutes=30, max_cost_usd=0.2)["session_id"]        # two minutes at the clock's rate
+    assert r.servers_for == [(HID, sid, T0 + 120)] == [(HID, sid, float(r.records[sid]["rt_deadline"]))]
 
 
 def test_the_transcription_deployment_is_the_harnesss_to_set_when_the_instance_names_one(r, monkeypatch):

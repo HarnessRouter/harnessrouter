@@ -266,7 +266,9 @@ device ══ audio and events, WebSocket ══▶ Realtime Harness ══ the 
 **Placing the call.** The first route is the same, with the same checks. The gateway creates the
 call on the harness with the call's own configuration: the gateway harness's instructions and voice,
 the call's limit as `max_call_minutes`, and the plugs server's address with the credential a text
-turn's agent is given for it. The answer's `transport` is `websocket`, `connect_url` is where the device opens its socket, and
+turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
+and the plugs server refuses it as soon as the call has ended (it reads the call's record for a
+voice call's credential, and for no other), so no plug tool runs after the hang-up. The answer's `transport` is `websocket`, `connect_url` is where the device opens its socket, and
 `client_secret` is the harness's connect token, good for one connection within about a minute.
 (A direct call answers `transport: "webrtc"`, and `webrtc_url` beside `connect_url`.) What the device
 sends and receives on that socket is the harness's device protocol, in its README.

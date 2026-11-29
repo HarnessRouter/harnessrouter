@@ -742,10 +742,11 @@ class Ports:
     lock: typing.Callable[[str, int], typing.Awaitable[bool]]          # one holder across replicas, for ttl seconds
     unlock: typing.Callable[[str], typing.Awaitable[None]]
     live: typing.Callable[[], typing.Awaitable[list[dict]]]            # every realtime record not yet metered (rt_open)
-    # for a provider that carries the call (runs_tools). servers(harness, session): the MCP servers the call's
-    # tools are reached at, [{name, url, headers}], with a credential for this harness and this call.
+    # for a provider that carries the call (runs_tools). servers(harness, session, until): the MCP servers the
+    # call's tools are reached at, [{name, url, headers}], with a credential for this harness and this call that
+    # lasts until `until` (epoch seconds: the call's limit).
     # turns(session, record, responses): the ended call's turns, kept in the session's conversation.
-    servers: typing.Callable[[str, str], typing.Awaitable[list[dict]]] | None = None
+    servers: typing.Callable[[str, str, float], typing.Awaitable[list[dict]]] | None = None
     turns: typing.Callable[[str, dict, list[dict]], typing.Awaitable[None]] | None = None
 
 
@@ -794,7 +795,7 @@ class Service:
             if any(t["name"] == c["name"] for t in tools for c in page):
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
-            servers = await self.ports.servers(hid, sid) if relayed and self.ports.servers else []
+            servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or "")), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers)))

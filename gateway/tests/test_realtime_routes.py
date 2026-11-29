@@ -25,6 +25,7 @@ os.environ.setdefault("HR_BACKING", "local")
 import app as gw  # noqa: E402
 
 rp = gw.realtime_plane
+PLUGS_MCP = gw.plugs_mcp            # the plugs server itself, before a World stands it in
 ORG = "org-a"
 PERSON = {"org": ORG, "member": "ana@example.com", "workspace": "space.a", "workspace_default": False, "via": "person"}
 KEY_A = {"org": ORG, "member": "svc-a", "workspace": "space.a", "workspace_default": False, "via": "api_key"}
@@ -501,11 +502,66 @@ def test_the_upstream_route_answers_only_the_holder_of_a_calls_token(w, monkeypa
 
 def test_a_relayed_calls_tools_are_reached_at_the_plugs_server_with_a_credential_for_this_harness_and_call(w):
     sid = rp.SID_PREFIX + "f" * 32
-    (server,) = asyncio.run(gw._realtime_servers("chrn_a", sid))
+    (server,) = asyncio.run(gw._realtime_servers("chrn_a", sid, T0 + 600))
     assert server["name"] == "plugs" and server["url"] == gw._own_origins()[0] + "/v1/mcp/plugs"
     scheme, cred = server["headers"]["Authorization"].split(" ", 1)
     assert scheme == "Bearer" and gw._verify_hosted_cred(cred) == ("chrn_a", sid, PLUGS_RECORD)
-    assert asyncio.run(gw._realtime_servers("chrn_bare", sid)) == []          # a harness with no plugs: no server
+    assert asyncio.run(gw._realtime_servers("chrn_bare", sid, T0 + 600)) == []    # a harness with no plugs: no server
+
+
+def _exp(cred: str) -> int:
+    b64 = cred[len("hrs_"):].rsplit(".", 1)[0]
+    return int(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode().split("|")[-1])
+
+
+def test_a_relayed_calls_plugs_credential_lasts_until_the_call_does_not_a_turns_hours(w, monkeypatch):
+    sid = rp.SID_PREFIX + "f" * 32
+    now = gw.time.time()
+    (server,) = asyncio.run(gw._realtime_servers("chrn_a", sid, T0 + 600))     # ten minutes left of the call
+    cred = server["headers"]["Authorization"].split(" ", 1)[1]
+    assert _exp(cred) <= int(now) + 600 + 2 and _exp(cred) < int(now) + gw._BROKER_TTL_S
+    monkeypatch.setattr(gw.time, "time", lambda: now + 602)
+    assert gw._verify_hosted_cred(cred) is None                                 # gone with the call
+    # every other credential of the plugs server keeps a turn's lifetime
+    assert _exp(gw._mint_hosted_cred("chrn_a", "sess_text", PLUGS_RECORD)) >= int(now + 602) + gw._BROKER_TTL_S - 1
+
+
+def _plugs_ask(cred: str, method: str = "initialize") -> dict:
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}).encode()
+    resp = asyncio.run(PLUGS_MCP(gw._realtime_request(cred, raw)))
+    return json.loads(bytes(resp.body))
+
+
+def test_the_plugs_server_refuses_a_voice_calls_credential_once_the_call_has_ended(w):
+    w.who = dict(PERSON)
+    out = w.create(max_minutes=5)
+    sid = out["session_id"]
+    cred = gw._mint_hosted_cred("chrn_a", sid, PLUGS_RECORD)                  # even one minted with a turn's hours
+    assert _plugs_ask(cred)["result"]["serverInfo"]["name"] == "plugs"         # live: it opens the server
+    w.now[0] += 60
+    w.end(sid)
+    for method in ("initialize", "tools/list", "tools/call"):
+        e = _refused(lambda: _plugs_ask(cred, method))
+        assert e.status_code == 401
+    # past its limit, even while nobody has ended it yet
+    sid2 = w.create(max_minutes=1)["session_id"]
+    cred2 = gw._mint_hosted_cred("chrn_a", sid2, PLUGS_RECORD)
+    assert "result" in _plugs_ask(cred2)
+    w.now[0] += 61
+    assert _refused(lambda: _plugs_ask(cred2)).status_code == 401
+    # a deleted call's session, one that is no call, and a call whose record cannot be read open nothing
+    w.graph[sid2] = {"status": "deleted"}
+    assert _refused(lambda: _plugs_ask(cred2)).status_code == 401
+    unknown = gw._mint_hosted_cred("chrn_a", rp.SID_PREFIX + "0" * 32, PLUGS_RECORD)
+    assert _refused(lambda: _plugs_ask(unknown)).status_code == 401
+
+
+def test_a_text_turns_plugs_credential_is_not_checked_against_any_call(w, monkeypatch):
+    async def no_read(sid):
+        raise AssertionError(f"read the record of {sid}")
+    monkeypatch.setattr(gw, "_vertex_get", no_read)
+    cred = gw._mint_hosted_cred("chrn_a", "sess_text_turn", PLUGS_RECORD)
+    assert _plugs_ask(cred)["result"]["serverInfo"]["name"] == "plugs"
 
 
 def test_the_harness_calls_this_gateway_back_at_the_address_a_runner_beside_it_uses(monkeypatch):
