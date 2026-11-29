@@ -27074,9 +27074,10 @@ async def delete_harness_public(hid: str, request: Request) -> dict:
 # card, the usage meter and a one-holder lock. Every port looks its function up when called, so a test's
 # stand-in is the one used.
 #
-# OFF BY DEFAULT. The three routes answer 403 until the operator sets HR_REALTIME=1, and the sweep that
-# ends calls nobody hung up is not started. Ending a call is the one thing the switch does not close: a
-# call that started is ended and metered whatever the switch says now.
+# OFF BY DEFAULT. Placing a call and running its tools answer 403 until the operator sets HR_REALTIME=1.
+# Ending a call is what the switch does not close: a call that started is ended and metered whatever the
+# switch says now, by its caller or by the sweep, which runs on every instance: it reads the open calls once
+# a minute, and while there are none it does nothing more.
 #
 # What a call can use is the harness's plugs, through the plugs server and its own checks, exactly as a
 # text turn's CLI reaches them. This gateway's plugs server has no step where a call waits for a person's
@@ -27393,5 +27394,6 @@ async def realtime_upstream(request: Request) -> dict:
 
 @app.on_event("startup")
 async def _start_realtime_sweep() -> None:
-    if realtime_plane.enabled():
-        _spawn_forever("realtime-sweep", REALTIME.sweep_forever)
+    """The sweep runs whatever the switch says: a call placed before the switch went off is still ended and
+    metered. With no call open it reads the open calls, takes no lock and asks no provider or harness anything."""
+    _spawn_forever("realtime-sweep", REALTIME.sweep_forever)

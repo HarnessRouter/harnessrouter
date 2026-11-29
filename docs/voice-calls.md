@@ -37,9 +37,10 @@ The provider is Azure OpenAI's realtime API. It sits behind an interface of thre
 ## Turning it on
 
 Set `HR_REALTIME=1` on the container. Without it, placing a call and running a tool answer
-`403 realtime_not_enabled`, and the task that ends calls nobody hung up is not started. Ending a
-call is never closed by the switch: a call that started is ended and metered whatever the switch
-says by then.
+`403 realtime_not_enabled`. Ending a call is never closed by the switch: a call that started is
+ended and metered whatever the switch says by then, by its caller or by the sweep. The sweep runs on
+every instance, the switch on or off; with no call open it reads the open calls once a minute and
+does nothing else.
 
 A call also needs, on the **Integrations** page, an **Azure OpenAI** connection that:
 

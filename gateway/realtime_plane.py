@@ -23,9 +23,9 @@ provider's price, which the ledger counts as model usage) and written on the ses
 spend_usd. A provider that can say what a call used (a server sideband on the call, a realtime
 harness) answers `usage()` and is billed by that instead.
 
-OFF BY DEFAULT. HR_REALTIME=1 turns the three routes on; without it each answers 403
-`realtime_not_enabled` and no call is minted. A call that started is always ended and metered,
-whatever the switch says by then.
+OFF BY DEFAULT. HR_REALTIME=1 turns the routes that place a call and run its tools on; without it each
+answers 403 `realtime_not_enabled` and no call is minted. A call that started is always ended and metered,
+whatever the switch says by then: the end route takes no switch, and the sweep runs on every instance.
 
 TWO PROVIDERS. AzureRealtime hands the caller's browser a client secret and the browser talks to Azure
 itself: nothing sits on the call, so the browser can change its own call's instructions and tools, and
@@ -936,12 +936,12 @@ class Service:
         past = clock() >= _f(v.get("rt_deadline"))
         return await self._finish({**v, "id": sid}, "max_minutes" if past else reason)
 
-    async def sweep(self) -> int:
+    async def sweep(self, open_calls: list[dict] | None = None) -> int:
         """Meter every open call its caller will not end: one past its max_minutes (metered as max_minutes, the
         most it could have run on our side), one whose session left `live` some other way, and close a mint
-        that never finished once its time is up."""
+        that never finished once its time is up. `open_calls`: the open calls already read, else read here."""
         n = 0
-        for v in await self.ports.live():
+        for v in (await self.ports.live() if open_calls is None else open_calls):
             sid = str(v.get("id") or "")
             if not _SID_RE.match(sid):
                 continue
@@ -955,11 +955,19 @@ class Service:
                 pass                                       # another replica is ending it
         return n
 
+    async def sweep_once(self) -> int:
+        """One sweep, by one replica: the open calls are read first, and with none open nothing else is done (no
+        lock, no provider, no harness), so an instance that serves no calls pays one read a minute."""
+        open_calls = await self.ports.live()
+        if not open_calls or not await self.ports.lock("realtime-sweep", SWEEP_EVERY_S - 5):
+            return 0
+        return await self.sweep(open_calls)
+
     async def sweep_forever(self) -> None:
+        """Runs whatever the switch says: a call placed before the switch went off is still ended and metered."""
         while True:
             await asyncio.sleep(SWEEP_EVERY_S)
             try:
-                if await self.ports.lock("realtime-sweep", SWEEP_EVERY_S - 5):
-                    await self.sweep()
+                await self.sweep_once()
             except Exception as e:  # noqa: BLE001
                 print(f"[realtime] sweep failed: {type(e).__name__}", flush=True)

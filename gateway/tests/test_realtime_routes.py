@@ -177,13 +177,38 @@ def test_the_switch_is_off_as_shipped():
         rp.error = lambda *a, **k: gw.uhp_error(*a, **k)       # what app.py installed at import
 
 
-def test_the_sweep_runs_only_where_calls_are_served(w):
+def test_the_sweep_runs_whatever_the_switch_says(w):
     asyncio.run(gw._start_realtime_sweep())
     assert w.spawned == ["realtime-sweep"]
     w.spawned.clear()
     w.off()
     asyncio.run(gw._start_realtime_sweep())
-    assert w.spawned == []
+    assert w.spawned == ["realtime-sweep"]                # a call opened before the switch went off is still metered
+
+
+def test_a_call_opened_before_the_switch_went_off_is_ended_by_the_sweep_of_an_instance_started_with_it_off(w):
+    sid = w.create(max_minutes=1)["session_id"]
+    w.off()                                               # the operator turns calls off and starts the instance again
+    asyncio.run(gw._start_realtime_sweep())
+    assert w.spawned == ["realtime-sweep"]
+    w.now[0] += 120
+    assert asyncio.run(gw.REALTIME.sweep_once()) == 1
+    assert w.graph[sid]["status"] == "done" and w.graph[sid]["rt_open"] == "0"
+    assert [(u[0], u[1]) for u in w.usage] == [(ORG, rp.METRIC)] and w.usage[0][2] == pytest.approx(0.1)
+    e = _refused(w.create)                                # and placing a call is still refused
+    assert e.status_code == 403 and _code(e) == "realtime_not_enabled"
+
+
+def test_with_no_call_open_the_sweep_takes_no_lock_and_asks_no_provider(w, monkeypatch):
+    locks = []
+
+    async def lock(name, ttl):
+        locks.append(name)
+        return True
+    monkeypatch.setattr(gw, "_realtime_lock", lock)
+    w.off()
+    assert asyncio.run(gw.REALTIME.sweep_once()) == 0
+    assert locks == [] and w.azure == [] and w.plugs == [] and w.usage == []
 
 
 def test_a_call_that_started_is_ended_and_metered_after_the_switch_goes_off(w):
