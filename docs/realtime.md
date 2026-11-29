@@ -22,14 +22,16 @@ A realtime model is reached over a WebSocket, which the runner's relay does not 
 connection's key still never reaches the turn's process:
 
 1. The turn is given a relay placeholder (`HR_REALTIME_KEY`) and the relay's address.
-2. The driver posts the placeholder to the relay. The relay puts the real key on that one
-   request and forwards it to the provider's client-secret endpoint
-   (`POST …/realtime/client_secrets`).
+2. The driver posts the placeholder to the relay. The relay does not forward what the driver
+   sent: it makes the request itself, for the turn's model and nothing else, with the real key,
+   to the provider's client-secret endpoint (`POST …/realtime/client_secrets`).
 3. The provider answers with a short-lived secret for one session (120 seconds to start it).
 4. The driver opens the provider's WebSocket with that secret.
 
-The turn's relay route forwards that one request and nothing else. Any other path or method
-sent with the placeholder is answered 403 by the relay and never reaches the provider.
+The turn's relay route makes that one request, once, and nothing else. Any other path or method
+sent with the placeholder, and a second mint, is answered 403 by the relay and never reaches
+the provider. Whatever body, query string or headers the caller sends with the mint stay in the
+relay.
 
 ## Connections
 
@@ -92,7 +94,19 @@ other base's dependencies, and are not redistributed in the image.
 - **Sessions.** A provider's realtime session ends with its connection, so the conversation
   is kept in the workspace: `.harness/realtime/<session id>/items.json`. A follow-up turn
   replays it to a new connection. It rides the normal checkpoint. A turn that names a session
-  whose file is gone emits `system/resume_lost` and starts a new one.
+  whose file is gone, is not JSON or is not a list emits `system/resume_lost` and starts a new
+  one under the same id.
+- **The session file is written as the turn goes**, after each answer and each tool result,
+  beside the old one and then renamed over it. A turn that is stopped or killed keeps what it
+  finished, so a tool call that ran is not run again by the next turn. A turn whose prompt never
+  reached the model (the mint was refused, the socket did not open) adds nothing to it, so a
+  retry does not ask twice.
+- **The session file is read as a claim.** Only the user's and the model's messages, and each
+  tool call with its answer for a tool the turn offers, are replayed. A message from any other
+  role, an item that is not well formed, and a call with no answer are left out, and so is a call
+  to a tool this turn does not offer, with its answer (that pair stays in the file for a turn that
+  offers the tool again). The reply carries a note with the counts (`system/notice`). An
+  attachment is never written under `.harness/`.
 - **Instructions.** The harness's instructions travel in the turn's job and become the
   session's instructions. This base reads no instruction file from the workspace, so the
   settings page calls the box "Instructions".
@@ -100,18 +114,33 @@ other base's dependencies, and are not redistributed in the image.
   the servers at the start of every turn and offered as `mcp__<server>__<tool>`.
 - **A disabled tool** is left out of the session's tool list, so the model is never offered
   it. This holds on every turn of a session, because the list is rebuilt each turn.
-- **MCP servers are reached by URL** (streamable HTTP or SSE). A stdio server, such as one a
-  plugin declares, cannot be started by this base. It is named in `system/mcp_unavailable`,
-  and so is a server that cannot be reached; the turn still runs with the rest.
+- **MCP servers are reached by URL** (streamable HTTP or SSE). A server is reached over SSE
+  when it says so or when its address's path ends in `/sse`, the rule the runner uses for every
+  base. A stdio server, such as one a plugin declares, cannot be started by this base. It is
+  named in `system/mcp_unavailable`, and so is a server that cannot be reached; the turn still
+  runs with the rest.
 - **Skills** are offered as instructions the model loads when it needs them. See
   [Skills](#skills) below.
 - **Environments** are not mounted. A turn that names one is refused.
 - **Step budget.** `max_turns` is the number of model steps the turn may take. A turn that
   reaches it ends incomplete at its budget, and a tool call it never answered is not kept in
-  the session.
+  the session. A response the provider ends itself (`incomplete`: a content filter, its output
+  limit) ends the turn incomplete with the provider's reason (`content_filter`,
+  `max_output_tokens`), not at the budget.
+- **Time.** The runner hands the driver the cap it enforces on the turn (`timeout_seconds`, at
+  most `MAX_TURN_SECONDS`). The driver ends the turn 3 seconds before it (a quarter of the cap,
+  for a cap under 12 seconds), counted from the start of its process, and the turn ends
+  incomplete with the reason `timeout`.
+- **A stop** (a cancel, or the runner's own cap) reaches the driver as SIGTERM, with the
+  runner's grace (`HR_REMOTE_STOP_GRACE_S`, 5 seconds) before the kill. The driver cancels the
+  response in flight, answers a tool call still running with "cancelled", saves the session and
+  reports the turn, with the usage the provider reported before the stop.
 - **Usage and the served model** come from the provider's own session events, because the
-  relay sees no model call on this base. When the provider reports no usage the turn carries
-  none, rather than an estimate.
+  relay sees no model call on this base. The driver reads them off the socket as the Realtime
+  Harness reads it: the usage of each response as it finishes, and the model the provider's
+  `session.created` names (on the pinned commit too, whose harness does not report it). When the
+  provider reports no usage the turn carries none, rather than an estimate, and when it names no
+  model the result names none, rather than the id that was asked for.
 
 ## Skills
 
@@ -169,6 +198,8 @@ anywhere else), against a scripted provider on the OpenAI realtime wire:
 ```
 
 These tests check the event stream, that the key never reaches the turn, the one-request
-relay route, session replay, tool policy, skills, unavailable servers, the step budget and a
-refused mint. They do **not** establish a live provider column. No support-matrix result exists for
+relay route, session replay, the session file read as a claim, tool policy, skills,
+unavailable servers, the step budget, a response the provider ends incomplete, a refused mint, a
+turn that reaches its time, one stopped by SIGTERM and one killed after a tool call. They do
+**not** establish a live provider column. No support-matrix result exists for
 this base yet, and none has been copied from another base.
