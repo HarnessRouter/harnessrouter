@@ -11,6 +11,9 @@ const FLUSH_MS = 40;
 const enc = encodeURIComponent;
 const toB64 = (u: Uint8Array) => { let s = ''; u.forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); };
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+// a browser lets a page's keepalive requests carry 64 KiB in all, and only they outlive a closing tab
+const KEEPALIVE_MAX = 60_000;
+const sizeOf = (ups: Uint8Array[]) => (ups.reduce((n, u) => n + u.length, 0) * 4) / 3;   // as sent, in base64
 
 // not randomUUID: a browser offers that only over https, and a self-hosted console is often on plain http
 const connectionId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -71,12 +74,15 @@ export class LiveRecord {
     this.guard();
   }
 
-  // Typing the server can't take now (the stream is down, or the last POST failed) is lost if the tab goes, so the
-  // browser asks first. Only while that's so: a page with this listener can be kept out of the back/forward cache.
+  // Typing the server can't take now (the stream is down, or the last POST failed), or more than a closing tab can
+  // send (KEEPALIVE_MAX), is lost if the tab goes, so the browser asks first. Only while that's so: a page with this
+  // listener can be kept out of the back/forward cache.
   private warning = false;
+  private leaving = 0;     // closing sends too big for keepalive, still on their way
   private warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
   private guard() {
-    const at = !this.dead && this.unacked.length > 0 && (this.state.link !== 'live' || this.state.saving === 'unsaved');
+    const at = this.leaving > 0 || (!this.dead && this.unacked.length > 0
+      && (this.state.link !== 'live' || this.state.saving === 'unsaved' || sizeOf(this.unacked) >= KEEPALIVE_MAX));
     if (at === this.warning || typeof window === 'undefined') return;
     this.warning = at;
     if (at) window.addEventListener('beforeunload', this.warn); else window.removeEventListener('beforeunload', this.warn);
@@ -156,7 +162,8 @@ export class LiveRecord {
     if (aw && this.awareness.getLocalState()) body.a = toB64(encodeAwarenessUpdate(this.awareness, [this.doc.clientID]));
     let failed = false;
     try {
-      const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: JSON.stringify(body).length < 60_000 });
+      // not keepalive: one in flight would use up what the closing send needs, and that send carries this again
+      const r = await fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (r.ok) { this.unacked = this.unacked.filter((x) => !ups.includes(x)); this.guard(); }
       if (r.status === 403) this.set({ canWrite: false });
       // 409: the server has lost this connection for a moment; the stream's hello sends what it's missing
@@ -174,14 +181,19 @@ export class LiveRecord {
     }
   }
 
-  /** What the server hasn't confirmed, in one keepalive POST: a page that is closing can't wait for an answer. */
+  /** What the server hasn't confirmed, in one keepalive POST: a page that is closing can't wait for an answer. More
+   *  than keepalive may carry goes as an ordinary POST, and the browser asks before the tab closes until it's answered. */
   private sendLast = () => {
     if (!this.state.synced || this.state.gone || !this.unacked.length) return;
     const ups = this.unacked;
+    const keepalive = sizeOf(ups) < KEEPALIVE_MAX;
     this.unacked = [];
     this.pending = this.pending.filter((x) => !ups.includes(x));
+    if (!keepalive) this.leaving += 1;
+    this.guard();
     const body = JSON.stringify({ c: this.c, u: toB64(ups.length === 1 ? ups[0] : Y.mergeUpdates(ups)) });
-    void fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60_000 }).catch(() => undefined);
+    void fetch(this.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive }).catch(() => undefined)
+      .finally(() => { if (!keepalive) { this.leaving -= 1; this.guard(); } });
   };
 
   destroy() {

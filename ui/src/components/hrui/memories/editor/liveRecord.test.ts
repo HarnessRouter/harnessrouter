@@ -23,6 +23,15 @@ let posted: string[];
 const texts = () => { const d = new Y.Doc(); return posted.map((p) => { Y.applyUpdate(d, Buffer.from(JSON.parse(p).u, 'base64')); return d.getText('t').toString(); }); };
 const open = () => { const l = new LiveRecord('m1', 'r1', () => {}, () => '#000'); hello(); return l; };
 const type = (l: LiveRecord, s: string) => l.doc.getText('t').insert(l.doc.getText('t').length, s);
+// a browser's BeforeUnloadEvent takes a returnValue; Node's Event only reads one
+const asks = () => {
+  const e = new Event('beforeunload', { cancelable: true });
+  Object.defineProperty(e, 'returnValue', { value: true, writable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+const keepalives = () => (globalThis.fetch as jest.Mock).mock.calls.map((c) => Boolean(c[1].keepalive));
+const paste = 'x'.repeat(70_000);              // past what a closing tab may send with keepalive (64 KiB in all)
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -76,13 +85,6 @@ test('nothing is sent before the hello, or once everything is confirmed', async 
 
 test('the browser asks before leaving only while the server can’t take what was typed', async () => {
   const l = open();
-  // a browser's BeforeUnloadEvent takes a returnValue; Node's Event only reads one
-  const asks = () => {
-    const e = new Event('beforeunload', { cancelable: true });
-    Object.defineProperty(e, 'returnValue', { value: true, writable: true });
-    window.dispatchEvent(e);
-    return e.defaultPrevented;
-  };
   type(l, 'sent');
   await jest.advanceTimersByTimeAsync(50);
   expect(asks()).toBe(false);                    // confirmed
@@ -94,4 +96,40 @@ test('the browser asks before leaving only while the server can’t take what wa
   await jest.advanceTimersByTimeAsync(50);
   expect(asks()).toBe(false);
   l.destroy();
+});
+
+test('only the closing send is keepalive, so a routine POST in flight can’t use up what it needs', async () => {
+  const l = open();
+  type(l, 'a');
+  await jest.advanceTimersByTimeAsync(50);
+  type(l, 'b');
+  l.destroy();
+  expect(keepalives()).toEqual([false, true]);
+  expect(texts()).toEqual(['a', 'ab']);
+});
+
+test('a paste too big for a closing tab to send makes the browser ask, until the server has it', async () => {
+  const l = open();
+  type(l, paste);
+  expect(asks()).toBe(true);                     // live and saving, but a closed tab would drop it
+  await jest.advanceTimersByTimeAsync(50);
+  expect(asks()).toBe(false);                    // confirmed
+  l.destroy();
+});
+
+test('a closing send too big for keepalive goes without it, and the browser asks until it’s answered', async () => {
+  const l = open();
+  let answered = () => {};
+  (globalThis.fetch as jest.Mock).mockImplementationOnce((_u: string, init: RequestInit) => {
+    posted.push(String(init.body));
+    return new Promise((go) => { answered = () => go({ ok: true, status: 204 }); });
+  });
+  type(l, paste);
+  l.destroy();
+  expect(keepalives()).toEqual([false]);
+  expect(texts()).toEqual([paste]);
+  expect(asks()).toBe(true);                     // on its way: closing the tab now would cut it off
+  answered();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(asks()).toBe(false);
 });
