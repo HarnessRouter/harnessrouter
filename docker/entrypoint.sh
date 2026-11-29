@@ -2303,7 +2303,9 @@ if [ -d "$TOOLS/venv/bin" ]; then export PATH="$TOOLS/venv/bin:$PATH"; fi
 export NODE_PATH="$TOOLS/lib/node_modules"
 
 pids=()
-cleanup() { trap - TERM INT; for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
+# Processes stopped with the others but never waited on: one of them exiting does not end the container.
+pids_side=()
+cleanup() { trap - TERM INT; for p in "${pids[@]:-}" "${pids_side[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup TERM INT EXIT
 
 avail=""; missing=""
@@ -2346,6 +2348,45 @@ install -d -m 700 -o root -g root "$RUNNER_KEY_DIR"
 ( cd /app/runner && runner_env_only && exec env HR_INTERNAL_KEY_FILE="$RUNNER_KEY_DIR/internal-key" \
     HR_SESSION_UIDS=1 "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8081 --log-level warning ) &
 pids+=($!)
+
+# The Realtime Harness, beside the gateway, for the voice calls it relays (docs/voice-calls.md, "A call
+# relayed by a Realtime Harness"). Started only when the operator asked for relayed calls (HR_REALTIME=1
+# and HR_REALTIME_PROVIDER=harness) and named no harness of their own (HR_REALTIME_HARNESS_URL), and only
+# when the realtime base is installed: its venv holds the harness. The operator key is made here at every
+# start and handed to the two processes that use it, so nobody types it and no disk holds it. The harness
+# holds no provider key and no harness file: each call the gateway creates brings both. It runs as nobody,
+# with no privilege to gain and nothing in its environment but that key, and it listens on every interface
+# of the container at HR_REALTIME_HARNESS_PORT (8790), because a person's device connects to it there:
+# publish that port behind TLS and give its address as HR_REALTIME_HARNESS_PUBLIC_URL. A harness that
+# exits is started again: a voice call failing must not take the console and the text turns down with it.
+if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
+  if [ -x "$TOOLS/realtime-venv/bin/rth" ]; then
+    RTH_PORT="${HR_REALTIME_HARNESS_PORT:-8790}"
+    HR_REALTIME_HARNESS_KEY="$("$PY" -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    export HR_REALTIME_HARNESS_KEY HR_REALTIME_HARNESS_URL="http://127.0.0.1:$RTH_PORT"
+    RTH_HOME=/run/realtime-harness     # its own: /run/harnessrouter is root's alone (700), so nobody could not reach it
+    install -d -m 700 -o 65534 -g 65534 "$RTH_HOME"
+    [ -n "${HR_REALTIME_HARNESS_PUBLIC_URL:-}" ] \
+      || echo "[harnessrouter] WARN: HR_REALTIME_HARNESS_PUBLIC_URL is not set: a device has no address to reach the Realtime Harness at, so relayed calls are refused"
+    (
+      rth_restarts=0
+      while :; do
+        env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RTH_HOME" NUMBA_CACHE_DIR="$RTH_HOME/numba" \
+          RTH_OPERATOR_KEYS="$HR_REALTIME_HARNESS_KEY" \
+          setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
+          "$TOOLS/realtime-venv/bin/rth" serve --host 0.0.0.0 --port "$RTH_PORT"
+        rth_status=$?
+        rth_restarts=$((rth_restarts + 1))
+        echo "[harnessrouter] the Realtime Harness exited with status $rth_status; starting it again (restart #$rth_restarts)"
+        sleep 5
+      done
+    ) &
+    pids_side=($!)
+    echo "[harnessrouter] Realtime Harness for relayed voice calls on :$RTH_PORT"
+  else
+    echo "[harnessrouter] WARN: HR_REALTIME_PROVIDER=harness, but the realtime base is not installed (add realtime to HR_BACKENDS): relayed calls cannot be placed"
+  fi
+fi
 
 # gateway (loopback only), as the product. umask 077: what it creates on the volume (databases,
 # blobs, the secret store) is its alone.
