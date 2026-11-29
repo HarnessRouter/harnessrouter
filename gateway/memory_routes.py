@@ -304,6 +304,8 @@ async def get_cover(mid: str, request: Request):
 async def create_memory(request: Request) -> dict:
     org, member, ws, pr = await _who(request)
     b = await _json(request)
+    if b.get("restricted") is not None and not isinstance(b["restricted"], bool):
+        raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
     m = await mp.create(org, member, ws, pr, name=b.get("name"), description=b.get("description"),
                         parent_id=b.get("parent_id"), restricted=bool(b.get("restricted")),
                         provider=b.get("provider"))
@@ -355,7 +357,10 @@ async def get_memory(mid: str, request: Request) -> dict:
 @guarded
 async def put_memory(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
-    m = await mp.update(org, mid, pr, await _json(request))
+    b = await _json(request)
+    if b.get("restricted") is not None and not isinstance(b["restricted"], bool):
+        raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
+    m = await mp.update(org, mid, pr, b)
     return await mp.out(org, m, pr)
 
 
@@ -379,6 +384,8 @@ async def list_grants(mid: str, request: Request) -> dict:
 async def add_grant(mid: str, request: Request) -> dict:
     org, member, _, pr = await _who(request)
     b = await _json(request)
+    if b.get("privileges") is not None and not isinstance(b["privileges"], list):
+        raise _uhp_error(422, "memory_invalid", "`privileges` is a list.", "privileges")
     g = await mp.grant(org, mid, pr, b.get("principal"), b.get("privileges") or [], member)
     if _on_grant:
         await _on_grant(org, g["principal"])
@@ -402,6 +409,8 @@ async def observe(mid: str, request: Request) -> dict:
     eps = (await _json(request)).get("episodes")
     if not isinstance(eps, list) or not eps or not all(isinstance(e, dict) for e in eps):
         raise _uhp_error(422, "memory_invalid", "`episodes` is a non-empty list, each with content.", "episodes")
+    if any(e.get("attributes") is not None and not isinstance(e["attributes"], dict) for e in eps):
+        raise _uhp_error(422, "memory_invalid", "Each episode's `attributes` is an object.", "episodes")
     prov = await mp.provider_of(m)
     eps = [{"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
             "attributes": dict(e.get("attributes") or {})} for e in eps]
@@ -707,6 +716,8 @@ async def free_query(mid: str, request: Request) -> dict:
     org, member, _, pr = await _who(request)
     m, privs = await mp.need(org, mid, pr, "read")
     b = await _json(request)
+    if b.get("write") is not None and not isinstance(b["write"], bool):
+        raise _uhp_error(422, "memory_invalid", "`write` is a boolean.", "write")
     prov = await mp.provider_of(m)
     free = (prov.capabilities().get("queries") or {}).get("free") or {}
     if not free:

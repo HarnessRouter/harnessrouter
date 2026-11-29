@@ -86,6 +86,24 @@ def test_a_memory_is_a_node_with_a_parent_and_its_creator_holds_it(people, tree)
     assert ada.delete(f"/v1/memories/{kid['id']}").json()["memories"] == [kid["id"]]
 
 
+@pytest.mark.parametrize("bad", ["false", 0, [], {}])
+@pytest.mark.parametrize("method", ["post", "put"])
+def test_restricted_requires_a_boolean_without_changing_the_tree(people, tree, method, bad):
+    ada, _ = people
+    provider = memory_plane.PROVIDERS["fixture"]
+    before_memories = set(provider.mem)
+    before = ada.get(f"/v1/memories/{tree['company']}").json()
+    if method == "post":
+        r = ada.post("/v1/memories", json={"provider": "fixture", "name": "Wrong restricted", "restricted": bad})
+    else:
+        r = ada.put(f"/v1/memories/{tree['company']}", json={"restricted": bad})
+    assert r.status_code == 422 and _code(r) == "memory_invalid"
+    assert r.json()["error"]["param"] == "restricted"
+    assert set(provider.mem) == before_memories
+    after = ada.get(f"/v1/memories/{tree['company']}").json()
+    assert (after["restricted"], after["updatedAt"]) == (before["restricted"], before["updatedAt"])
+
+
 def test_what_a_caller_holds_nothing_on_does_not_exist_for_it(people, tree):
     _, ben = people
     for mid in tree.values():
@@ -157,6 +175,17 @@ def test_who_acts_on_a_memory_is_one_vocabulary(people, tree):
     ada.delete(f"/v1/memories/{tree['acme']}/records/{rec['id']}")
 
 
+@pytest.mark.parametrize("bad", ["readwrite", True, 3, {}])
+def test_grant_privileges_requires_a_list_without_changing_grants(people, tree, bad):
+    ada, _ = people
+    url = f"/v1/memories/{tree['company']}/grants"
+    before = ada.get(url).json()["data"]
+    r = ada.post(url, json={"principal": "member:wrong-type@example.com", "privileges": bad})
+    assert r.status_code == 422 and _code(r) == "memory_invalid"
+    assert r.json()["error"]["param"] == "privileges"
+    assert ada.get(url).json()["data"] == before
+
+
 def test_a_restricted_memory_stops_what_flows_from_above(people, tree):
     ada, ben = people
     g = ada.post(f"/v1/memories/{tree['company']}/grants",
@@ -186,6 +215,26 @@ def test_the_two_ways_to_write_and_a_writer_the_client_cannot_supply(people, tre
     assert fact["references"] == [{"rel": "derived_from", "record_id": eps[0]["id"],
                                    "memory_id": tree["acme"], "available": True}]
     tree["fact"], tree["episode"] = fact["id"], eps[0]["id"]
+
+
+@pytest.mark.parametrize("bad", ["false", False, 1, [1]])
+def test_observe_attributes_requires_an_object_before_files_are_settled(people, tree, monkeypatch, bad):
+    ada, _ = people
+    provider = memory_plane.PROVIDERS["fixture"]
+    before = list(provider.mem[tree["acme"]])
+    settled = False
+
+    async def settle(*_args, **_kwargs):
+        nonlocal settled
+        settled = True
+        raise AssertionError("invalid episode attributes reached file settling")
+
+    monkeypatch.setattr(memory_plane, "settle_files", settle)
+    r = ada.post(f"/v1/memories/{tree['acme']}/observe",
+                 json={"episodes": [{"content": "must not be kept", "attributes": bad}]})
+    assert r.status_code == 422 and _code(r) == "memory_invalid"
+    assert r.json()["error"]["param"] == "episodes"
+    assert settled is False and provider.mem[tree["acme"]] == before
 
 
 def test_a_question_searches_the_subtree_and_each_answer_names_where_it_is(people, tree):
@@ -451,6 +500,17 @@ def test_a_named_query_and_a_free_one_stay_inside_the_memory(people, tree):
     assert r.status_code == 404
     r = ben.put(f"/v1/memories/{tree['company']}/queries/x", json={"language": "fixture-filter", "body": "{}"})
     assert r.status_code == 404
+
+
+@pytest.mark.parametrize("bad", ["false", 0, [], {}])
+def test_free_query_write_requires_a_boolean_without_writing(people, tree, bad):
+    ada, _ = people
+    url = f"/v1/memories/{tree['acme']}"
+    before = ada.get(url + "/records?limit=200").json()["data"]
+    r = ada.post(url + "/query", json={"language": "fixture-filter", "statement": "{}", "write": bad})
+    assert r.status_code == 422 and _code(r) == "memory_invalid"
+    assert r.json()["error"]["param"] == "write"
+    assert ada.get(url + "/records?limit=200").json()["data"] == before
 
 
 def test_an_extension_type_carries_its_own_operations_under_the_memorys_access(people, tree):
