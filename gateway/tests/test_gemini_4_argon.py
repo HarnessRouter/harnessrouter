@@ -18,10 +18,12 @@ def test_each_vendor_that_serves_it_names_it_as_it_does():
 
 
 def test_every_base_that_offers_the_previous_pro_model_offers_it_first_in_its_family():
+    # first in its family until 2026-11-29; since then after the three newer Gemini 4 ids
+    newer = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]
     for b, c in gw._MODEL_CATALOG.items():
         if "gemini-3.1-pro-preview" in c["models"] and "gemini-4-argon" not in gw._NOT_OFFERED.get(b, ()):
             gem = [m for m in c["models"] if m.startswith("gemini")]
-            assert gem[0] == "gemini-4-argon", (b, gem)
+            assert gem[:4] == newer + ["gemini-4-argon"], (b, gem)
     assert gw._MODEL_ORDER.count("gemini-4-argon") == 1
 
 
