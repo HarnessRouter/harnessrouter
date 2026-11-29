@@ -325,6 +325,13 @@ def test_a_session_id_that_is_not_one_is_not_used_as_a_path(tmp_path, mint):
     assert [p.name for p in (tmp_path / ".harness" / "realtime").iterdir()] == [result["session_id"]]
 
 
+def test_a_session_id_with_a_trailing_newline_is_not_one(tmp_path, mint):
+    with FakeRealtime() as fake:
+        _events, result = turn(tmp_path, fake, mint, resume_session_id="rt_abc\n")
+    assert result["session_id"].startswith("rt_") and "\n" not in result["session_id"]
+    assert [p.name for p in (tmp_path / ".harness" / "realtime").iterdir()] == [result["session_id"]]
+
+
 # ── tools ──
 def test_a_tool_call_is_run_answered_and_shown_with_its_server(tmp_path, mint, mcp_url):
     script = [("call", "weather", {"city": "Paris"}),

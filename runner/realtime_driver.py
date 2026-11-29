@@ -58,7 +58,7 @@ import realtime_skills  # noqa: E402
 
 SECRET_TTL_S = 120          # how long the minted secret may START a session; the turn opens it at once
 MINT_TIMEOUT_S = 20
-_SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 _SERVER_NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
 
 
@@ -191,7 +191,7 @@ async def _run(job: dict, emit, connect=None) -> dict:
     cwd = pathlib.Path(job.get("cwd") or ".")
     model = str(job.get("model") or "")
     resume = str(job.get("resume_session_id") or "")
-    sid = resume if _SID_RE.match(resume) else "rt_" + uuid.uuid4().hex[:16]
+    sid = resume if _SID_RE.fullmatch(resume) else "rt_" + uuid.uuid4().hex[:16]
     partial = bool(job.get("partial"))
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
 

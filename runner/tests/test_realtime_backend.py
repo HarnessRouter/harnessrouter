@@ -9,7 +9,8 @@ What these pin:
       model, and a base that is not a web address is refused before a process starts
   the turn's route forwards the client-secret mint and nothing else, and the route is made for the
       turn's model: the mint's body is the relay's own, for that model and a 120-second secret
-  a session is present when its items file is, and an id that is not one is never a path
+  a session is present when its items file is, and an id that is not one is never a path (a
+      trailing newline included)
 
 This file imports the module alone, with no runner beside it. The wiring into the runner (the
 registry entry, the route as the relay holds it, the refusal in the relay's handler) is in
@@ -167,9 +168,17 @@ def test_a_session_is_present_when_its_items_file_is(tmp_path):
     assert not rb.session_present(str(tmp_path), [], "rt_other")
 
 
-@pytest.mark.parametrize("sid", ["", None, "../rt_abc", "rt_abc/../../x", "a" * 81, "rt abc", "rt_abc\x00"])
+@pytest.mark.parametrize("sid", ["", None, "../rt_abc", "rt_abc/../../x", "a" * 81, "rt abc", "rt_abc\x00", "rt_abc\n"])
 def test_an_id_that_is_not_one_is_never_a_path(tmp_path, sid):
     d = tmp_path / ".harness" / "realtime" / "rt_abc"
     d.mkdir(parents=True)
     (d / "items.json").write_text("[]", encoding="utf-8")
     assert not rb.session_present(str(tmp_path), [], sid)
+
+
+def test_an_id_with_a_trailing_newline_is_not_one_even_where_a_folder_has_that_name(tmp_path):
+    # `$` matches before a final newline: the id passed the check and named a folder of its own
+    d = tmp_path / ".harness" / "realtime" / "rt_abc\n"
+    d.mkdir(parents=True)
+    (d / "items.json").write_text("[]", encoding="utf-8")
+    assert not rb.session_present(str(tmp_path), [], "rt_abc\n")

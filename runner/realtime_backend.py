@@ -29,7 +29,7 @@ MINT_PATH = "/realtime/client_secrets"
 ROUTE_ONLY = (("POST", MINT_PATH),)
 # How long a minted secret may START a session. The driver opens it at once.
 SECRET_TTL_S = 120
-_SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+_SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 
 
 def mint_body(model: str) -> bytes:
@@ -96,7 +96,7 @@ def session_present(cwd: str, cmd: list, sid: str) -> bool:
     """Whether the session a turn was asked to continue is in this workspace (the runner's
     _SESSION_PRESENT probe): its items file, the only place the conversation exists."""
     del cmd
-    if not _SID_RE.match(sid or ""):
+    if not _SID_RE.fullmatch(sid or ""):
         return False
     path = pathlib.Path(cwd) / ".harness" / "realtime" / sid / "items.json"
     try:
