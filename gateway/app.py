@@ -24134,7 +24134,7 @@ async def environment_delete_file(env_id: str, path: str, request: Request) -> d
 
 class EnvironmentImportBody(BaseModel):
     git: dict | None = None    # {"url": ..., "ref": ...}
-    replace: bool = False
+    replace: bool | None = False   # null reads as false, as an absent field does
 
 
 async def _git_url_refused(url: str) -> tuple[str | None, str]:
@@ -24205,6 +24205,11 @@ async def environment_import(env_id: str, request: Request, replace: int = 0) ->
         git = body.git or {}
         for field in ("url", "ref"):
             value = git.get(field)
+            # A url or ref that is not text was sent on as its Python text: {"url": 123} reached the runner as "123",
+            # ["https://…"] as "['https://…']", and a ref {"a": 1} became the branch "{'a': 1}".
+            if value is not None and not isinstance(value, str):
+                param = f"git.{field}"
+                raise uhp_error(422, "environment_invalid", f"`{param}` is text.", param)
             if isinstance(value, str):
                 try:
                     value.encode("utf-8")
