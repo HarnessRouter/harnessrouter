@@ -34,8 +34,8 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
     "mistral-large-4": ("mistral-medium-3.5", {"openrouter": "mistralai/mistral-large-4-0",
                                                "vercel": "mistral/mistral-large-4"}),
     "muse-ember-1.0": ("muse-spark-1.3", {"openrouter": "meta/muse-ember", "vercel": "meta/muse-ember"}),
-    "kimi-k3.1-pro": ("kimi-k3", {"openrouter": "moonshotai/kimi-k3.1-pro", "vercel": "moonshotai/kimi-k3.1-pro",
-                                  "tokenrouter": "moonshotai/kimi-k3.1-pro"}),
+    # not on TokenRouter: it answered 400 to every turn carrying tool history (test instance, 2026-11-29)
+    "kimi-k3.1-pro": ("kimi-k3", {"openrouter": "moonshotai/kimi-k3.1-pro", "vercel": "moonshotai/kimi-k3.1-pro"}),
     "qwen3.8-2.4t-a95b": ("qwen3.8-27b", {"openrouter": "qwen/qwen3.8-2.4t-a95b",
                                           "vercel": "alibaba/qwen3.8-2.4t-a95b"}),
     "qwen3.8-omni-flash": ("qwen3.8-flash", {"openrouter": "qwen/qwen3.8-omni-flash",
@@ -304,3 +304,9 @@ def test_vercel_carries_nemotron_3_5_lightning_again_as_the_candidate_for_its_re
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
     assert not any(c["default"] in NEW for c in gw._MODEL_CATALOG.values())
+
+
+def test_kimi_k3_1_pro_is_not_offered_through_tokenrouter():
+    """TokenRouter answered 400 to every kimi-k3.1-pro turn that carried tool history, on two bases; Vercel did not."""
+    assert "kimi-k3.1-pro" in gw._TOKENROUTER_NO_CHANNEL
+    assert "kimi-k3.1-pro" not in gw._VENDOR_MODELS["tokenrouter"]

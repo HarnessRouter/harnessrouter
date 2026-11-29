@@ -8990,6 +8990,10 @@ _TOKENROUTER_NO_CHANNEL = {
     # Vercel served the same three turns as itself
     "qwen4-max",
     "claude-haiku-5.5",   # not on TokenRouter's /v1/models (2026-10-07): the vendor, OpenRouter and Vercel serve it
+    # kimi-k3.1-pro: TokenRouter serves the first turn, the follow-up and a model switch, then answers 400 "Bad request"
+    # to every turn that carries tool history, on opencode and on kimi (test instance, 2026-11-29); Vercel served the
+    # same five scenarios on both bases as itself
+    "kimi-k3.1-pro",
     # No Meta id is on TokenRouter's list (2026-09-13).
     "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b",
     "llama-4-maverick", "llama-3.3-70b",
