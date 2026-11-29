@@ -1497,6 +1497,12 @@ def _write_input_files(cwd: str, files: list[dict] | None) -> list[str]:
         dest = _safe_join(cwd, name)
         if dest is None:
             continue
+        # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
+        # to it is caught too): the bases keep their sessions there, and the realtime base replays
+        # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
+        # file, not the agent's machinery.
+        if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
+            continue
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(base64.b64decode(b64))

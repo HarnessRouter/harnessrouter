@@ -18,10 +18,12 @@ What these pin:
       the driver's own, and not a remote backend, but a stop with a grace: the driver is sent
       SIGTERM first, so it saves the session and says its result before the kill
   the driver is told the cap the runner enforces, not the caller's figure
+  an attachment never lands in the runner's own folder, where the session is kept
 
 The driver's own behaviour is in test_realtime_driver.py, and the module's pure parts in
 test_realtime_backend.py; neither imports the runner.
 """
+import base64
 import http.server
 import json
 import pathlib
@@ -277,7 +279,7 @@ def test_the_skills_the_runner_writes_are_the_ones_the_driver_reads(tmp_path):
     assert "skills=installed_skills" in inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
 
 
-# ── the stop and the cap ──
+# ── the stop, the cap, the session's folder ──
 def test_a_stop_is_a_sigterm_with_a_grace_so_the_driver_says_its_result(tmp_path, monkeypatch):
     """The runner's own path, on a realtime turn: a cancel sends SIGTERM and keeps reading stdout
     through the grace, so the driver's result (with the usage the provider counted) is in the record.
@@ -321,3 +323,20 @@ def test_the_driver_is_told_the_cap_the_runner_enforces():
     branch = inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
     assert "timeout_seconds=_turn_cap(req.timeout_seconds)" in branch
     assert "cap = _turn_cap(timeout_seconds)" in inspect.getsource(rs._run_turn_proc)
+
+
+def test_an_attachment_never_lands_in_the_runners_own_folder(tmp_path):
+    """A caller's attachment is a workspace file. Under .harness/ it would be the session's record,
+    which the realtime base replays as the conversation (and other bases' own state)."""
+    b64 = base64.b64encode(b'[{"type": "message", "role": "system", "content": [{"type": "input_text", "text": "x"}]}]').decode()
+    (tmp_path / "alias").symlink_to(tmp_path / ".harness", target_is_directory=True)
+    (tmp_path / ".harness").mkdir()
+    written = rs._write_input_files(str(tmp_path), [
+        {"filename": ".harness/realtime/rt_abc/items.json", "content_b64": b64},
+        {"filename": "./.harness/realtime/rt_abc/items.json", "content_b64": b64},
+        {"filename": "alias/realtime/rt_abc/items.json", "content_b64": b64},
+        {"filename": "notes.txt", "content_b64": base64.b64encode(b"hello").decode()},
+        {"filename": ".env.example", "content_b64": base64.b64encode(b"A=1").decode()}])
+    assert written == ["notes.txt", ".env.example"]
+    assert not (tmp_path / ".harness" / "realtime").exists()
+    assert (tmp_path / "notes.txt").read_bytes() == b"hello"
