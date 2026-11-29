@@ -62,15 +62,12 @@ docker run -e HR_BACKENDS=claude,codex,realtime ...
 ```
 
 The installer builds a virtual environment of its own at
-`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 70 distributions,
-each pinned by version and by the SHA-256 of its files (about 540 MB on arm64, measured
-2026-11-25). The environment is separate because
+`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 67 distributions,
+each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness has no release yet, so the pin is a commit of its main branch, fetched
-as a source archive whose digest the lock holds. Two distributions are built from source at
-install time, by the unprivileged install user: that archive, and `docopt` (a dependency of
-Pipecat's `num2words`), which publishes no wheel.
+The Realtime Harness is installed from its release wheel (0.1.0, `HR_REALTIME_VERSION`), named in
+the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
 Set `HR_REALTIME_SPEC` to install the package from somewhere else (a fork, a mirror). Such an
 install is not covered by the lock, and the start log says it is not verified.
@@ -82,10 +79,11 @@ the console does not offer it, and a turn on it is refused with that reason.
 
 ### Licences in the dependency tree
 
-The Realtime Harness is Apache-2.0 and Pipecat is BSD-2-Clause. Two of Pipecat's
-dependencies are LGPL: `num2words` (LGPL) and `soxr` (LGPL-2.1-or-later). They are
-installed unchanged from PyPI into the base's own environment at first start, like every
-other base's dependencies, and are not redistributed in the image.
+The Realtime Harness is Apache-2.0 and Pipecat is BSD-2-Clause. Pipecat's core install requires
+two LGPL packages, `soxr` and `num2words` (with its `docopt`), which the harness does not use: it
+stands in for `soxr` when that is absent (RealtimeHarness 0.1.0, `standins.py`), and never
+imports `num2words`. The lock leaves all three out, and the venv is installed with `--no-deps`,
+so it holds none of them.
 
 ## Sessions, instructions, tools
 
