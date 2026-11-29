@@ -244,3 +244,29 @@ def test_a_conversation_the_store_has_but_will_not_load_fails_rather_than_starti
     assert res["is_error"] and "could not be continued" in res["result"]
     asked = [json.loads(line)["method"] for line in log.read_text().splitlines() if line.strip() and "method" in line]
     assert "session/new" not in asked
+
+
+def test_close_kills_what_a_terminal_left_running_after_its_own_command_exited(tmp_path):
+    """`sh -c "sleep 300 & echo started"` exits at once and leaves the sleep in its process group. kill() used
+    to signal the group only while the leader ran, so the sleep outlived close() and the turn."""
+    acp, replies = _client(tmp_path)
+    pidfile = tmp_path / "child.pid"
+    try:
+        acp._terminal({"id": 1}, "terminal/create",
+                      {"command": "/bin/sh", "args": ["-c", f"sleep 300 >/dev/null 2>&1 & echo $! > {pidfile}; echo started"]})
+        tid = replies[1]["result"]["terminalId"]
+        term = acp._terms[tid]
+        assert term.done.wait(10)                       # the leader is gone; its child is not
+        child = int(pidfile.read_text().strip())
+        os.kill(child, 0)                               # alive
+        acp.close()
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the terminal's background child outlived close()")
+    finally:
+        acp.close()

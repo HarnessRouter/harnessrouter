@@ -82,11 +82,14 @@ class _Terminal:
         return {"exitCode": rc if rc >= 0 else None, "signal": signal.Signals(-rc).name if rc < 0 else None}
 
     def kill(self) -> None:
-        if self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
+        # The whole process group, whether or not its leader is still running: a command like
+        # `sh -c "x & echo started"` exits at once and leaves `x` behind in the group, which a check of the
+        # leader alone never reached, so it outlived close(). The group is the terminal's own session (it
+        # was started in a new one), and a group with nobody left in it answers ESRCH, which is ignored.
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 class Acp:
