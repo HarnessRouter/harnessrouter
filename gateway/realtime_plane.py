@@ -756,6 +756,16 @@ class Service:
         self._answers: dict[tuple[str, str], dict] = {}     # (session, call id): a retried call's answer
         self._spend_read: dict[str, float] = {}             # session: when the sweep last read its spend
 
+    # ── what a client is told ──
+    def offered(self) -> dict | None:
+        """This instance's voice calls as a client is told of them (GET /v1/bases `voiceCalls`): None while the
+        switch is off, else how a device carries a call. `websocket`: a Realtime Harness relays it, and the device
+        speaks the harness's device protocol (the console's Call does). `webrtc`: the device speaks to the provider
+        itself. Read from the provider the calls are placed on, so it says what the first route will answer."""
+        if not enabled():
+            return None
+        return {"transport": "websocket" if getattr(self.provider, "runs_tools", False) else "webrtc"}
+
     # ── create ──
     async def create(self, p: dict, hid: str, hv: dict, body: SessionBody, acting_for: str = "") -> dict:
         org = str(p.get("org") or "")

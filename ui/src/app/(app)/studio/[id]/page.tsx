@@ -27,6 +27,8 @@ import type { BranchDraft } from '@/components/hrui/setup/branch';
 import { SetupSettings } from '@/components/hrui/setup/SetupSettings';
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
 import { SetUpApp } from '@/components/hrui/SetUpApp';
+import { CallSheet } from '@/components/hrui/call/CallSheet';
+import { useVoiceCalls } from '@/components/hrui/call/voiceCall';
 import { Skel, SkLine, SkRows, SkThread } from '@/components/hrui/Skel';
 import { filterTasks, NO_FILTER, TaskList, useLinkedTask, useTaskList, type TaskFilter } from '@/components/hrui/setup/TaskRail';
 import { NewTaskHead, RecordedHead, TaskHead } from '@/components/hrui/setup/TaskDetail';
@@ -184,6 +186,9 @@ export default function SetupPage() {
   // Connect your app: the design's sheet, over whichever tab is open
   const [app, setApp] = useState(false);
   const onSetUpApp = () => setApp(true);
+  // Call: only where this instance serves voice calls the console can carry (the bases document says)
+  const voice = useVoiceCalls();
+  const [calling, setCalling] = useState(false);
   // Settings' open layer is in the address too (?layer=), so a brick of the Agent stack opens it
   const layer = params.get('layer');
   const cap = params.get('cap');
@@ -252,8 +257,14 @@ export default function SetupPage() {
       </div>
     );
   }
-  const appSheet = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} />;
+  // a call ended here is one of the setup's tasks: the list reads again when the sheet closes
+  const sheets = (
+    <>
+      {app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null}
+      {calling ? <CallSheet harnessId={row.h.id} name={row.h.name} onClose={() => { setCalling(false); setNudge((n) => n + 1); }} /> : null}
+    </>
+  );
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} onCall={voice ? () => setCalling(true) : undefined} dirty={dirty} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
       now={bstack.now} drops={bstack.drops} />
@@ -268,7 +279,7 @@ export default function SetupPage() {
             onNewTask={() => newTest()} />
           {stack(layerOf(layer))}
         </div>
-        {appSheet}
+        {sheets}
       </div>
     );
   }
@@ -372,7 +383,7 @@ export default function SetupPage() {
         <FilesPanel files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay />
       ) : null}
       {browserShown && narrow ? <BrowserSlot harnessId={id} sid={testSid} tb={tb} overlay /> : null}
-      {appSheet}
+      {sheets}
     </div>
     </TurnSteps.Provider>
   );
