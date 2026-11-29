@@ -378,6 +378,16 @@ def test_a_stdio_server_and_an_unreachable_one_are_named_and_the_turn_still_runs
     assert "weather" in offered and result["subtype"] == "success"
 
 
+def test_a_server_at_an_sse_address_is_called_as_sse_by_the_runners_own_rule():
+    entries, _ = drv.server_entries([
+        {"name": "a", "url": "https://x/sse"}, {"name": "b", "url": "https://x/v1/sse/?k=1"},
+        {"name": "c", "url": "https://x/mcp"}, {"name": "d", "url": "https://x/mcp", "transport": "sse"},
+        {"name": "e", "url": "https://x/mcp", "type": "sse"}, {"name": "f", "url": "https://x/sse-tools"},
+        {"name": "g", "url": "https://x/mcp?next=/sse"}])
+    assert {e["name"]: e["transport"] for e in entries} == {
+        "a": "sse", "b": "sse", "c": "http", "d": "sse", "e": "sse", "f": "http", "g": "http"}
+
+
 def _skill(tmp_path, name, files, desc=""):
     """A skill as the runner writes it for this base, and the entry the job carries."""
     for rel, content in files.items():

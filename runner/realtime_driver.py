@@ -50,6 +50,7 @@ import pathlib
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -121,11 +122,22 @@ def server_entries(mcp_servers: list | None) -> tuple[list[dict], list[dict]]:
         if auth:
             headers["Authorization"] = auth if str(auth).lower().startswith("bearer ") else f"Bearer {auth}"
         headers.update({str(k): str(v) for k, v in (s.get("headers") or {}).items() if k and v is not None})
-        usable.append({"name": name, "url": url, "headers": headers,
-                       "transport": "sse" if str(s.get("transport") or "").lower() == "sse" else "http",
+        usable.append({"name": name, "url": url, "headers": headers, "transport": transport_of(s, url),
                        "enabled": s.get("enabled", True) is not False,
                        "disabled_tools": [str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])]})
     return usable, dropped
+
+
+def transport_of(server: dict, url: str) -> str:
+    """How a server is reached: SSE when its entry says so or its address's path ends in /sse, the
+    runner's own rule for every base (server.py _mcp_through_relay); Streamable HTTP otherwise. A
+    server declared with no transport at an /sse address was called as Streamable HTTP, and failed."""
+    kind = str(server.get("transport") or server.get("type") or "").lower()
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        path = ""
+    return "sse" if kind == "sse" or path.rstrip("/").endswith("/sse") else "http"
 
 
 def session_dir(cwd: pathlib.Path, sid: str) -> pathlib.Path:
