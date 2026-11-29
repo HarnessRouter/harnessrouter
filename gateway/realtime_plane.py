@@ -18,10 +18,11 @@ THREE PIECES, so a second provider or a realtime harness takes one of them over 
                while open; and the sweep that meters a call nobody ended.
 
 Money: a call is metered by the clock, elapsed minutes times HR_REALTIME_USD_PER_MIN (the list
-price, below), capped by the call's max_cost_usd, posted once as `media.usd` (dollars at the
-provider's price, which the ledger counts as model usage) and written on the session record as its
-spend_usd. A provider that can say what a call used (a server sideband on the call, a realtime
-harness) answers `usage()` and is billed by that instead.
+price, below), posted once as `media.usd` (dollars at the provider's price, which the ledger counts as
+model usage) and written on the session record as its spend_usd. A provider that can say what a call
+used (a server sideband on the call, a realtime harness) answers `usage()` and is billed by that
+instead. The bill is what the call used, never cut down to a figure: the call's max_cost_usd is where
+the call STOPS, not a ceiling on its bill (limit_minutes, and the sweep's spend check on a relayed call).
 
 OFF BY DEFAULT. HR_REALTIME=1 turns the routes that place a call and run its tools on; without it each
 answers 403 `realtime_not_enabled` and no call is minted. A call that started is always ended and metered,
@@ -105,7 +106,12 @@ MAX_CLIENT_TOOLS = 8             # page tools a call may carry beside the harnes
 CLIENT_PARAMS_MAX = 8000         # characters of one page tool's parameters, as JSON
 DESC_MAX = 1024                  # characters of a tool's description handed to a speech model
 OUTPUT_MAX = 16000               # characters of a tool's answer handed back for the model to speak from
-SWEEP_EVERY_S = 60               # a call nobody hung up on the gateway's side ends within this of its max_minutes
+SWEEP_EVERY_S = 60               # a call nobody hung up on the gateway's side ends within this of its limit
+# A relayed call with a max_cost_usd is hung up once the tokens its harness has recorded reach it. Each sweep reads
+# the harness's record of at most SPEND_CHECKS such calls (the ones read least lately first), each read given at
+# most SPEND_READ_S, so a sweep stays short however many calls are open and however slow the harness is.
+SPEND_CHECKS = 32
+SPEND_READ_S = 5.0
 END_CLAIM_S = 30 * 86400         # how long the claim that one replica meters a call is kept
 KIND = "realtime"
 METRIC = "media.usd"
@@ -189,7 +195,7 @@ class CallSpec:
     instructions: str
     tools: list[dict]
     voice: str
-    max_minutes: int
+    max_minutes: float               # how long the call may last: its max_minutes, or less under a max_cost_usd
     # for a provider that carries the call itself (runs_tools): the gateway's own ids for it, and the MCP
     # servers it reaches the call's tools at, each {name, url, headers}
     session_id: str = ""
@@ -393,7 +399,7 @@ class AzureRealtime:
     async def end(self, ref: dict) -> None:
         # The call is addressed by the call id Azure gives the browser's SDP answer (its Location
         # header), which this gateway never sees: there is nothing here to hang up. The caller hangs up;
-        # the record and the meter stop at max_minutes whatever it does.
+        # the record and the meter stop at the call's limit whatever it does.
         return None
 
     async def usage(self, ref: dict) -> Usage | None:
@@ -631,14 +637,35 @@ def cap_of(asked: float | None) -> float | None:
     return float(asked)
 
 
-def meter(started: float, ended: float, max_minutes: float, rate: float, cap: float | None) -> tuple[float, float]:
-    """(minutes, dollars) for a call: the minutes it was open, never more than its max_minutes, at the
-    rate it was minted with, never more than its cap."""
-    minutes = max(0.0, min(ended - started, max_minutes * 60.0)) / 60.0
-    usd = minutes * rate
-    if cap is not None:
-        usd = min(usd, cap)
-    return round(minutes, 3), round(usd, 6)
+def limit_minutes(max_minutes: float, rate: float, cap: float | None) -> float:
+    """How long a call may last: its max_minutes, or less when its max_cost_usd would be reached sooner at the
+    clock's rate. That is where a call stops: its record's deadline, the most the clock meters, and for a
+    relayed call the harness's own max_call_minutes."""
+    if cap is None or not rate > 0:
+        return max_minutes
+    return min(max_minutes, cap / rate)
+
+
+def meter(started: float, ended: float, limit: float, rate: float) -> tuple[float, float]:
+    """(minutes, dollars) for a call by the clock: the minutes it was open, never more than its limit (where
+    the gateway stopped metering it and running its tools), at the rate it was minted with."""
+    minutes = max(0.0, min(ended - started, limit * 60.0)) / 60.0
+    return round(minutes, 3), round(minutes * rate, 6)
+
+
+def _cap(v: dict) -> float | None:
+    return _f(v.get("rt_max_cost_usd")) if v.get("rt_max_cost_usd") not in (None, "") else None
+
+
+def _limit_of(v: dict) -> float:
+    """A call's limit in minutes, from its record (what create wrote, for a call minted before limits too)."""
+    return limit_minutes(_f(v.get("rt_max_minutes"), DEFAULT_MINUTES), _f(v.get("rt_usd_per_min"), USD_PER_MIN), _cap(v))
+
+
+def _time_up(v: dict) -> str:
+    """Why a call past its deadline ended: the limit its max_cost_usd set, or its max_minutes."""
+    by_cost = _cap(v) is not None and _limit_of(v) < _f(v.get("rt_max_minutes"), DEFAULT_MINUTES)
+    return "max_cost_usd" if by_cost else "max_minutes"
 
 
 def parse_arguments(raw) -> dict | None:
@@ -726,11 +753,14 @@ class Service:
     def __init__(self, provider: Provider, ports: Ports):
         self.provider, self.ports = provider, ports
         self._answers: dict[tuple[str, str], dict] = {}     # (session, call id): a retried call's answer
+        self._spend_read: dict[str, float] = {}             # session: when the sweep last read its spend
 
     # ── create ──
     async def create(self, p: dict, hid: str, hv: dict, body: SessionBody, acting_for: str = "") -> dict:
         org = str(p.get("org") or "")
         voice, minutes, cap = voice_of(body.voice), minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
+        # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
+        limit = limit_minutes(minutes, USD_PER_MIN, cap)
         page = client_tools_of(body.client_tools)
         relayed = bool(getattr(self.provider, "runs_tools", False))
         if page and relayed:
@@ -750,7 +780,7 @@ class Service:
                # the harness's owner pays, as for a turn (and a harness runs only for its own organization)
                "billing_org": str(hv.get("org") or "") or org,
                "created_at": str(created), "created_at_inv": prefix.rsplit("/", 1)[-1].split("_", 1)[0],
-               "trace_blob": prefix, "rt_max_minutes": str(minutes), "rt_deadline": str(created + minutes * 60),
+               "trace_blob": prefix, "rt_max_minutes": str(minutes), "rt_deadline": str(created + limit * 60),
                "rt_usd_per_min": repr(USD_PER_MIN), "rt_voice": voice, "spend_usd": "0.0",
                # "1" until the call is metered: what the sweep looks for, a deleted session's call included
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
@@ -766,7 +796,7 @@ class Service:
                            "client_tools")
             servers = await self.ports.servers(hid, sid) if relayed and self.ports.servers else []
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or "")), tools + page,
-                                                       voice, minutes, session_id=sid, harness_id=hid,
+                                                       voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers)))
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
@@ -794,7 +824,8 @@ class Service:
         rec.update(live)
         await self.ports.card(sid, rec)
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} tools={len(names)} "
-              f"max_minutes={minutes}", flush=True)
+              f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else ""),
+              flush=True)
         return {"session_id": sid, "client_secret": minted.client_secret, "expires_at": _iso(minted.expires_at),
                 "transport": minted.transport, "connect_url": minted.webrtc_url,
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
@@ -820,7 +851,7 @@ class Service:
         if str(v.get("status")) != LIVE:
             return {"status": "refused", "detail": ENDED_DETAIL}
         if clock() >= _f(v.get("rt_deadline")):
-            await self._finish(v, "max_minutes")
+            await self._finish(v, _time_up(v))
             return {"status": "refused", "detail": ENDED_DETAIL}
         if str(v.get("rt_relayed")) == "1":
             return {"status": "refused", "detail": "This call's tools are run by the harness that carries it."}
@@ -893,7 +924,7 @@ class Service:
             return {"minutes": _f(v.get("rt_minutes")), "spend_usd": _f(v.get("spend_usd"))}
         if str(v.get("status")) != LIVE:
             return {"minutes": 0.0, "spend_usd": 0.0}       # never started: nothing to meter
-        return await self._finish(v, "max_minutes" if clock() >= _f(v.get("rt_deadline")) else "ended")
+        return await self._finish(v, _time_up(v) if clock() >= _f(v.get("rt_deadline")) else "ended")
 
     async def _finish(self, v: dict, reason: str) -> dict:
         """End a live call once, whoever asks first (its caller, a tool call past its time, the sweep), on any
@@ -911,9 +942,7 @@ class Service:
             raise _err(409, "session_ending", "This call is being ended. Ask again in a moment.", "session_id")
         try:
             now = clock()
-            cap = _f(v.get("rt_max_cost_usd")) if v.get("rt_max_cost_usd") not in (None, "") else None
-            minutes, usd = meter(_f(v.get("created_at")), now, _f(v.get("rt_max_minutes"), DEFAULT_MINUTES),
-                                 _f(v.get("rt_usd_per_min"), USD_PER_MIN), cap)
+            minutes, usd = meter(_f(v.get("created_at")), now, _limit_of(v), _f(v.get("rt_usd_per_min"), USD_PER_MIN))
             try:
                 ref = json.loads(v.get("rt_ref") or "{}")
             except ValueError:
@@ -928,7 +957,7 @@ class Service:
             try:
                 said = await self.provider.usage(ref)
                 if said is not None:
-                    usd = round(min(said.usd, cap) if cap is not None else said.usd, 6)
+                    usd = round(said.usd, 6)                # what the call used, whatever its max_cost_usd
                     billed = "tokens"
                 turns = await self.provider.transcript(ref)
             except Exception as e:  # noqa: BLE001 — the clock still meters
@@ -976,25 +1005,62 @@ class Service:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             return None
         past = clock() >= _f(v.get("rt_deadline"))
-        return await self._finish({**v, "id": sid}, "max_minutes" if past else reason)
+        return await self._finish({**v, "id": sid}, _time_up(v) if past else reason)
 
     async def sweep(self, open_calls: list[dict] | None = None) -> int:
-        """Meter every open call its caller will not end: one past its max_minutes (metered as max_minutes, the
-        most it could have run on our side), one whose session left `live` some other way, and close a mint
-        that never finished once its time is up. `open_calls`: the open calls already read, else read here."""
+        """Meter every open call its caller will not end: one past its limit (metered at its limit, the most it
+        could have run on our side), one whose session left `live` some other way, and close a mint that never
+        finished once its time is up. And hang up a relayed call whose tokens so far reached its max_cost_usd.
+        `open_calls`: the open calls already read, else read here."""
         n = 0
+        spending: list[dict] = []
         for v in (await self.ports.live() if open_calls is None else open_calls):
             sid = str(v.get("id") or "")
             if not _SID_RE.match(sid):
                 continue
             status, past = str(v.get("status")), clock() >= _f(v.get("rt_deadline"))
             if status in (LIVE, "minting") and not past:
+                if status == LIVE and str(v.get("rt_relayed")) == "1" and _cap(v) is not None:
+                    spending.append({**v, "id": sid})
                 continue
             try:
                 if await self.settle(sid, v, status or "closed"):
                     n += 1
             except HTTPException:
                 pass                                       # another replica is ending it
+        return n + await self._stop_spent(spending)
+
+    async def _spend(self, v: dict) -> Usage | None:
+        try:
+            ref = json.loads(v.get("rt_ref") or "{}")
+        except ValueError:
+            return None
+        try:
+            return await asyncio.wait_for(self.provider.usage(ref), SPEND_READ_S)
+        except Exception:  # noqa: BLE001 — unread: the next sweep reads it again, and the call's deadline holds
+            return None
+
+    async def _stop_spent(self, calls: list[dict]) -> int:
+        """Hang up each live relayed call whose tokens so far, read from the harness's record of it as the end
+        reads them, have reached its max_cost_usd. A relayed call is billed by its tokens and the harness hangs
+        it up only at its max_call_minutes, so without this a call could talk on far past its cap. At most
+        SPEND_CHECKS calls are read a sweep, the least lately read first, together, each for at most
+        SPEND_READ_S. What it used since the last read is billed too: the cap is where it stops, not its bill."""
+        open_ids = {v["id"] for v in calls}
+        self._spend_read = {sid: t for sid, t in self._spend_read.items() if sid in open_ids}
+        calls = sorted(calls, key=lambda v: self._spend_read.get(v["id"], 0.0))[:SPEND_CHECKS]
+        for v in calls:
+            self._spend_read[v["id"]] = clock()
+        n = 0
+        for v, said in zip(calls, await asyncio.gather(*(self._spend(v) for v in calls))):
+            cap = _cap(v)
+            if said is None or cap is None or said.usd < cap:
+                continue
+            try:
+                await self._finish(v, "max_cost_usd")
+                n += 1
+            except HTTPException:
+                pass                                       # another replica is ending it, or the end was not written
         return n
 
     async def sweep_once(self) -> int:

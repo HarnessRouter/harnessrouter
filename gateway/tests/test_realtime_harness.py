@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 import httpx
 import pytest
@@ -304,9 +305,76 @@ def test_the_log_says_what_a_call_was_billed_by_and_how_many_turns_it_had(r, cap
     assert f"ended sid={sid} reason=ended minutes=0.0 usd={round(TURNS_USD, 6)} billed_by=tokens turns=2" in capsys.readouterr().out
 
 
-def test_the_tokens_figure_is_under_the_calls_cap(r):
-    sid = r.create(max_cost_usd=0.01)["session_id"]
-    assert r.end(sid)["spend_usd"] == 0.01
+HEAVY = [{"id": "resp_x", "status": "completed", "input": [], "output": [],
+          "usage": {"input_tokens": 1_000_000, "output_tokens": 1_000_000, "cache_read_tokens": 0,
+                    "input_audio_tokens": 1_000_000, "output_audio_tokens": 1_000_000}}]
+
+
+def test_a_relayed_call_is_billed_what_it_used_whatever_its_cap_and_the_harness_is_told_where_it_stops(r):
+    # a caller's max_cost_usd of $0.0001 is a call of 0.001 minutes at the clock's rate: what the harness is
+    # told, and the record's deadline. The tokens it used are billed, never cut down to the cap
+    sid = r.create(max_cost_usd=0.0001, max_minutes=30)["session_id"]
+    assert r.rth.body()["harness"]["max_call_minutes"] == pytest.approx(0.001)
+    assert float(r.records[sid]["rt_deadline"]) == pytest.approx(T0 + 0.06)
+    r.rth.turns = [dict(t) for t in HEAVY]
+    r.now[0] = T0 + 29 * 60
+    out = r.end(sid)
+    assert out["spend_usd"] == 96.0 and r.records[sid]["rt_end_reason"] == "max_cost_usd"
+    assert [(u[1], u[2]) for u in r.posted] == [(rp.METRIC, 96.0)]
+
+
+def test_a_relayed_call_with_no_cap_is_told_its_max_minutes(r):
+    r.create(max_minutes=12)
+    assert r.rth.body()["harness"]["max_call_minutes"] == 12
+
+
+def test_the_sweep_hangs_up_a_relayed_call_whose_tokens_reached_its_cap(r):
+    sid = r.create(max_cost_usd=0.05, max_minutes=30)["session_id"]        # half a minute at the clock's rate
+    r.rth.turns = []
+    r.rth.order.clear()
+    r.now[0] = T0 + 10
+    assert asyncio.run(r.svc.sweep()) == 0 and r.rth.order == ["read"]     # nothing used yet: it goes on
+    assert r.records[sid]["status"] == "live"
+    r.rth.turns = [dict(t) for t in HEAVY]                                  # it talked: $96 so far
+    r.rth.order.clear()
+    assert asyncio.run(r.svc.sweep()) == 1
+    assert r.rth.order[:2] == ["read", "cancel"]                            # read, then hung up
+    rec = r.records[sid]
+    assert rec["status"] == "done" and rec["rt_end_reason"] == "max_cost_usd" and rec["rt_billed_by"] == "tokens"
+    assert [(u[1], u[2]) for u in r.posted] == [(rp.METRIC, 96.0)]          # what it used, not the cap
+    assert asyncio.run(r.svc.sweep()) == 0 and len(r.posted) == 1
+
+
+def test_the_sweep_reads_no_harness_for_a_call_with_no_cap_and_goes_on_under_it(r):
+    r.create(max_minutes=30)
+    sid = r.create(max_cost_usd=10.0, max_minutes=30)["session_id"]
+    r.rth.order.clear()
+    r.now[0] = T0 + 60
+    assert asyncio.run(r.svc.sweep()) == 0
+    assert r.rth.order == ["read"] and r.records[sid]["status"] == "live"  # one read: the capped call, under its cap
+
+
+def test_the_sweeps_spend_reads_are_bounded_in_number_and_in_time(r, monkeypatch):
+    monkeypatch.setattr(rp, "SPEND_CHECKS", 2)
+    monkeypatch.setattr(rp, "SPEND_READ_S", 0.05)
+    sids = [r.create(max_cost_usd=10.0, max_minutes=30)["session_id"] for _ in range(3)]
+    read: list[str] = []
+
+    async def usage(ref):
+        read.append(ref["session"])
+        await asyncio.sleep(1)                                              # a harness slower than the bound
+        return rp.Usage(99.0)
+    for i, sid in enumerate(sids):
+        r.records[sid]["rt_ref"] = json.dumps({"provider": "harness", "session": f"h{i}"})
+    monkeypatch.setattr(r.provider, "usage", usage)
+    r.now[0] = T0 + 60
+    t = time.monotonic()
+    assert asyncio.run(r.svc.sweep()) == 0                                  # unread in time: nothing is ended
+    assert time.monotonic() - t < 0.5 and len(read) == 2                    # the reads ran together, each cut off
+    r.now[0] += 60
+    asyncio.run(r.svc.sweep())
+    assert len(read) == 4 and "h2" in read[2:]                              # the one not read last time is read first
+    assert all(r.records[s]["status"] == "live" for s in sids)
 
 
 def test_a_call_whose_turns_report_no_usage_is_billed_by_the_clock(r):

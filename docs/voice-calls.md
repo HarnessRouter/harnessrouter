@@ -88,7 +88,7 @@ takes no call.
 |---|---|---|
 | `voice` | `HR_REALTIME_VOICE` (`marin`) | One of `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar`. |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
-| `max_cost_usd` | none | The most the call is metered at. |
+| `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
 | `client_tools` | none | Up to 8 function tools the caller's own page runs, each named `page_…`. See [Tools](#tools). |
 
@@ -103,7 +103,7 @@ Answers `201`:
 
 `client_secret` is returned once and is stored and logged nowhere. It starts a call for a short
 time only (`HR_REALTIME_SECRET_TTL_S`, default 120 seconds); the call then lasts until it is ended
-or reaches `max_minutes`.
+or reaches its limit: `max_minutes`, or sooner under a `max_cost_usd` ([Metering](#metering)).
 
 The session's record is written before the provider is asked, so no call is started that nothing
 would meter. If the provider refuses, the record is closed as not started and nothing is billed. If the
@@ -132,7 +132,7 @@ It answers `200` with one of:
 ```
 
 `output` and `detail` are text for the model to speak from, at most 16,000 characters. A call is
-refused, in words, when the call has ended or passed its `max_minutes`, the tool is not one of the
+refused, in words, when the call has ended or passed its limit, the tool is not one of the
 call's, the arguments are not a JSON object, or the plugs server refused it. A `call_id` sent twice
 is answered from the first answer and the tool is not run again (on the replica that ran it).
 
@@ -189,11 +189,27 @@ make the model say other things, and cannot make the gateway run anything the ha
 
 ## Metering
 
-A call is metered by the clock: the minutes it was open, never more than its `max_minutes`, times
-`HR_REALTIME_USD_PER_MIN` (default `0.10`), never more than its `max_cost_usd`. The default is
-OpenAI's list price for `gpt-realtime-2.1` with both directions speaking the whole minute, rounded
-up; set your own if your resource is priced differently. The rate is fixed on the call when it
-starts.
+A call is billed what it used, never a figure cut down to a cap. A direct call is metered by the
+clock: the minutes it was open, never more than its limit (below), times `HR_REALTIME_USD_PER_MIN`
+(default `0.10`). The default is OpenAI's list price for `gpt-realtime-2.1` with both directions
+speaking the whole minute, rounded up; set your own if your resource is priced differently. The rate
+is fixed on the call when it starts. A relayed call is billed by its tokens (see
+[Billing](#a-call-relayed-by-a-realtime-harness), below).
+
+**A call's limit.** A call stops at its `max_minutes`, or sooner when it has a `max_cost_usd`: at
+`max_cost_usd / HR_REALTIME_USD_PER_MIN` minutes, when that is less. So `max_cost_usd` is a stop
+condition, not a discount:
+
+- A **direct** call's record ends at its limit: from then on the gateway runs none of its tools and
+  meters none of its time. The gateway cannot hang a direct call up (below), so what the browser
+  says after its limit is still spoken to the model, on the resource's account and on no bill here.
+- A **relayed** call is placed on the harness with its limit as the harness's `max_call_minutes`,
+  so the harness hangs it up there. And the sweep reads, once a minute, the tokens the harness has
+  recorded for each live relayed call with a `max_cost_usd`, the same way the end reads them, and
+  hangs the call up as soon as they reach it. The call is then billed all the tokens it used, so its
+  bill can pass `max_cost_usd` by what it used since the sweep's last read. Each sweep reads at most
+  32 such calls (the least lately read first), each read given at most five seconds; a read that
+  fails or runs out of time is tried again by the next sweep, and the call's limit still holds.
 
 The figure is posted once as usage of the harness (`media.usd`) and written on the session as its
 spend. The session shows in the harness's and the organization's session lists as "Voice call".
@@ -201,22 +217,26 @@ spend. The session shows in the harness's and the organization's session lists a
 A call is ended once, by whichever comes first:
 
 - its caller (the end route);
-- a tool call that arrives after `max_minutes`;
-- the sweep, which runs every minute and ends a call past its `max_minutes` that nobody ended,
-  metered at `max_minutes`;
+- a tool call that arrives after its limit;
+- the sweep, which runs every minute and ends a call past its limit that nobody ended, metered by
+  the clock at its limit (a relayed call by its tokens), and a relayed call whose tokens reached its
+  `max_cost_usd`;
 - the deletion of its session, which meters the call before the session's record is reduced.
+
+The session's `rt_end_reason` says why: `max_cost_usd` for a call stopped at a limit its
+`max_cost_usd` set, `max_minutes` for one stopped at its `max_minutes`.
 
 Across replicas one of them meters a call, decided by a lock; the others read the figures it wrote.
 
 Two limits follow from the provider, not from this gateway:
 
 - **The gateway cannot hang up.** Azure addresses a call by an id it gives the browser, which the
-  gateway never sees. After `max_minutes` the gateway stops metering and runs no more tools, but a
+  gateway never sees. After its limit the gateway stops metering and runs no more tools, but a
   browser that keeps the connection keeps talking to the model on the resource's account.
 - **The cost is an estimate.** Azure reports a call's tokens on the call's own channel, which the
   gateway does not read.
 
-This gateway has no spend limit per organization for calls. `max_minutes` and `max_cost_usd` bound
+This gateway has no spend limit per organization for calls. `max_minutes` and `max_cost_usd` stop
 one call each.
 
 ## A call relayed by a Realtime Harness
@@ -245,8 +265,8 @@ device ══ audio and events, WebSocket ══▶ Realtime Harness ══ the 
 
 **Placing the call.** The first route is the same, with the same checks. The gateway creates the
 call on the harness with the call's own configuration: the gateway harness's instructions and voice,
-`max_minutes`, and the plugs server's address with the credential a text turn's agent is given for
-it. The answer's `transport` is `websocket`, `connect_url` is where the device opens its socket, and
+the call's limit as `max_call_minutes`, and the plugs server's address with the credential a text
+turn's agent is given for it. The answer's `transport` is `websocket`, `connect_url` is where the device opens its socket, and
 `client_secret` is the harness's connect token, good for one connection within about a minute.
 (A direct call answers `transport: "webrtc"`, and `webrtc_url` beside `connect_url`.) What the device
 sends and receives on that socket is the harness's device protocol, in its README.
@@ -264,7 +284,8 @@ tokens at OpenAI's published prices for `gpt-realtime-2.1` (read 2026-11-27; Azu
 figure that day), per million: text in $4, audio in $32, cached input $0.40, text out $24, audio
 out $64. Usage says how many input tokens were cached, not how many of those were audio, so the
 cached ones are counted against the text first. The figure is therefore never under what the
-provider charges for the same tokens, and can be over it. It is still capped by `max_cost_usd`.
+provider charges for the same tokens, and can be over it. It is not cut down to `max_cost_usd`: that
+is where the call is hung up (see [Metering](#metering)).
 
 At the end of a relayed call the gateway reads the harness's record of it, and bills it one of three
 ways:

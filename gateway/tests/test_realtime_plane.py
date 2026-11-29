@@ -428,10 +428,31 @@ def test_end_meters_the_minutes_once_on_the_record_and_the_ledger(w):
     assert w.tool(sid) == {"status": "refused", "detail": rp.ENDED_DETAIL}
 
 
-def test_spend_is_capped_by_max_cost(w):
-    sid = w.create(max_cost_usd=0.1)["session_id"]
-    w.now[0] = T0 + 300
-    assert w.end(sid) == {"minutes": 5.0, "spend_usd": 0.1}
+def test_max_cost_is_where_a_direct_call_stops_not_a_discount_on_its_bill(w):
+    # $0.05 at $0.10 a minute is half a minute: the call's deadline, where its tools and its meter stop
+    sid = w.create(max_cost_usd=0.05, max_minutes=30)["session_id"]
+    assert float(w.records[sid]["rt_deadline"]) == T0 + 30
+    w.now[0] = T0 + 20
+    assert w.tool(sid)["status"] == "done"                # inside the limit
+    w.now[0] = T0 + 31
+    assert w.tool(sid, call_id="call_2") == {"status": "refused", "detail": rp.ENDED_DETAIL}
+    assert len(w.ran) == 1
+    rec = w.records[sid]
+    assert rec["status"] == "done" and rec["rt_end_reason"] == "max_cost_usd"
+    assert float(rec["rt_minutes"]) == 0.5 and w.posted[0][2] == 0.05
+    # without a cap, or with one past max_minutes, the deadline is max_minutes
+    assert float(w.records[w.create(max_minutes=3)["session_id"]]["rt_deadline"]) == T0 + 31 + 180
+    assert float(w.records[w.create(max_minutes=3, max_cost_usd=50)["session_id"]]["rt_deadline"]) == T0 + 31 + 180
+
+
+def test_a_direct_call_nobody_ended_is_metered_to_its_cost_limit_by_the_sweep(w):
+    sid = w.create(max_cost_usd=0.2, max_minutes=30)["session_id"]
+    w.now[0] = T0 + 119
+    assert asyncio.run(w.svc.sweep()) == 0
+    w.now[0] = T0 + 3600
+    assert asyncio.run(w.svc.sweep()) == 1
+    rec = w.records[sid]
+    assert rec["rt_end_reason"] == "max_cost_usd" and float(rec["rt_minutes"]) == 2.0 and w.posted[0][2] == 0.2
 
 
 def test_a_call_nobody_ends_ends_at_max_minutes(w):
@@ -453,11 +474,14 @@ def test_a_tool_call_past_max_minutes_ends_the_call(w):
     assert w.ran == [] and w.records[sid]["status"] == "done" and w.posted[0][2] == 0.1
 
 
-def test_the_meter():
-    assert rp.meter(0, 90, 10, 0.10, None) == (1.5, 0.15)
-    assert rp.meter(0, 9000, 10, 0.10, None) == (10.0, 1.0)
-    assert rp.meter(0, 600, 10, 0.10, 0.5) == (10.0, 0.5)
-    assert rp.meter(100, 50, 10, 0.10, None) == (0.0, 0.0)
+def test_the_meter_and_the_limit():
+    assert rp.meter(0, 90, 10, 0.10) == (1.5, 0.15)
+    assert rp.meter(0, 9000, 10, 0.10) == (10.0, 1.0)
+    assert rp.meter(100, 50, 10, 0.10) == (0.0, 0.0)
+    assert rp.limit_minutes(10, 0.10, None) == 10
+    assert rp.limit_minutes(10, 0.10, 0.5) == pytest.approx(5.0)       # the cap is reached at five minutes
+    assert rp.limit_minutes(10, 0.10, 5.0) == 10                       # a cap past max_minutes changes nothing
+    assert rp.meter(0, 600, rp.limit_minutes(10, 0.10, 0.5), 0.10) == (5.0, 0.5)
 
 
 def test_a_provider_that_knows_what_a_call_used_is_billed_by_that(w, monkeypatch):
@@ -472,7 +496,7 @@ def test_a_provider_that_knows_what_a_call_used_is_billed_by_that(w, monkeypatch
     monkeypatch.setattr(w.provider, "end", end)
     sid = w.create(max_cost_usd=0.3)["session_id"]
     w.now[0] = T0 + 60
-    assert w.end(sid)["spend_usd"] == 0.3                 # the provider's figure, under the call's cap
+    assert w.end(sid)["spend_usd"] == 0.4321              # the provider's figure, never cut down to the call's cap
     assert ended == [{"provider": "azure", "session": "sess_abc"}]
 
 
