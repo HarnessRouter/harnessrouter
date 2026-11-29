@@ -11,6 +11,8 @@ import os
 import time
 import sys
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -632,3 +634,55 @@ def test_a_memory_s_standing_records_are_read_newest_first_within_a_budget_from_
     assert _code(ada.get(f"/v1/memories/{client}/prime?budget=0")) == "memory_invalid"
     # what a caller may not read stays as if it did not exist
     assert bob.get(f"/v1/memories/{client}/prime").status_code == 404
+
+
+
+def _own_memory(ada) -> str:
+    """A memory of the test's own: these run after tests that change or delete the shared tree."""
+    return ada.post("/v1/memories", json={"provider": "fixture", "name": f"Shapes {uuid.uuid4().hex[:8]}"}).json()["id"]
+
+def test_a_lone_surrogate_is_refused_and_never_breaks_the_list(people):
+    """JSON can spell a lone surrogate (\\ud800), which no UTF-8 store can hold. Taken as text, the memory was saved,
+    the create answered 500, and every later list of the org's memories answered 500 as well."""
+    ada, _ = people
+    own = _own_memory(ada)
+    for body in (b'{"provider": "fixture", "name": "bad \\ud800 name"}', b'{"provider": "fixture", "name": "ok", "description": "\\udfff"}'):
+        r = ada.post("/v1/memories", content=body, headers={"content-type": "application/json"})
+        assert r.status_code == 422 and _code(r) == "memory_invalid", r.text
+    assert ada.get("/v1/memories").status_code == 200
+    r = ada.post(f"/v1/memories/{own}/records", content=b'{"type": "fact", "title": "t", "content": "\\ud800"}',
+                 headers={"content-type": "application/json"})
+    assert r.status_code == 422 and _code(r) == "memory_invalid", r.text
+
+
+def test_a_body_nested_past_the_parser_is_a_422_on_every_route(people):
+    ada, _ = people
+    own = _own_memory(ada)
+    deep = b"[" * 200000
+    for path in ("/v1/memories", f"/v1/memories/{own}/records", f"/v1/memories/{own}/grants"):
+        r = ada.post(path, content=deep, headers={"content-type": "application/json"})
+        assert r.status_code == 422 and _code(r) == "memory_invalid", (path, r.status_code)
+
+
+@pytest.mark.parametrize(("field", "bad", "param"), [
+    ("attributes", ["a"], "attributes"), ("attributes", "x", "attributes"), ("references", "rec_1", "references"),
+    ("references", {"record_id": "r"}, "references"), ("time", "2026-01-01", "time"),
+    ("time", {"valid_from": ["2026"]}, "time.valid_from"), ("time", {"valid_to": True}, "time.valid_to")])
+def test_a_record_field_of_the_wrong_shape_is_refused_on_write_and_revision(people, field, bad, param):
+    ada, _ = people
+    own = _own_memory(ada)
+    base = f"/v1/memories/{own}/records"
+    r = ada.post(base, json={"type": "fact", "title": "shape", "content": "c", field: bad})
+    assert r.status_code == 422 and _code(r) == "memory_invalid" and r.json()["error"]["param"] == param, r.text
+    rec = ada.post(base, json={"type": "fact", "title": "shape ok", "content": "c"}).json()
+    r = ada.patch(f"{base}/{rec['id']}", json={field: bad})
+    assert r.status_code == 422 and _code(r) == "memory_invalid" and r.json()["error"]["param"] == param, r.text
+    ada.delete(f"{base}/{rec['id']}")
+
+
+@pytest.mark.parametrize("body", [b'[1]', b'"x"', b'{"budget": 5}', b'{"budget": "all"}', b"{bad"])
+def test_a_consolidation_body_of_the_wrong_shape_is_a_422(people, body):
+    ada, _ = people
+    own = _own_memory(ada)
+    r = ada.post(f"/v1/memories/{own}/consolidations", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422 and _code(r) == "memory_invalid", (body, r.status_code, r.text)

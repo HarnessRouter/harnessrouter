@@ -82,10 +82,18 @@ def _writer(request: Request) -> dict:
 async def _json(request: Request) -> dict:
     try:
         body = await request.json()
-    except ValueError:
+    except (ValueError, RecursionError):        # a body nested past the parser's depth is not a body either
         body = None
     if not isinstance(body, dict):
         raise _uhp_error(422, "memory_invalid", "The request body is a JSON object.")
+    # JSON can spell a lone surrogate (\ud800), which no UTF-8 store can hold. Taken as text, it was saved, the
+    # create answered 500, and every later list of the org's memories answered 500 too: one request broke the list.
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise _uhp_error(422, "memory_invalid", "The request body holds text that is not valid Unicode.") from None
+    except RecursionError:
+        raise _uhp_error(422, "memory_invalid", "The request body is nested too deeply.") from None
     return body
 
 
@@ -500,6 +508,10 @@ async def revise(mid: str, rid: str, request: Request) -> dict:
     m, _ = await mp.need(org, mid, pr, "write")
     b = await _json(request)
     patch = {k: b[k] for k in ("title", "content", "attributes", "references", "time") if k in b}
+    try:
+        mp.record_shape(patch)
+    except mp.MemoryError as e:
+        raise _err(e) from None
     if not patch:
         raise _uhp_error(422, "memory_invalid", "A revision changes the title, content, attributes, references or time.")
     if "title" in patch:
@@ -781,11 +793,12 @@ async def snapshots(mid: str, request: Request) -> dict:
 async def consolidate(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     m, _ = await mp.need(org, mid, pr, "write")
-    try:
-        b = await request.json()
-    except ValueError:
-        b = {}
-    return await (await mp.provider_of(m)).consolidate(mid, (b or {}).get("budget"), "request")
+    # no body asks for a run with the memory's own budget; a body is an object whose budget is an object or null
+    raw = await request.body()
+    b = await _json(request) if raw.strip() else {}
+    if b.get("budget") is not None and not isinstance(b["budget"], dict):
+        raise _uhp_error(422, "memory_invalid", "`budget` is an object.", "budget")
+    return await (await mp.provider_of(m)).consolidate(mid, b.get("budget"), "request")
 
 
 @router.get("/v1/memories/{mid}/consolidations")
