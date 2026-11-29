@@ -9237,10 +9237,15 @@ _VERCEL_RESLUG = {
 # none at all: hermes then made no call and said it had, pi's `write` arrived with no input
 # (2026-10-08, 3 of 3 turns). The same id on OpenRouter returned clean arguments 4 of 4 and passed
 # hermes, pi and opencode. It passed every base on Vercel in the 2026-10 matrix, so it is the
-# channel that changed; listed here until a re-measure on Vercel passes.
+# channel that changed; it was listed here until a re-measure on Vercel passed. 2026-11-29: Vercel's
+# /v1/models lists nvidia/nemotron-3.5-lightning (and a $0 -free twin), and it comes back on Vercel's
+# table AS THE CANDIDATE FOR THAT RE-MEASURE, not as a measured pass. A connection that is the first to
+# serve it now claims it (_effective_model_map), so an instance whose Vercel integration comes before
+# its OpenRouter one routes it to Vercel. If the re-measure garbles its tool arguments again, it goes
+# back in this set.
 # Vercel does not list ByteDance's Seed 2.0 Lite and Mini or Ant's Ling 3.2 Flash (its /v1/models,
 # 2026-11-29); OpenRouter does.
-_VERCEL_NO_CHANNEL = {"llama-4-maverick", "llama-3.3-70b", "nemotron-3.5-lightning",
+_VERCEL_NO_CHANNEL = {"llama-4-maverick", "llama-3.3-70b",
                       "seed-2.0-lite", "seed-2.0-mini", "ling-3.2-flash"}
 _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                             if c not in _VERCEL_NO_CHANNEL}

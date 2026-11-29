@@ -295,6 +295,12 @@ def test_openrouter_is_asked_for_the_names_it_lists():
     assert gw._vendor_models("vercel")["grok-4.20"] == "spacexai/grok-4.20-reasoning"
 
 
+def test_vercel_carries_nemotron_3_5_lightning_again_as_the_candidate_for_its_re_measure():
+    assert gw._vendor_models("vercel")["nemotron-3.5-lightning"] == "nvidia/nemotron-3.5-lightning"
+    assert "nemotron-3.5-lightning" not in gw._VERCEL_NO_CHANNEL
+    assert "AS THE CANDIDATE FOR THAT RE-MEASURE, not as a measured pass" in _src()
+
+
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
     assert not any(c["default"] in NEW for c in gw._MODEL_CATALOG.values())

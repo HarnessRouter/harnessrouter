@@ -88,6 +88,8 @@ No default changed. Reasoning levels, vision and text-only input wait for the me
 | gpt-5.3-codex | Deprecated (notice 2026-10-01), shut down 2027-04-01 | gpt-6-sol | [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations) |
 | deepseek-v4-flash | Retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017 at the Flash price for now | deepseek-v4.1-flash | [DeepSeek updates](https://api-docs.deepseek.com/updates) |
 
+**Back on Vercel, to be re-measured.** nemotron-3.5-lightning (`nvidia/nemotron-3.5-lightning`) is on Vercel's list and back on the gateway's Vercel table. It was off since 2026-10-08, when Vercel returned its tool arguments garbled (4 of 4 raw calls) and hermes and pi failed 3 of 3 turns, so this is the re-measure's candidate, not a measured pass. An instance whose Vercel integration comes before its OpenRouter one now routes it to Vercel. If the re-measure garbles again, it goes back off.
+
 **Price dates to re-read.** gemini-4-carbon and gemini-4-argon double on 2026-12-01. hunyuan-4-flash's half price ends 2026-11-30 04:00 UTC and hunyuan-4's on 2026-12-31; OpenRouter, Vercel and TokenRouter list both at the half price.
 
 ## Qwen4-Max (2026-11-22, six days after Alibaba released it)
