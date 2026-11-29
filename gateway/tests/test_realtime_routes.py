@@ -509,6 +509,35 @@ def test_a_relayed_calls_tools_are_reached_at_the_plugs_server_with_a_credential
     assert asyncio.run(gw._realtime_servers("chrn_bare", sid, T0 + 600)) == []    # a harness with no plugs: no server
 
 
+def test_a_relayed_call_has_the_harness_own_mcp_servers_as_a_typed_turn_does(w, monkeypatch):
+    """A call on a harness whose tools are its own MCP servers had none: the model said it could not reach the tool
+    (sslip, 2026-11-29). The call is given the servers a text turn is given, resolved the same way; a process
+    server is left out, and a tool disabled by its shown name is that server's own disabled tool."""
+    seen = {}
+
+    async def plugins(hid, org, hdr, hv=None, sid=None):
+        seen["args"] = (hid, org, hdr, sid)
+        return ([{"name": "fixture", "url": "https://mcp.example/mcp", "transport": "http", "auth": "tok"},
+                 {"name": "desk", "url": "https://desk.example/sse", "transport": "sse", "headers": {"X-Desk": "v"}},
+                 {"name": "local", "command": "run-me", "transport": "stdio"},
+                 {"name": "plugs", "url": "https://elsewhere.example/mcp"}],
+                [], [], ["mcp__fixture__uhp_echo", "Bash", "mcp__desk__close"], [])
+    monkeypatch.setattr(gw, "_harness_plugins", plugins)
+    sid = rp.SID_PREFIX + "f" * 32
+    servers = asyncio.run(gw._realtime_servers("chrn_a", sid, T0 + 600))
+    by = {x["name"]: x for x in servers}
+    assert list(by) == ["plugs", "fixture", "desk"]                  # plugs first; no process server; no name taken twice
+    assert by["plugs"]["url"].endswith("/v1/mcp/plugs")
+    assert by["fixture"]["headers"] == {"Authorization": "Bearer tok"} and by["fixture"]["disabled_tools"] == ["uhp_echo"]
+    assert by["desk"]["transport"] == "sse" and by["desk"]["headers"] == {"X-Desk": "v"} and by["desk"]["disabled_tools"] == ["close"]
+    assert seen["args"][0] == "chrn_a" and seen["args"][2] is None and seen["args"][3] == sid
+
+    async def broken(*a, **k):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(gw, "_harness_plugins", broken)
+    assert [x["name"] for x in asyncio.run(gw._realtime_servers("chrn_a", sid, T0 + 600))] == ["plugs"]
+
+
 def _exp(cred: str) -> int:
     b64 = cred[len("hrs_"):].rsplit(".", 1)[0]
     return int(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode().split("|")[-1])

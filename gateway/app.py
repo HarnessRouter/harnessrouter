@@ -27240,15 +27240,46 @@ def _realtime_upstream_of(sid: str) -> tuple[str, str]:
 
 
 async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
-    """The MCP servers a relayed call's tools are reached at: the harness's plugs, at the plugs server, with the
-    credential a text turn's agent is given for it (this harness, this call, its plugs record), lasting until
-    the call's own limit (`until`, epoch seconds) and not a turn's hours. None for a harness with no plugs."""
-    key = _realtime_plugs_key(await _harness_vertex(hid))
-    if not key:
-        return []
-    cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
-    return [{"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER, "transport": "http",
-             "headers": {"Authorization": f"Bearer {cred}"}}]
+    """The MCP servers a relayed call's tools are reached at.
+
+    - The harness's plugs, at the plugs server, with the credential a text turn's agent is given for it (this
+      harness, this call, its plugs record), lasting until the call's own limit (`until`, epoch seconds) and not
+      a turn's hours.
+    - The harness's own MCP servers, the ones its text turns are given: each server the person configured on the
+      harness, resolved here exactly as for a text turn (_harness_plugins: the address checked, a stored secret
+      read for this harness's workspace), so the call and a typed turn have the same tools. A server started as a
+      process cannot be reached by the harness and is left out, as the realtime base leaves it out. A tool the
+      harness disables by the name a person sees (mcp__<server>__<tool>) is that server's own disabled tool.
+      Without these a call on a harness whose tools are its own servers had none (sslip, 2026-11-29).
+    Empty for a harness with neither."""
+    v = await _harness_vertex(hid)
+    out: list[dict] = []
+    key = _realtime_plugs_key(v)
+    if key:
+        cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
+        out.append({"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER,
+                    "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}})
+    if v:
+        try:
+            mcp, _sk, _sko, off, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+        except Exception as e:  # noqa: BLE001 — the call still has its plugs; the read failing is said in the log
+            print(f"[realtime] the MCP servers of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            mcp, off = [], []
+        taken = {x["name"] for x in out}
+        for m in mcp:
+            url = str(m.get("url") or "")
+            name = str(m.get("name") or "")
+            if not url or not name or name in taken or str(m.get("transport") or "http") == "stdio":
+                continue
+            headers = {str(k): str(val) for k, val in (m.get("headers") or {}).items() if k and val is not None}
+            if m.get("auth"):
+                a = str(m["auth"])
+                headers.setdefault("Authorization", a if a.lower().startswith("bearer ") else f"Bearer {a}")
+            prefix = f"mcp__{name}__"
+            out.append({"name": name, "url": url, "transport": str(m.get("transport") or "http"), "headers": headers,
+                        "disabled_tools": [t[len(prefix):] for t in off or [] if isinstance(t, str) and t.startswith(prefix)]})
+            taken.add(name)
+    return out
 
 
 async def _realtime_call_open(sid: str) -> bool:
