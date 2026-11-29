@@ -201,6 +201,23 @@ def _whole(args: dict, key: str, default=None) -> int:
     return whole
 
 
+def _flag(args: dict, key: str, default: bool = False) -> bool:
+    value = args.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if not value:
+            return default
+        if value in ("true", "false"):
+            return value == "true"
+    raise PlugToolError(f"{key} must be true or false")
+
+
 # ── Microsoft 365: the organization's own Entra application, as the person or as the application ──
 # The workspace registers ITS OWN Microsoft Entra application (directory id, application id, client
 # secret). Two identities, chosen on the record (`config.mode`):
@@ -988,6 +1005,7 @@ async def _vc_link(c, f, cfg) -> dict:
              "production": _b("Deploy to production rather than as a preview"),
              "repo": _s("owner/name, when the project is not linked yet")}))
 async def _(c, f, cfg, a):
+    production = _flag(a, "production")
     link = await _vc_link(c, f, cfg)
     src: dict = {"type": "github"}
     if link.get("repoId"):
@@ -1000,7 +1018,7 @@ async def _(c, f, cfg, a):
         raise PlugToolError("the project is not linked to a repository; call link_repo first or pass repo")
     src["ref"] = str(a.get("ref") or link.get("productionBranch") or "main")
     body = {"name": str(cfg.get("project") or _project(cfg)), "project": _project(cfg), "gitSource": src}
-    if a.get("production"):
+    if production:
         body["target"] = "production"
     d = await _vc(c, f, cfg, "POST", "/v13/deployments", body=body)
     did = d.get("id") or d.get("uid")
@@ -1011,7 +1029,7 @@ async def _(c, f, cfg, a):
         await asyncio.sleep(DEPLOY_POLL_S)
         d = await _vc(c, f, cfg, "GET", f"/v13/deployments/{did}")
     out = _deploy_out(d)
-    if not a.get("production") and str(d.get("target") or "") == "production":
+    if not production and str(d.get("target") or "") == "production":
         # Seen twice on the hosted service, 2026-10-05, the second time on a branch that is not the
         # production branch: a project with no deployment yet gets a production one, and an agent
         # that asked for a preview reported its task blocked. The answer says what happened and
@@ -1035,8 +1053,9 @@ async def _(c, f, cfg, a):
                         "description": "Where it applies; all three when omitted"},
              "sensitive": _b("Store as a sensitive variable (never readable back)")}, ("key", "value")))
 async def _(c, f, cfg, a):
+    sensitive = _flag(a, "sensitive")
     row = {"key": _need(a, "key"), "value": str(a.get("value") or ""),
-           "type": "sensitive" if a.get("sensitive") else "encrypted",
+           "type": "sensitive" if sensitive else "encrypted",
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
     created = d.get("created") or []
@@ -1153,8 +1172,8 @@ async def _(c, f, cfg, a):
                                         "nullable": _b("May be null (default true)"), "unique": _b("Unique (default false)")},
                                        ("name", "type"))}}, ("table", "columns")))
 async def _(c, f, cfg, a):
-    cols = [{"columnName": x["name"], "type": x["type"], "isNullable": x.get("nullable", True) is not False,
-             "isUnique": bool(x.get("unique"))} for x in a.get("columns") or []]
+    cols = [{"columnName": x["name"], "type": x["type"], "isNullable": _flag(x, "nullable", True),
+             "isUnique": _flag(x, "unique")} for x in a.get("columns") or []]
     if not cols:
         raise PlugToolError("columns is empty")
     return await _inf(c, f, cfg, "POST", "/api/database/tables", body={"tableName": _need(a, "table"), "columns": cols})
