@@ -35,13 +35,15 @@ def test_it_leads_the_gpt_6_family_wherever_that_family_is_offered():
             # a measured exception (opensquilla, 2026-10-12: its deck never reaches the person)
             assert M not in models, base
         elif "gpt-6-sol" in models:
-            assert models.index(M) == models.index("gpt-6-sol") - (2 if "gpt-6-astra" in models else 1), base
+            # gpt-6.1-terra (2026-11-29) follows it wherever gpt-6-astra is offered
+            terra = 1 if "gpt-6.1-terra" in models else 0
+            assert models.index(M) == models.index("gpt-6-sol") - (2 + terra if "gpt-6-astra" in models else 1), base
             if "gpt-6-astra" in models:
-                assert models.index(M) + 1 == models.index("gpt-6-astra"), base
+                assert models.index(M) + 1 + terra == models.index("gpt-6-astra"), base
         else:
             assert M not in models, base
     o = gw._MODEL_ORDER
-    assert o.index(M) + 1 == o.index("gpt-6-astra")
+    assert o.index(M) + 1 == o.index("gpt-6.1-terra") and o.index(M) + 2 == o.index("gpt-6-astra")
 
 
 def test_it_is_not_responses_only():
