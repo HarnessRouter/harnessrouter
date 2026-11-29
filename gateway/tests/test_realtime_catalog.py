@@ -86,7 +86,8 @@ def test_the_base_takes_skills_and_a_turn_is_sent_them(monkeypatch):
     assert [s.get("name") for s in skills] == ["pdf"]
 
 
-def test_a_skill_the_base_could_not_offer_is_said_on_the_reply_with_its_reason():
+def test_a_skill_the_base_could_not_offer_is_said_on_the_reply_with_its_reason(monkeypatch):
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {})
     def note(skills):
         out = gw._blocks_from_canonical({"type": "system", "subtype": "skills_unavailable", "skills": skills})
         return out[0][1] if out else ""
@@ -96,6 +97,21 @@ def test_a_skill_the_base_could_not_offer_is_said_on_the_reply_with_its_reason()
     assert 'the skills were not offered on this reply: "a" (r); "b"' in two
     assert "and 3 more" in note([{"name": f"s{i}", "reason": "r"} for i in range(15)])
     assert note([]) == "" and note([{"reason": "no name"}]) == ""
+
+
+def test_the_images_own_default_skills_left_out_are_not_said_on_every_reply(monkeypatch):
+    """Every harness carries the image's default skills, and on this base the ones that run scripts are always left
+    out (docs/realtime.md). Named on every reply they were a paragraph in front of each answer, which an API client
+    reads as part of it (sslip, 2026-11-29). A skill the person gave the harness is still named."""
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {
+        "pdf": {"default_enabled": True}, "imagegen": {"default_enabled": True}, "extra": {"default_enabled": False}})
+    def note(skills):
+        out = gw._blocks_from_canonical({"type": "system", "subtype": "skills_unavailable", "skills": skills})
+        return out[0][1] if out else ""
+    why = "it runs scripts, and this base has no shell"
+    assert note([{"name": "pdf", "reason": why}, {"name": "imagegen", "reason": why}]) == ""
+    mine = note([{"name": "pdf", "reason": why}, {"name": "refunds", "reason": why}, {"name": "extra", "reason": why}])
+    assert '"refunds"' in mine and '"extra"' in mine and '"pdf"' not in mine
 
 
 def test_the_base_mounts_no_environment_layer(monkeypatch):
