@@ -252,7 +252,9 @@ sends and receives on that socket is the harness's device protocol, in its READM
 opens a connection to Azure, it asks `POST /v1/realtime/upstream` for a short-lived credential, with
 a token the gateway made for that one call. The token names the call, opens that route only, and is
 worth nothing at the model broker or the plugs server. A call is given at most four credentials: its
-first connection, and the harness's replacements when the provider drops.
+first connection, and the harness's replacements when the provider drops. The count is kept under a
+lock on the call, so requests that arrive together cannot pass it: while one is being answered, another
+for the same call is refused with `409 session_busy`.
 
 **Billing.** A relayed call's turns each carry the provider's own usage. The gateway prices those
 tokens at OpenAI's published prices for `gpt-realtime-2.1` (read 2026-11-27; Azure's page listed no

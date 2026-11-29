@@ -132,6 +132,7 @@ HARNESS_NOT_SET_UP = ("Voice calls are set to run on a Realtime Harness, and thi
 # How many provider credentials one relayed call may be given: its first connection, and the harness's
 # replacements when the provider drops (it makes at most two), with one to spare.
 MAX_UPSTREAM_MINTS = 4
+UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 # Dollars per million tokens, OpenAI's published prices for gpt-realtime-2.1 (read 2026-11-27): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Azure's own page listed no
 # figure that day. A cached token costs the same whether it was text or audio.
@@ -830,18 +831,36 @@ class Service:
         the call, already checked by the route against the token made for this one call; this checks the call:
         relayed, live, within its time, and not asking more often than a call's connections can need."""
         credential = getattr(self.provider, "credential", None)
-        try:
-            v = await self.ports.get(sid) if _SID_RE.match(sid or "") else None
-        except Exception:  # noqa: BLE001 — unread is not absent
-            raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
-        if (credential is None or not v or str(v.get("kind") or "") != KIND or str(v.get("rt_relayed")) != "1"
-                or str(v.get("status")) != LIVE or clock() >= _f(v.get("rt_deadline"))):
+        if credential is None or not _SID_RE.match(sid or ""):
             raise _err(403, "call_ended", ENDED_DETAIL)
-        asked = int(_f(v.get("rt_upstream")))
-        if asked >= MAX_UPSTREAM_MINTS:
-            raise _err(429, "rate_limited", "This call has been given every provider credential a call can need.")
-        if not await self.ports.put(sid, {"rt_upstream": str(asked + 1)}):
-            raise _err(503, "server_error", "The call could not be recorded just now. Try again.")
+        # The count is read, checked and written under the call's own claim, so requests that arrive together
+        # cannot each read the same count (twelve at once were all given one). A request that finds the claim
+        # held is refused: a call's connections ask one after another, never together.
+        claim = f"realtime-upstream::{sid}"
+        try:
+            mine = await self.ports.lock(claim, UPSTREAM_CLAIM_S)
+        except Exception:  # noqa: BLE001 — the claim's store did not answer: nothing is counted, so nothing is given
+            raise _err(503, "server_error", "The call could not be checked just now. Try again.") from None
+        if not mine:
+            raise _err(409, "session_busy", "This call is being given a provider credential. Ask again in a moment.")
+        try:
+            try:
+                v = await self.ports.get(sid)
+            except Exception:  # noqa: BLE001 — unread is not absent
+                raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
+            if (not v or str(v.get("kind") or "") != KIND or str(v.get("rt_relayed")) != "1"
+                    or str(v.get("status")) != LIVE or clock() >= _f(v.get("rt_deadline"))):
+                raise _err(403, "call_ended", ENDED_DETAIL)
+            asked = int(_f(v.get("rt_upstream")))
+            if asked >= MAX_UPSTREAM_MINTS:
+                raise _err(429, "rate_limited", "This call has been given every provider credential a call can need.")
+            if not await self.ports.put(sid, {"rt_upstream": str(asked + 1)}):
+                raise _err(503, "server_error", "The call could not be recorded just now. Try again.")
+        finally:
+            try:
+                await self.ports.unlock(claim)
+            except Exception as e:  # noqa: BLE001 — the claim lapses on its own within UPSTREAM_CLAIM_S
+                print(f"[realtime] upstream claim not let go sid={sid}: {type(e).__name__}", flush=True)
         try:
             return await credential(str(v.get("rt_voice") or ""))
         except ProviderError as e:

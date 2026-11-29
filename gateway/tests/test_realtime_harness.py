@@ -216,6 +216,45 @@ def test_no_credential_for_a_call_that_is_over_past_its_time_unknown_or_not_rela
     assert len(direct.az.calls) == n and r.az.calls == []
 
 
+def test_requests_that_arrive_together_are_not_given_more_than_a_call_can_need(r):
+    sid = r.create()["session_id"]
+    put = r.svc.ports.put
+
+    async def slow_put(s, props):                          # a store's write awaits its I/O
+        await asyncio.sleep(0.01)
+        return await put(s, props)
+    r.svc.ports.put = slow_put
+
+    async def together(n):
+        return await asyncio.gather(*[r.svc.upstream(sid) for _ in range(n)], return_exceptions=True)
+    answers = asyncio.run(together(12)) + asyncio.run(together(12))
+    given = [o for o in answers if isinstance(o, dict)]
+    refused = [o for o in answers if isinstance(o, HTTPException)]
+    assert len(given) + len(refused) == len(answers)
+    for _ in range(rp.MAX_UPSTREAM_MINTS):
+        try:
+            given.append(r.upstream(sid))
+        except HTTPException as e:
+            refused.append(e)
+    # the count holds: at most four were ever given, and the record counts exactly those given
+    assert 1 <= len(given) <= rp.MAX_UPSTREAM_MINTS and len(r.az.calls) == len(given)
+    assert r.records[sid]["rt_upstream"] == str(len(given))
+    assert {e.status_code for e in refused} <= {409, 429}
+    assert f"realtime-upstream::{sid}" not in r.locks        # and the claim was let go
+
+
+def test_a_credential_count_whose_claim_cannot_be_taken_gives_nothing(r):
+    sid = r.create()["session_id"]
+    r.lock_fails = True
+    assert _refused(lambda: r.upstream(sid)).status_code == 503
+    r.lock_fails = False
+    r.locks.add(f"realtime-upstream::{sid}")                 # another request holds it
+    assert _refused(lambda: r.upstream(sid)).status_code == 409
+    assert r.az.calls == [] and "rt_upstream" not in r.records[sid]
+    r.locks.clear()
+    assert r.upstream(sid)["client_secret"] == SECRET and r.records[sid]["rt_upstream"] == "1"
+
+
 def test_a_credential_that_cannot_be_counted_or_minted_is_not_given(r):
     sid = r.create()["session_id"]
     r.put_ok = False
