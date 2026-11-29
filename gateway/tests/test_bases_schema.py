@@ -97,3 +97,23 @@ def test_a_field_the_schema_does_not_know_still_validates_but_a_wrong_type_does_
     assert not list(v.iter_errors({**base, "takesSomethingNew": True}))
     assert list(v.iter_errors({**base, "tools": [{"name": "x", "enforcement": "soft"}]}))
     assert list(v.iter_errors({**base, "models": [{"id": "m", "available": "yes"}]}))
+
+
+def test_the_document_says_whether_a_harness_here_takes_voice_calls_and_how_a_device_carries_one(monkeypatch):
+    """`voiceCalls` is how the console learns to offer Call: null while the switch is off, else the transport of
+    the provider the calls are placed on. The console speaks only the relayed call's device protocol, so it offers
+    Call where this says `websocket`. The document still validates either way (an additive field)."""
+    rp = gw.realtime_plane
+    monkeypatch.setattr(rp, "ENABLED", False)
+    off = _bases(monkeypatch, lambda _b: True, lambda _b: set())
+    assert off["voiceCalls"] is None
+    monkeypatch.setattr(rp, "ENABLED", True)
+    assert gw.REALTIME.provider.runs_tools is False                     # as shipped: the browser and Azure
+    direct = _bases(monkeypatch, lambda _b: True, lambda _b: set())
+    assert direct["voiceCalls"] == {"transport": "webrtc"}
+    relay = rp.HarnessRealtime(gw.REALTIME.provider, key=lambda: "", upstream=lambda sid: ("", ""))
+    monkeypatch.setattr(gw.REALTIME, "provider", relay)
+    relayed = _bases(monkeypatch, lambda _b: True, lambda _b: set())
+    assert relayed["voiceCalls"] == {"transport": "websocket"}
+    for doc in (off, direct, relayed):
+        assert not list(_validator("BaseCatalog").iter_errors(doc))

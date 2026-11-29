@@ -26916,7 +26916,11 @@ async def list_bases(request: Request) -> dict:
             "runtimeDefaults": {"maxStep": DEFAULT_MAX_STEP, "timeoutSeconds": DEFAULT_TIMEOUT_S},
             # what every base here takes, from the protocol's own list (GET /v1/uhp), so the two agree
             "capabilities": {"input_history": bool(UHP_CAPABILITIES.get("input_history")),
-                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))}}
+                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))},
+            # whether a harness here takes voice calls, and how a device carries one (realtime_plane
+            # Service.offered): null while they are off. Not a protocol capability (the call routes are not
+            # in the published protocol), so it is not under `capabilities`, which repeats GET /v1/uhp's
+            "voiceCalls": REALTIME.offered()}
 
 
 @app.get("/v1/models")
