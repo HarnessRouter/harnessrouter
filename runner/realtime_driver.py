@@ -28,6 +28,10 @@ THE SESSION IS A FILE IN THE WORKSPACE: `.harness/realtime/<session>/items.json`
 every earlier turn. Each turn replays them to a new connection, so a follow-up and a turn after a
 sandbox recycle answer from the same history, and nothing of the session lives in a process.
 
+The file is in the workspace, where more than this driver can write, so it is read as a claim and
+not as the truth: only a user's or the model's message, and a tool call with its answer for a tool
+this turn offers, is replayed. Anything else is left out and the turn says how many (system/notice).
+
 The events are Claude Code's stream-json, so the runner's passthrough normaliser reads them: one
 `tool_use` and one `tool_result` per tool call, the answer as assistant text (its deltas as
 `stream_event`s when the turn asked for them), and a `result` with the usage and the model.
@@ -144,14 +148,115 @@ def session_dir(cwd: pathlib.Path, sid: str) -> pathlib.Path:
     return cwd / ".harness" / "realtime" / sid
 
 
-def load_items(cwd: pathlib.Path, sid: str) -> list[dict]:
-    """What the session has said so far; [] for a new one, or one whose file is gone or unreadable
-    (the runner's own probe says so to the person: _SESSION_PRESENT)."""
+def load_items(cwd: pathlib.Path, sid: str) -> tuple[list[dict], int]:
+    """The session's record as far as it can be replayed (well_formed), and how many of its items
+    could not be.
+
+    ([], 0) for a new session, and for one whose file is gone, is not JSON or is not a list: the
+    runner's own probe reads the file by the same rule (realtime_backend.session_present), has said
+    `resume_lost`, and the turn starts from nothing under the same id. Never raises: a record this
+    driver did not write must not stop every later turn of the session."""
     try:
         doc = json.loads((session_dir(cwd, sid) / "items.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    return [it for it in doc if isinstance(it, dict)] if isinstance(doc, list) else []
+        return [], 0
+    if not isinstance(doc, list):
+        return [], 0
+    return well_formed(doc)
+
+
+def _canonical(it) -> dict | str | None:
+    """One stored item as the connection would be handed it, or None when it is not one this base
+    replays: a message from anyone but the user or the model (a "system" item would be replayed with
+    the instructions' authority), a part that is not text, a call or an answer without its fields.
+    "" for a message with no text, which is nothing to replay and nothing wrong."""
+    if not isinstance(it, dict):
+        return None
+    kind = it.get("type")
+    if kind == "message":
+        role, content = it.get("role"), it.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, list):
+            return None
+        texts = []
+        for part in content:
+            text = part.get("text") if isinstance(part, dict) else None
+            if not isinstance(part, dict) or not isinstance(text, (str, type(None))):
+                return None
+            texts.append(text or "")
+        if not "".join(texts):
+            return ""
+        return {"type": "message", "role": role,
+                "content": [{"type": "output_text" if role == "assistant" else "input_text", "text": "".join(texts)}]}
+    if kind == "function_call":
+        cid, name, args = it.get("call_id"), it.get("name"), it.get("arguments")
+        if not (isinstance(cid, str) and cid and isinstance(name, str) and name and isinstance(args, (str, type(None)))):
+            return None
+        return {"type": "function_call", "call_id": cid, "name": name, "arguments": args or "{}"}
+    if kind == "function_call_output":
+        cid, out = it.get("call_id"), it.get("output")
+        if not (isinstance(cid, str) and cid and isinstance(out, (str, type(None)))):
+            return None
+        return {"type": "function_call_output", "call_id": cid, "output": out or ""}
+    return None
+
+
+def well_formed(raw: list) -> tuple[list[dict], int]:
+    """The items of a record that can be replayed, in order, and how many could not.
+
+    A tool call is kept only with its answer after it, and an answer only after its call: a
+    connection handed a call with no answer stalls, and an answer with no call is refused."""
+    kept: list[dict | None] = []
+    waiting: dict[str, int] = {}            # call_id -> where its call is in `kept`, until its answer comes
+    answered: set[str] = set()
+    bad = 0
+    for it in raw:
+        item = _canonical(it)
+        if item == "":
+            continue
+        if item is None:
+            bad += 1
+            continue
+        cid = item.get("call_id")
+        if item["type"] == "function_call":
+            if cid in waiting or cid in answered:
+                bad += 1
+                continue
+            waiting[cid] = len(kept)
+        elif item["type"] == "function_call_output":
+            if cid not in waiting:
+                bad += 1
+                continue
+            del waiting[cid]
+            answered.add(cid)
+        kept.append(item)
+    for i in waiting.values():
+        kept[i] = None
+        bad += 1
+    return [it for it in kept if it is not None], bad
+
+
+def replayable(items: list[dict], offered: set[str]) -> tuple[list[dict], int]:
+    """The well-formed items this turn hands the connection: every call and its answer only for a
+    tool this turn offers. A call to a tool disabled since, or of a server not reached this turn, is
+    left out with its answer; the record keeps both, for a turn that offers the tool again."""
+    gone = {it["call_id"] for it in items if it["type"] == "function_call" and it["name"] not in offered}
+    out = [it for it in items if it.get("call_id") not in gone]
+    return out, len(items) - len(out)
+
+
+def left_out_note(unreplayable: int, not_offered: int) -> dict | None:
+    """What a person is told when part of the conversation was not replayed; None when all of it was."""
+    if not unreplayable and not not_offered:
+        return None
+    said = []
+    if unreplayable:
+        said.append(f"{unreplayable} item{'' if unreplayable == 1 else 's'} that {'is' if unreplayable == 1 else 'are'} "
+                    "not a message or a tool call this base can replay")
+    if not_offered:
+        said.append(f"{not_offered} item{'' if not_offered == 1 else 's'} of calls to tools this reply does not offer")
+    return {"type": "system", "subtype": "notice",
+            "text": "Part of the earlier conversation was left out of this reply: " + ", and ".join(said) + ".",
+            "left_out": {"unreplayable": unreplayable, "tool_not_offered": not_offered}}
 
 
 def save_items(cwd: pathlib.Path, sid: str, items: list[dict]) -> None:
@@ -216,7 +321,7 @@ async def _run(job: dict, emit, connect=None) -> dict:
                                enabled=s["enabled"], disabled_tools=s["disabled_tools"]) for s in usable],
         disabled_tools=[str(t) for t in (job.get("tools_disabled") or [])],
         **({"tool_timeout_seconds": float(job["tool_timeout_seconds"])} if job.get("tool_timeout_seconds") else {}))
-    history = load_items(cwd, sid) if resume and sid == resume else []
+    stored, unreplayable = load_items(cwd, sid) if resume and sid == resume else ([], 0)
     text = str(job.get("prompt") or "")
     skills, skills_out = realtime_skills.read(cwd, job.get("skills"))
     executor = realtime_skills.SkillTools(ToolExecutor(harness), skills, harness.disabled_tools)
@@ -267,6 +372,11 @@ async def _run(job: dict, emit, connect=None) -> dict:
                        if k.startswith("server:") and str(why).startswith("unreachable")]
         if unreachable:        # UHP Harnesses §4.1: an unreachable server does not fail the task, and it is said
             emit({"type": "system", "subtype": "mcp_unavailable", "servers": unreachable})
+        offered = {str(f.get("name") or "") for f in executor.functions() if isinstance(f, dict)}
+        history, not_offered = replayable(stored, offered)
+        note = left_out_note(unreplayable, not_offered)
+        if note:
+            emit(note)
         if connect is not None:
             conn = connect(model)
         else:
@@ -299,7 +409,7 @@ async def _run(job: dict, emit, connect=None) -> dict:
     done = [it for it in (result.output or []) if it.get("status") in (None, "completed")]
     answered = {it.get("call_id") for it in done if it.get("type") == "function_call_output"}
     done = [it for it in done if it.get("type") != "function_call" or it.get("call_id") in answered]
-    save_items(cwd, sid, history + [user_item] + done)
+    save_items(cwd, sid, stored + [user_item] + done)
 
     final = next((_text_of(it) for it in reversed(result.output or []) if it.get("type") == "message"), "")
     served = str(getattr(result, "model", "") or "")
