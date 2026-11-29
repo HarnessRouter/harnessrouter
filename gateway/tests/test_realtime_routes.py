@@ -440,6 +440,21 @@ def test_an_upstream_token_names_one_call_and_is_no_other_credential(monkeypatch
     assert gw._REALTIME_UPSTREAM_TTL_S > rp.MAX_MINUTES * 60
 
 
+def test_an_upstream_token_given_another_credentials_prefix_is_not_that_credential():
+    # the turn credential is signed with the same key over the same a|b|exp shape: without a domain of its own in
+    # the signature, hru_X.sig re-prefixed as hrt_X.sig was a turn credential for a session named "upstream"
+    sid = rp.SID_PREFIX + "c" * 32
+    tok = gw._mint_realtime_upstream(sid)
+    rest = tok[len("hru_"):]
+    assert gw._verify_turn_cred("hrt_" + rest) is None
+    assert gw._turn_cred_level("hrt_" + rest) == ""
+    assert gw._verify_hosted_cred("hrs_" + rest) is None
+    # and a turn credential given the upstream prefix is not an upstream token
+    turn = gw._mint_turn_cred("upstream", sid)
+    assert gw._verify_turn_cred(turn) == ("upstream", sid)
+    assert gw._verify_realtime_upstream("hru_" + turn[len("hrt_"):]) == ""
+
+
 def test_the_upstream_route_answers_only_the_holder_of_a_calls_token(w, monkeypatch):
     asked = []
 

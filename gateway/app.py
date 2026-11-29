@@ -27183,11 +27183,22 @@ _REALTIME_UPSTREAM_PREFIX = "hru_"
 _REALTIME_UPSTREAM_TTL_S = (realtime_plane.MAX_MINUTES + 5) * 60      # a call's longest life, and a margin
 
 
+# What an upstream token's signature covers before its body. The turn credential (_mint_turn_cred) is signed with
+# the same key over the same a|b|exp shape, so without it an upstream token given the turn credential's prefix
+# verified as a turn credential for a session named "upstream".
+_REALTIME_UPSTREAM_DOMAIN = b"realtime-upstream|"
+
+
+def _realtime_upstream_sig(body: str) -> str:
+    return hmac.new(_signing_key(), _REALTIME_UPSTREAM_DOMAIN + body.encode(), hashlib.sha256).hexdigest()
+
+
 def _mint_realtime_upstream(sid: str) -> str:
-    """session.exp.hmac, the hosted credential's construction under its own prefix and its own claim: it names
-    one call and opens one route, so it is worth nothing at the model broker or the plugs server."""
+    """session.exp.hmac, the hosted credential's construction under its own prefix, its own claim and its own
+    signed domain: it names one call and opens one route, so it is worth nothing at the model broker or the
+    plugs server, whatever prefix it is given."""
     body = f"upstream|{sid}|{int(time.time()) + _REALTIME_UPSTREAM_TTL_S}"
-    sig = hmac.new(_signing_key(), body.encode(), hashlib.sha256).hexdigest()
+    sig = _realtime_upstream_sig(body)
     return f"{_REALTIME_UPSTREAM_PREFIX}{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
 
 
@@ -27201,7 +27212,7 @@ def _verify_realtime_upstream(tok: str) -> str:
         what, sid, exp = body.split("|")
     except Exception:  # noqa: BLE001 — a malformed token is simply invalid
         return ""
-    want = hmac.new(_signing_key(), body.encode(), hashlib.sha256).hexdigest()
+    want = _realtime_upstream_sig(body)
     if what != "upstream" or not hmac.compare_digest(sig, want) or int(exp) < time.time():
         return ""
     return sid
