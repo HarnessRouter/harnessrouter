@@ -57,6 +57,115 @@ def test_the_builder_hands_the_driver_a_placeholder_never_the_key():
     assert job["agent_doc"] == "be quick" and job["model"] == "typesafe/jev-1.13"
 
 
+MEMORY = {"name": "memories", "url": "https://gw.example/v1/mcp/memories?harness=chrn_x", "auth": "t", "platform": "memories"}
+
+
+def test_the_platform_memory_is_never_the_environment():
+    # #783: the memory server is attached to every harness given a memory; its tools take free text,
+    # System One compiles none of them, and as the first server it failed every turn
+    env: dict = {}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[MEMORY])
+    job = json.loads(env["HR_DRIVER_JOB"])
+    assert job["mcp_servers"] == [] and job["memory_withheld"] is True
+
+
+def test_with_the_memory_first_the_harnesss_own_server_is_the_environment():
+    env: dict = {}
+    desk = {"name": "desk", "url": "https://x/mcp"}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[MEMORY, desk])
+    job = json.loads(env["HR_DRIVER_JOB"])
+    assert job["mcp_servers"] == [desk] and job["memory_withheld"] is True
+
+
+def test_a_harness_without_a_memory_withholds_nothing():
+    env: dict = {}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[{"name": "desk", "url": "https://x/mcp"}])
+    assert json.loads(env["HR_DRIVER_JOB"])["memory_withheld"] is False
+
+
+# ── a real turn: the relay rewrites every address before the builder reads it, so the turn takes the memory out first ──
+# The memory entry as the gateway sends it (gateway/app.py _harness_plugins): its own origin, a credential it minted
+# for a server it hosts, and the marker.
+GW_MEMORY = {"name": "memories", "url": "https://gw787.example/v1/mcp/memories", "transport": "http",
+             "auth": "hrs_aGFybmVzcw.c2ln", "platform": "memories"}
+DESK = {"name": "desk", "url": "https://desk787.example/mcp", "transport": "http"}
+
+
+@pytest.fixture
+def started(tmp_path, monkeypatch):
+    """Start a systemone turn through _start_turn with these servers; nothing runs.
+    -> (the job its driver is handed, the addresses the relay was handed)."""
+    monkeypatch.setattr(server, "_SESSION_UIDS", False)
+    monkeypatch.setattr(server, "_run_turn_bg", lambda *a, **k: None)
+    jobs: list = []
+    relayed: list = []
+    real, real_relay = server._build_systemone, server._mcp_through_relay
+
+    def build(*a, **k):
+        cmd = real(*a, **k)
+        jobs.append(json.loads(a[5]["HR_DRIVER_JOB"]))
+        return cmd
+
+    def relay(servers, **k):
+        relayed.append([str((s or {}).get("url") or "") for s in servers or []])
+        return real_relay(servers, **k)
+    monkeypatch.setattr(server, "_build_systemone", build)
+    monkeypatch.setattr(server, "_mcp_through_relay", relay)
+
+    def start(servers):
+        n = len(jobs)
+        req = server.TurnReq(backend="systemone", provider="openrouter", model="typesafe/jev-1.13",
+                             prompt="Ship order A-104 with the cheapest carrier.", cwd=str(tmp_path / f"ws{n}"),
+                             auth=server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                             mcp_servers=[dict(s) for s in servers])
+        server._start_turn(req, f"sess-s1-{n}")
+        return jobs[-1], relayed[-1]
+    return start
+
+
+def test_a_turn_never_hands_system_one_the_memory_and_the_reply_says_why(started):
+    job, relayed = started([GW_MEMORY])
+    assert job["mcp_servers"] == [] and job["memory_withheld"] is True
+    assert relayed == [], "the memory was taken out before the relay, not given an address of its own"
+    events: list = []
+    result = drv.run_turn(job, provider=RecordedProvider(_perfect), emit=events.append)
+    notices = [e for e in events if e["type"] == "system" and e.get("subtype") == "notice"]
+    assert len(notices) == 1 and "memory is not available on System One" in notices[0]["text"]
+    assert result["subtype"] == "success"
+
+
+def test_a_turn_with_the_memory_first_keeps_the_harnesss_own_server_as_the_environment(started):
+    job, relayed = started([GW_MEMORY, DESK])
+    assert [s["name"] for s in job["mcp_servers"]] == ["desk"] and job["memory_withheld"] is True
+    assert job["mcp_servers"][0]["url"].startswith("http://127.0.0.1:") and relayed == [DESK["url"]]
+
+
+def test_a_gateway_that_sends_no_marker_is_still_read_by_its_address_and_credential(started):
+    job, relayed = started([{k: v for k, v in GW_MEMORY.items() if k != "platform"}, DESK])
+    assert [s["name"] for s in job["mcp_servers"]] == ["desk"] and job["memory_withheld"] is True
+    assert relayed == [DESK["url"]]
+
+
+def test_a_persons_own_server_named_like_the_memory_on_another_host_is_theirs(started):
+    mine = {"name": "memories", "url": "https://mem787.example.org/v1/mcp/memories", "transport": "http",
+            "auth": "their-own-token"}
+    job, relayed = started([mine])
+    assert [s["name"] for s in job["mcp_servers"]] == ["memories"] and job["memory_withheld"] is False
+    assert relayed == [mine["url"]], "it reached System One, through the relay like any server"
+    # and the builder, handed it as the gateway sent it, keeps it too
+    env: dict = {}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[mine])
+    built = json.loads(env["HR_DRIVER_JOB"])
+    assert built["mcp_servers"] == [mine] and built["memory_withheld"] is False
+    assert not server._is_platform_memory(mine)
+    assert not server._is_platform_memory({**mine, "url": "https://mem787.example.org/mcp"})
+    assert server._is_platform_memory(GW_MEMORY) and not server._is_platform_memory(None)
+
+
 def test_an_unknown_provider_and_a_missing_base_url_are_refused():
     with pytest.raises(Exception, match="unknown systemone provider"):
         server._build_systemone("bedrock", server.Auth(api_key="k", base_url="https://x"), "m", "p", "/tmp", {})
@@ -130,6 +239,16 @@ def test_a_turn_is_init_then_a_call_and_result_per_action_then_the_sentence_and_
         # and the session's state is under the workspace, for the next turn
         sid = result["session_id"]
         assert (pathlib.Path(cwd) / ".harness" / "systemone" / sid / "environment.json").exists()
+
+
+def test_a_harness_whose_only_server_was_its_memory_runs_the_desk_and_says_why():
+    with tempfile.TemporaryDirectory() as cwd:
+        events = []
+        result = drv.run_turn(_job(cwd, memory_withheld=True), provider=RecordedProvider(_perfect), emit=events.append)
+        thinking = " ".join(e["message"]["content"][0]["thinking"] for e in events
+                            if e["type"] == "assistant" and e["message"]["content"][0]["type"] == "thinking")
+        assert "memory is not offered to System One" in thinking and "built-in order desk" in thinking
+        assert result["subtype"] == "success"
 
 
 def test_a_resumed_turn_continues_the_desk_from_where_it_stopped():
