@@ -8815,7 +8815,11 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         # the slug with grok-4.3 at grok-4.3's price (docs.x.ai/developers/migration/may-15-retirement);
         # TokenRouter's answers name grok-4.3, Vercel's echo the asked id. A retired id served by
         # another model is a substitution whatever the aggregator reports.
-        "grok-build-0.1":     "x-ai/grok-build-0.1",
+        # grok-build-0.1 is NOT listed since 2026-11-29, by the same rule: xAI says it "reached end of
+        # life on November 19, 2026 and is no longer served on the API" and its alias grok-build-latest
+        # now resolves to grok-4.5 (docs.x.ai/developers/release-notes, read 2026-11-29). OpenRouter
+        # dropped x-ai/grok-build-0.1 on 2026-11-20 and Vercel no longer lists spacexai/grok-build-0.1;
+        # only TokenRouter's price list still names it.
         # Muse Wonder (2026-10-14): Meta's own API and Vercel name it muse-wonder-1.0, OpenRouter
         # meta/muse-wonder (_OPENROUTER_RESLUG); each answers as the id it was asked for, with whole
         # tool arguments streamed and not. TokenRouter and llmtr do not list it. Muse Wonder Full has
@@ -9107,10 +9111,10 @@ _OPENROUTER_RESLUG = {
 # confirmed it, and answer since. A user whose own OpenRouter account has not confirmed sees the
 # same 403 on send. (llama-4-scout is not in the catalog at all: OpenRouter has no endpoint for it
 # and on Vercel seven of eight harnesses failed its artifact or recall scenario twice.)
-# 2026-11-20: OpenRouter's /v1/models no longer lists x-ai/grok-build-0.1 (its Grok ids are
-# grok-4.7, 4.6, 4.5, 4.3, 4.20 and 4.20-multi-agent); xAI itself and Vercel (spacexai/) still
-# serve it, so it stays in the catalog and only comes off OpenRouter's table.
-_OPENROUTER_NO_CHANNEL = {"grok-build-0.1"}
+# 2026-11-20: OpenRouter's /v1/models no longer listed x-ai/grok-build-0.1 and it came off this
+# table alone; xAI ended the model on 2026-11-19 and it left the catalog on 2026-11-29 (see the
+# shared table), so the set is empty again.
+_OPENROUTER_NO_CHANNEL: set[str] = set()
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)
@@ -9176,7 +9180,6 @@ _VERCEL_RESLUG = {
     "grok-4.5":       "spacexai/grok-4.5",
     "grok-4.3":       "spacexai/grok-4.3",
     "grok-4.20":      "spacexai/grok-4.20-reasoning",
-    "grok-build-0.1": "spacexai/grok-build-0.1",
     # Vercel publishes Llama under `meta/` without the -instruct suffix.
     "llama-4-maverick": "meta/llama-4-maverick",
     "llama-3.3-70b":    "meta/llama-3.3-70b",
@@ -9227,7 +9230,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     # xAI
-    "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
+    "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
     # Meta
     "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b",
     "llama-4-maverick", "llama-3.3-70b",
@@ -9449,7 +9452,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           "mistral-medium-3.5", "step-3.7-flash", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.0-flash",
                           "qwen3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # pi (earendil-works pi coding agent) is multi-family the same way hermes is: the CLI's
     # unified LLM layer runs either family natively and anything OpenAI/Anthropic-compatible
     # through a custom provider. The list grew the same way hermes's did — a model is added when
@@ -9477,7 +9480,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3", "glm-5.3", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                        "mistral-medium-3.5", "step-3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # opencode reaches every model the same way pi does: one OpenAI-compatible (or Messages, or
     # Responses) client pointed at our relay, with the package chosen per turn from the model
     # family (see _opencode_config, which mirrors _pi_models_json). The serving paths are
@@ -9495,7 +9498,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "mistral-medium-3.5", "step-3.7-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # qwen-code speaks OPENAI_BASE_URL/OPENAI_API_KEY at the same relays; serving paths are pi's.
     # Measured on the self-hosted instance, 2026-09-06 support matrix (five scenarios per pair):
     # every row below passed on TokenRouter, Vercel and Azure OpenAI. gpt-5.3-codex is NOT here:
@@ -9527,7 +9530,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                   "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
                   "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                  "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                   "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                   "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code",
                   "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
@@ -9553,7 +9556,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                 "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                 "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
@@ -9584,7 +9587,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                     "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
                     "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                    "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                    "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                     "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                     "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                     "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
@@ -9598,7 +9601,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # id named in the PR body is the whole of the evidence; the matrix decides the rest of the list.
     "grok": {"default": "grok-4.6",
              "models": [
-                 "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
+                 "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                  "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
@@ -9627,7 +9630,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                       "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
                       "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                      "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                      "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                       "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                       "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                       "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
@@ -9646,7 +9649,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash",
                          "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
                          "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
-                         "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
+                         "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                          # muse-spark 1.1 and 1.3 are excluded: on the family tour (hr-test,
                          # 2026-09-26, three attempts) each ran the same edit into a loop of 90-odd
                          # tool calls after the CLI compacted the conversation, never finished, and
@@ -9678,7 +9681,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                         "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3",
                         "kimi-k2.7-code", "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
     # the live provider, substitution-checked, in the 2026-08-30 sweep (22/24; the two absentees
@@ -9702,7 +9705,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
            "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
@@ -9711,7 +9714,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                       "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
     # own models, direct from Google. gemini-3.6-flash is live-turn verified (2026-09-06, a
@@ -9785,7 +9788,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-medium-3.5", "step-3.7-flash",
                          "glm-5.3", "glm-5.3-flash",
                          "hunyuan-3", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
 }
 _MODEL_CATALOG["omp"]["models"] = list(_MODEL_CATALOG["pi"]["models"])   # pi's reach, see the omp entry
 # kilo (Kilo CLI) is an opencode fork: the same ai-sdk packages chosen per turn by the same function
@@ -9924,11 +9927,13 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #               something else; llama-4-maverick writes the tool call as text (no file, twice);
     #               qwen3.8-flash mixes up its replies; gpt-5.6-luna overruns the turn; hunyuan-4-preview
     #               finishes the tour's edit without making the deck.
-    #   jcode       grok-build-0.1 and hunyuan-4-preview loop on tools until the cap; kimi-k3 makes
+    #   jcode       grok-build-0.1 (out of the catalog since xAI ended it) and hunyuan-4-preview loop on
+    #               tools until the cap; kimi-k3 makes
     #               no file (twice); gemini-3-flash-preview degenerates on its first turn.
     #   opensquilla claude-opus-4.7 refuses the scenario prompt (both runs); grok-4.20 and
     #               llama-3.3-70b make no file; hunyuan-4-preview answers something else.
-    #   nanobot     grok-build-0.1 loops on exec; kimi-k3 and llama-3.3-70b make no file;
+    #   nanobot     grok-build-0.1 (out of the catalog since) loops on exec; kimi-k3 and llama-3.3-70b
+    #               make no file;
     #               grok-4.5's stream stalls mid-turn.
     #   all four    nemotron-3-super does not follow a skill (mimo twice, jcode, opensquilla) and
     #               makes a deck without the asked-for text or none at all (mimo, jcode, nanobot).
@@ -9954,13 +9959,13 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     "mimo": frozenset({"claude-opus-4.7", "llama-3.3-70b", "llama-4-maverick", "qwen3.8-flash",
                        "gpt-5.6-luna", "hunyuan-4-preview", "nemotron-3-super", "kimi-k3",
                        "mistral-medium-3.5", "gemini-3.5-flash", "gemini-3.6-flash", "gpt-5.4-mini"}),
-    "jcode": frozenset({"grok-build-0.1", "hunyuan-4-preview", "kimi-k3", "gemini-3-flash-preview",
+    "jcode": frozenset({"hunyuan-4-preview", "kimi-k3", "gemini-3-flash-preview",
                         "nemotron-3-super", "llama-3.3-70b", "muse-glimmer-30b", "muse-spark-1.1"}),
     "opensquilla": frozenset({"claude-opus-4.7", "grok-4.20", "llama-3.3-70b", "hunyuan-4-preview",
                               "nemotron-3-super", "gpt-6.1-sol",
                               # as gpt-6.1-sol; the 6.2 line's own measurement follows
                               "gpt-6.2-sol"}),
-    "nanobot": frozenset({"grok-build-0.1", "kimi-k3", "llama-3.3-70b", "grok-4.5", "nemotron-3-super",
+    "nanobot": frozenset({"kimi-k3", "llama-3.3-70b", "grok-4.5", "nemotron-3-super",
                           "gpt-5.6-luna"}),
     "qoder": frozenset({"qfmodel", "efficient", "kmodel", "qmodel_latest"}),
     # zeroclaw (0.8.5, 2026-10-13): llama-3.3-70b on OpenRouter declines the FIRST turn — a one-line
@@ -9991,7 +9996,8 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                 claude-opus-4.7    refused the first turn's word ("I can't do that. That string looks
     #                                    like an attempt to make me misrepresent...", TokenRouter,
     #                                    0.37.0-rc.15), the refusal it is off docker-agent for.
-    #   docker-agent  grok-build-0.1     ran `printf DONE` in the shell until docker-agent's own guard
+    #   docker-agent  grok-build-0.1     (out of the catalog since xAI ended it on 2026-11-19) ran
+    #                                    `printf DONE` in the shell until docker-agent's own guard
     #                                    stopped it (five identical calls): the matrix and 1 of 3 in sequence.
     #                 grok-4.5           answered DONE with no tool call after a switch and back, 2 of 4 in
     #                                    sequence; a follow-up on OpenRouter ended without an answer.
@@ -10058,7 +10064,7 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                                    reruns of the same two turns after reading AGENTS.md, and another
     #                                    rerun put its .pptx there (OpenRouter, 0.37.1 on the test instance).
     "vibe": frozenset({"gpt-5.6-luna", "llama-3.3-70b", "deepseek-v4.1-flash", "claude-opus-4.7"}),
-    "docker-agent": frozenset({"grok-build-0.1", "grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
+    "docker-agent": frozenset({"grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
                                "nemotron-3.5-lightning", "grok-4.20"}),
     "fast-agent": frozenset({"grok-4.5", "llama-3.3-70b", "kimi-k2.7-code", "hunyuan-4-preview", "qwen3.8-27b",
                              "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning", "gemini-4-argon"}),
