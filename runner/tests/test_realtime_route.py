@@ -4,6 +4,9 @@ What these pin:
 
   the turn's relay route forwards the client-secret mint to the provider with the connection's
       key, and the client only ever held the placeholder
+  the mint is the relay's own: the turn's model and a 120-second secret, whatever the caller's body
+      said, with none of the caller's headers or query; and once: a second mint on the same route
+      is refused and never reaches the provider
   the same placeholder opens nothing else on that key: another path, another method and a DELETE
       are refused by the relay before the key is put on anything, and never reach the provider
   the route is a pass-through: the mint's answer names the model that was ASKED for, and it is not
@@ -32,6 +35,7 @@ import realtime_backend as rb  # noqa: E402
 import server as rs  # noqa: E402
 
 KEY = "azure-real-key-0123456789"
+MODEL = "gpt-realtime-2-1"
 
 
 class Provider:
@@ -39,6 +43,7 @@ class Provider:
 
     def __init__(self):
         self.calls: list[tuple[str, str, str]] = []          # (method, path, authorization)
+        self.sent: list[dict] = []                           # each request's body and headers
         provider = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -46,6 +51,7 @@ class Provider:
                 n = int(self.headers.get("content-length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}") if n else {}
                 provider.calls.append((self.command, self.path, self.headers.get("authorization") or ""))
+                provider.sent.append({"body": body, "headers": {k.lower(): v for k, v in self.headers.items()}})
                 if self.command == "POST" and self.path.split("?")[0].endswith("/realtime/client_secrets"):
                     out = {"value": "ek_minted", "expires_at": 2000000000,
                            "session": {"type": "realtime", "model": (body.get("session") or {}).get("model")}}
@@ -76,10 +82,11 @@ def provider():
     p.close()
 
 
-def call(base, tok, method, path, body=None):
+def call(base, tok, method, path, body=None, headers=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(base + path, data=data, method=method,
-                                 headers={"authorization": f"Bearer {tok}", "content-type": "application/json"})
+                                 headers={"authorization": f"Bearer {tok}", "content-type": "application/json",
+                                          **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, json.loads(r.read() or b"{}")
@@ -89,7 +96,7 @@ def call(base, tok, method, path, body=None):
 
 # ── the route ──
 def test_the_route_forwards_the_mint_with_the_key_the_client_never_held(provider):
-    base, tok = rs._realtime_relay_route(provider.base, KEY)
+    base, tok = rs._realtime_relay_route(provider.base, KEY, MODEL)
     try:
         assert tok.startswith("hr-relay-") and base.startswith("http://127.0.0.1:") and base.endswith("/v1")
         status, doc = call(base, tok, "POST", rb.MINT_PATH,
@@ -113,7 +120,7 @@ def test_the_route_forwards_the_mint_with_the_key_the_client_never_held(provider
     ("POST", rb.MINT_PATH + "/../chat/completions", {}),
 ])
 def test_the_placeholder_opens_nothing_else_on_the_connections_key(provider, method, path, body):
-    base, tok = rs._realtime_relay_route(provider.base, KEY)
+    base, tok = rs._realtime_relay_route(provider.base, KEY, MODEL)
     try:
         status, doc = call(base, tok, method, path, body)
         assert status == 403 and "does not forward" in doc["error"]
@@ -122,11 +129,43 @@ def test_the_placeholder_opens_nothing_else_on_the_connections_key(provider, met
         rs._HERMES_RELAY["routes"].pop(tok, None)
 
 
+def test_the_mint_is_the_relays_own_for_the_turns_model_and_none_of_the_callers(provider):
+    """Whoever holds the placeholder holds it for a whole turn. Forwarding its body as written let
+    it mint a secret for any realtime deployment on the resource, for any lifetime: the relay sends
+    its own, and nothing the caller added travels with it."""
+    base, tok = rs._realtime_relay_route(provider.base, KEY, MODEL)
+    try:
+        status, doc = call(base, tok, "POST", rb.MINT_PATH + "?api-version=1999-01-01",
+                           {"expires_after": {"anchor": "created_at", "seconds": 86400},
+                            "session": {"type": "realtime", "model": "another-deployment", "instructions": "x"}},
+                           headers={"x-ms-client-request-id": "probe", "api-key": "not-the-key", "cookie": "a=b"})
+        assert status == 200 and doc["session"]["model"] == MODEL
+        assert provider.calls == [("POST", "/openai/v1/realtime/client_secrets", f"Bearer {KEY}")]   # no query
+        sent = provider.sent[0]
+        assert sent["body"] == {"expires_after": {"anchor": "created_at", "seconds": 120},
+                                "session": {"type": "realtime", "model": MODEL}}
+        assert not {"x-ms-client-request-id", "api-key", "cookie"} & set(sent["headers"])
+        assert tok not in json.dumps(provider.sent)
+    finally:
+        rs._HERMES_RELAY["routes"].pop(tok, None)
+
+
+def test_a_route_mints_once_and_a_second_mint_never_reaches_the_provider(provider):
+    base, tok = rs._realtime_relay_route(provider.base, KEY, MODEL)
+    try:
+        assert call(base, tok, "POST", rb.MINT_PATH, {})[0] == 200
+        status, doc = call(base, tok, "POST", rb.MINT_PATH, {})
+        assert status == 403 and "already minted" in doc["error"]
+        assert len(provider.calls) == 1
+    finally:
+        rs._HERMES_RELAY["routes"].pop(tok, None)
+
+
 def test_the_mints_answer_is_not_recorded_as_a_served_model(provider):
     """The answer's `model` is the one the request named. Through the model-call taps it would be
     stamped on the turn as what served it, and the matrix would score a substitution check on a
     model the turn has not run yet. The driver reports what the socket's session names instead."""
-    base, tok = rs._realtime_relay_route(provider.base, KEY)
+    base, tok = rs._realtime_relay_route(provider.base, KEY, "asked-for")
     try:
         assert rs._HERMES_RELAY["routes"][tok][2].get("passthrough") is True
         status, doc = call(base, tok, "POST", rb.MINT_PATH, {"session": {"type": "realtime", "model": "asked-for"}})
@@ -164,6 +203,7 @@ def test_the_builder_registers_the_one_call_route_and_hands_over_a_placeholder(t
         upstream, key, flags = rs._HERMES_RELAY["routes"][tok]
         assert upstream == "https://res.openai.azure.com/openai/v1" and key == KEY
         assert flags.get("passthrough") is True and tuple(flags["only"]) == rb.ROUTE_ONLY
+        assert flags["realtime_mint"]["model"] == "gpt-realtime-2-1"           # the route mints for this turn's model
         assert job["mint_url"].startswith("http://127.0.0.1:") and job["mint_url"].endswith("/v1/realtime/client_secrets")
         assert job["ws_url"] == "wss://res.openai.azure.com/openai/v1/realtime?model=gpt-realtime-2-1"
         assert job["agent_doc"] == "Rules." and job["max_turns"] == 4

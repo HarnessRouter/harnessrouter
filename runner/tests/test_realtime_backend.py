@@ -7,7 +7,8 @@ What these pin:
       it is given
   the socket's address is the connection's base with the socket's scheme, /realtime and the
       model, and a base that is not a web address is refused before a process starts
-  the turn's route forwards the client-secret mint and nothing else
+  the turn's route forwards the client-secret mint and nothing else, and the route is made for the
+      turn's model: the mint's body is the relay's own, for that model and a 120-second secret
   a session is present when its items file is, and an id that is not one is never a path
 
 This file imports the module alone, with no runner beside it. The wiring into the runner (the
@@ -38,8 +39,8 @@ def auth(api_key=KEY, base_url=BASE):
 def build(env=None, **kw):
     calls = {}
 
-    def relay(base_url, api_key):
-        calls["relay"] = (base_url, api_key)
+    def relay(base_url, api_key, model):
+        calls["relay"] = (base_url, api_key, model)
         return "http://127.0.0.1:40123/v1", "hr-relay-abc"
 
     def driver_cmd(python, driver, job, env_):
@@ -62,7 +63,8 @@ def test_the_driver_gets_the_placeholder_the_mint_through_the_relay_and_the_sock
                             tools_disabled=["refund", ""], max_turns=3, timeout_seconds=40, agent_doc="Be brief.",
                             resume_session_id="rt_1", partial=True)
     assert cmd == [rb.PYTHON, rb.DRIVER] and cmd[1].endswith("realtime_driver.py")
-    assert calls["relay"] == (BASE, KEY)                       # the route is made on the connection as stored
+    # the route is made on the connection as stored, for this turn's model
+    assert calls["relay"] == (BASE, KEY, "gpt-realtime-2-1")
     job = calls["job"]
     assert job["api_key"] == "hr-relay-abc" and env["HR_REALTIME_KEY"] == "hr-relay-abc"
     assert job["mint_url"] == "http://127.0.0.1:40123/v1/realtime/client_secrets"
@@ -137,6 +139,13 @@ def test_the_route_forwards_the_mint_and_nothing_else():
                          ("POST", "/realtime/client_secrets/../chat/completions"), ("POST", "/files"),
                          ("POST", "/realtime/calls"), ("POST", "/realtime/client_secretsx"), ("POST", "/")]:
         assert not rb.route_allows(flags, method, tail), (method, tail)
+
+
+def test_the_mint_the_relay_sends_is_for_the_turns_model_and_120_seconds():
+    assert json.loads(rb.mint_body("gpt-realtime-2-1")) == {
+        "expires_after": {"anchor": "created_at", "seconds": 120},
+        "session": {"type": "realtime", "model": "gpt-realtime-2-1"}}
+    assert rb.SECRET_TTL_S == 120
 
 
 def test_a_route_with_no_limit_forwards_as_it_always_did():

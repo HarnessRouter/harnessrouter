@@ -6,8 +6,9 @@ venv its driver runs in, how one turn's job is built, and how the session is fou
 The model is reached over a WebSocket, which the relay does not forward. So the turn's relay route
 carries ONE call, the provider's own client-secret mint (`POST …/realtime/client_secrets`), and the
 driver opens the socket itself with the secret that call answers. The route is registered to
-forward that call and no other: a sandbox holding its placeholder can mint a session secret and
-nothing else on the connection's key.
+forward that call and no other, and the relay makes it itself, once: the body is mint_body() for the
+turn's model, whatever the caller sent. A sandbox holding its placeholder can mint one session
+secret, for the model of its turn and for SECRET_TTL_S, and nothing else on the connection's key.
 """
 from __future__ import annotations
 
@@ -26,7 +27,18 @@ DRIVER = str(pathlib.Path(__file__).with_name("realtime_driver.py"))
 MINT_PATH = "/realtime/client_secrets"
 # what the turn's relay route forwards, and nothing else: (method, path under the connection's base)
 ROUTE_ONLY = (("POST", MINT_PATH),)
+# How long a minted secret may START a session. The driver opens it at once.
+SECRET_TTL_S = 120
 _SID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def mint_body(model: str) -> bytes:
+    """The client-secret request the relay sends for a turn: a secret for the turn's model (on
+    Azure, its deployment) that must start a session within SECRET_TTL_S. Built by the relay from
+    the turn, never taken from the caller: the placeholder is in a sandbox for the length of a turn,
+    and a body of the caller's could ask for any deployment on the resource, for any lifetime."""
+    return json.dumps({"expires_after": {"anchor": "created_at", "seconds": SECRET_TTL_S},
+                       "session": {"type": "realtime", "model": model}}).encode()
 
 
 def socket_url(base_url: str, model: str) -> str:
@@ -49,7 +61,8 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
           partial=False, skills=None):
     """One realtime turn's command line, its job in the environment (driver_cmd).
 
-    `relay(base_url, api_key) -> (relay base, placeholder)` registers the turn's route. The driver
+    `relay(base_url, api_key, model) -> (relay base, placeholder)` registers the turn's route, which
+    mints for that model and no other. The driver
     is handed the placeholder and the relay's address for the mint, and the provider's own address
     for the socket, which carries no credential. The harness's instructions travel in the job: this
     base reads no workspace file (the systemone precedent)."""
@@ -62,7 +75,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     ws = socket_url(auth.base_url, model)
     if not ws:
         raise HTTPException(400, "realtime needs a base_url that is a web address")
-    relay_base, token = relay(auth.base_url, auth.api_key)
+    relay_base, token = relay(auth.base_url, auth.api_key, model)
     env["HR_REALTIME_KEY"] = token          # the placeholder; the route is found by it, and holds no tap
     job = {"cwd": cwd, "model": model, "prompt": prompt, "provider": pr,
            "mint_url": relay_base.rstrip("/") + MINT_PATH, "api_key": token, "ws_url": ws,

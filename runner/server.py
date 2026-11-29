@@ -7168,6 +7168,9 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if flags.get("realtime_mint") is not None:
+            self._realtime_mint(base, key, flags)
+            return
         drop = {"host", "content-length", "authorization", "x-goog-api-key", "x-api-key", "connection",
                 "accept-encoding", "transfer-encoding", "baggage"}
         headers = {k: v for k, v in self.headers.items() if k.lower() not in drop}
@@ -7850,6 +7853,31 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
 
+    def _realtime_mint(self, base: str, key: str, flags: dict) -> None:
+        """The realtime route's one call (_realtime_relay_route), made by the relay for the turn.
+
+        The body is the relay's own (realtime_backend.mint_body: the turn's model, a secret that
+        must start a session within SECRET_TTL_S), and so is the path: the caller's body, its query
+        string and its headers go nowhere. The route mints ONCE: a second request with the same
+        placeholder is answered 403 here and never reaches the provider. The driver mints once per
+        turn, so a second request is not the driver's."""
+        mint = flags["realtime_mint"]
+        with _HERMES_RELAY["lock"]:
+            again = bool(mint.get("sent"))
+            mint["sent"] = True
+        if again:
+            data = b'{"error": "this route has already minted its one session secret"}'
+            self.send_response(403)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        body = realtime_backend.mint_body(str(mint.get("model") or ""))
+        headers = {"authorization": f"Bearer {key}", "content-type": "application/json", "accept": "application/json"}
+        _relay_trace_headers(headers, flags)
+        self._passthrough(base, key, realtime_backend.MINT_PATH, headers, body)
+
     def _passthrough(self, base: str, key: str, tail: str, headers: dict, body: bytes | None) -> None:
         """A route that is only the credential boundary: the request goes up as the client wrote it
         and the answer comes down as the provider wrote it. No body rewrite, no retry ladder, and
@@ -8205,7 +8233,7 @@ def _qoder_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 
 
-def _realtime_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
+def _realtime_relay_route(base_url: str, api_key: str, model: str) -> tuple[str, str]:
     """Register one realtime turn's route; → (relay base, placeholder).
 
     A realtime model is reached over a WebSocket, which this relay does not forward, so the route
@@ -8220,7 +8248,12 @@ def _realtime_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     `only` holds the route to that call. Its placeholder is in a sandbox's environment for the
     length of a turn, and without the limit it would open everything the connection's key does on
     that base: every model deployed there, files, batches. With it, a placeholder mints a session
-    secret and nothing else (realtime_backend.route_allows, asked in _forward)."""
+    secret and nothing else (realtime_backend.route_allows, asked in _forward).
+
+    `realtime_mint` holds the call itself to the turn: the relay sends its own body for the turn's
+    model and none of the caller's, and sends it once (_HermesRelayHandler._realtime_mint). Without
+    that, whoever held the placeholder could mint secrets for any realtime deployment on the
+    resource, for any lifetime, as often as it liked."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
             srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
@@ -8229,6 +8262,7 @@ def _realtime_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
         tok = "hr-relay-" + uuid.uuid4().hex
         _HERMES_RELAY["routes"][tok] = ((base_url or "").rstrip("/"), api_key,
                                         _turn_route({"passthrough": True, "only": realtime_backend.ROUTE_ONLY,
+                                                     "realtime_mint": {"model": str(model or ""), "sent": False},
                                                      **_route_trace_flag()}))
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 
