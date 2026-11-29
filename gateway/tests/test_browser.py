@@ -181,7 +181,7 @@ class Page:
 
     def __init__(self, ctx):
         self.ctx, self.url, self.dom, self.text = ctx, "about:blank", {}, ""
-        self.clicks, self.pressed, self.history = [], [], []
+        self.clicks, self.pressed, self.history, self.screenshots = [], [], [], []
         self.keyboard, self.mouse = Keyboard(self), Mouse()
         self.slow = 0.0
 
@@ -199,7 +199,7 @@ class Page:
             raise RuntimeError(f"net::ERR_BLOCKED_BY_CLIENT at {url}")
         self.history.append(self.url)
         self.url = url
-        self.dom = dict(SITES.get(url, {}).get("dom", {}))
+        self.dom = {selector: dict(element) for selector, element in SITES.get(url, {}).get("dom", {}).items()}
         self.text = SITES.get(url, {}).get("text", "")
 
     async def go_back(self, wait_until=None):
@@ -235,6 +235,7 @@ class Page:
         pass
 
     async def screenshot(self, type="png", full_page=False):
+        self.screenshots.append(full_page)
         return _png()
 
 
@@ -492,6 +493,58 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     assert len(ven.stopped) == 1
     assert _call(client, tok, "get_url")["isError"] is False and len(ven.created) == 2
     asyncio.run(gw._browser_close(sid, "turn_end"))
+
+
+@pytest.mark.parametrize("tool,value,expected", [
+    ("type", False, False),
+    ("type", True, True),
+    ("type", "false", False),
+    ("type", "FALSE ", False),
+    ("type", "true", True),
+    ("type", "junk", None),
+    ("type", 0, False),
+    ("type", 1, True),
+    ("type", 2, None),
+    ("type", "", False),
+    ("screenshot", False, False),
+    ("screenshot", True, True),
+    ("screenshot", 0, False),
+    ("screenshot", 1, True),
+    ("screenshot", "", False),
+    ("screenshot", "false", False),
+    ("screenshot", "FALSE ", False),
+    ("screenshot", "true", True),
+    ("screenshot", "junk", None),
+    ("screenshot", 2, None),
+])
+def test_boolean_tool_arguments_are_parsed_before_the_browser_acts(client, world, tool, value, expected):
+    reg, _, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+    tok = gw._mint_hosted_cred(hid, sid, _key(hid))
+    assert _call(client, tok, "navigate", url="https://example.com/")["isError"] is False
+    page = browsers[-1].contexts[0].pages[0]
+
+    if tool == "type":
+        page.dom["input#q"]["value"] = ""
+        page.pressed.clear()
+        out = _call(client, tok, tool, selector="input#q", text="hello", submit=value)
+        if expected is None:
+            assert out["isError"] and out["content"][0]["text"] == "submit must be true or false"
+            assert page.dom["input#q"]["value"] == "" and page.pressed == []
+        else:
+            assert out["isError"] is False
+            assert page.dom["input#q"]["value"] == "hello"
+            assert page.pressed == (["Enter"] if expected else [])
+    else:
+        out = _call(client, tok, tool, full_page=value)
+        if expected is None:
+            assert out["isError"] and out["content"][0]["text"] == "full_page must be true or false"
+            assert page.screenshots == []
+        else:
+            assert out["isError"] is False and page.screenshots == [expected]
 
 
 def test_the_vendor_figure_missing_bills_the_table(client, world):
