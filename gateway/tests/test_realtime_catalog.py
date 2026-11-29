@@ -44,11 +44,15 @@ def test_the_gateway_and_the_runner_name_the_same_default_and_the_same_providers
     assert gw._MODEL_CATALOG["realtime"]["default"] == realtime_backend.DEFAULT_MODEL
     wired = {k[0]: v for k, v in gw._INTEGRATION_WIRING.items() if k[1] == "realtime"}
     assert wired == {"azure-foundry": "azure"}
-    # what the runner is told the provider is, for every wiring row, is a provider it builds a turn for
+    # what the runner is told the provider is, for every wiring row, is a provider it builds a turn for. The
+    # turn carries the wiring's value AS IT IS (the turn body's conn["provider"]): _RUNNER_VENDOR maps names only
+    # for model-table lookups. This test once mapped it through _RUNNER_VENDOR, which the live path does not, and
+    # passed while every realtime turn on a live instance failed with "unknown realtime provider 'azure'"
+    # (sslip, 2026-11-29).
     for wire in wired.values():
-        assert gw._RUNNER_VENDOR.get(wire, wire) in realtime_backend.PROVIDERS
+        assert wire in realtime_backend.PROVIDERS
     # and every provider the runner builds for has a row, so none is unreachable
-    assert {gw._RUNNER_VENDOR.get(w, w) for w in wired.values()} == realtime_backend.PROVIDERS
+    assert set(wired.values()) == realtime_backend.PROVIDERS
 
 
 def test_an_azure_connection_drives_the_base_and_no_other_provider_claims_to():

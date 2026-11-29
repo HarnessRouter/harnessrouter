@@ -20,7 +20,12 @@ import urllib.parse
 
 # Azure OpenAI is the one provider measured (Realtime Harness design §1.7, gpt-realtime-2.1). OpenAI
 # speaks the same wire and is added when it has a measured column.
-PROVIDERS = {"azure-foundry"}
+PROVIDERS = {"azure"}
+# The name the gateway sends on the turn: its wiring table's value for an Azure OpenAI connection, sent as it
+# is (app.py's turn body carries conn["provider"]; _RUNNER_VENDOR is used only to look up model tables), the
+# same name every other base's Azure turn carries. "azure-foundry" is the connection's own vendor name: a
+# caller that sends it means the same provider.
+PROVIDER_ALIASES = {"azure-foundry": "azure"}
 DEFAULT_MODEL = "gpt-realtime-2.1"
 PYTHON = os.environ.get("HR_REALTIME_PYTHON", "/data/agent-tools/realtime-venv/bin/python")
 DRIVER = str(pathlib.Path(__file__).with_name("realtime_driver.py"))
@@ -67,7 +72,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     for the socket, which carries no credential. The harness's instructions travel in the job: this
     base reads no workspace file (the systemone precedent)."""
     from fastapi import HTTPException
-    pr = provider or "azure-foundry"
+    pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
         raise HTTPException(400, f"unknown realtime provider '{pr}' (one of {sorted(PROVIDERS)})")
     if not auth.api_key or not auth.base_url:
