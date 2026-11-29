@@ -74,7 +74,7 @@ def test_the_driver_gets_the_placeholder_the_mint_through_the_relay_and_the_sock
     assert job["mcp_servers"] == [{"name": "desk", "url": "https://x/mcp"}, {"name": "local", "command": "node"}]
     assert job["tools_disabled"] == ["refund"] and job["max_turns"] == 3 and job["timeout_seconds"] == 40
     assert job["agent_doc"] == "Be brief." and job["resume_session_id"] == "rt_1" and job["partial"] is True
-    assert job["model"] == "gpt-realtime-2-1" and job["provider"] == "azure-foundry" and job["cwd"] == "/ws"
+    assert job["model"] == "gpt-realtime-2-1" and job["provider"] == "azure" and job["cwd"] == "/ws"
 
 
 def test_a_turn_with_nothing_optional_says_so_in_plain_values():

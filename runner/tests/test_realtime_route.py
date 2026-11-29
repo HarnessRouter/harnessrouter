@@ -236,7 +236,7 @@ def test_a_connection_with_nothing_to_dial_is_refused_and_leaves_no_route(tmp_pa
 def test_the_registration_points(tmp_path):
     b = rs.BACKENDS["realtime"]
     assert b["normalize"] is rs._claude_passthrough          # the driver emits claude's stream-json itself
-    assert b["providers"] == sorted(rb.PROVIDERS) == ["azure-foundry"]
+    assert b["providers"] == sorted(rb.PROVIDERS) == ["azure"]
     assert b["default_model"] == rb.DEFAULT_MODEL == "gpt-realtime-2.1"
     assert not b.get("remote")                               # one process per turn on this box, like every local base
     assert b.get("stop_grace") is True and rs._stops_with_grace("realtime")   # but its stop is a SIGTERM first
