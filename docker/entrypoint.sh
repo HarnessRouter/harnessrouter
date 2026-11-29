@@ -1062,24 +1062,22 @@ if have != sys.argv[1]:
 
 # The Realtime Harness (github.com/HarnessRouter/RealtimeHarness, Apache-2.0): a harness for
 # realtime speech models, on Pipecat (BSD-2-Clause). The realtime base runs one text turn of it per
-# process, runner/realtime_driver.py. OPT-IN: it is not in the default HR_BACKENDS above, because
-# its tree is Pipecat's (numpy, numba, onnxruntime among its 70 distributions) and an instance that
-# runs no realtime model should not carry it; add `realtime` to HR_BACKENDS to install it.
-# Its own venv, for the reason systemone has one and one more: its MCP SDK is a major version ahead
-# of the runner's. From docker/locks/realtime.lock.txt, rebuilt when the pin or the lock moves.
-# The project has no release yet, so the pin is a COMMIT of its main branch (the systemone
-# precedent: a commit cannot be moved), fetched as GitHub's source archive of it, whose sha256 the
-# lock holds. Two distributions of the lock are built here, by the base's install uid with
-# setuptools from build.lock.txt: that archive, and docopt (a dependency of Pipecat's num2words),
-# which publishes no wheel.
-REALTIME_REF="${HR_REALTIME_REF:-9749de1adff8e36529c6a24da28313ee73e8c481}"
+# process, runner/realtime_driver.py, and relayed voice calls run on it beside the gateway. OPT-IN: it is
+# not in the default HR_BACKENDS above, because its tree is Pipecat's (numpy, numba, onnxruntime among
+# them) and an instance that runs no realtime model should not carry it; add `realtime` to HR_BACKENDS.
+# Its own venv, for the reason systemone has one and one more: its MCP SDK is a major version ahead of
+# the runner's. From docker/locks/realtime.lock.txt: the release wheel by URL and sha256, as systemone's,
+# and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
+# two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
+# "License"), so the venv holds none of them.
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.1.0}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
-REALTIME_SPEC="${HR_REALTIME_SPEC:-realtime-harness @ https://github.com/HarnessRouter/RealtimeHarness/archive/${REALTIME_REF}.tar.gz}"
+REALTIME_SPEC="${HR_REALTIME_SPEC:-realtime-harness @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v${REALTIME_PIN}/realtime_harness-${REALTIME_PIN}-py3-none-any.whl}"
 REALTIME_REQS=("$REALTIME_SPEC")
 install_realtime() {
   # A failed install leaves NO venv behind: the executable is the definition of installed.
-  install_pinned_venv realtime "${HR_REALTIME_BASE_PYTHON:-python3}" "$TOOLS/realtime-venv" "realtime-harness,docopt" "${REALTIME_REQS[@]}"     || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  install_pinned_venv realtime "${HR_REALTIME_BASE_PYTHON:-python3}" "$TOOLS/realtime-venv" "" "${REALTIME_REQS[@]}"     || { rm -rf "$TOOLS/realtime-venv"; return 1; }
   # Every name runner/realtime_driver.py takes from the package, and the two libraries a turn
   # runs on: an install that cannot import them is a base that dies on its first turn.
   iu "$TOOLS/realtime-venv/bin/python" -c '
@@ -1089,6 +1087,15 @@ from realtime_harness.textturn import Listener, TurnResult, run_text_turn  # noq
 from realtime_harness.tools import ToolExecutor  # noqa: F401
 import mcp, pipecat, websockets  # noqa: F401
 ' || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  # the version it reports is the one pinned (an override says it is unverified, and is still checked), and
+  # the command a relayed call's harness is started with is there
+  iu "$TOOLS/realtime-venv/bin/python" -I -c '
+import sys, realtime_harness
+have = realtime_harness.__version__
+if have != sys.argv[1]:
+    sys.exit(f"realtime-harness reports {have}, wanted {sys.argv[1]}")
+' "$REALTIME_PIN" || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  [ -x "$TOOLS/realtime-venv/bin/rth" ] || { echo "realtime: no rth command in the venv"; rm -rf "$TOOLS/realtime-venv"; return 1; }
 }
 
 # Agent Zero, MIT (agent0ai/agent-zero), pinned to v2.13 — a FRAMEWORK, not a CLI.
@@ -2155,7 +2162,7 @@ install_backends() {
   fi
   [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
   if wanted realtime && ! current realtime "$(pinned_ident realtime "${REALTIME_REQS[@]}")"; then
-    echo "[harnessrouter] installing the Realtime Harness ${REALTIME_REF:0:7} (Apache-2.0), ~540 MB…"
+    echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
     install_base realtime "Realtime Harness" install_realtime || true
   fi
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"

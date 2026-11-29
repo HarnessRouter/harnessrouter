@@ -132,11 +132,11 @@ def test_no_lock_names_another_index_or_an_unnamed_url():
     """A lock line is a distribution and its hashes, nothing else: an --index-url, --extra-index-url,
     --find-links or --trusted-host in a lock would move where pip fetches from, under the same hashes'
     authority. A direct URL is allowed only for the two distributions that have no PyPI release here:
-    opensquilla's and systemone's release wheels, and realtime's commit archive, all on github.com and
+    the release wheels of opensquilla, systemone and the Realtime Harness, all on github.com and
     all hashed."""
     named = {"opensquilla": "https://github.com/TokenRhythm/opensquilla/releases/download/",
              "systemone-harness": "https://github.com/HarnessRouter/SystemOneHarness/releases/download/",
-             "realtime-harness": "https://github.com/HarnessRouter/RealtimeHarness/archive/"}
+             "realtime-harness": "https://github.com/HarnessRouter/RealtimeHarness/releases/download/"}
     for path in sorted(LOCKS.glob("*.lock.txt")):
         for line in path.read_text().splitlines():
             s = line.strip()
