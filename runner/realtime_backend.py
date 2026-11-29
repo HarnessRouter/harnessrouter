@@ -82,6 +82,7 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            "resume_session_id": resume_session_id or "",
            "mcp_servers": [s for s in (mcp_servers or []) if isinstance(s, dict) and (s.get("url") or s.get("command"))],
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
+           # the cap the runner enforces on the turn, which the driver ends itself before
            "max_turns": max_turns, "timeout_seconds": timeout_seconds,
            "agent_doc": agent_doc or "", "partial": bool(partial),
            # what the runner wrote into the workspace for this turn (server.py _write_skills): each

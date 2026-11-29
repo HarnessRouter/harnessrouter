@@ -15,7 +15,9 @@ What these pin:
       with nothing to dial before a route exists
   the registration points: the passthrough normaliser, no instruction file composed (the
       instructions travel in the job), a session probe that reads the workspace, a step budget of
-      the driver's own, and not a remote backend
+      the driver's own, and not a remote backend, but a stop with a grace: the driver is sent
+      SIGTERM first, so it saves the session and says its result before the kill
+  the driver is told the cap the runner enforces, not the caller's figure
 
 The driver's own behaviour is in test_realtime_driver.py, and the module's pure parts in
 test_realtime_backend.py; neither imports the runner.
@@ -23,8 +25,11 @@ test_realtime_backend.py; neither imports the runner.
 import http.server
 import json
 import pathlib
+import signal
+import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -233,6 +238,7 @@ def test_the_registration_points(tmp_path):
     assert b["providers"] == sorted(rb.PROVIDERS) == ["azure-foundry"]
     assert b["default_model"] == rb.DEFAULT_MODEL == "gpt-realtime-2.1"
     assert not b.get("remote")                               # one process per turn on this box, like every local base
+    assert b.get("stop_grace") is True and rs._stops_with_grace("realtime")   # but its stop is a SIGTERM first
     # its instructions travel in the job: no workspace file is composed for it
     assert rs._compose_agent_doc(str(tmp_path), "realtime", "Be brief.", []) == ""
     # a lost session is said: the probe reads the workspace, where the driver keeps it
@@ -269,3 +275,49 @@ def test_the_skills_the_runner_writes_are_the_ones_the_driver_reads(tmp_path):
     # and the job the driver is started with carries those entries (realtime_backend.build)
     import inspect
     assert "skills=installed_skills" in inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
+
+
+# ── the stop and the cap ──
+def test_a_stop_is_a_sigterm_with_a_grace_so_the_driver_says_its_result(tmp_path, monkeypatch):
+    """The runner's own path, on a realtime turn: a cancel sends SIGTERM and keeps reading stdout
+    through the grace, so the driver's result (with the usage the provider counted) is in the record.
+    Killed at once, the turn had no result and no usage, and its session file was whatever it was.
+    The child stands in for the driver: on SIGTERM it prints its result and exits."""
+    child = ("import json, signal, sys, time\n"
+             "def h(*a):\n"
+             "    print(json.dumps({'type': 'result', 'subtype': 'incomplete', 'is_error': False, 'result': 'so far',"
+             " 'reason': 'cancelled', 'usage': {'input_tokens': 60, 'output_tokens': 30}}), flush=True)\n"
+             "    sys.exit(0)\n"
+             "signal.signal(signal.SIGTERM, h)\n"
+             "print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 'rt_1'}), flush=True)\n"
+             "time.sleep(30)\n")
+    rec = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
+           "backend": "realtime", "model": MODEL}
+    monkeypatch.setitem(rs._turns, "trt", rec)
+    t = threading.Thread(target=rs._run_turn_bg, args=("trt", [sys.executable, "-c", child], {}, str(tmp_path),
+                                                       rs._claude_passthrough, MODEL, 60))
+    t.start()
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not rec["events"]:
+        time.sleep(0.02)
+    assert rs.cancel_turn("trt")["cancelled"] is True
+    t.join(timeout=15)
+    assert rec["done"] and rec["status"] == "cancelled" and rec["exit_code"] == 0      # SIGTERM, handled
+    res = [e for e in rec["events"] if e.get("type") == "result"]
+    assert res and res[-1]["usage"] == {"input_tokens": 60, "output_tokens": 30} and res[-1]["result"] == "so far"
+    # and the runner's own wall-clock cap takes the same road
+    p = subprocess.Popen([sys.executable, "-c", child], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    assert json.loads(p.stdout.readline())["subtype"] == "init"
+    rs._stop_proc(p, {"backend": "realtime", "turn_id": ""})
+    assert p.wait(timeout=5) == 0 and json.loads(p.stdout.readline())["reason"] == "cancelled"
+
+
+def test_the_driver_is_told_the_cap_the_runner_enforces():
+    """The runner kills a turn at min(timeout_seconds, MAX_TURN_SECONDS) after the spawn; the driver
+    ends its own turn before that, so it is handed that figure, and one even when the caller set none."""
+    assert rs._turn_cap(None) == rs.MAX_TURN_SECONDS and rs._turn_cap(0) == rs.MAX_TURN_SECONDS
+    assert rs._turn_cap(40) == 40 and rs._turn_cap(rs.MAX_TURN_SECONDS + 1) == rs.MAX_TURN_SECONDS
+    import inspect
+    branch = inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
+    assert "timeout_seconds=_turn_cap(req.timeout_seconds)" in branch
+    assert "cap = _turn_cap(timeout_seconds)" in inspect.getsource(rs._run_turn_proc)

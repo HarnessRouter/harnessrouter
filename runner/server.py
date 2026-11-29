@@ -16101,8 +16101,11 @@ BACKENDS = {
               "normalize": roder_backend.normalize},
     # A text turn on a realtime speech model, run by the Realtime Harness in a one-turn driver that
     # emits claude's stream-json itself, so its normaliser is the passthrough, as systemone's is.
+    # `stop_grace`: a stop (a cancel, the wall-clock cap) is a SIGTERM with a grace before the kill,
+    # as a remote backend's is (_stop_proc), so the driver saves the session and reports the usage
+    # the provider counted. The process is still this box's: it is not `remote`.
     "realtime": {"providers": sorted(realtime_backend.PROVIDERS), "default_model": realtime_backend.DEFAULT_MODEL,
-                 "normalize": _claude_passthrough},
+                 "normalize": _claude_passthrough, "stop_grace": True},
     # jcode's NDJSON is its OWN schema (src/cli/commands.rs emit_ndjson_event), including a `tokens`
     # event the turn has to ACCUMULATE because its own `done.usage` holds only the last request's.
     "jcode": {"providers": sorted(JCODE_PROVIDERS), "default_model": JCODE_DEFAULT_MODEL,
@@ -16331,6 +16334,14 @@ def _descendant_pids(root: int) -> list[int]:
 _REMOTE_STOP_GRACE_S = float(os.environ.get("HR_REMOTE_STOP_GRACE_S", "5") or 5)
 
 
+def _stops_with_grace(backend: str) -> bool:
+    """Whether a backend's stop is a SIGTERM and a grace before the kill (_stop_proc): a remote one,
+    which cancels its runtime elsewhere, and one whose driver keeps state of its own to save and a
+    result to say on its way out (`stop_grace`: realtime)."""
+    spec = BACKENDS.get(backend) or {}
+    return bool(spec.get("remote") or spec.get("stop_grace"))
+
+
 def _stop_proc(proc: subprocess.Popen, rec: dict) -> None:
     """End a turn's process the way its backend needs.
 
@@ -16339,11 +16350,11 @@ def _stop_proc(proc: subprocess.Popen, rec: dict) -> None:
     the client leaves that runtime running and billing. So for a backend whose registry entry says
     `remote`, SIGTERM goes to the driver first and it has _REMOTE_STOP_GRACE_S to cancel the remote
     turn and say so on stdout — the reader loop is still draining, so the line reaches the record —
-    before the kill the local backends get at once. The same path serves a cancel and the wall-clock
-    cap. SIGTERM precedes the SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a
-    handler."""
-    spec = BACKENDS.get(str(rec.get("backend") or "")) or {}
-    if spec.get("remote") and proc.poll() is None:
+    before the kill the local backends get at once. A backend whose entry says `stop_grace` gets
+    the same order for its own reason: its driver saves its state and says its result on the way
+    out (realtime). The same path serves a cancel and the wall-clock cap. SIGTERM precedes the
+    SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a handler."""
+    if _stops_with_grace(str(rec.get("backend") or "")) and proc.poll() is None:
         try:
             proc.send_signal(signal.SIGTERM)
         except Exception:  # noqa: BLE001
@@ -16482,6 +16493,13 @@ def _run_turn_bg(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, m
         _prompt_discard(prompt_io)
 
 
+def _turn_cap(timeout_seconds: int | None) -> int:
+    """A turn's wall-clock cap in seconds: the caller's timeout_seconds, bounded by MAX_TURN_SECONDS.
+    The clock starts at the spawn (_run_turn_proc). A driver that ends its own turn before the cap is
+    handed this, never the caller's figure (realtime_driver.py)."""
+    return min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
+
+
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
@@ -16556,7 +16574,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         _kill_proc_tree(proc, turn_id)   # Stop raced the spawn — kill immediately, not at pipe EOF
     # Hard wall-clock cap — the caller's timeout_seconds (harness config / request override),
     # bounded by the global MAX_TURN_SECONDS ceiling (resource abuse backstop).
-    cap = min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
+    cap = _turn_cap(timeout_seconds)
     killer = threading.Timer(cap, _kill_capped, args=(proc, rec))
     killer.daemon = True
     killer.start()
@@ -18957,7 +18975,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
                                                       for s in (req.mcp_servers or [])],
                                          tools_disabled=req.tools_disabled, max_turns=req.max_turns,
-                                         timeout_seconds=req.timeout_seconds, agent_doc=agent_doc,
+                                         timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
                                          partial=bool(req.partial_messages), skills=installed_skills)
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
@@ -19202,7 +19220,7 @@ def cancel_turn(turn_id: str, identifier: str = "") -> dict:
     rec["cancelled"] = True
     proc = rec.get("proc")
     if proc is not None:
-        if (BACKENDS.get(str(rec.get("backend") or "")) or {}).get("remote"):
+        if _stops_with_grace(str(rec.get("backend") or "")):
             # the grace is waited on a thread of its own, so this answer is not held for it
             threading.Thread(target=_stop_proc, args=(proc, rec), daemon=True).start()
         else:
