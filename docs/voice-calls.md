@@ -238,7 +238,7 @@ device ══ audio and events, WebSocket ══▶ Realtime Harness ══ the 
 | Who can change the call's instructions and tools | The browser, with `session.update` | Nobody: the harness keeps what the gateway handed it, and a device can only mute, cancel an answer and hang up |
 | Ending a call | The record and the meter stop; the gateway cannot hang up | The gateway tells the harness, and the device's connection closes |
 | Tools | The browser passes each call to the tool calls route | The harness runs them at the plugs server; the tool calls route runs nothing |
-| Billed by | The clock | The tokens the provider reported for each turn; the clock when it reported none |
+| Billed by | The clock | The tokens the provider reported for the call; the clock when the harness's record does not report them |
 | What was said | Not kept | Kept in the session's conversation |
 | Page tools (`client_tools`) | Yes | Refused with `422` |
 | The device connects over | WebRTC, to Azure | WebSocket, to the harness |
@@ -266,11 +266,22 @@ out $64. Usage says how many input tokens were cached, not how many of those wer
 cached ones are counted against the text first. The figure is therefore never under what the
 provider charges for the same tokens, and can be over it. It is still capped by `max_cost_usd`.
 
-Three cases are told apart at the end of a relayed call. The harness's record holds turns: their
-tokens are billed. The record is read and holds no turn, because nobody spoke and the model
-generated nothing: the call is billed nothing. The record cannot be read, or no turn in it reported
-usage: the clock bills it, as a direct call, so a call is never free because a read failed. The line
-that logs a call's end says which (`billed_by=tokens` or `billed_by=clock`).
+At the end of a relayed call the gateway reads the harness's record of it, and bills it one of three
+ways:
+
+- **By its tokens**, when the record reports some: the call's own usage total (`usage`, kept by a
+  harness that counts usage whether or not a turn was open to take it) or the sum of its turns',
+  whichever is more.
+- **Nothing**, only when the record says nothing happened at all: no turn, nothing the caller said
+  waiting for an answer (`unanswered_input` empty), and the call's usage total present and empty.
+- **By the clock**, as a direct call, in every other case: the record cannot be read, or it holds
+  turns or words with no usage, or it does not say whether anything was used. A harness that keeps
+  no call total cannot say so: there, a caller who cuts off every answer before its first word leaves
+  a record with no turn (the provider transcribed and generated all the same), and the call is billed
+  by the clock. So a call is never free because a read failed or a record could not tell.
+
+The line that logs a call's end says which (`billed_by=tokens` or `billed_by=clock`; a call billed
+nothing logs `billed_by=tokens` with `turns=0`).
 
 **What was said.** When the call ends, each turn is written as one of the session's response
 records: the person's words, the model's, and each tool call with its answer. Audio is never kept.

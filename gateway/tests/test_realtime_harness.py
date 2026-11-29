@@ -50,6 +50,9 @@ class Harness:
         self.calls: list[httpx.Request] = []
         self.create_status, self.turns, self.down = 201, [dict(t) for t in TURNS], False
         self.order: list[str] = []
+        # fields of the call's record beside its turns: a harness that keeps the call's own usage total says
+        # {"usage": ..., "unanswered_input": [...]}; an older one says neither
+        self.record: dict = {}
 
     def handle(self, r: httpx.Request) -> httpx.Response:
         self.calls.append(r)
@@ -68,7 +71,8 @@ class Harness:
             return httpx.Response(200, json={"id": "hsess_relay1", "status": "ended"})
         if r.method == "GET" and r.url.path == "/v1/sessions/hsess_relay1":
             self.order.append("read")
-            return httpx.Response(200, json={"id": "hsess_relay1", "status": "ended", "responses": self.turns})
+            return httpx.Response(200, json={"id": "hsess_relay1", "status": "ended", "responses": self.turns,
+                                             **self.record})
         return httpx.Response(404, json={"error": {"code": "session_not_found"}})
 
     def body(self, i: int = 0) -> dict:
@@ -313,14 +317,65 @@ def test_a_call_whose_turns_report_no_usage_is_billed_by_the_clock(r):
     assert r.records[sid]["rt_billed_by"] == "clock" and len(r.kept) == 1
 
 
-def test_a_call_in_which_nothing_was_said_is_billed_nothing(r):
-    r.rth.turns = []
+def test_a_call_in_which_nothing_was_said_or_used_is_billed_nothing(r):
+    # the record says so in full: no turn, nothing the caller said left unanswered, and no usage on the call
+    r.rth.turns, r.rth.record = [], {"usage": None, "unanswered_input": []}
     sid = r.create(max_minutes=1)["session_id"]
     r.now[0] = T0 + 60
     assert r.end(sid) == {"minutes": 1.0, "spend_usd": 0.0}                # not the clock's $0.10
     rec = r.records[sid]
     assert rec["rt_billed_by"] == "tokens" and rec["rt_turns"] == "0" and r.kept == []
     assert [(u[1], u[2]) for u in r.posted] == [(rp.METRIC, 0.0)]
+
+
+CALL_USAGE = {"input_tokens": 4000, "output_tokens": 900, "total_tokens": 4900, "cache_read_tokens": 0,
+              "input_audio_tokens": 3500, "output_audio_tokens": 800}
+CALL_USAGE_USD = (500 * 4.00 + 3500 * 32.00 + 100 * 24.00 + 800 * 64.00) / 1_000_000
+SAID = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Read me the list."}]}]
+
+
+def test_a_caller_who_cancels_every_answer_on_a_harness_that_keeps_no_call_total_is_billed_by_the_clock(r):
+    # no turn opened (each answer was cut off before its first word), so the harness dropped the usage and the
+    # record holds no turn: the provider still transcribed and generated, and the call is not free
+    r.rth.turns = []
+    sid = r.create(max_minutes=30)["session_id"]
+    r.now[0] = T0 + 30 * 60
+    assert r.end(sid) == {"minutes": 30.0, "spend_usd": 3.0}
+    assert r.records[sid]["rt_billed_by"] == "clock"
+
+
+def test_a_caller_who_cancels_every_answer_is_billed_the_calls_own_usage(r):
+    r.rth.turns, r.rth.record = [], {"usage": dict(CALL_USAGE), "unanswered_input": SAID}
+    sid = r.create(max_minutes=30)["session_id"]
+    r.now[0] = T0 + 30 * 60
+    assert r.end(sid) == {"minutes": 30.0, "spend_usd": round(CALL_USAGE_USD, 6)}
+    assert r.records[sid]["rt_billed_by"] == "tokens"
+
+
+def test_words_waiting_for_an_answer_with_no_usage_reported_are_billed_by_the_clock(r):
+    r.rth.turns, r.rth.record = [], {"usage": None, "unanswered_input": SAID}
+    sid = r.create()["session_id"]
+    r.now[0] = T0 + 60
+    assert r.end(sid) == {"minutes": 1.0, "spend_usd": 0.1} and r.records[sid]["rt_billed_by"] == "clock"
+
+
+def test_the_calls_own_total_is_billed_when_it_is_more_than_its_turns(r):
+    r.rth.record = {"usage": dict(CALL_USAGE), "unanswered_input": []}
+    sid = r.create()["session_id"]
+    assert r.end(sid)["spend_usd"] == round(max(CALL_USAGE_USD, TURNS_USD), 6)
+    r2_sid = r.create()["session_id"]
+    r.rth.record = {"usage": {"input_tokens": 1, "output_tokens": 0}, "unanswered_input": []}
+    assert r.end(r2_sid)["spend_usd"] == round(TURNS_USD, 6)                # never under what the turns say
+
+
+@pytest.mark.parametrize("record", [{"usage": "junk", "unanswered_input": []}, {"unanswered_input": []},
+                                    {"usage": None}, {"usage": None, "unanswered_input": "no"}],
+                         ids=["junk-usage", "no-usage-field", "no-unanswered-field", "junk-unanswered"])
+def test_a_record_that_cannot_say_nothing_happened_is_billed_by_the_clock(r, record):
+    r.rth.turns, r.rth.record = [], record
+    sid = r.create()["session_id"]
+    r.now[0] = T0 + 60
+    assert r.end(sid) == {"minutes": 1.0, "spend_usd": 0.1} and r.records[sid]["rt_billed_by"] == "clock"
 
 
 def test_a_record_that_does_not_say_it_has_no_turns_is_not_read_as_a_silent_call(r):

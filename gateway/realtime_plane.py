@@ -519,22 +519,33 @@ class HarnessRealtime:
             await self._ask("POST", f"/v1/sessions/{urllib.parse.quote(rid)}/cancel")      # hangs up: the device's socket closes
 
     async def usage(self, ref: dict) -> Usage | None:
-        """What the call's turns used. Three cases, told apart on purpose:
+        """What the call used, from the harness's record of it. None (the clock meters) unless the record
+        says, one of two ways:
 
-        - the harness's record of the call cannot be read: None, and the clock meters, so a call is never
-          free because a read failed;
-        - the record is read and holds no turn: nothing was said, the model generated nothing, and the call
-          is billed nothing. (The clock billed such a call its whole length, more than one in which people
-          talked: measured 2026-11-27, a silent minute $0.10 against a nine second exchange $0.0044.);
-        - the record holds turns: their tokens, or None when not one of them reported usage."""
+        - tokens were used: the call's own total (`usage`, which a harness that keeps one counts whether or
+          not a turn was open to take it) or its turns' sum, whichever is more;
+        - nothing at all happened: no turn, nothing the caller said waiting for an answer
+          (`unanswered_input`), and the call's total present and empty. Only then is a call billed nothing.
+
+        A record that cannot be read, or that says neither, is billed by the clock: a call is never free
+        because a read failed or a record could not tell. That is the case for a caller who cuts off every
+        answer before its first word on a harness that keeps no call total: no turn opens, the provider still
+        transcribed and generated, and the record holds no turn and no usage."""
         doc = await self._session(ref)
         if doc is None:
             return None
         turns = [r for r in doc.get("responses") or [] if isinstance(r, dict)]
-        if not turns and isinstance(doc.get("responses"), list):
-            return Usage(0.0, {"tokens": {}, "turns": 0})
-        priced = tokens_usd(turns)
-        return Usage(priced[0], {"tokens": priced[1]}) if priced else None
+        total = doc.get("usage") if isinstance(doc.get("usage"), dict) else None
+        priced = [x for x in (tokens_usd(turns), tokens_usd([{"usage": total}]) if total is not None else None)
+                  if x and any(x[1].values())]
+        if priced:
+            usd, counted = max(priced, key=lambda x: x[0])
+            return Usage(usd, {"tokens": counted, "turns": len(turns)})
+        unanswered = doc.get("unanswered_input")
+        silent = (isinstance(doc.get("responses"), list) and not turns
+                  and "usage" in doc and (doc["usage"] is None or total is not None)
+                  and isinstance(unanswered, list) and not unanswered)
+        return Usage(0.0, {"tokens": {}, "turns": 0}) if silent else None
 
     async def transcript(self, ref: dict) -> list[dict] | None:
         doc = await self._session(ref)
