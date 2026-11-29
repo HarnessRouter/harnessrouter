@@ -17872,6 +17872,38 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             os.unlink(spool_path)
 
 
+def _hydrate_prepare(identifier: str) -> str:
+    _reap_workspaces(keep=_SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default")
+    ws = _ws(identifier)
+    pathlib.Path(ws).mkdir(parents=True, exist_ok=True)
+    _isolate_session(ws)
+    return ws
+
+
+def _hydrate_restore(identifier: str, ws: str, spool_path: str, nbytes: int, sha: str) -> tuple[bool, int]:
+    ws_path = pathlib.Path(ws)
+    # Warm-pool sandboxes are REUSED across sessions, so /workspace may hold a PRIOR session's
+    # files (incl. another tenant's). Wipe it before restoring so this session starts from
+    # exactly its own checkpoint (or empty) — multi-tenant isolation, not best-effort.
+    # The marker goes first: a restart in the middle of the wipe or the untar must not leave it
+    # vouching for a half-restored folder, now that it outlives a restart.
+    _ws_marker_clear(identifier)
+    _ws_wipe(ws_path)
+    restored = False
+    if nbytes:
+        with open(spool_path, "rb") as tar_in:
+            tenv = _child_env()
+            proc = subprocess.run(_in_session(["tar", "xzf", "-", "-C", ws], ws, tenv), stdin=tar_in,
+                                  capture_output=True, env=tenv)
+        if proc.returncode != 0:
+            raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
+        restored = True
+    _ws_marker_set(identifier, sha if nbytes else "")
+    _git_ensure(ws)
+    n = sum(1 for p in ws_path.rglob("*") if ".git" not in p.parts)
+    return restored, n
+
+
 @app.post("/hydrate")
 async def hydrate(request: Request, identifier: str = "") -> dict:
     """Restore /workspace from a checkpoint tarball (the request body). Empty body = a fresh
@@ -17884,11 +17916,8 @@ async def hydrate(request: Request, identifier: str = "") -> dict:
     upload (client disconnect) raises during spooling and leaves the current workspace untouched."""
     if "branch_commit" in request.query_params:
         return await _hydrate_branch(request, identifier)
-    _reap_workspaces(keep=_SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default")
-    ws = _ws(identifier)
+    ws = await run_in_threadpool(_hydrate_prepare, identifier)
     ws_path = pathlib.Path(ws)
-    ws_path.mkdir(parents=True, exist_ok=True)
-    _isolate_session(ws)
     fd, spool_path = tempfile.mkstemp(suffix=".tgz", dir=SPOOL_DIR)   # OUTSIDE the workspace
     h = hashlib.sha256()
     nbytes = 0
@@ -17918,30 +17947,16 @@ async def hydrate(request: Request, identifier: str = "") -> dict:
             if held:
                 return {"ok": True, "skipped": True, "restored": False}
             return {"ok": True, "skipped": False}
-        # Warm-pool sandboxes are REUSED across sessions, so /workspace may hold a PRIOR session's
-        # files (incl. another tenant's). Wipe it before restoring so this session starts from
-        # exactly its own checkpoint (or empty) — multi-tenant isolation, not best-effort.
-        # The marker goes first: a restart in the middle of the wipe or the untar must not leave it
-        # vouching for a half-restored folder, now that it outlives a restart.
-        _ws_marker_clear(identifier)
-        _ws_wipe(ws_path)
-        restored = False
-        if nbytes:
-            with open(spool_path, "rb") as tar_in:
-                tenv = _child_env()
-                proc = subprocess.run(_in_session(["tar", "xzf", "-", "-C", ws], ws, tenv), stdin=tar_in,
-                                      capture_output=True, env=tenv)
-            if proc.returncode != 0:
-                raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
-            restored = True
-        _ws_marker_set(identifier, h.hexdigest() if nbytes else "")
+        # Off the event loop, as _hydrate_branch does: wipe, untar, _git_ensure and the file walk
+        # otherwise freeze every other session's polls and /healthz on this runner. run_in_threadpool
+        # keeps its CancelScope shielded until the worker returns, so spool_path is never unlinked
+        # while tar is still reading it.
+        restored, n = await run_in_threadpool(_hydrate_restore, identifier, ws, spool_path, nbytes, h.hexdigest())
     finally:
         try:
             os.unlink(spool_path)
         except OSError:
             pass
-    _git_ensure(ws)
-    n = sum(1 for p in pathlib.Path(ws).rglob("*") if ".git" not in p.parts)
     return {"ok": True, "restored": restored, "bytes_in": nbytes, "files": n, "workspace": ws}
 
 
@@ -19311,6 +19326,19 @@ def _remote_purge(ws: str, auth: Auth | None) -> dict | None:
             "done": report.get("done") or [], "failed": failed}
 
 
+def _remove_workspace(ws: str) -> bool:
+    uid = _session_uid(ws)
+    shutil.rmtree(ws, ignore_errors=True)
+    if uid is not None:
+        # the session's passwd/group entries were only ever for this folder
+        try:
+            subprocess.run(["userdel", f"hs{uid}"], capture_output=True)
+            subprocess.run(["groupdel", f"hs{uid}"], capture_output=True)
+        except OSError:
+            pass
+    return not os.path.isdir(ws)
+
+
 @app.delete("/workspace")
 async def delete_workspace(identifier: str = "", body: WorkspaceDelete | None = None) -> dict:
     """Remove a session's working folder for good (session delete, Sessions §6).
@@ -19340,16 +19368,8 @@ async def delete_workspace(identifier: str = "", body: WorkspaceDelete | None = 
     if not os.path.isdir(ws):
         return {"identifier": ident, "removed": False, "reason": "no folder"}
     remote = await run_in_threadpool(_remote_purge, ws, body.auth if body else None)
-    uid = _session_uid(ws)
-    shutil.rmtree(ws, ignore_errors=True)
-    if uid is not None:
-        # the session's passwd/group entries were only ever for this folder
-        try:
-            subprocess.run(["userdel", f"hs{uid}"], capture_output=True)
-            subprocess.run(["groupdel", f"hs{uid}"], capture_output=True)
-        except OSError:
-            pass
-    out = {"identifier": ident, "removed": not os.path.isdir(ws)}
+    removed = await run_in_threadpool(_remove_workspace, ws)
+    out = {"identifier": ident, "removed": removed}
     if remote is not None:
         out["remote"] = remote
     return out
