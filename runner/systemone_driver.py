@@ -109,6 +109,9 @@ def run_turn(job: dict, provider=None, emit=_emit) -> dict:
 
     notes: list[str] = []
     servers = [e for e in (_server_entry(s) for s in (job.get("mcp_servers") or [])) if e]
+    if job.get("memory_withheld"):
+        notes.append("The harness's memory is not offered to System One: its tools take free text, "
+                     "which no action can carry.")
     # The package's configuration (docs/dual-loop.md, Appendix B): config.yaml at the root the
     # environment's server runs from. Its instructions and gate replace the space's, its encoder
     # settings shape the state, its version rides the trace; the same file reaches the server as

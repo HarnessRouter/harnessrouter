@@ -12414,10 +12414,17 @@ def _build_systemone(provider: str, auth: Auth, model: str, prompt: str, cwd: st
         relay_base, relay_tok = _systemone_relay_route(pr, auth.base_url, auth.api_key)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["SYSTEMONE_API_KEY"] = auth.api_key or ""
+    # The platform's memory server is attached to every harness given a memory, and it is not an
+    # environment: its tools take free text (a memory's name, a query), which System One's compiler
+    # refuses, so as the first server it compiled to no action and failed every turn before the model
+    # was asked (#783). It is left out of the servers the driver treats as the environment, and the
+    # driver says so in the trace.
+    targets = [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")]
+    servers = [s for s in targets if not _has_platform_memory([s])]
     job = {"cwd": cwd, "model": model, "prompt": prompt, "provider": pr,
            "base_url": auth.base_url, "api_key": auth.api_key,
            "resume_session_id": resume_session_id,
-           "mcp_servers": [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")],
+           "mcp_servers": servers, "memory_withheld": len(servers) < len(targets),
            "tools_disabled": list(tools_disabled or []),
            "max_turns": max_turns, "timeout_seconds": timeout_seconds,
            "agent_doc": agent_doc or "", "metadata": metadata or None}

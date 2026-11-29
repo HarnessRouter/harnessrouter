@@ -57,6 +57,35 @@ def test_the_builder_hands_the_driver_a_placeholder_never_the_key():
     assert job["agent_doc"] == "be quick" and job["model"] == "typesafe/jev-1.13"
 
 
+MEMORY = {"name": "memories", "url": "https://gw.example/v1/mcp/memories?harness=chrn_x", "auth": "t"}
+
+
+def test_the_platform_memory_is_never_the_environment():
+    # #783: the memory server is attached to every harness given a memory; its tools take free text,
+    # System One compiles none of them, and as the first server it failed every turn
+    env: dict = {}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[MEMORY])
+    job = json.loads(env["HR_DRIVER_JOB"])
+    assert job["mcp_servers"] == [] and job["memory_withheld"] is True
+
+
+def test_with_the_memory_first_the_harnesss_own_server_is_the_environment():
+    env: dict = {}
+    desk = {"name": "desk", "url": "https://x/mcp"}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[MEMORY, desk])
+    job = json.loads(env["HR_DRIVER_JOB"])
+    assert job["mcp_servers"] == [desk] and job["memory_withheld"] is True
+
+
+def test_a_harness_without_a_memory_withholds_nothing():
+    env: dict = {}
+    server._build_systemone("openrouter", server.Auth(api_key="k", base_url="https://openrouter.ai/api/v1"),
+                            "typesafe/jev-1.13", "p", "/tmp/ws", env, mcp_servers=[{"name": "desk", "url": "https://x/mcp"}])
+    assert json.loads(env["HR_DRIVER_JOB"])["memory_withheld"] is False
+
+
 def test_an_unknown_provider_and_a_missing_base_url_are_refused():
     with pytest.raises(Exception, match="unknown systemone provider"):
         server._build_systemone("bedrock", server.Auth(api_key="k", base_url="https://x"), "m", "p", "/tmp", {})
@@ -130,6 +159,16 @@ def test_a_turn_is_init_then_a_call_and_result_per_action_then_the_sentence_and_
         # and the session's state is under the workspace, for the next turn
         sid = result["session_id"]
         assert (pathlib.Path(cwd) / ".harness" / "systemone" / sid / "environment.json").exists()
+
+
+def test_a_harness_whose_only_server_was_its_memory_runs_the_desk_and_says_why():
+    with tempfile.TemporaryDirectory() as cwd:
+        events = []
+        result = drv.run_turn(_job(cwd, memory_withheld=True), provider=RecordedProvider(_perfect), emit=events.append)
+        thinking = " ".join(e["message"]["content"][0]["thinking"] for e in events
+                            if e["type"] == "assistant" and e["message"]["content"][0]["type"] == "thinking")
+        assert "memory is not offered to System One" in thinking and "built-in order desk" in thinking
+        assert result["subtype"] == "success"
 
 
 def test_a_resumed_turn_continues_the_desk_from_where_it_stopped():
