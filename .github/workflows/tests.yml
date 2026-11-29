@@ -130,7 +130,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/realtime-venv"
           rt="$RUNNER_TEMP/realtime-venv/bin"
           "$rt/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/realtime.lock.txt
-          "$rt/python" -c "import realtime_harness, mcp, pipecat; import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left"
+          # what the lock left out is looked for before realtime_harness is imported: its stand-in for soxr then sits in sys.modules
+          "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, mcp, pipecat"
           "$rt/pip" install -q --disable-pip-version-check pytest pytest-asyncio
           "$rt/python" -m pytest runner/tests/test_realtime_driver.py -q -rs -p no:cacheprovider
 
