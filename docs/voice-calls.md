@@ -323,8 +323,15 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
   address. The console's own port carries no WebSocket, so the harness's port is published on its
   own (`-p 8790:8790`), behind TLS wherever the console is.
 
-This image does not start the harness yet. And the harness's other transport, WebRTC, is not used:
-its media library's wheels bundle GPL codecs.
+**The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER=harness` and no `HR_REALTIME_HARNESS_URL`,
+an instance that has the realtime base installed (`realtime` in `HR_BACKENDS`) starts the harness beside the
+gateway: as an unprivileged user, with an operator key made at that start and held by no file, listening on
+`HR_REALTIME_HARNESS_PORT` (8790). Publish that port behind TLS and give its address as
+`HR_REALTIME_HARNESS_PUBLIC_URL`. Only `/v1/realtime/connect` needs to be reachable from outside; the
+gateway reaches the rest on loopback. A harness that exits is started again, and the console and text turns
+go on without it.
+
+The harness's other transport, WebRTC, is not used: its media library's wheels bundle GPL codecs.
 
 ## Settings
 
@@ -341,6 +348,7 @@ its media library's wheels bundle GPL codecs.
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
 | `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `ws://` or `wss://`. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
+| `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
 
 ## What is verified, and what is not
