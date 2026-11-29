@@ -770,7 +770,16 @@ class Service:
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),
                 "rt_ref": json.dumps(minted.ref)}
-        await self.ports.put(sid, live)
+        if not await self.ports.put(sid, live):
+            # A call the record does not say is live would be refused its tools and its end, and metered by
+            # nothing: so it is not started. What was minted is ended where it can be (a harness hangs up; a
+            # direct call's secret is simply never handed out), and the record is closed as not started.
+            try:
+                await self.provider.end(minted.ref)
+            except Exception as e:  # noqa: BLE001 — the secret is not handed out either way
+                print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
+            await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
+            raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         rec.update(live)
         await self.ports.card(sid, rec)
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} tools={len(names)} "
@@ -918,7 +927,10 @@ class Service:
                      **({"rt_turns": str(len(turns))} if turns is not None else {})}
             if str(v.get("status")) != LIVE:
                 ended.pop("status")                       # a session deleted or retired keeps its status; its call is billed
-            await self.ports.put(sid, ended)
+            if not await self.ports.put(sid, ended):
+                # Unwritten, the call would read live for good while its usage was posted: so nothing is posted,
+                # and the claim is let go below, for the caller's retry or the sweep to end it.
+                raise _err(503, "server_error", "The call could not be ended just now. Try again.")
         except BaseException:
             await self.ports.unlock(claim)                # nothing was metered: the next asker ends it
             raise

@@ -219,6 +219,49 @@ def test_a_call_nothing_would_meter_is_not_minted(w):
     assert w.az.calls == []
 
 
+def _failing_put(w, which):
+    """The world's put, answering False on the writes numbered in `which` (1 is the first)."""
+    n, put = [0], w.svc.ports.put
+
+    async def flaky(sid, props):
+        n[0] += 1
+        return False if n[0] in which else await put(sid, props)
+    w.svc.ports.put = flaky
+
+
+def test_a_call_whose_record_cannot_be_marked_live_is_not_started_and_its_secret_is_not_handed_out(w):
+    _failing_put(w, {2})                                  # the record, then the write that marks the call live
+    e = _refused(lambda: w.create(max_minutes=5))
+    assert e.status_code == 503 and SECRET not in str(e.detail)
+    (sid, rec), = w.records.items()
+    assert rec["status"] == "failed" and rec["rt_open"] == "0" and rec["rt_end_reason"] == "not started"
+    w.now[0] = T0 + 600
+    assert asyncio.run(w.svc.sweep()) == 0 and w.posted == []
+    # and when the closing write fails too, the sweep closes the mint once its time is up, billing nothing
+    _failing_put(w, {2, 3})
+    with pytest.raises(HTTPException):
+        asyncio.run(w.svc.create(P, HID, HV, rp.SessionBody(max_minutes=1)))
+    (sid2,) = [k for k in w.records if k != sid]
+    assert w.records[sid2]["status"] == "minting" and w.records[sid2]["rt_open"] == "1"
+    w.svc.ports.put = w.put
+    w.now[0] += 61
+    asyncio.run(w.svc.sweep())
+    assert w.records[sid2]["status"] == "failed" and w.records[sid2]["rt_open"] == "0" and w.posted == []
+
+
+def test_an_end_whose_record_cannot_be_written_posts_nothing_and_can_be_asked_again(w):
+    sid = w.create()["session_id"]
+    w.now[0] = T0 + 60
+    w.put_ok = False
+    e = _refused(lambda: w.end(sid))
+    assert e.status_code == 503
+    assert w.posted == [] and w.records[sid]["status"] == "live" and w.records[sid]["rt_open"] == "1"
+    assert f"realtime-end::{sid}" not in w.locks          # the claim is let go: the next asker ends it
+    w.put_ok = True
+    assert w.end(sid) == {"minutes": 1.0, "spend_usd": 0.1}
+    assert len(w.posted) == 1 and w.records[sid]["status"] == "done"
+
+
 def test_no_azure_connection_means_not_set_up(w):
     w.connections = [w.connections[0]]
     e = _refused(w.create)

@@ -173,6 +173,20 @@ def test_a_harness_that_refuses_or_cannot_be_reached_starts_nothing_and_its_word
     assert [v["status"] for v in r.records.values()] == ["failed", "failed"] and r.posted == []
 
 
+def test_a_relayed_call_whose_record_cannot_be_marked_live_is_hung_up_and_its_token_not_handed_out(r):
+    n, put = [0], r.svc.ports.put
+
+    async def flaky(sid, props):
+        n[0] += 1
+        return False if n[0] == 2 else await put(sid, props)
+    r.svc.ports.put = flaky
+    e = _refused(r.create)
+    assert e.status_code == 503 and CONNECT_TOKEN not in str(e.detail)
+    assert r.rth.order == ["create", "cancel"]                          # what the harness started, it was told to end
+    (rec,) = r.records.values()
+    assert rec["status"] == "failed" and rec["rt_open"] == "0" and r.posted == []
+
+
 # ── tools ───────────────────────────────────────────────────────────────────────────────────────
 def test_the_tool_calls_route_runs_nothing_for_a_relayed_call(r):
     sid = r.create()["session_id"]

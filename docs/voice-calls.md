@@ -106,7 +106,9 @@ time only (`HR_REALTIME_SECRET_TTL_S`, default 120 seconds); the call then lasts
 or reaches `max_minutes`.
 
 The session's record is written before the provider is asked, so no call is started that nothing
-would meter. If the provider refuses, the record is closed as not started and nothing is billed.
+would meter. If the provider refuses, the record is closed as not started and nothing is billed. If the
+record cannot then be marked live, the call is not started either: the secret is not handed out, a
+Realtime Harness is told to hang up what it set up, and the answer is `503 server_error`.
 
 | Answer | When |
 |---|---|
@@ -141,7 +143,8 @@ gateway's plugs server has no such step, so it is never given here.
 
 Ends the call and meters it. Answers `{"minutes": 1.5, "spend_usd": 0.15}`. Asked again, it answers
 the same figures and meters nothing more. A call another request is ending at that moment answers
-`409 session_ending`.
+`409 session_ending`. When the end cannot be written on the session's record, it answers
+`503 server_error` and nothing is metered; asking again, or the sweep, ends it.
 
 Both session routes answer `404 session_not_found` for a session that is not a call, is not the
 caller's, or is deleted.
