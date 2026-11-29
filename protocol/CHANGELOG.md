@@ -2,6 +2,20 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2026-10-19, addition: a provider's refusal says why in `error.detail`
+
+A task that failed because the model provider refused its connection looked like any other failed
+task: the cause was only in the wording of `message`, so clients with automatic retries matched
+phrases, or retried failures that could not succeed. [Errors §3.4](versions/2026-10-19/errors.md#34-a-providers-refusal)
+now describes the `error.detail` a server reports for one: `reason` (`provider_key_refused`,
+`provider_quota_exhausted`, `provider_model_refused`, `provider_rate_limited`), `retryable`, and, when
+known, `retry_after_seconds`, `provider`, `status`, `model` and `connection`. The stream's `error`
+event carries the same `detail`. A server that relays the harness's model calls SHOULD end the task
+as soon as the provider refuses the task's model in a way no retry changes. Under
+[VERSIONING](VERSIONING.md), fields added to a response object and to an event fit within a version:
+`Error.detail` and `Event` already accept them, no code or event changes, and a client that ignores
+the new fields reads what it read before.
+
 ## 2026-10-19, addition: `GET /v1/bases` is described (#737)
 
 The reference server has long served `GET /v1/bases`, but no published schema described it. A

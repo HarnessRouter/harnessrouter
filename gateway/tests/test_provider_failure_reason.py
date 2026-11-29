@@ -71,8 +71,8 @@ def test_a_quota_that_passes_with_a_wait_is_a_rate_limit_and_an_empty_account_is
 def test_a_rate_limit_says_the_key_was_not_refused_and_to_wait():
     err = "tokenrouter: 429 Too Many Requests"
     said = gw._refusal_message(CONN, err)
-    assert said.startswith("tokenrouter rate-limited this task (too many requests for now; your key was not refused).")
-    assert "Wait a minute and try again." in said and said.endswith(err)
+    assert said.startswith("TokenRouter rate-limited this task (too many requests for now; your key was not refused).")
+    assert "Wait a minute and try again." in said and said.endswith(err + ".")
 
 
 @pytest.mark.parametrize("err,wait", [
@@ -88,9 +88,11 @@ def test_the_wait_the_provider_names_is_passed_on(err, wait):
 
 def test_an_empty_account_and_a_refused_model_say_what_to_do():
     quota = gw._refusal_message(CONN, "Error code: 429 - {'error': {'code': 'insufficient_quota'}}")
-    assert quota.startswith("Your tokenrouter account has no quota or credit left for this key; add credit with tokenrouter")
+    assert quota.startswith("Your TokenRouter account has no quota or credit left for this key: Error code: 429")
+    assert quota.endswith("Add credit with TokenRouter, or replace or remove this key under Bring Your Own Key.")
     model = gw._refusal_message(CONN, "tokenrouter 403: your key is not allowed to use model claude-opus-5")
-    assert model.startswith("tokenrouter refused this model for your key (the key itself was accepted). Choose another model")
+    assert model.startswith("TokenRouter refused this model for your key (the key itself was accepted): tokenrouter 403")
+    assert model.endswith("Choose another model, or enable this one for your account with TokenRouter.")
     for said in (quota, model):
         assert "was refused:" not in said
 
@@ -102,14 +104,16 @@ def test_a_custom_endpoint_is_called_by_the_connections_name():
     said = gw._refusal_message(custom, "429: Rate limit reached. Please try again in 2s.")
     assert said.startswith("My DeepSeek rate-limited this task (too many requests for now; your key was not refused).")
     said = gw._refusal_message(custom, "Error code: 429 - insufficient_quota")
-    assert said.startswith("Your My DeepSeek account has no quota or credit left for this key; add credit with My DeepSeek")
+    assert said.startswith("Your My DeepSeek account has no quota or credit left for this key: ")
+    assert said.endswith("Add credit with My DeepSeek, or replace or remove this key under Bring Your Own Key.")
     assert gw._refusal_message({"_vendor": "custom"}, "401 invalid api key").startswith("Your custom endpoint key was refused")
-    assert gw._refusal_message({**CONN, "name": "integration:My TR"}, "401 invalid api key").startswith("Your tokenrouter key was refused")
+    assert gw._refusal_message({**CONN, "name": "integration:My TR"}, "401 invalid api key").startswith("Your TokenRouter key was refused")
 
 
 def test_a_refused_key_reads_as_before_and_an_entra_connection_is_never_a_key():
     assert gw._refusal_message(CONN, "OpenAI API error (401): invalid api key") == \
-        "Your tokenrouter key was refused: OpenAI API error (401): invalid api key"
+        ("Your TokenRouter key was refused: OpenAI API error (401): invalid api key. "
+         "Check this key with TokenRouter, or replace or remove it under Bring Your Own Key.")
     entra = {"provider": "azure", "auth": "entra"}
     for err in ("hr API error (401): x", "429 rate limit", "429 insufficient_quota", "403: not allowed to use model gpt-5.4"):
         assert "key" not in gw._refusal_message(entra, err).replace(err, "")
@@ -143,5 +147,7 @@ def test_the_detail_carries_none_of_the_providers_text_and_other_failures_add_no
 
 def test_the_refusal_branch_sets_the_message_and_the_detail_together():
     src = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text()
-    i = src.index('rec["error_message"] = _refusal_message(conn, _last_err)')
-    assert 'rec["provider_failure"] = _provider_failure_detail(_last_err)' in src[i:i + 200]
+    i = src.index('rec["error_message"] = _refusal_message(conn, _last_err, _kind)')
+    assert 'rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,' in src[i:i + 200]
+    # the provider's words reach both without the key
+    assert '_last_err = _without_key(_last_err, str(conn.get("api_key") or ""))' in src[i - 400:i]
