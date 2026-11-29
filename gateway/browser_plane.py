@@ -117,6 +117,23 @@ class BrowserToolError(RuntimeError):
     """A call that ran and failed in a way the agent can act on."""
 
 
+def _flag(args: dict, key: str) -> bool:
+    value = args.get(key)
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if not value:
+            return False
+        if value in ("true", "false"):
+            return value == "true"
+    raise BrowserToolError(f"{key} must be true or false")
+
+
 # ── the vendor ───────────────────────────────────────────────────────────────────────────────
 def _vendor_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, timeout=60,
@@ -788,17 +805,18 @@ async def call(s: Session, name: str, args: dict):
         await _settled(s)
         return f"Clicked. Now at {await _where(s)}"
     if name == "type":
+        submit = _flag(args, "submit")
         loc = _target(s, args)
         await _mark(s, loc)
         text = str(args.get("text") or "")
         try:
             await loc.fill(text, timeout=15000)
-            if args.get("submit"):
+            if submit:
                 await loc.press("Enter")
                 await _settled(s)
         except Exception as e:  # noqa: BLE001
             raise BrowserToolError(f"Typing failed: {str(e).splitlines()[0][:160]}") from None
-        return f"Typed {len(text)} characters." + (f" Now at {await _where(s)}" if args.get("submit") else "")
+        return f"Typed {len(text)} characters." + (f" Now at {await _where(s)}" if submit else "")
     if name == "press_key":
         key = str(args.get("key") or "").strip()
         if not key:
@@ -829,8 +847,9 @@ async def call(s: Session, name: str, args: dict):
             return f"Waited {min(ms, budget)} ms."
         raise BrowserToolError("Say what to wait for: text, a selector or a number of milliseconds.")
     if name == "screenshot":
+        full_page = _flag(args, "full_page")
         try:
-            png = await page.screenshot(type="png", full_page=bool(args.get("full_page")))
+            png = await page.screenshot(type="png", full_page=full_page)
         except Exception as e:  # noqa: BLE001
             raise BrowserToolError(f"The screenshot failed: {str(e).splitlines()[0][:160]}") from None
         await registry.bump(s.sid, screenshots=1)

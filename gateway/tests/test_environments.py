@@ -5,6 +5,8 @@ rollback, the harness and task references, deletion."""
 from __future__ import annotations
 
 import io
+
+import httpx
 import json
 import os
 import sys
@@ -105,6 +107,43 @@ def test_an_archive_import_keeps_the_tree(api):
         {"run.py", "scripts/lib/util.py", "requirements.txt"}
     r = api.post(f"/v1/environments/{eid}/import", json={"git": {}})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize(("name", "content", "param", "secret", "message"), [
+    ("empty", b"", None, None, "body must be a JSON object"),
+    ("bad-json", b"{bad", None, None, "body must be a JSON object"),
+    ("bad-utf8", b"\xff", None, None, "body must be a JSON object"),
+    ("deeply-nested", b"[" * 200000, None, None, "body must be a JSON object"),
+    ("list", b"[1]", None, None, "body must be a JSON object"),
+    ("string", b'"s"', None, None, "body must be a JSON object"),
+    ("git-string", b'{"git": "https://github.com/a/b"}', "git", None, '`git` is an object such as'),
+    ("bad-replace", b'{"git": {"url": "https://x/y"}, "replace": "nope"}', "replace", None,
+     "`replace` is true or false"),
+    ("git-surrogate-url", b'{"git": {"url": "\\ud800"}}', "git.url", None, "`git.url` must contain valid Unicode"),
+    ("git-surrogate-ref", b'{"git": {"url": "https://h/r", "ref": "\\ud800"}}', "git.ref", None,
+     "`git.ref` must contain valid Unicode"),
+    ("secret", b'{"git": "https://token@example.com/a/b"}', "git", "token@example.com",
+     '`git` is an object such as'),
+    ("git-url-number", b'{"git": {"url": 123}}', "git.url", None, "`git.url` is text"),
+    ("git-url-list", b'{"git": {"url": ["https://github.com/a/b"]}}', "git.url", None, "`git.url` is text"),
+    ("git-url-bool", b'{"git": {"url": true}}', "git.url", None, "`git.url` is text"),
+    ("git-ref-object", b'{"git": {"url": "https://github.com/a/b", "ref": {"a": 1}}}', "git.ref", None, "`git.ref` is text"),
+])
+def test_an_invalid_json_import_body_is_a_safe_422(api, monkeypatch, name, content, param, secret, message):
+    eid = api.post("/v1/environments", json={"name": f"invalid-import-{name}"}).json()["id"]
+    called = []
+
+    async def recorder(*args, **kwargs):
+        called.append((args, kwargs))
+
+    monkeypatch.setattr(app, "_env_runner", recorder)
+    r = api.post(f"/v1/environments/{eid}/import", content=content, headers={"content-type": "application/json"})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "environment_invalid"
+    assert r.json()["error"]["param"] == param
+    assert message in r.json()["error"]["message"]
+    assert not secret or secret not in r.text
+    assert called == []
 
 
 def test_a_build_becomes_the_active_version_and_a_task_may_read_it(api):
@@ -370,3 +409,21 @@ def test_hosted_git_import_round_trips_ipv6_literal_urls_through_runner(api, mon
     assert https_cmd[:4] == ["git", "-c", "http.followRedirects=false", "clone"]
     assert ssh_cmd[:3] == ["git", "-c", "core.sshCommand=ssh -o HostName=2606:4700::6810:1 -o HostKeyAlias=2606:4700::6810:1"]
     assert scp_cmd[:3] == ["git", "-c", "core.sshCommand=ssh -o HostName=2606:4700::6810:1 -o HostKeyAlias=2606:4700::6810:1"]
+
+
+def test_a_null_replace_reads_as_false_like_an_absent_one(api, monkeypatch):
+    eid = api.post("/v1/environments", json={"name": "import-null-replace"}).json()["id"]
+    sent = []
+
+    async def runner(method, path, env_id, **kw):
+        sent.append(kw.get("params") or {})
+        return httpx.Response(200, json={"written": 0})
+
+    monkeypatch.setattr(app, "_env_runner", runner)
+
+    async def nothing_refused(url):
+        return None, ""
+    monkeypatch.setattr(app, "_git_url_refused", nothing_refused)
+    r = api.post(f"/v1/environments/{eid}/import", json={"git": {"url": "https://github.com/a/b"}, "replace": None})
+    assert r.status_code != 422, r.text
+    assert sent and sent[0].get("replace") == 0
