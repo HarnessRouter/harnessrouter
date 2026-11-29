@@ -27,7 +27,6 @@ import base64
 import http.server
 import json
 import pathlib
-import signal
 import subprocess
 import sys
 import threading

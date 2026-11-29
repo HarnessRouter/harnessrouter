@@ -1,7 +1,8 @@
 """One text turn on a realtime speech model, as a runner subprocess.
 
 Spawned per turn by server.py with the job in its environment, the one-process-per-turn contract
-every other backend keeps: the runner reads NDJSON off stdout and cancel is a process-group kill.
+every other backend keeps: the runner reads NDJSON off stdout, and a cancel is a SIGTERM, then a
+process-group kill after a grace (see below).
 Inside, the open-source Realtime Harness (github.com/HarnessRouter/RealtimeHarness) runs the turn:
 it opens the model's connection, gives it the harness's instructions and the tools of the
 harness's MCP servers, replays what the session has said so far, asks, runs every tool call the
@@ -22,15 +23,27 @@ client secret opens the WebSocket as a bearer, not only WebRTC.
 
 So the relay's taps see no model call, and the driver reports what they would have: the model the
 provider's own `session.created` names, and the usage its `response.done` events carry, summed
-over the turn. A provider that reports no usage leaves it empty; nothing is counted here.
+over the turn, both read off the socket as the harness reads it (ProviderEvents), so a turn cut
+short still has them. A provider that reports no usage leaves it empty; nothing is counted here.
 
 THE SESSION IS A FILE IN THE WORKSPACE: `.harness/realtime/<session>/items.json`, the items of
 every earlier turn. Each turn replays them to a new connection, so a follow-up and a turn after a
 sandbox recycle answer from the same history, and nothing of the session lives in a process.
 
+The file is written as the turn goes, after every answer and every tool result, beside and renamed,
+so a turn the runner kills still leaves what it finished: a tool call that ran is in the record and
+is not run again by the next turn. A turn whose prompt never reached the model (a refused mint, a
+socket that did not open) adds nothing to it, so a retry does not ask twice.
+
 The file is in the workspace, where more than this driver can write, so it is read as a claim and
 not as the truth: only a user's or the model's message, and a tool call with its answer for a tool
 this turn offers, is replayed. Anything else is left out and the turn says how many (system/notice).
+
+A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP. The runner's clock starts when it spawns this process;
+this one starts at import and ends the turn STOP_MARGIN_S before the cap the job names, so the
+record is saved and the result, with the usage the provider reported so far, is out before the
+runner stops the process. A stop from outside (a cancel, or the cap itself) is a SIGTERM with a
+grace (the registry entry's `stop_grace`, server.py _stop_proc), and ends the turn the same way.
 
 The events are Claude Code's stream-json, so the runner's passthrough normaliser reads them: one
 `tool_use` and one `tool_result` per tool call, the answer as assistant text (its deltas as
@@ -48,21 +61,34 @@ there is no shell here) is not offered and is named in `system/skills_unavailabl
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import pathlib
 import re
+import signal
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+# The turn's clock. The runner's starts at the spawn, a moment before this line; STOP_MARGIN_S
+# covers that as well as the turn's own ending.
+_STARTED = time.monotonic()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import realtime_skills  # noqa: E402
 
 SECRET_TTL_S = 120          # how long the minted secret may START a session; the turn opens it at once
 MINT_TIMEOUT_S = 20
+# The turn ends itself this long before the runner's cap (a quarter of the cap, for one under 12 s), so
+# its record is saved and its result is out before the runner stops the process.
+STOP_MARGIN_S = 3.0
+# How long a stopped turn is given to come back with the harness's own account of it (the provider's
+# answer to the cancel of the response in flight), before it is cut where it is.
+STOP_WAIT_S = 2.0
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 _SERVER_NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -81,7 +107,9 @@ def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TT
 
     `token` is the relay's placeholder; the relay replaces it with the connection's key. The body
     names the model and nothing else: the instructions and the tools are set on the connection
-    itself, by this process, so nothing about the harness is fixed in a credential."""
+    itself, by this process, so nothing about the harness is fixed in a credential. The relay does
+    not forward this body: it sends one of its own, for the turn's model and SECRET_TTL_S, once per
+    turn (server.py _realtime_mint), so this says what is asked and decides nothing."""
     body = json.dumps({"expires_after": {"anchor": "created_at", "seconds": int(ttl_s)},
                        "session": {"type": "realtime", "model": model}}).encode()
     req = urllib.request.Request(mint_url, data=body, method="POST", headers={
@@ -259,12 +287,182 @@ def left_out_note(unreplayable: int, not_offered: int) -> dict | None:
             "left_out": {"unreplayable": unreplayable, "tool_not_offered": not_offered}}
 
 
+def whole(items: list[dict]) -> list[dict]:
+    """This turn's items a later connection can be handed: the finished ones, and a tool call only
+    with its answer."""
+    done = [it for it in items if it.get("status") in (None, "completed")]
+    answered = {it.get("call_id") for it in done if it.get("type") == "function_call_output"}
+    return [it for it in done if it.get("type") != "function_call" or it.get("call_id") in answered]
+
+
 def save_items(cwd: pathlib.Path, sid: str, items: list[dict]) -> None:
     d = session_dir(cwd, sid)
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / "items.json.tmp"
     tmp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, d / "items.json")           # a turn killed mid-write leaves the last whole file
+
+
+def _add_usage(total: dict | None, u) -> dict | None:
+    """One response's usage added to the turn's, in the Realtime Harness's names (its own sum,
+    textturn._add_usage). None until the provider reports some: a zero would read as a free turn."""
+    if not isinstance(u, dict):
+        return total
+    def n(v) -> int:
+        try:
+            return max(int(v or 0), 0)
+        except (TypeError, ValueError):
+            return 0
+    total = dict(total or {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "cache_read_tokens": 0})
+    total["input_tokens"] += n(u.get("input_tokens"))
+    total["output_tokens"] += n(u.get("output_tokens"))
+    total["total_tokens"] += n(u.get("total_tokens"))
+    details = u.get("input_token_details")
+    total["cache_read_tokens"] += n(details.get("cached_tokens") if isinstance(details, dict) else 0)
+    return total
+
+
+class ProviderEvents:
+    """What the provider says on the turn's socket that the Realtime Harness does not hand on, read
+    off the socket as the harness reads it (never instead of it):
+
+    the usage of each response as it finishes, so a turn cut short still reports what the provider
+        counted (the harness's own sum is lost with its task when it is cut)
+    how the last response ended, so a response the provider ended `incomplete` (a content filter,
+        its output limit) is told apart from the step budget, which the harness reports the same way
+    the model the provider's own session.created names, on a Realtime Harness that does not say it
+        (TurnResult.model came after the pinned commit)
+    """
+
+    def __init__(self) -> None:
+        self.usage: dict | None = None
+        self.model = ""
+        self.answered = 0                   # responses the provider finished
+        self.incomplete: dict | None = None  # the last response's status_details, when it ended incomplete
+
+    def see(self, raw) -> None:
+        try:
+            ev = json.loads(raw)
+            if not isinstance(ev, dict):
+                return
+            kind = ev.get("type")
+            if kind == "session.created":
+                sess = ev.get("session")
+                self.model = str(sess.get("model") or "") if isinstance(sess, dict) else ""
+            elif kind == "response.done":
+                resp = ev.get("response") if isinstance(ev.get("response"), dict) else {}
+                self.answered += 1
+                self.usage = _add_usage(self.usage, resp.get("usage"))
+                details = resp.get("status_details")
+                self.incomplete = ((details if isinstance(details, dict) else {})
+                                   if resp.get("status") == "incomplete" else None)
+        except Exception:  # noqa: BLE001 - reading along never fails the turn
+            return
+
+
+class _Socket:
+    """The provider's socket as the harness holds it, each event it receives read by `see` first."""
+
+    def __init__(self, ws, see) -> None:
+        self._ws, self._see = ws, see
+
+    def __getattr__(self, name: str):
+        return getattr(self._ws, name)
+
+    async def recv(self, *a, **kw):
+        raw = await self._ws.recv(*a, **kw)
+        self._see(raw)
+        return raw
+
+    async def __aiter__(self):
+        async for raw in self._ws:
+            self._see(raw)
+            yield raw
+
+    async def __aenter__(self):
+        await self._ws.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc):
+        return await self._ws.__aexit__(*exc)
+
+
+class _Opening:
+    """`websockets.connect(...)`, awaited or entered, giving the socket read along."""
+
+    def __init__(self, inner, see) -> None:
+        self._inner, self._see = inner, see
+
+    def __await__(self):
+        return self._open().__await__()
+
+    async def _open(self):
+        return _Socket(await self._inner, self._see)
+
+    async def __aenter__(self):
+        return _Socket(await self._inner.__aenter__(), self._see)
+
+    async def __aexit__(self, *exc):
+        return await self._inner.__aexit__(*exc)
+
+
+class _Websockets:
+    """The `websockets` module as the harness's text turn sees it: `connect` opens a socket read
+    along, and everything else is the module itself."""
+
+    def __init__(self, real, see) -> None:
+        self._real, self._see = real, see
+
+    def __getattr__(self, name: str):
+        return getattr(self._real, name)
+
+    def connect(self, *a, **kw):
+        return _Opening(self._real.connect(*a, **kw), self._see)
+
+
+@contextlib.contextmanager
+def reading_along(textturn, see):
+    """For the length of one turn, the harness's text turn opens its socket read along by `see`. A
+    harness that opens it some other way is left as it is, and the turn runs without the reading."""
+    real = getattr(textturn, "websockets", None)
+    if real is None or not callable(getattr(real, "connect", None)):
+        yield
+        return
+    textturn.websockets = _Websockets(real, see)
+    try:
+        yield
+    finally:
+        textturn.websockets = real
+
+
+class Stoppable:
+    """The tool executor a turn runs on, with a call cut short when the turn is stopped.
+
+    The harness looks at its cancel flag only once every call of a step has answered, and a tool may
+    take as long as its timeout. A call cut here is answered "cancelled", so the harness sends that
+    answer, sees the flag and ends the turn with its own account of it (the usage, the items)."""
+
+    STOPPED = {"error": "cancelled", "detail": "the turn was stopped before the tool answered"}
+
+    def __init__(self, inner, stop: asyncio.Event) -> None:
+        self._inner, self._stop = inner, stop
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    async def call(self, name: str, arguments):
+        if self._stop.is_set():
+            return dict(self.STOPPED)
+        call = asyncio.ensure_future(self._inner.call(name, arguments))
+        halt = asyncio.ensure_future(self._stop.wait())
+        try:
+            await asyncio.wait({call, halt}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            halt.cancel()
+        if call.done():
+            return call.result()
+        call.cancel()
+        return dict(self.STOPPED)
 
 
 def claude_usage(usage: dict | None) -> dict:
@@ -299,18 +497,49 @@ def _tool_output(item: dict) -> tuple[str, bool]:
     return str(doc.get("output") if doc.get("output") is not None else raw), False
 
 
-async def _run(job: dict, emit, connect=None) -> dict:
+def _cap(job: dict) -> float | None:
+    """The runner's cap on this turn in seconds (the job carries the one the runner enforces), or None."""
+    try:
+        cap = float(job.get("timeout_seconds") or 0)
+    except (TypeError, ValueError):
+        return None
+    return cap if cap > 0 else None
+
+
+def _reason_word(reason) -> str:
+    """The provider's own word for why a response ended (status_details.reason), as a reason."""
+    return re.sub(r"[^a-z0-9_]", "", str(reason or "").lower())[:40]
+
+
+async def _run(job: dict, emit, connect=None, started: float | None = None) -> dict:
+    from realtime_harness import textturn
     from realtime_harness.config import HarnessConfig, McpServer
     from realtime_harness.credentials import Connection
     from realtime_harness.textturn import Listener, TurnResult, run_text_turn
     from realtime_harness.tools import ToolExecutor
 
+    loop = asyncio.get_running_loop()
     cwd = pathlib.Path(job.get("cwd") or ".")
     model = str(job.get("model") or "")
     resume = str(job.get("resume_session_id") or "")
     sid = resume if _SID_RE.fullmatch(resume) else "rt_" + uuid.uuid4().hex[:16]
     partial = bool(job.get("partial"))
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
+
+    # The turn is stopped by its own deadline or by the runner (SIGTERM: a cancel, or the runner's
+    # cap). Either sets the harness's own cancel flag: it cancels the response in flight and ends the
+    # turn with its account of it, which is what this turn then reports and records.
+    stop = asyncio.Event()
+    stopped: list[str] = []
+
+    def halt(why: str) -> None:
+        if not stop.is_set():
+            stopped.append(why)
+            stop.set()
+
+    cap = _cap(job)
+    margin = min(STOP_MARGIN_S, cap / 4) if cap else 0.0
+    started = time.monotonic() if started is None else started
 
     usable, dropped = server_entries(job.get("mcp_servers"))
     if dropped:
@@ -325,9 +554,26 @@ async def _run(job: dict, emit, connect=None) -> dict:
     text = str(job.get("prompt") or "")
     skills, skills_out = realtime_skills.read(cwd, job.get("skills"))
     executor = realtime_skills.SkillTools(ToolExecutor(harness), skills, harness.disabled_tools)
+    max_step = int(job["max_turns"]) if job.get("max_turns") else None
     server_of: dict[str, str] = {}          # the name the model sees -> its server, for the trace
+    events = ProviderEvents()
+    seen: list[dict] = []                   # every item as it finished, for a turn cut short
+    heard: list[bool] = [False]             # whether the model answered this turn's prompt
+    user_item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
 
-    seen: list[dict] = []                   # every item as it finished, for a turn its own time cut short
+    def record() -> list[dict]:
+        """The session as it now stands: what was there, then this turn's prompt and every whole item
+        it added. The prompt only once the model has answered it: a prompt the model never got
+        (a refused mint, a socket that did not open) would be asked twice by a retry."""
+        return stored + ([user_item] + whole(seen) if heard[0] or events.answered else [])
+
+    def persist() -> None:
+        """The record as the turn goes, so a turn the runner kills keeps what it finished. Best
+        effort: the turn's last save, at its end, is the one that reports a failure."""
+        try:
+            save_items(cwd, sid, record())
+        except OSError:
+            pass
 
     class Trace(Listener):
         async def text_delta(self, item: dict, delta: str) -> None:
@@ -337,7 +583,10 @@ async def _run(job: dict, emit, connect=None) -> dict:
 
         async def item_done(self, item: dict) -> None:
             seen.append(item)
+            heard[0] = True
             kind = item.get("type")
+            if kind == "function_call_output" or (kind == "message" and item.get("status") == "completed"):
+                persist()      # before it is shown: what the runner has seen, a later turn replays
             if kind == "message":
                 said = _text_of(item)
                 if said:
@@ -359,9 +608,9 @@ async def _run(job: dict, emit, connect=None) -> dict:
                     {"type": "tool_result", "tool_use_id": str(item.get("call_id") or ""), "is_error": is_error,
                      "content": out}]}})
 
-    result = TurnResult(status="failed", error={"code": "harness_error", "message": "The turn did not run."})
-    reason = ""
-    try:
+    async def body():
+        """The turn up to its result: the tools, the mint, the connection. -> (TurnResult, reason)."""
+        nonlocal skills_out
         await executor.open()
         executor.settle()
         skills_out += executor.not_offered
@@ -380,61 +629,99 @@ async def _run(job: dict, emit, connect=None) -> dict:
         if connect is not None:
             conn = connect(model)
         else:
-            secret = await asyncio.to_thread(mint_secret, str(job.get("mint_url") or ""),
-                                             str(job.get("api_key") or ""), model)
+            try:
+                secret = await asyncio.to_thread(mint_secret, str(job.get("mint_url") or ""),
+                                                 str(job.get("api_key") or ""), model)
+            except MintError as e:
+                return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
             conn = Connection(url=str(job.get("ws_url") or ""), headers={"Authorization": f"Bearer {secret}"},
                               model=model, ref={})
-        max_step = int(job["max_turns"]) if job.get("max_turns") else None
         instructions = realtime_skills.with_catalog(harness.instructions, executor.skills)
-        turn = run_text_turn(conn, instructions=instructions, executor=executor, history=history,
-                             text=text, listener=Trace(), cancelled=asyncio.Event(), max_step=max_step)
-        timeout = float(job["timeout_seconds"]) if job.get("timeout_seconds") else None
-        if timeout:
-            try:
-                result = await asyncio.wait_for(turn, timeout)
-            except asyncio.TimeoutError:
-                result, reason = TurnResult(status="incomplete", output=list(seen)), "timeout"
+        with reading_along(textturn, events.see):
+            return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),
+                                       history=history, text=text, listener=Trace(), cancelled=stop,
+                                       max_step=max_step), ""
+
+    timer = loop.call_later(max(started + cap - margin - time.monotonic(), 0.0), halt, "timeout") if cap else None
+    try:
+        loop.add_signal_handler(signal.SIGTERM, halt, "cancelled")
+        on_term = True
+    except (ValueError, RuntimeError, NotImplementedError):       # not the main thread
+        on_term = False
+    try:
+        turn = asyncio.ensure_future(body())
+        try:
+            halted = asyncio.ensure_future(stop.wait())
+            await asyncio.wait({turn, halted}, return_when=asyncio.FIRST_COMPLETED)
+            halted.cancel()
+            if not turn.done():
+                # Stopped. The harness has cancelled the response in flight, and is given a moment
+                # to come back with its own account; a provider that does not answer the cancel is
+                # cut where it is, and the turn is what it finished, with what the provider counted.
+                # Its own deadline leaves it `margin` before the runner's cap; a SIGTERM, the runner's
+                # grace (server.py _REMOTE_STOP_GRACE_S).
+                wait = STOP_WAIT_S if stopped[:1] != ["timeout"] else min(STOP_WAIT_S, margin / 2)
+                await asyncio.wait({turn}, timeout=wait)
+            if turn.done():
+                result, reason = turn.result()
+            else:
+                turn.cancel()
+                await asyncio.wait({turn}, timeout=0.5)      # its own closing is not waited for
+                result, reason = TurnResult(status="cancelled", output=list(seen), usage=events.usage), ""
+        finally:
+            if timer is not None:
+                timer.cancel()
+            if on_term:
+                loop.remove_signal_handler(signal.SIGTERM)
+
+        # The record, a last time. Only whole items are kept, so a connection that later replays
+        # them is never handed a call without its answer.
+        save_items(cwd, sid, record())
+
+        final = next((_text_of(it) for it in reversed(result.output or seen) if it.get("type") == "message"), "")
+        # The model the provider named: the harness's TurnResult.model where it has one (after the
+        # pinned commit), else the provider's session.created as read off the socket. When the
+        # provider named none, the result names none: the init event carries the model that was asked
+        # for, and a result without one reads as "served model unreported", never as that id checked.
+        served = str(getattr(result, "model", "") or "") or events.model
+        usage = result.usage if result.usage is not None else events.usage
+        out = {"type": "result", "session_id": sid, "usage": claude_usage(usage), **({"model": served} if served else {})}
+        if result.status == "completed":
+            out.update(subtype="success", is_error=False, result=final)
+        elif result.status == "cancelled":
+            # Stopped from outside or by its own deadline: neither a failure nor the step budget. The
+            # runner's record says which stop it was (cancelled, or timeout for its own cap).
+            out.update(subtype="incomplete", is_error=False, result=final, reason=stopped[0] if stopped else "cancelled")
+        elif result.status == "incomplete":
+            ended = events.incomplete
+            if (ended is None and not events.answered
+                    and (max_step is None or any(it.get("status") == "incomplete" for it in result.output or []))):
+                ended = {}      # the socket was not read: the provider ended the response, for a reason unsaid
+            if ended is not None:
+                # The provider ended the response itself (a content filter, its output limit): the
+                # turn is incomplete for the provider's reason, with what it said before it stopped.
+                out.update(subtype="incomplete", is_error=False, result=final,
+                           reason=_reason_word(ended.get("reason")) or "incomplete")
+            else:
+                # The step budget: the runner's max_turns, which the gateway reports as `incomplete`
+                # naming the budget.
+                out.update(subtype="error_max_turns", is_error=False, result=final, reason="max_steps")
         else:
-            result = await turn
-        if result.status == "incomplete" and not reason:
-            reason = "max_steps"
-    except MintError as e:
-        result, reason = TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
+            err = result.error or {}
+            out.update(subtype="error", is_error=True, reason=reason or str(err.get("code") or "provider_error"),
+                       result=str(err.get("message") or "The turn failed."))
+        emit(out)
+        return out
     finally:
         await executor.close()
 
-    # The record: what this turn added, after what was there. Only whole items are kept, so a
-    # connection that later replays them is never handed a call without its answer.
-    user_item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
-    done = [it for it in (result.output or []) if it.get("status") in (None, "completed")]
-    answered = {it.get("call_id") for it in done if it.get("type") == "function_call_output"}
-    done = [it for it in done if it.get("type") != "function_call" or it.get("call_id") in answered]
-    save_items(cwd, sid, stored + [user_item] + done)
 
-    final = next((_text_of(it) for it in reversed(result.output or []) if it.get("type") == "message"), "")
-    served = str(getattr(result, "model", "") or "")
-    out = {"type": "result", "session_id": sid, "usage": claude_usage(result.usage),
-           # the model the provider named; absent when it named none, so a row reads "served model
-           # unreported" and never repeats the id that was asked for as if it had been checked
-           **({"model": served} if served else {})}
-    if result.status == "completed":
-        out.update(subtype="success", is_error=False, result=final)
-    elif result.status == "incomplete":
-        # a step budget or the turn's own time ran out: the runner's max_turns, which the gateway
-        # reports as `incomplete` naming the budget
-        out.update(subtype="error_max_turns", is_error=False, result=final, reason=reason)
-    else:
-        err = result.error or {}
-        out.update(subtype="error", is_error=True, reason=reason or str(err.get("code") or "provider_error"),
-                   result=str(err.get("message") or "The turn failed."))
-    emit(out)
-    return out
-
-
-def run_turn(job: dict, emit=_emit, connect=None) -> dict:
+def run_turn(job: dict, emit=_emit, connect=None, started: float | None = None) -> dict:
     """Run one turn and emit its events; returns the result event. `connect(model) -> Connection`
-    is injectable for tests, in place of the mint and the provider's address."""
-    return asyncio.run(_run(job, emit, connect))
+    is injectable for tests, in place of the mint and the provider's address. `started` is when the
+    turn's clock started (time.monotonic()): the process's start for the runner's turn (main), the
+    call for anything that runs a turn in a process of its own."""
+    return asyncio.run(_run(job, emit, connect, started))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -445,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     job = json.loads(raw)
     try:
-        result = run_turn(job)
+        result = run_turn(job, started=_STARTED)
     except Exception as exc:  # noqa: BLE001 - a crash is a failed turn with its reason, never a silent exit
         _emit({"type": "result", "subtype": "error", "is_error": True,
                "result": f"The turn failed ({type(exc).__name__}).", "reason": "harness_error", "usage": {}})

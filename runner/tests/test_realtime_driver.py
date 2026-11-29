@@ -10,13 +10,19 @@ What these pin:
       names none; the usage is the provider's, fresh input apart from cached, and empty when it
       reports none
   a session is a file in the workspace: a second turn replays the first to a new connection
+  the file is written as the turn goes: a turn killed after a tool call keeps the call and its answer
   the file is read as a claim: only the user's and the model's messages, and a tool call with its
       answer for a tool this turn offers, are replayed; the rest is left out and counted, and a
       record that is not one never stops a turn
+  a turn ends itself before the runner's cap, measured from its start, and a stopped turn (its own
+      deadline, or the runner's SIGTERM) reports the usage the provider counted and keeps what it
+      finished; a tool still running when the turn stops is answered "cancelled"
   a disabled tool is never offered; a stdio server and an unreachable one are named in
-      system/mcp_unavailable and the turn still runs
-  a turn over its step budget ends error_max_turns, and the call it never answered is not kept
-  a mint the provider refuses is a failed turn whose message carries no credential
+      system/mcp_unavailable and the turn still runs; an address ending /sse is called as SSE
+  a turn over its step budget ends error_max_turns, and the call it never answered is not kept; a
+      response the provider itself ended incomplete is incomplete for the provider's reason
+  a mint the provider refuses is a failed turn whose message carries no credential, and its prompt
+      is not kept, so a retry does not ask twice
 
 They run on the Realtime Harness's own package (a venv of its own in the image: its MCP SDK is a
 major version ahead of the runner's), against a scripted provider on the OpenAI realtime wire,
@@ -27,6 +33,7 @@ import http.server
 import json
 import os
 import pathlib
+import signal
 import socket
 import subprocess
 import sys
@@ -42,12 +49,6 @@ websockets = pytest.importorskip("websockets")
 
 import realtime_driver as drv  # noqa: E402
 from realtime_harness.credentials import Connection  # noqa: E402
-from realtime_harness.textturn import TurnResult  # noqa: E402
-
-# Whether the installed Realtime Harness says which model ran a turn (TurnResult.model, its pull
-# request 1). The image pins a commit, and on one before that change a turn names no model at all,
-# which is the rule either way: what the provider said, or nothing, never the id that was asked for.
-NAMES_MODEL = "model" in TurnResult.__dataclass_fields__
 
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "realtime" / "mcp_weather.py"
 PLACEHOLDER = "hr-relay-00000000-test"
@@ -65,13 +66,17 @@ def free_port() -> int:
 class FakeRealtime:
     """The OpenAI realtime wire, as much of it as a text turn uses, answering from a script.
 
-    Each `response.create` takes the next entry: ("say", text) or ("call", tool, arguments), or a
-    function of the connection's state that returns one. With the script used up it says "Hello."
+    Each `response.create` takes the next entry: ("say", text) or ("call", tool, arguments), or
+    ("incomplete", text, reason) for a response the provider ends itself, or ("stall",) for one it
+    never answers, or a function of the connection's state that returns one. A stalled response
+    answers `response.cancel` with its `response.done` (status cancelled, with usage) when
+    `answers_cancel`, and not at all otherwise. With the script used up it says "Hello."
     Every connection's state is kept: the headers it opened with, the instructions and tools it
     was given, and the items it was handed, in order."""
 
-    def __init__(self, script=None, model="gpt-realtime-2.1-2026-07-07", usage=USAGE):
+    def __init__(self, script=None, model="gpt-realtime-2.1-2026-07-07", usage=USAGE, answers_cancel=False):
         self.script, self.model, self.usage = list(script or []), model, usage
+        self.answers_cancel = answers_cancel
         self.sessions: list[dict] = []
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
@@ -124,8 +129,21 @@ class FakeRealtime:
                         step = step(s)
                     if step[0] == "call":
                         await self._call(send, step[1], step[2])
+                    elif step[0] == "incomplete":
+                        await self._say(send, step[1], ended=step[2])
+                    elif step[0] == "stall":
+                        s["stalled"] = True
+                        await send({"type": "response.created", "response": {"id": "resp_s", "status": "in_progress"}})
                     else:
                         await self._say(send, step[1])
+                elif t == "response.cancel":
+                    s["cancelled"] = True
+                    if s.get("stalled") and self.answers_cancel:
+                        s["stalled"] = False
+                        await send({"type": "response.done", "response": {
+                            "id": "resp_s", "status": "cancelled", "output": [],
+                            "status_details": {"type": "cancelled", "reason": "client_cancelled"},
+                            **({"usage": self.usage} if self.usage else {})}})
         except websockets.ConnectionClosed:
             return
 
@@ -133,7 +151,7 @@ class FakeRealtime:
         return {"type": "response.done", "response": {"id": rid, "status": "completed", "output": [item],
                                                       **({"usage": self.usage} if self.usage else {})}}
 
-    async def _say(self, send, text):
+    async def _say(self, send, text, ended=None):
         await send({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}})
         item = {"id": "item_m", "type": "message", "role": "assistant", "status": "in_progress", "content": []}
         await send({"type": "response.output_item.added", "response_id": "resp_1", "output_index": 0, "item": item})
@@ -141,6 +159,12 @@ class FakeRealtime:
         for delta in [words[0]] + [" " + w for w in words[1:]]:        # the deltas add up to the text exactly
             await send({"type": "response.output_text.delta", "response_id": "resp_1", "item_id": "item_m",
                         "output_index": 0, "content_index": 0, "delta": delta})
+        if ended:              # the provider stops the response itself: no item is done, the response is not
+            await send({"type": "response.done", "response": {
+                "id": "resp_1", "status": "incomplete", "output": [{**item, "status": "incomplete"}],
+                "status_details": {"type": "incomplete", "reason": ended},
+                **({"usage": self.usage} if self.usage else {})}})
+            return
         done = {**item, "status": "completed", "content": [{"type": "output_text", "text": text}]}
         await send({"type": "response.output_item.done", "response_id": "resp_1", "output_index": 0, "item": done})
         await send(self._done("resp_1", done))
@@ -162,14 +186,15 @@ class FakeRealtime:
 class Mint:
     """The provider's client-secret endpoint, as the relay forwards to it: it knows one bearer."""
 
-    def __init__(self, status=200):
-        self.status, self.requests = status, []
+    def __init__(self, status=200, delay=0.0):
+        self.status, self.requests, self.delay = status, [], delay
         mint = self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_POST(self):  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
                 mint.requests.append({"path": self.path, "auth": self.headers.get("authorization"), "body": body})
+                time.sleep(mint.delay)
                 if mint.status != 200 or self.headers.get("authorization") != f"Bearer {PLACEHOLDER}":
                     # a provider's refusal quotes what it was sent: the driver must not repeat it
                     out, code = {"error": {"code": "invalid_api_key",
@@ -247,11 +272,10 @@ def test_a_turn_is_claudes_stream_json_with_the_providers_usage_and_model(tmp_pa
     assert events[1]["message"]["content"][0]["text"] == "Hello there."
     assert result["subtype"] == "success" and result["is_error"] is False and result["result"] == "Hello there."
     assert result["session_id"] == events[0]["session_id"]
-    # the provider's own name for what it ran, not the deployment that was asked for
-    if NAMES_MODEL:
-        assert result["model"] == "gpt-realtime-2.1-2026-07-07"
-    else:
-        assert "model" not in result
+    # the provider's own name for what it ran, not the deployment that was asked for: the harness's
+    # TurnResult.model where it has one, the socket's session.created on the commit the image pins
+    # (which has none), so the same on either
+    assert result["model"] == "gpt-realtime-2.1-2026-07-07"
     # input is fresh input only: the provider's 100 includes the 40 it read from its cache
     assert result["usage"] == {"input_tokens": 60, "output_tokens": 30, "cache_read_input_tokens": 40}
     s = fake.sessions[0]
@@ -468,6 +492,18 @@ def test_a_turn_over_its_step_budget_ends_error_max_turns_and_keeps_no_unanswere
     assert [i["type"] for i in kept] == ["message"]
 
 
+@pytest.mark.parametrize("reason", ["content_filter", "max_output_tokens"])
+def test_a_response_the_provider_ends_incomplete_is_that_and_not_the_step_budget(tmp_path, mint, reason):
+    """The harness reports a provider's `incomplete` and its own step budget the same way. The
+    provider's reason (status_details) is what the turn ended on, and it is not max_steps."""
+    with FakeRealtime([("incomplete", "Partial answer", reason)]) as fake:
+        events, result = turn(tmp_path, fake, mint, max_turns=20)
+    assert result["subtype"] == "incomplete" and result["is_error"] is False and result["reason"] == reason
+    assert result["result"] == "Partial answer" and result["usage"]["output_tokens"] == 30
+    kept = json.loads((tmp_path / ".harness" / "realtime" / result["session_id"] / "items.json").read_text(encoding="utf-8"))
+    assert [i["type"] for i in kept] == ["message"]        # the prompt; the answer it never finished is not kept
+
+
 # ── failures ──
 def test_a_refused_mint_is_a_failed_turn_whose_message_carries_no_credential(tmp_path):
     m = Mint(status=401)
@@ -489,6 +525,29 @@ def test_a_provider_that_cannot_be_reached_is_a_failed_turn_not_a_crash(tmp_path
                           emit=events.append)
     assert result["subtype"] == "error" and result["is_error"] is True
     assert "could not be reached" in result["result"] and SECRET not in json.dumps(events)
+
+
+def test_a_prompt_the_model_never_got_is_not_kept_so_a_retry_asks_once(tmp_path, mint):
+    refused = Mint(status=401)
+    try:
+        with FakeRealtime() as fake:
+            _e, first = turn(tmp_path, fake, refused, prompt="Book the table.")
+    finally:
+        refused.close()
+    sid = first["session_id"]
+    path = tmp_path / ".harness" / "realtime" / sid / "items.json"
+    # the session is there, and holds nothing: a retry is not told its history was lost, nor handed it twice
+    assert first["is_error"] is True and json.loads(path.read_text(encoding="utf-8")) == []
+    with FakeRealtime() as fake:
+        _e, second = turn(tmp_path, fake, mint, prompt="Book the table.", resume_session_id=sid)
+        handed = fake.sessions[0]["items"]
+    assert second["subtype"] == "success"
+    assert handed == [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Book the table."}]}]
+    # a socket that does not open is the same: the prompt never reached the model
+    _e, third = turn(tmp_path, type("Gone", (), {"url": f"ws://127.0.0.1:{free_port()}/x"})(), mint,
+                     prompt="Never sent.", resume_session_id=sid)
+    assert third["is_error"] is True
+    assert "Never sent." not in path.read_text(encoding="utf-8")
 
 
 # ── the process ──
@@ -575,3 +634,119 @@ def test_a_record_that_is_not_a_list_is_a_lost_session_started_afresh(tmp_path, 
         assert len(fake.sessions[0]["items"]) == 1          # only this turn's question
     assert result["subtype"] == "success" and result["session_id"] == "rt_junk"
     assert [i["type"] for i in json.loads(path.read_text(encoding="utf-8"))] == ["message", "message"]
+
+
+# ── a turn cut short ──
+STALL = [("call", "weather", {"city": "Paris"}), ("stall",)]   # a tool call answered, then a provider gone quiet
+ONE = {"input_tokens": 60, "output_tokens": 30, "cache_read_input_tokens": 40}   # USAGE, as the result names it
+
+
+def _kept(tmp_path, sid):
+    return json.loads((tmp_path / ".harness" / "realtime" / sid / "items.json").read_text(encoding="utf-8"))
+
+
+def test_a_turn_ends_itself_before_the_runners_cap_counted_from_its_start(tmp_path, mcp_url):
+    """The runner's clock starts at the spawn. The driver's started after the tools and the mint, so
+    the runner always killed first; now it is the turn's start, less a margin for the turn's own end."""
+    slow = Mint(delay=2.0)
+    try:
+        with FakeRealtime([("stall",)]) as fake:
+            t0 = time.monotonic()
+            _e, result = turn(tmp_path, fake, slow, timeout_seconds=4)
+            took = time.monotonic() - t0
+    finally:
+        slow.close()
+    assert took < 4.0, took
+    assert result["subtype"] == "incomplete" and result["is_error"] is False and result["reason"] == "timeout"
+
+
+def test_a_timed_out_turn_keeps_its_usage_and_what_it_finished(tmp_path, mint, mcp_url):
+    """The provider never answers the cancel: the turn is cut where it is, with the usage the provider
+    reported on the response before (read off the socket) and the tool call that ran."""
+    with FakeRealtime(STALL) as fake:
+        _e, result = turn(tmp_path, fake, mint, timeout_seconds=4, mcp_servers=[{"name": "desk", "url": mcp_url}])
+    assert result["subtype"] == "incomplete" and result["reason"] == "timeout" and result["usage"] == ONE
+    assert [i["type"] for i in _kept(tmp_path, result["session_id"])] == ["message", "function_call", "function_call_output"]
+
+
+def test_a_stopped_turn_takes_the_providers_own_account_when_it_answers_the_cancel(tmp_path, mint, mcp_url):
+    with FakeRealtime(STALL, answers_cancel=True) as fake:
+        _e, result = turn(tmp_path, fake, mint, timeout_seconds=4, mcp_servers=[{"name": "desk", "url": mcp_url}])
+        assert fake.sessions[0].get("cancelled") is True          # the response in flight was cancelled
+    # both responses' usage: the one that called the tool, and the one the cancel ended
+    assert result["reason"] == "timeout" and result["usage"] == {k: 2 * v for k, v in ONE.items()}
+
+
+def test_a_tool_still_running_when_the_turn_stops_is_answered_cancelled_and_kept(tmp_path, mint, mcp_url):
+    with FakeRealtime([("call", "wait", {"seconds": 30})]) as fake:
+        t0 = time.monotonic()
+        events, result = turn(tmp_path, fake, mint, timeout_seconds=4, mcp_servers=[{"name": "desk", "url": mcp_url}])
+        took = time.monotonic() - t0
+    assert took < 4.0, took
+    assert result["subtype"] == "incomplete" and result["reason"] == "timeout" and result["usage"] == ONE
+    res = next(c for e in events if e["type"] == "user" for c in e["message"]["content"])
+    assert res["is_error"] is True and "stopped before the tool answered" in res["content"]
+    kept = _kept(tmp_path, result["session_id"])
+    assert [i["type"] for i in kept] == ["message", "function_call", "function_call_output"]
+    assert "cancelled" in kept[-1]["output"]
+
+
+def _driver(job):
+    """The driver as the runner starts it: a process of its own, the job in its environment."""
+    return subprocess.Popen([sys.executable, drv.__file__], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            env={**os.environ, "HR_DRIVER_JOB": json.dumps(job)})
+
+
+def _read_until(proc, done, timeout=20):
+    lines: list[dict] = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        raw = proc.stdout.readline()
+        if not raw:
+            break
+        if raw.startswith("{"):
+            lines.append(json.loads(raw))
+            if done(lines[-1]):
+                return lines
+    raise AssertionError(f"not seen: {lines}")
+
+
+def _job(tmp_path, fake, mint, mcp_url):
+    return {"cwd": str(tmp_path), "model": "gpt-realtime-2-1", "prompt": "Weather in Paris?", "mint_url": mint.url,
+            "api_key": PLACEHOLDER, "ws_url": fake.url, "mcp_servers": [{"name": "desk", "url": mcp_url}],
+            "timeout_seconds": 600}
+
+
+def test_a_turn_killed_after_a_tool_call_keeps_the_call_and_its_answer(tmp_path, mint, mcp_url):
+    """The runner's kill leaves no time to write anything. The record is written as the turn goes,
+    so the call that ran is in it, and a follow-up does not run it again."""
+    with FakeRealtime(STALL) as fake:
+        proc = _driver(_job(tmp_path, fake, mint, mcp_url))
+        try:
+            lines = _read_until(proc, lambda e: e["type"] == "user")
+            proc.send_signal(signal.SIGKILL)
+            proc.wait(timeout=10)
+        finally:
+            proc.kill()
+    sid = lines[0]["session_id"]
+    assert [i["type"] for i in _kept(tmp_path, sid)] == ["message", "function_call", "function_call_output"]
+
+
+def test_the_runners_sigterm_ends_the_turn_with_its_usage_inside_the_grace(tmp_path, mint, mcp_url):
+    """A cancel, or the runner's own cap, is a SIGTERM and a grace (server.py _stop_proc,
+    _REMOTE_STOP_GRACE_S, 5 s): the driver stops the turn, saves it and says its result first."""
+    with FakeRealtime(STALL) as fake:
+        proc = _driver(_job(tmp_path, fake, mint, mcp_url))
+        try:
+            _read_until(proc, lambda e: e["type"] == "user")
+            t0 = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            result = _read_until(proc, lambda e: e["type"] == "result", timeout=5)[-1]
+            said = time.monotonic() - t0
+            proc.wait(timeout=10)
+        finally:
+            proc.kill()
+    assert said < 5.0, said
+    assert result["subtype"] == "incomplete" and result["is_error"] is False and result["reason"] == "cancelled"
+    assert result["usage"] == ONE
+    assert [i["type"] for i in _kept(tmp_path, result["session_id"])] == ["message", "function_call", "function_call_output"]
