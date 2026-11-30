@@ -69,6 +69,7 @@ import memory_reme
 import memory_relay      # memory vendors' servers call the model relay with a service credential
 import memory_choice     # which memory engine an agent gets, from what it is for
 import control_store  # durable transactional control state (idempotency / lease / monotonic cancel)
+from harness_tag import routes as harness_tag_routes   # Harness Tag: a harness as its own bot in a chat app
 import setup_compose         # New setup: the rules every built configuration is held to
 import setup_builder         # New setup: the built-in builder, saving into the person's workspace
 
@@ -22909,6 +22910,14 @@ memory_routes.install(app, _principal, uhp_error, BACKING.graph, _memory_file_me
                       on_grant=lambda org, principal: _memories_on_grant(org, principal), workspace_of=_plug_workspace,
                       used_by=_memory_used_by, engines_running=lambda org, ws: _memory_engines_running(org, ws),
                       covers=_MemoryCovers())
+# Harness Tag: a harness answering as its own bot in Telegram, Slack and WhatsApp (docs/harness-tag.md). Its console
+# routes resolve the caller as every route here does; its hooks (/v1/tag/hooks/*) take no credential, only the
+# platform's signature. Bot tokens and signing secrets go to the secret store as credentials (encrypted, or refused).
+harness_tag_routes.install(
+    app, principal=_principal, harness_in_reach=_harness_in_reach,
+    secret_get=_vault_get, secret_put=_vault_put_credential, secret_delete=_vault_delete, secret_space=_org_tenant,
+    secrets_encrypted=lambda: getattr(BACKING.secrets, "encrypts", True) is not False,
+    public_base=lambda: PUBLIC_BASE_URL, internal_key=lambda: INTERNAL_KEY)
 memory_plane.PROVIDERS.update({"mem0": memory_mem0.Mem0(), "graphiti": memory_graphiti.Graphiti(),
                                "hindsight": memory_hindsight.Hindsight(), "reme": memory_reme.ReMe()})
 _MEMORY_CHECKS = {"mem0": memory_mem0.check, "graphiti": memory_graphiti.check,
