@@ -588,13 +588,13 @@ async def test_errors_raise_first_in_input_order_and_cancellation_leaves_no_orph
         await mp.prime("org", [_mem("m0", "p_ok_then_fail"), _mem("m1", "p_bind_fail")], 100)
     assert exc_bp.value.code == "prime_e0"
 
-    # (ii) m0 fails in bind (`bind_e1`) while m1 binds OK -> m0's bind error raises and m1.prime() is never called.
+    # (ii) m0 fails in bind (`bind_e1`) while m1 binds OK -> m0's bind error raises; m1's read may
+    # already have started and is cancelled if still running.
     p_never = _StubProvider("p_never")
     monkeypatch.setitem(mp.PROVIDERS, "p_never", p_never)
     with pytest.raises(mp.MemoryError) as exc_bf:
         await mp.prime("org", [_mem("m0", "p_bind_fail"), _mem("m1", "p_never")], 100)
     assert exc_bf.value.code == "bind_e1"
-    assert p_never.prime_calls == []
 
     # Outer cancellation leaves zero pending child tasks in prime, recall, and _other_sides.
     entered = asyncio.Event()
@@ -635,3 +635,201 @@ async def test_errors_raise_first_in_input_order_and_cancellation_leaves_no_orph
             await task
         await asyncio.sleep(0)
         assert set(asyncio.all_tasks()) == baseline
+
+
+async def test_first_error_cancels_and_drains_unfinished_siblings_promptly(monkeypatch):
+    never = asyncio.Event()
+
+    def _blocker():
+        started = asyncio.Event()
+        cancelled = False
+
+        async def wait(*_a, **_kw):
+            nonlocal cancelled
+            started.set()
+            try:
+                await never.wait()
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+
+        return started, lambda: cancelled, wait
+
+    # 1. Repro from review: m0 fails immediately while m1 blocks on a never-set Event -> must
+    # raise immediately without waiting for m1.
+    async def prime_immediate_fail(mid: str, budget: int):
+        if mid == "m0":
+            raise mp.MemoryError(503, "memory_unavailable", "down")
+        await never.wait()
+
+    monkeypatch.setitem(mp.PROVIDERS, "p_fast_fail", _StubProvider("p_fast_fail", prime_hook=prime_immediate_fail))
+    baseline = set(asyncio.all_tasks())
+    with pytest.raises(mp.MemoryError) as exc_imm:
+        await asyncio.wait_for(
+            mp.prime("org", [_mem("m0", "p_fast_fail"), _mem("m1", "p_fast_fail")], 100),
+            timeout=0.25,
+        )
+    assert exc_imm.value.code == "memory_unavailable"
+    assert set(asyncio.all_tasks()) == baseline
+
+    # Same prime case when slow sibling is guaranteed in-flight before m0 raises: verify cancellation runs.
+    m1_started, m1_cancelled, wait_m1 = _blocker()
+
+    async def prime_wait_then_fail(mid: str, budget: int):
+        if mid == "m0":
+            await m1_started.wait()
+            raise mp.MemoryError(503, "memory_unavailable", "down")
+        await wait_m1()
+
+    monkeypatch.setitem(mp.PROVIDERS, "p_inflight_fail", _StubProvider("p_inflight_fail", prime_hook=prime_wait_then_fail))
+    with pytest.raises(mp.MemoryError) as exc_inf:
+        await asyncio.wait_for(
+            mp.prime("org", [_mem("m0", "p_inflight_fail"), _mem("m1", "p_inflight_fail")], 100),
+            timeout=0.25,
+        )
+    assert exc_inf.value.code == "memory_unavailable"
+    assert m1_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    # 2. prime(): m0 fails in prime while m1's bind() hangs on a never-set Event -> bind is cancelled/drained.
+    bind_started, bind_cancelled, wait_bind = _blocker()
+
+    async def prime_wait_bind_fail(mid: str, budget: int):
+        await bind_started.wait()
+        raise mp.MemoryError(503, "memory_unavailable", "prime failed")
+
+    monkeypatch.setitem(mp.PROVIDERS, "p_fail_prime", _StubProvider("p_fail_prime", prime_hook=prime_wait_bind_fail))
+    monkeypatch.setitem(mp.PROVIDERS, "p_hang_bind", _StubProvider("p_hang_bind", bind_hook=wait_bind))
+    with pytest.raises(mp.MemoryError) as exc_pb:
+        await asyncio.wait_for(
+            mp.prime("org", [_mem("m0", "p_fail_prime"), _mem("m1", "p_hang_bind")], 100),
+            timeout=0.25,
+        )
+    assert exc_pb.value.code == "memory_unavailable"
+    assert bind_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    # 3. recall(): Group 0 fails in recall_many() while Group 1 hangs; and Group 0 fails in bind() while Group 1 bind hangs.
+    g1_started, g1_cancelled, wait_g1 = _blocker()
+
+    async def recall_fast_fail(mids: list[str], req: dict):
+        if mids == ["m0"]:
+            await g1_started.wait()
+            raise mp.MemoryError(503, "memory_unavailable", "g0 down")
+        await wait_g1()
+
+    monkeypatch.setitem(mp.PROVIDERS, "p_r_fast", _StubProvider("p_r_fast", recall_hook=recall_fast_fail))
+    monkeypatch.setitem(mp.PROVIDERS, "p_r_slow", _StubProvider("p_r_slow", recall_hook=recall_fast_fail))
+    with pytest.raises(mp.MemoryError) as exc_rec:
+        await asyncio.wait_for(
+            mp.recall("org", [_mem("m0", "p_r_fast"), _mem("m1", "p_r_slow")], {"query": "q"}),
+            timeout=0.25,
+        )
+    assert exc_rec.value.code == "memory_unavailable"
+    assert g1_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    b1_started, b1_cancelled, wait_b1 = _blocker()
+
+    async def bind_fast_fail(org: str, ws: str):
+        await b1_started.wait()
+        raise mp.MemoryError(422, "bind_err", "b0 failed")
+
+    monkeypatch.setitem(mp.PROVIDERS, "p_b_fast", _StubProvider("p_b_fast", bind_hook=bind_fast_fail))
+    monkeypatch.setitem(mp.PROVIDERS, "p_b_hang", _StubProvider("p_b_hang", bind_hook=wait_b1))
+    with pytest.raises(mp.MemoryError) as exc_rb:
+        await asyncio.wait_for(
+            mp.recall("org", [_mem("m0", "p_b_fast"), _mem("m1", "p_b_hang")], {"query": "q"}),
+            timeout=0.25,
+        )
+    assert exc_rb.value.code == "bind_err"
+    assert b1_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    # 4. _other_sides() (via recall()): (a) Pair 0 fails while Pair 1 hangs -> prompt fail & cancel;
+    # (b) Pair 0 satisfies `k` as active while skipped Pair 1 hangs -> prompt success & cancel.
+    get1_started, get1_cancelled, wait_get1 = _blocker()
+
+    async def get_fast_fail(mid: str, rid: str):
+        if rid == "c0":
+            await get1_started.wait()
+            raise mp.MemoryError(503, "memory_unavailable", "c0 down")
+        await wait_get1()
+
+    p_other_fail = _StubProvider(
+        "p_other_fail",
+        recall_map={
+            ("m0", "m1"): {
+                "results": [
+                    {"memory_id": "m0", "score": 0.9, "record": _rec("h0", refs=[{"rel": "contradicts", "memory_id": "m0", "record_id": "c0"}])},
+                    {"memory_id": "m1", "score": 0.8, "record": _rec("h1", refs=[{"rel": "contradicts", "memory_id": "m1", "record_id": "c1"}])},
+                ],
+                "degraded": [],
+                "abstain": False,
+            }
+        },
+        get_hook=get_fast_fail,
+    )
+    monkeypatch.setitem(mp.PROVIDERS, "p_other_fail", p_other_fail)
+    with pytest.raises(mp.MemoryError) as exc_of:
+        await asyncio.wait_for(
+            mp.recall("org", [_mem("m0", "p_other_fail"), _mem("m1", "p_other_fail")], {"query": "q"}),
+            timeout=0.25,
+        )
+    assert exc_of.value.code == "memory_unavailable"
+    assert get1_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    skip_started, skip_cancelled, wait_skip = _blocker()
+
+    async def get_hang_skipped(mid: str, rid: str):
+        if mid == "m_slow":
+            await wait_skip()
+        await skip_started.wait()
+
+    p_other_skip = _StubProvider(
+        "p_other_skip",
+        recall_map={
+            ("m_fast", "m_slow"): {
+                "results": [
+                    {
+                        "memory_id": "m_fast",
+                        "score": 0.9,
+                        "record": _rec(
+                            "hit",
+                            refs=[
+                                {"rel": "contradicts", "memory_id": "m_fast", "record_id": "k"},
+                                {"rel": "contradicts", "memory_id": "m_slow", "record_id": "k"},
+                            ],
+                        ),
+                    }
+                ],
+                "degraded": [],
+                "abstain": False,
+            }
+        },
+        records={"m_fast:k": _rec("k", status="active", text="fast active side")},
+        get_hook=get_hang_skipped,
+    )
+    monkeypatch.setitem(mp.PROVIDERS, "p_other_skip", p_other_skip)
+    out_skip = await asyncio.wait_for(
+        mp.recall("org", [_mem("m_fast", "p_other_skip"), _mem("m_slow", "p_other_skip")], {"query": "q"}),
+        timeout=0.25,
+    )
+    got_skip = [r for r in out_skip["results"] if r.get("why") == ["contradicts"]]
+    assert [(r["record"]["id"], r["memory_id"]) for r in got_skip] == [("k", "m_fast")]
+    assert skip_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
+
+    # 5. AnyIO cancel scope (used by FastAPI): cancelling prime() must still cancel and drain m1's bind().
+    import anyio
+
+    anyio_started, anyio_cancelled, wait_anyio_bind = _blocker()
+    monkeypatch.setitem(mp.PROVIDERS, "p_anyio_ok", _StubProvider("p_anyio_ok"))
+    monkeypatch.setitem(mp.PROVIDERS, "p_anyio_hang", _StubProvider("p_anyio_hang", bind_hook=wait_anyio_bind))
+    with anyio.move_on_after(0.05):
+        await mp.prime("org", [_mem("m0", "p_anyio_ok"), _mem("m1", "p_anyio_hang")], 100)
+    await asyncio.sleep(0)
+    assert anyio_started.is_set()
+    assert anyio_cancelled() is True
+    assert set(asyncio.all_tasks()) == baseline
