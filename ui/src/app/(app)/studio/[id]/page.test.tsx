@@ -174,7 +174,7 @@ test('a page opened at a phone’s width starts on the list, and only a pick ope
   expect(narrowShows()).toBe('task');
 });
 
-// Publish: ?tab=publish opens it, ?ch= names its open row (none: its rail on a phone, Telegram beside it), and a row
+// Publish: ?tab=publish opens it, ?ch= names its open row (none: its rail on a phone, Your app beside it), and a row
 // opened or the back to the rail writes the address
 test('the Publish tab and its open row are in the address', async () => {
   await open(1440);
@@ -193,6 +193,9 @@ test('the Publish tab and its open row are in the address', async () => {
 test('an address naming a row opens it; one naming no row of this console opens none', async () => {
   await open(390, 'tab=publish&ch=whatsapp');
   expect(document.getElementById('publish')?.dataset.ch).toBe('whatsapp');
+  act(() => root.unmount()); root = createRoot(el);
+  await open(390, 'tab=publish&ch=app');
+  expect(document.getElementById('publish')?.dataset.ch).toBe('app');
   act(() => root.unmount()); root = createRoot(el);
   await open(390, 'tab=publish&ch=shop');
   expect(document.getElementById('publish')?.dataset.ch).toBe('');
