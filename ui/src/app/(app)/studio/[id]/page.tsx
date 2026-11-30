@@ -1,11 +1,12 @@
 'use client';
 // One setup (docs/uxuidesign/console-91, view `agent`: agentView, agentHead, tasksBody, newPane,
 // taskPane, setSide, sideTog). One bar on top (back, name, Deploy to Cloud and Connect your app, then
-// Tasks · Settings at its right end); the rest of the window is work, every column starting with a 56 px
-// bar on one hairline.
+// Tasks · Settings · Publish at its right end); the rest of the window is work, every column starting with
+// a 56 px bar on one hairline.
 // Tasks: the task list, the open task (or New task), the Agent stack. Settings: the layers, the open
-// layer, the Agent stack with that layer's brick lit. A test is a task: New task starts one, and every
-// task of the setup takes follow-ups.
+// layer, the Agent stack with that layer's brick lit. Publish: the chat apps it answers in
+// (setup/Publish.tsx). A test is a task: New task starts one, and every task of the setup takes
+// follow-ups.
 //
 // The page opens on the newest task (a link to a task opens that one, and a setup just saved opens on
 // New task, its first test's request waiting in the box: start/build.ts; a setup with none opens on New
@@ -14,17 +15,18 @@
 // task). The open task is always one the list shows: filtering to Failed opens a failed one. On a
 // phone the list and the open task take turns, with a back between; a wider window narrowed to a
 // phone's width keeps the task it had open. The address carries the tab
-// (?tab=settings), Settings' open layer (?layer=), Capabilities' tab (?cap=) and a task opened by its
-// link or sent from here (?test=); an older link to the Tasks tab (?tab=tasks&task=) opens that task
-// here.
+// (?tab=settings, ?tab=publish), Settings' open layer (?layer=), Capabilities' tab (?cap=), Publish's
+// open row (?ch=) and a task opened by its link or sent from here (?test=); an older link to the Tasks
+// tab (?tab=tasks&task=) opens that task here.
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSetup } from '@/components/hrui/setups';
 import type { TraceCard } from '@/lib/revamp-data';
-import { AgentHead, StackPanel, useMedia, useSideOff, type SetupTab } from '@/components/hrui/setup/parts';
+import { AgentHead, StackPanel, tabOf, useMedia, useSideOff, type SetupTab } from '@/components/hrui/setup/parts';
 import { Playground, type Slot } from '@/components/hrui/setup/Playground';
 import type { BranchDraft } from '@/components/hrui/setup/branch';
 import { SetupSettings } from '@/components/hrui/setup/SetupSettings';
+import { channelOf, PublishPage, type Channel } from '@/components/hrui/setup/Publish';
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
 import { SetUpApp } from '@/components/hrui/SetUpApp';
 import { Skel, SkLine, SkRows, SkThread } from '@/components/hrui/Skel';
@@ -51,7 +53,7 @@ export default function SetupPage() {
   const router = useRouter();
   const params = useSearchParams();
   const rawTab = params.get('tab');
-  const tab: SetupTab = rawTab === 'settings' ? 'settings' : 'tasks';
+  const tab: SetupTab = tabOf(rawTab);
   const { row, cards, missing, failed, reload } = useSetup(id);
   // the demo run this setup was saved from, named on its own record (start/replay.ts): its first task,
   // always the list's oldest row (undefined while the recordings are read; a read that failed is said
@@ -143,6 +145,9 @@ export default function SetupPage() {
     setPicked(false);
     router.replace(t === 'tasks' ? pgHref(testSid) : `/studio/${enc(id)}?tab=${t}`, { scroll: false });
   };
+  // Publish's open row (null: back to its rail, which a phone shows instead of the row)
+  const ch = channelOf(params.get('ch'));
+  const onCh = (c: Channel | null) => router.replace(`/studio/${enc(id)}?tab=publish${c ? `&ch=${c}` : ''}`, { scroll: false });
   // a link to a task (back and forward, the Tasks tab's old address) opens it, the page already being open
   const urlTest = params.get('test');
   useEffect(() => {
@@ -242,7 +247,7 @@ export default function SetupPage() {
           {/* the setup's bar while it loads: the same bar (setup/parts AgentHead), its tabs' place held at the right end */}
           <header className="ag-bar ag-rt" aria-hidden="true">
             <div className="ag-lft"><SkLine w={32} h={32} r={16} /><div style={{ display: 'grid', gap: 6 }}><SkLine w={180} h={20} /><SkLine w={240} h={10} /></div></div>
-            <div className="ag-sk-tabs"><SkLine w={84} h={14} /><SkLine w={96} h={14} /></div>
+            <div className="ag-sk-tabs"><SkLine w={84} h={14} /><SkLine w={96} h={14} /><SkLine w={92} h={14} /></div>
           </header>
         </Skel>
         <div className="tk-split" aria-hidden="true">
@@ -268,6 +273,16 @@ export default function SetupPage() {
             onNewTask={() => newTest()} />
           {stack(layerOf(layer))}
         </div>
+        {appSheet}
+      </div>
+    );
+  }
+
+  if (tab === 'publish') {
+    return (
+      <div className="tk-page">
+        {head}
+        <PublishPage key={id} r={row} ch={ch} onCh={onCh} />
         {appSheet}
       </div>
     );
