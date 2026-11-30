@@ -294,7 +294,7 @@ export default function SetupPage() {
       <div className="tk-page">
         {head}
         <PublishPage key={id} r={row} ch={ch} onCh={onCh} />
-        {appSheet}
+        {sheets}
       </div>
     );
   }
