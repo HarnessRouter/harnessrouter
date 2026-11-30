@@ -12,6 +12,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 - [Plugins](#plugins)
 - [Memories](#memories)
 - [Environments](#environments)
+- [Chat apps](#chat-apps)
 - [What it is](#what-it-is)
 - [Why self-host](#why-self-host)
 - [The Unified Harness Protocol](#the-unified-harness-protocol)
@@ -1030,6 +1031,13 @@ source on an older git refuses every git import ("the commit's tree could not be
 System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a `setup.sh` runs with the build's privileges, so it is yours to trust. The API is under
 `/v1/environments`, in the [API reference](#using-the-api) and in the
 [Environments chapter](../protocol/versions/2026-09-28/environments.md) of the protocol.
+
+## Chat apps
+
+A harness can answer as its own bot in Telegram, Slack and WhatsApp: someone @-mentions it in a group, or writes to it
+directly, and it acknowledges, shows its progress, and posts the answer in the chat. It needs the instance on a public
+https address, set as `HARNESS_PUBLIC_BASE_URL` (behind the console: `https://<your host>/api/harness`). How to connect
+each app, what each needs from you, and the webhook addresses: [Harness Tag](harness-tag.md).
 
 ## What it is
 
