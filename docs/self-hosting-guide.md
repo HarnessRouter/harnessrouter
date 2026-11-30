@@ -1448,6 +1448,12 @@ console.example.com {
 The `flush_interval -1` matters: without it a proxy buffers the event stream and the console
 looks frozen until the turn ends.
 
+A harness connected to Telegram, Slack or WhatsApp (its **Publish** tab) hears from those apps at
+`/api/harness/v1/tag/hooks/…` on this address, so they need to reach it from the internet. That
+prefix is the one path the sign-in gate leaves open to callers without a session: each request is
+checked against its app's secret or signature over the exact body before anything runs. If your
+proxy filters paths, let that prefix through, and do not rewrite request bodies.
+
 Pin the tag, and do not run `0.1.x` or `0.2.0`: they have no sign-in gate at all, so an instance
 running them is open to anyone who can reach the port. `0.3.0` is the first release with one.
 
