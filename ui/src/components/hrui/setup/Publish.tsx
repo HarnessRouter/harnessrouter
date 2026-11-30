@@ -1,17 +1,20 @@
 'use client';
-// The setup page's Publish tab (as the hosted console's setup page draws it): every way this setup reaches people in
-// a chat app, one row each in the rail where Settings has its layers, the open one beside it. Telegram: the bot
-// (Telegram.tsx). Slack: the app (Slack.tsx). WhatsApp: the team's number (WhatsApp.tsx). The rows read this setup's
-// connections once (Connection.tsx's useConnections). Only rows with a server behind them are drawn: a row that leads
-// nowhere is not drawn.
+// The setup page's Publish tab (as the hosted console's setup page draws it): every way this setup reaches people,
+// one row each in the rail where Settings has its layers, the open one beside it. Your app: the Connect your app
+// steps, drawn inline (SetUpApp's useConnectSteps, the sheet's own implementation). Telegram: the bot (Telegram.tsx).
+// Slack: the app (Slack.tsx). WhatsApp: the team's number (WhatsApp.tsx). The chat rows read this setup's connections
+// once (Connection.tsx's useConnections). Only rows with a server behind them are drawn: this console has no Shop
+// listings, so no Shop row. Your app claims no state: nothing this console reads says whether an app is connected.
 //
-// The address carries the open row (?tab=publish&ch=telegram|slack|whatsapp). At 860 px and under the rail and the
-// open row take turns, as the task list and the open task do: a row opens it, its bar's back returns to the rail.
+// The address carries the open row (?tab=publish&ch=app|telegram|slack|whatsapp; none: Your app). At 860 px and under
+// the rail and the open row take turns, as the task list and the open task do: a row opens it, its bar's back returns
+// to the rail.
 import type { ReactNode } from 'react';
 import { partIcon } from '../bricks';
 import { useHtml } from '../Markup';
 import { tabKeys } from '../tabKeys';
 import type { SetupRow } from '../setups';
+import { useConnectSteps } from '../SetUpApp';
 import { BACK_IC } from './parts';
 import { useConnections } from './Connection';
 import type { Connection } from '@/lib/tag';
@@ -19,16 +22,20 @@ import { SlackBody, SlackPill } from './Slack';
 import { TelegramBody, TelegramPill } from './Telegram';
 import { WhatsAppBody, WhatsAppPill } from './WhatsApp';
 
-export type Channel = 'telegram' | 'slack' | 'whatsapp';
-export const CHANNELS: readonly Channel[] = ['telegram', 'slack', 'whatsapp'];
+export type Channel = 'app' | 'telegram' | 'slack' | 'whatsapp';
+export const CHANNELS: readonly Channel[] = ['app', 'telegram', 'slack', 'whatsapp'];
+type ChatChannel = Exclude<Channel, 'app'>;
+const CHATS: readonly ChatChannel[] = ['telegram', 'slack', 'whatsapp'];
 
-/** The row an address opens: its ?ch= when that names one, else none (the rail on a phone, Telegram beside it). */
+/** The row an address opens: its ?ch= when that names one, else none (the rail on a phone, Your app beside it). */
 export function channelOf(ch: string | null): Channel | null {
   return (CHANNELS as readonly string[]).includes(ch || '') ? (ch as Channel) : null;
 }
 
-// the rows' icons: Telegram's, Slack's and WhatsApp's own logos
+// the rows' icons: a prompt, then Telegram's, Slack's and WhatsApp's own logos
+const IC = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const ICONS: Record<Channel, ReactNode> = {
+  app: <svg {...IC}><path d="M4 17l6-5-6-5M12 19h8" /></svg>,
   // eslint-disable-next-line @next/next/no-img-element -- a static brand mark
   telegram: <img src="/logos/telegram.svg" alt="" width={18} height={18} />,
   // eslint-disable-next-line @next/next/no-img-element -- a static brand mark
@@ -36,8 +43,8 @@ const ICONS: Record<Channel, ReactNode> = {
   // eslint-disable-next-line @next/next/no-img-element -- a static brand mark
   whatsapp: <img src="/logos/whatsapp.svg" alt="" width={18} height={18} />,
 };
-const NAMES: Record<Channel, string> = { telegram: 'Telegram', slack: 'Slack', whatsapp: 'WhatsApp' };
-const NONE: Record<Channel, string> = { telegram: 'A Telegram bot', slack: 'A Slack app', whatsapp: 'A WhatsApp number' };
+const NAMES: Record<Channel, string> = { app: 'Your app', telegram: 'Telegram', slack: 'Slack', whatsapp: 'WhatsApp' };
+const NONE: Record<ChatChannel, string> = { telegram: 'A Telegram bot', slack: 'A Slack app', whatsapp: 'A WhatsApp number' };
 
 /** A chat row's line under its name, from the connection's state. */
 function chatSub(c: Connection | null, none: string): string {
@@ -61,13 +68,16 @@ export function PublishPage({ r, ch, onCh }: {
   onCh: (c: Channel | null) => void;
 }) {
   const t = useConnections(r.h.id);
-  const cur = ch || 'telegram';
-  const rows = CHANNELS.map((k) => {
+  const cur = ch || 'app';
+  const chats = CHATS.map((k) => {
     const c = t.of(k);
     const on = c?.status === 'active';
-    return { k, sub: chatSub(c, NONE[k]), on, state: on ? 'Connected' : 'Not connected' };
+    const state: string | null = on ? 'Connected' : 'Not connected';
+    return { k: k as Channel, sub: chatSub(c, NONE[k]), on, state };
   });
-  const n = rows.filter((row) => row.on).length;
+  // Your app: how it reaches it (the API), and no state, since none is read
+  const rows = [{ k: 'app' as Channel, sub: 'API', on: false, state: null as string | null }, ...chats];
+  const n = chats.filter((row) => row.on).length;
 
   return (
     <div className={`pb-split${ch ? ' show-d' : ''}`}>
@@ -80,7 +90,7 @@ export function PublishPage({ r, ch, onCh }: {
               tabIndex={row.k === cur ? 0 : -1} aria-controls="pbMain" onClick={() => onCh(row.k)}>
               <span className="pb-ic">{ICONS[row.k]}</span>
               <span className="pb-tx"><b>{NAMES[row.k]}</b><small>{row.sub}</small></span>
-              <RowMark on={row.on} state={row.state} />
+              {row.state ? <RowMark on={row.on} state={row.state} /> : <span className="pb-bk" aria-hidden="true" />}
             </button>
           ))}
         </div>
@@ -91,7 +101,8 @@ export function PublishPage({ r, ch, onCh }: {
           <h2>{NAMES[cur]}</h2>
         </div>
         <div className="lg-scroll"><div className="pb-col">
-          {cur === 'telegram' ? (
+          {cur === 'app' ? <AppChannel key={r.h.id} r={r} />
+            : cur === 'telegram' ? (
             <>
               <div className="pb-hrow"><TelegramPill t={t} /></div>
               <TelegramBody harness={r.h.id} name={r.h.name} t={t} />
@@ -110,5 +121,18 @@ export function PublishPage({ r, ch, onCh }: {
         </div></div>
       </section>
     </div>
+  );
+}
+
+/** Your app: the Connect your app sheet's own steps, drawn inline. No pill: nothing read says it is connected. */
+function AppChannel({ r }: { r: SetupRow }) {
+  const c = useConnectSteps({ r, preId: 'pbCopySrc' });
+  return (
+    <>
+      <p className="pb-ds">Your coding agent adds {r.h.name} to your app with an API key. This instance runs {c.runs} behind it, and every
+        task your app sends shows in Tasks with its trace.{c.perUser ? ' It remembers each of your users separately, so your app names the user on every task.' : null}</p>
+      {/* the sheet's step frame (.hand), so the steps read as they do there */}
+      <div className="hand pb-hand"><ol className="hx pb-steps">{c.steps}</ol></div>
+    </>
   );
 }

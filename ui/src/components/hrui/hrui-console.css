@@ -1134,6 +1134,7 @@
 #hrui .pb-col{max-width:720px}
 #hrui .pb-hrow{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:10px}
 #hrui .pb-ds{margin:0 0 20px;max-width:600px;font-size:14px;line-height:1.55;color:var(--muted)}
+#hrui .pb-hand{margin-top:0}
 #hrui .pb-steps .hx-s.empty .hx-d{opacity:1}
 #hrui .pb-steps .hx-sum .link-q{margin-left:4px}
 #hrui .pb-steps .hx-d p{margin:0 0 8px;font-size:14px;line-height:1.5}
