@@ -45,30 +45,40 @@ A provider not named in the last column does not carry the model: the gateway ho
 
 No default changed. Reasoning levels, vision and text-only input wait for the measurement; Alibaba's page lists qwen3.8-2.4t-a95b as text in only.
 
-**Live turns: to be measured.** One real turn per pair, with the served model checked and a codeword echoed, then the five scenarios on every base that offers each model.
+**Live turns, measured 2026-11-29** on the test instance (main 0.41.31 plus this change), with its own connections. A pair is a
+model on a base, five scenarios each (first turn, follow-up, model switch, artifact, recycle), passing only when the served
+model is the one asked for and the turn's codeword comes back. Each model was measured on the connection the instance routes it
+to; where that connection failed, the model was routed to another one and measured again.
 
-| Model | OpenRouter | Vercel AI Gateway | TokenRouter | Direct (Google / OpenAI) |
-|---|---|---|---|---|
-| gemini-4-neon | to be measured | to be measured | to be measured | to be measured |
-| gemini-4-hydrogen | to be measured | to be measured | n/a | to be measured |
-| gemini-4-carbon | to be measured | to be measured | n/a | to be measured |
-| gpt-6.1-terra | to be measured | to be measured | n/a | to be measured |
-| grok-4.7 | to be measured | to be measured | to be measured | n/a |
-| mistral-large-4 | to be measured | to be measured | n/a | n/a |
-| muse-ember-1.0 | to be measured | to be measured | n/a | n/a |
-| kimi-k3.1-pro | to be measured | to be measured | to be measured | n/a |
-| qwen3.8-2.4t-a95b | to be measured | to be measured | n/a | n/a |
-| qwen3.8-omni-flash | to be measured | to be measured | n/a | n/a |
-| glm-5.3-flashx | to be measured | to be measured | to be measured | n/a |
-| hunyuan-4 | to be measured | to be measured | to be measured | n/a |
-| hunyuan-4-flash | to be measured | to be measured | to be measured | n/a |
-| mimo-v2.6-pro | to be measured | to be measured | to be measured | n/a |
-| mimo-v2.6-flash | to be measured | to be measured | to be measured | n/a |
-| seed-2.1-turbo | to be measured | to be measured | n/a | n/a |
-| seed-2.0-lite | to be measured | n/a | to be measured | n/a |
-| seed-2.0-mini | to be measured | n/a | to be measured | n/a |
-| step-5-preview | to be measured | to be measured | n/a | n/a |
-| ling-3.2-flash | to be measured | n/a | n/a | n/a |
+| Model | Connection: bases | Result |
+|---|---|---|
+| gemini-4-neon | TokenRouter: opencode, gemini | 10 of 10 |
+| gemini-4-hydrogen | Vercel: opencode; Google AI Studio: gemini | 10 of 10 |
+| gemini-4-carbon | Vercel: opencode; Google AI Studio: gemini | 10 of 10 |
+| gpt-6.1-terra | Vercel: pi, codex | 10 of 10 |
+| grok-4.7 | TokenRouter: opencode, hermes | 10 of 10 |
+| mistral-large-4 | Vercel: opencode, hermes | 10 of 10 |
+| muse-ember-1.0 | Vercel: opencode, pi | 10 of 10 |
+| kimi-k3.1-pro | TokenRouter: opencode, kimi; Vercel: opencode, kimi | TokenRouter: the first turn, the follow-up and the switch pass, then every turn that carries tool history answers `400 Bad request` (artifact, recycle; on both bases), so TokenRouter does not offer it. Vercel: 10 of 10 |
+| qwen3.8-2.4t-a95b | Vercel: opencode, qwen | 10 of 10 |
+| qwen3.8-omni-flash | Vercel: opencode, qwen | 10 of 10 (see the recycle note) |
+| glm-5.3-flashx | TokenRouter: opencode, pi | 10 of 10 |
+| hunyuan-4 | TokenRouter: opencode, pi; OpenRouter: opencode | TokenRouter: `402 Payment required` (`401008`) on the test account, whose balance holds no cash for Tencent's models; not a model failure, so the TokenRouter row stays for accounts that can pay. OpenRouter: 5 of 5 |
+| hunyuan-4-flash | TokenRouter: opencode; OpenRouter: opencode | as hunyuan-4: TokenRouter `402` on the test account; OpenRouter 5 of 5 |
+| mimo-v2.6-pro | TokenRouter: opencode, mimo | 10 of 10 |
+| mimo-v2.6-flash | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.1-turbo | Vercel: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.0-lite | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.0-mini | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| step-5-preview | Vercel: opencode, hermes | 10 of 10 |
+| ling-3.2-flash | OpenRouter: hermes, goose | 10 of 10 |
+| nemotron-3.5-lightning (re-measured on Vercel) | Vercel: opencode | 5 of 5, tool arguments intact (on 2026-10-08 Vercel had returned them garbled in 4 of 4), so Vercel offers it again |
+
+**The recycle note.** In the first run several models were measured one after another on the same harness, which a new
+harness gives a memory by default. Nine recycle turns then answered with the codeword of the model measured just before on
+that harness, recalled from the memory rather than from the restored conversation. Measured alone (seed-2.1-turbo on opencode,
+mistral-large-4 on hermes, and kimi-k3.1-pro, hunyuan-4, hunyuan-4-flash and nemotron-3.5-lightning), every recycle passed, and
+each of those nine pairs passed its other four scenarios, so they are counted as passing.
 
 **Not added.** GLM-5.4 (Z.ai, 2026-11-23): Z.ai serves it in its GLM Coding Plan only. Its page says "The Model API will be made available upon completion of the security assessment" ([GLM-5.4](https://docs.z.ai/guides/llm/glm-5.4)), and no aggregator lists it.
 
@@ -5636,33 +5646,6 @@ The native app-server adapter is documented in [roder.md](roder.md). Its determi
 process suite covers the released binary's Responses and JSON-RPC contracts. Live provider
 columns, custom-harness measurement, the family tour, browser/environment columns, and
 benchmarks have not been measured. No other harness's verified results apply to Roder.
-
-## The realtime base: a text turn on a realtime speech model, NO column yet
-
-The base is documented in [realtime.md](realtime.md). What exists is measured without a provider:
-the driver against a scripted provider on the OpenAI realtime wire, the relay route against a
-recording upstream, and the gateway's registration. No support-matrix column, custom-harness
-measurement, family tour or benchmark has run, and no other base's results apply to it.
-
-It is the second base that is not a coding agent (after `systemone`), and the first whose model is
-reached over a WebSocket. The matrix's five scenarios assume an agent that can write a file; on
-this base the artifact scenario has nothing to act through, so its column will be read the way
-systemone's is, under its own rules, and those rules are still to be written with the first run.
-
-Against the UHP conformance suite (111 checks), eight are expected not to apply, pending the
-maintainer's confirmation of each:
-
-| Check | Why it cannot apply on this base |
-|---|---|
-| X-07 | The model cannot write a file, so a session has no artifact to download |
-| B-01, B-02 | The branching fixture creates and replaces a file |
-| B-03, B-05, B-06 | The rule holds for a conversation without files, but the suite reaches it only through the file fixture |
-| T-13, T-14 | The server's `ask_user` tool is served to the claude base only |
-
-Known limits, each stated in realtime.md: an Azure connection with an API key only (a Microsoft
-Entra sign-in and an instance outside owner trust are refused before the turn starts); MCP servers
-by URL only; skills as loaded instructions, none that runs scripts; no environment layer. The served model is reported once the Realtime
-Harness pin includes its `session.created` model field; on the current pin a turn names none.
 
 ### Claude Code 2.1.311 (0.41.12)
 

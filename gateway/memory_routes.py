@@ -314,6 +314,8 @@ async def create_memory(request: Request) -> dict:
     b = await _json(request)
     if b.get("restricted") is not None and not isinstance(b["restricted"], bool):
         raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
+    if "parent_id" in b and b["parent_id"] is not None and not isinstance(b["parent_id"], str):
+        raise _uhp_error(422, "memory_invalid", "`parent_id` is a string or null.", "parent_id")
     m = await mp.create(org, member, ws, pr, name=b.get("name"), description=b.get("description"),
                         parent_id=b.get("parent_id"), restricted=bool(b.get("restricted")),
                         provider=b.get("provider"))
@@ -366,8 +368,10 @@ async def get_memory(mid: str, request: Request) -> dict:
 async def put_memory(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     b = await _json(request)
-    if b.get("restricted") is not None and not isinstance(b["restricted"], bool):
+    if "restricted" in b and not isinstance(b["restricted"], bool):
         raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
+    if "parent_id" in b and b["parent_id"] is not None and not isinstance(b["parent_id"], str):
+        raise _uhp_error(422, "memory_invalid", "`parent_id` is a string or null.", "parent_id")
     m = await mp.update(org, mid, pr, b)
     return await mp.out(org, m, pr)
 
@@ -508,6 +512,11 @@ async def revise(mid: str, rid: str, request: Request) -> dict:
     m, _ = await mp.need(org, mid, pr, "write")
     b = await _json(request)
     patch = {k: b[k] for k in ("title", "content", "attributes", "references", "time") if k in b}
+    if "references" in patch:
+        if not isinstance(patch["references"], list):
+            raise _uhp_error(422, "memory_invalid", "A record's `references` is a list.", "references")
+        if any(not isinstance(ref, dict) for ref in patch["references"]):
+            raise _uhp_error(422, "memory_invalid", "A reference names a record_id (and a memory_id when it is elsewhere).", "references")
     try:
         mp.record_shape(patch)
     except mp.MemoryError as e:
@@ -577,8 +586,13 @@ async def recall(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     m, _ = await mp.need(org, mid, pr, "read")
     b = await _json(request)
+    if b.get("filters") is not None and not isinstance(b["filters"], dict):
+        raise _uhp_error(422, "memory_invalid", "`filters` is an object.", "filters")
     if not (b.get("query") or b.get("text") or b.get("filters")):
         raise _uhp_error(422, "memory_invalid", "Give a query, text or filters.")
+    types = b.get("types")
+    if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
+        raise _uhp_error(422, "memory_invalid", "`types` is a list of record types.", "types")
     limit = b.get("limit")
     if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
         raise _uhp_error(422, "memory_invalid", "`limit` is a whole number: the most results to return.", "limit")
