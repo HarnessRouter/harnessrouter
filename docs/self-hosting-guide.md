@@ -12,6 +12,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 - [Plugins](#plugins)
 - [Memories](#memories)
 - [Environments](#environments)
+- [Chat apps](#chat-apps)
 - [What it is](#what-it-is)
 - [Why self-host](#why-self-host)
 - [The Unified Harness Protocol](#the-unified-harness-protocol)
@@ -1031,6 +1032,13 @@ System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a
 `/v1/environments`, in the [API reference](#using-the-api) and in the
 [Environments chapter](../protocol/versions/2026-09-28/environments.md) of the protocol.
 
+## Chat apps
+
+A harness can answer as its own bot in Telegram, Slack and WhatsApp: someone @-mentions it in a group, or writes to it
+directly, and it acknowledges, shows its progress, and posts the answer in the chat. It needs the instance on a public
+https address, set as `HARNESS_PUBLIC_BASE_URL` (behind the console: `https://<your host>/api/harness`). How to connect
+each app, what each needs from you, and the webhook addresses: [Harness Tag](harness-tag.md).
+
 ## What it is
 
 An *agent harness* is the runtime layer around a model; Codex, Claude Code, and Hermes are harnesses. In this repo's API you also create *harness* objects: a saved configuration whose `base` is one of those runtimes, plus a model, instructions, and limits. A *task* is one run of that configuration, a real conversation against a real POSIX workspace with bash and git, streamed back as it happens.
@@ -1440,6 +1448,12 @@ console.example.com {
 
 The `flush_interval -1` matters: without it a proxy buffers the event stream and the console
 looks frozen until the turn ends.
+
+A harness connected to Telegram, Slack or WhatsApp (its **Publish** tab) hears from those apps at
+`/api/harness/v1/tag/hooks/…` on this address, so they need to reach it from the internet. That
+prefix is the one path the sign-in gate leaves open to callers without a session: each request is
+checked against its app's secret or signature over the exact body before anything runs. If your
+proxy filters paths, let that prefix through, and do not rewrite request bodies.
 
 Pin the tag, and do not run `0.1.x` or `0.2.0`: they have no sign-in gate at all, so an instance
 running them is open to anyone who can reach the port. `0.3.0` is the first release with one.
