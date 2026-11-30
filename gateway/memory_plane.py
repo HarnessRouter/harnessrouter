@@ -1017,41 +1017,47 @@ def _provider_key(memory: dict) -> tuple[str, str, str]:
     return (str(memory.get("provider") or ""), str(memory.get("org") or ""), str(memory.get("workspace") or "") or "default")
 
 
-async def _bind_all(memories: list[dict], *, raise_first: bool = True) -> dict:
-    """Bind each unique (provider, org, workspace) once, concurrently. Reads only: the shared
-    Announced wrapper carries the first memory's `_above`, which only writes consult."""
-    first: dict[tuple[str, str, str], dict] = {}
-    for m in memories:
-        first.setdefault(_provider_key(m), m)
-    keys = list(first)
-    got = await asyncio.gather(*(provider_of(first[k]) for k in keys), return_exceptions=True)
-    if raise_first:
-        for item in got:
-            if isinstance(item, BaseException):
-                raise item
-    return dict(zip(keys, got))
+async def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
+    if not tasks:
+        return
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _gather_ordered(coros) -> list:
+    """Run coroutines concurrently, returning results in input order; on the first error in
+    input order (or cancellation), cancel and drain unfinished siblings before raising."""
+    tasks = [asyncio.create_task(c) for c in coros]
+    try:
+        return [await t for t in tasks]
+    finally:
+        await _cancel_tasks(tasks)
 
 
 async def prime(org: str, memories: list[dict], budget: int) -> dict:
     """The standing records of a set of memories, newest first, cut to one budget: each provider
     is asked for its own, then the whole is ordered by when each was written and cut again, the
     first always kept. Each record names the memory it is in."""
-    bound = await _bind_all(memories, raise_first=False)
-    runnable, first_bind_err = [], None
-    for m in memories:
-        prov = bound[_provider_key(m)]
-        if isinstance(prov, BaseException):
-            first_bind_err = prov
-            break
-        runnable.append((m, prov))
-    answers = await asyncio.gather(*(p.prime(str(m["id"]), budget) for m, p in runnable), return_exceptions=True)
-    for got in answers:
-        if isinstance(got, BaseException):
-            raise got
-    if first_bind_err is not None:
-        raise first_bind_err
+    bind_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
+    tasks: list[asyncio.Task] = []
+
+    async def _prime_one(m: dict, bind_task: asyncio.Task) -> dict:
+        prov = await asyncio.shield(bind_task)
+        return await prov.prime(str(m["id"]), budget)
+
+    try:
+        # Read-only bind reuse: Announced._above is only consulted on writes.
+        for m in memories:
+            k = _provider_key(m)
+            if k not in bind_tasks:
+                bind_tasks[k] = asyncio.create_task(provider_of(m))
+        tasks = [asyncio.create_task(_prime_one(m, bind_tasks[_provider_key(m)])) for m in memories]
+        answers = [await t for t in tasks]
+    finally:
+        await _cancel_tasks([*tasks, *bind_tasks.values()])
     rows, truncated = [], False
-    for (m, _), got in zip(runnable, answers):
+    for m, got in zip(memories, answers):
         truncated = truncated or bool(got.get("truncated"))
         # every provider's answer, whichever way it was read (a relayed server's among them): nothing an engine drew
         rows += [(r, str(m["id"])) for r in got.get("records") or [] if not drawn_by_the_engine(r)]
@@ -1070,15 +1076,16 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
 async def recall(org: str, memories: list[dict], req: dict) -> dict:
     """One question over a set of memories the caller may read: grouped by the provider that keeps
     each, asked once per provider, merged into one ranking. Each result names the memory it is in."""
+    first: dict[tuple[str, str, str], dict] = {}
     mids_by_key: dict[tuple[str, str, str], list[str]] = {}
     for m in memories:
-        mids_by_key.setdefault(_provider_key(m), []).append(str(m["id"]))
-    bound = await _bind_all(memories)
+        k = _provider_key(m)
+        first.setdefault(k, m)
+        mids_by_key.setdefault(k, []).append(str(m["id"]))
+    # Read-only bind reuse: Announced._above is only consulted on writes.
+    bound = dict(zip(first, await _gather_ordered(provider_of(m) for m in first.values())))
     groups = [(bound[k], mids) for k, mids in mids_by_key.items()]
-    answers = await asyncio.gather(*(prov.recall_many(mids, req) for prov, mids in groups), return_exceptions=True)
-    for res in answers:
-        if isinstance(res, BaseException):
-            raise res
+    answers = await _gather_ordered(prov.recall_many(mids, req) for prov, mids in groups)
     results, degraded, abstains = [], [], []
     asked = [s for s in ("query", "text", "filters") if req.get(s)]
     for (prov, _), res in zip(groups, answers):
@@ -1108,16 +1115,20 @@ async def _other_sides(memories: list[dict], results: list[dict], bound: dict) -
             where = str(ref.get("memory_id") or here)
             if ref.get("rel") == "contradicts" and other not in have and where in by_id:
                 wanted.setdefault((where, other))
-    fetched = await asyncio.gather(*(bound[_provider_key(by_id[w])].get(w, o) for w, o in wanted), return_exceptions=True)
+    tasks: list[asyncio.Task] = []
     out: list[dict] = []
-    for (where, other), rec in zip(wanted, fetched):
-        if other in have:
-            continue
-        if isinstance(rec, BaseException):
-            raise rec
-        if rec and rec.get("status") == "active":
-            have.add(other)
-            out.append({"record": rec, "memory_id": where, "score": None, "why": ["contradicts"]})
+    try:
+        tasks = [asyncio.create_task(bound[_provider_key(by_id[w])].get(w, o)) for w, o in wanted]
+        for (where, other), task in zip(wanted, tasks):
+            if other in have:
+                task.cancel()
+                continue
+            rec = await task
+            if rec and rec.get("status") == "active":
+                have.add(other)
+                out.append({"record": rec, "memory_id": where, "score": None, "why": ["contradicts"]})
+    finally:
+        await _cancel_tasks(tasks)
     return out
 
 
