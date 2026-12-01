@@ -21974,11 +21974,16 @@ _BASE_CATALOG: dict[str, dict] = {
         # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
         # driver does not offer it and names it on the turn (system/skills_unavailable), so a
         # built-in that runs scripts is sent like any other and decided there, in one place.
-        # No environment layer: a layer is files and binaries mounted for a shell, and nothing on this
-        # base reads them. A turn that names one is refused (_backend_takes_environments) rather than
-        # run without it. MCP servers are reached by URL; a plugin's stdio server cannot be started
-        # by this base and is named as unavailable on the turn.
-        "environments": False,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. On a typed turn the runner applies the layer to the
+        # driver's environment, which a command inherits (runner/environments.py apply_env), and the
+        # instructions carry the environment's section as every base's instruction file does; on a
+        # call the gateway names the setup's environment on every command (POST /exec) and the
+        # runner applies the same layer to it (_call_shell_run). The layer adds no network and no
+        # credential: a command still starts through the no-network launcher, as the session, and
+        # its environment, the layer's variables with it, is scrubbed of every credential-shaped
+        # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
+        # cannot be started by this base and is named as unavailable on the turn.
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
@@ -25817,7 +25822,8 @@ async def _setup_person(request: Request) -> dict:
 async def _setup_bases(org: str) -> dict:
     """The agent harnesses this organization may choose now, read the way the console's pickers read
     them: each offered base with the models it can run (/v1/bases' view), its default, whether it
-    takes skills and whether Auto may pick it."""
+    takes skills, whether it takes an environment (/v1/bases' takesEnvironments) and whether Auto may
+    pick it."""
     bases: dict = {}
     views: dict[str, list[str]] = {}
     for bid, b in _BASE_CATALOG.items():
@@ -25833,7 +25839,7 @@ async def _setup_bases(org: str) -> dict:
         d = str((_MODEL_CATALOG.get(backend) or {}).get("default") or "")
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
-                      "auto": takes and bid not in _SETUP_NOT_AUTO}
+                      "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
     return bases
 
 
@@ -27895,9 +27901,32 @@ async def _realtime_shell(hid: str, call: str, session_id: str, until: float) ->
     if not on:
         return {"server": None, "note": call_shell.note(why)}
     cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    # the setup's environment, said in the call's instructions as a typed turn's say it; one that cannot be read now
+    # or has nothing built is not said, and each command then says why it did not run (_call_shell_run)
+    environment, _refused = await _call_environment(v)
     return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
                        "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
-            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S}
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S,
+            "environment": call_shell.environment_section(environment)}
+
+
+async def _call_environment(hv: dict) -> tuple[dict | None, str]:
+    """The setup's environment for a call's command, read as a typed turn reads its own (_environment_for_turn):
+    ({id, slug, entry, version, path}, "") when it names one with a built version, (None, "") when it names none, and
+    (None, the words the model reads) when the one it names is gone, has nothing built or cannot be read now. A typed
+    turn naming such an environment is refused before it starts; a call's command is refused in those words, and
+    never run without the environment its setup names."""
+    ref = str((hv or {}).get("environment") or "").strip()
+    if not ref:
+        return None, ""
+    try:
+        return await _environment_for_turn(str(hv.get("org") or ""), ref), ""
+    except HTTPException as e:
+        code = str(e.detail.get("code") or "") if isinstance(e.detail, dict) else ""
+        return None, call_shell.environment_refusal(code)
+    except Exception as e:  # noqa: BLE001 — unread is said, never run without it
+        print(f"[realtime] a setup's environment could not be read for a call: {type(e).__name__}", flush=True)
+        return None, call_shell.environment_refusal("")
 
 
 def _call_shell_state(call: str) -> dict:
@@ -27928,6 +27957,11 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
     session_id = str(rec.get("session_id") or "")
     if not session_id:
         return call_shell.NOT_LIVE, True
+    # the setup's environment, read as a typed turn's is: the runner runs the command with its layer (files, packages
+    # on PATH, PYTHONPATH and NODE_PATH), or the command is refused in words, never run without it
+    environment, refused = await _call_environment(hv)
+    if refused:
+        return refused, True
     st = _call_shell_state(call)
     why = st["pace"].take()
     if why:
@@ -27952,6 +27986,10 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         env, secret = await _harness_env(hv, org, {})
         body: dict = {"command": command, "timeout_seconds": seconds,
                       "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if environment:
+            # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
+            body["environment"] = {"id": environment["id"], "slug": environment["slug"],
+                                   "entry": environment.get("entry") or ""}
         if first:
             # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
             _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)
