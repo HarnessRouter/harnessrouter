@@ -55,9 +55,6 @@ export const M365_MODES: [string, string][] = [
   ['application', 'The application itself (unattended)'],
 ];
 
-/** Said on Telem's sheet when this instance makes it every harness's web search (the server's replaces_search). */
-export const REPLACES_SEARCH = 'Replaces each harness’s built-in web search';
-
 /** Plugins whose tools the sheet lists as the agent sees them (<type>_<tool>, the plugs server's names):
  *  Telem's own, search and fetch, say too little alone. Every other plugin keeps its tools' bare names. */
 export const AGENT_TOOL_NAMES = new Set(['telem']);

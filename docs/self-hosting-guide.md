@@ -826,23 +826,6 @@ curl -s -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses/$HID/servers/plugs" \
   -d '{"plugs":["browser"]}'
 ```
 
-**Telem as every harness's web search.** Off unless `HR_TELEM_REPLACES_SEARCH=1` is set on the
-container. With it, a harness created in a workspace that has Telem connected (by New setup or a
-kit launch too) includes Telem, and on each task its base's own web search and page reading are switched off while Telem
-is connected: the tools the base lists as Web Search and Web Fetch under its tool switches (for
-example Codex's `web_search`, Claude Code's `WebSearch` and `WebFetch`, Gemini CLI's
-`google_web_search` and `web_fetch`, OpenCode's `websearch` and `webfetch`, and Hermes's
-`web_search` and `web_extract`). A base that can only be asked to leave a tool alone is asked, as
-for any tool switched off there; on Hermes, a search through its browser tools can still happen. A
-base with no web tools of its own has nothing switched off, and a harness that offers only one of
-Telem's two tools keeps the base's own other one. A save never adds Telem: a harness from before
-the setting, or one someone took Telem off, gets it when Telem is included on its Plugins tab. On
-the Plugins page Telem says it replaces each harness's built-in web search, and a harness's Tools
-tab shows the tools it replaces there as off.
-The setting reads the plug's state, not the key: if the key is later revoked at Telem, or Telem is
-down, the base's own search stays off until someone reconnects Telem with a working key or turns
-the plug off.
-
 ### Microsoft 365
 
 The plug runs through an application you register in your own Microsoft Entra directory, so the

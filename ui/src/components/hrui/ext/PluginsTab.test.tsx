@@ -293,20 +293,3 @@ test('one search over both sections', async () => {
   expect(section('pl-con-h')).toBeFalsy();
   expect(section('pl-all-h')?.textContent).toContain('Nothing matches “zzz”.');
 });
-
-test('Telem’s sheet says it replaces each harness’s built-in web search only when the server says so', async () => {
-  serve([P('telem', { replaces_search: true }), P('github')]);
-  await open();
-  await click(button('Connect', tile('Telem')));
-  expect(sheet()?.querySelector('.pl-replaces')?.textContent).toBe('Replaces each harness’s built-in web search.');
-  await click(button('Cancel', sheet() as HTMLElement));
-  await click(button('Connect', tile('GitHub')));
-  expect(sheet()?.querySelector('.pl-replaces')).toBeNull();
-});
-
-test('without the setting Telem’s sheet says nothing of replacing search', async () => {
-  serve([P('telem')]);
-  await open();
-  await click(button('Connect', tile('Telem')));
-  expect(sheet()?.querySelector('.pl-replaces')).toBeNull();
-});
