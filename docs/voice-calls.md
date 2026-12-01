@@ -359,11 +359,13 @@ calls. The console learns that from `GET /v1/bases`, which it reads anyway:
 the provider (it places none then). It is not under `capabilities`, which repeats the protocol's own list.
 How the console draws the call as it happens is in [docs/realtime.md](realtime.md#voice-calls).
 
-Call opens a sheet that asks for the microphone, places the call with the instance's defaults (voice,
-`max_minutes`), and connects to `connect_url?token=<client_secret>`. It sends the microphone as PCM16
+On a Realtime setup the task's composer is a **Start call** button. It asks for the microphone, places the
+call (a new task, or the open task continued) with the instance's defaults (voice, `max_minutes`), and
+connects to `connect_url?token=<client_secret>`; while the call is on, the same spot is the call bar
+(timer, microphone level, Mute, Hang up) and the conversation streams into the task as it happens. It sends the microphone as PCM16
 mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what it has not played on
 `realtime.output_audio.cleared`, and shows what each side said and which tools ran. Mute sends
-`realtime.input.mute` and stops sending audio. Hang up, closing the sheet and leaving the page each send
+`realtime.input.mute` and stops sending audio. Hang up, leaving the task and leaving the page each send
 `realtime.session.end`, close the socket with 1000 and call the end route, so the call is metered; the
 microphone is let go with it. A socket that drops mid-call goes back to the same call with its resume
 token, three times, before the call is said to be lost.
