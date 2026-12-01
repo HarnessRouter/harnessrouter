@@ -21,6 +21,8 @@ export interface CallState {
   endedAt: number | null;
   /** the longest the call may last, as placing it answered (null when it did not say) */
   maxMinutes: number | null;
+  /** the realtime model the call runs on, as placing it answered (null until then, or when it did not say) */
+  model: string | null;
   ending: Ending | null;
   /** the call said it failed (an `error` event): a close that follows is an error, not a plain end */
   fault: boolean;
@@ -36,7 +38,7 @@ export type CallAction =
   | { type: 'local.reset' }
   | { type: 'local.start' }
   | { type: 'local.placing' }
-  | { type: 'local.placed'; sid: string; maxMinutes: number }
+  | { type: 'local.placed'; sid: string; maxMinutes: number; model?: string }
   | { type: 'local.heard'; at: number }
   | { type: 'local.reconnecting' }
   | { type: 'local.muted'; muted: boolean }
@@ -47,7 +49,7 @@ export type CallAction =
   | { type: 'event'; event: ServerEvent; at: number };
 
 export function initialCall(): CallState {
-  return { phase: 'idle', muted: false, sid: null, liveAt: null, endedAt: null, maxMinutes: null, ending: null,
+  return { phase: 'idle', muted: false, sid: null, liveAt: null, endedAt: null, maxMinutes: null, model: null, ending: null,
     fault: false, error: null, retry: false };
 }
 
@@ -104,7 +106,8 @@ export function callReducer(s: CallState, a: CallAction): CallState {
     // a new call keeps the task it goes on in, and nothing else of the last one
     case 'local.start': return { ...initialCall(), phase: 'mic', sid: s.sid };
     case 'local.placing': return over(s) ? s : { ...s, phase: 'placing' };
-    case 'local.placed': return over(s) ? s : { ...s, phase: 'connecting', sid: a.sid, maxMinutes: a.maxMinutes > 0 ? a.maxMinutes : null };
+    case 'local.placed': return over(s) ? s : { ...s, phase: 'connecting', sid: a.sid, maxMinutes: a.maxMinutes > 0 ? a.maxMinutes : null,
+      model: a.model || null };
     case 'local.heard': return heard(s, a.at);
     case 'local.reconnecting': return over(s) ? s : { ...s, phase: 'reconnecting' };
     case 'local.muted': return { ...s, muted: a.muted };
@@ -143,12 +146,13 @@ export function clock(ms: number): string {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-/** Where a call that is on stands, in a word or two (the bar's state; a live call's length is beside it). */
+/** Where a call that is on stands, in a word or two (the bar's state; a live call's length is beside it). Until it
+ *  is live it is Calling…, as a phone says it, from the moment it is placed until the other side answers. */
 export function stateWords(s: Pick<CallState, 'phase' | 'muted'>): string {
   switch (s.phase) {
     case 'mic': return 'Waiting for your microphone…';
     case 'placing': return 'Calling…';
-    case 'connecting': return 'Connecting…';
+    case 'connecting': return 'Calling…';
     case 'reconnecting': return 'Reconnecting…';
     case 'live': return s.muted ? 'Muted' : 'Live';
     default: return '';
@@ -167,6 +171,10 @@ export const NO_LIVE = 'The call did not connect. Try again.';
 /** Placing the call was refused: what to say, and whether calling again can help. */
 export function placeError(status: number, code: string): { error: string; retry: boolean } {
   if (status === 409 && code === 'realtime_base_only') return { error: 'Only a harness set up for voice takes calls.', retry: false };
+  // the model chosen for the call is not one this instance can call on now: another model in the picker beside it may be
+  if (status === 422 && code === 'model_unavailable') {
+    return { error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true };
+  }
   if (status === 409 && code === 'session_busy') {
     return { error: 'This task is busy: a call or a task is already running in it. Try again once it ends.', retry: true };
   }

@@ -1,8 +1,9 @@
 /** @jest-environment jsdom */
-// A Realtime setup is talked to by voice (Richard 11-30): its task has Start call in the composer's place and no
+// A Realtime setup is talked to by voice (Richard 11-30): its task has the call bar in the composer's place and no
 // message box, nothing is ever sent for it as text, and a call placed on a new task makes the task (this conversation
 // becomes it, the page lists it), with its live turns folded into this conversation and its record read once over.
-// A text setup keeps its composer.
+// Each call picks its realtime model with the text composer's own picker (Richard 12-01), on the task's last call's
+// model by default, and each reply's line names the model it was said on. A text setup keeps its composer.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { CustomHarness } from '@/lib/harness';
@@ -20,7 +21,8 @@ jest.mock('@/lib/conversation', () => ({
   callFeed: (sid: string) => { mockFeed.made.push(sid); return { fold: (e: unknown) => mockFeed.folded.push(e), end: () => { mockFeed.ended += 1; } }; },
   readCallRecord: (...a: unknown[]) => mockRecord(...(a as [])),
 }));
-jest.mock('@/lib/chat', () => ({ loadSessionTurns: jest.fn(async () => ({ turns: [] })) }));
+const mockTurns = jest.fn(async (): Promise<{ turns: unknown[] }> => ({ turns: [] }));
+jest.mock('@/lib/chat', () => ({ loadSessionTurns: () => mockTurns() }));
 jest.mock('@/lib/harness', () => ({
   ...jest.requireActual('@/lib/harness'),
   useModelCatalogRead: () => ({ value: { hermes: { default: 'gpt-5.4', models: ['gpt-5.4'], unavailable: [] } }, failed: false, retry: jest.fn() }),
@@ -31,7 +33,12 @@ jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Skel', () => ({ Skel: () => null, SkLine: () => null, SkThread: () => null }));
 jest.mock('../start/prompts', () => ({ API_BASE: 'https://box.example/api/harness' }));
 jest.mock('./TaskThread', () => ({ Md: () => null }));
-jest.mock('./AgentTurns', () => ({ AgentTurns: () => null, harnessMark: () => ({ mark: null, motion: null }) }));
+// each reply's line (the Playground's own `actions`), drawn under its turn
+jest.mock('./AgentTurns', () => ({
+  AgentTurns: ({ msgs, actions }: { msgs: { role: string }[]; actions?: (t: number, m: unknown) => React.ReactNode }) => (
+    <div>{msgs.filter((m) => m.role === 'assistant').map((m, t) => <div key={t} data-testid="reply-line">{actions?.(t, m)}</div>)}</div>),
+  harnessMark: () => ({ mark: null, motion: null }),
+}));
 jest.mock('./TurnFiles', () => ({ FileCards: () => null, filesOf: () => [] }));
 jest.mock('reifyui/agent-chat', () => ({
   AgentConversation: ({ children, composer }: { children?: React.ReactNode; composer?: React.ReactNode }) => <div>{children}{composer}</div>,
@@ -39,7 +46,7 @@ jest.mock('reifyui/agent-chat', () => ({
 }), { virtual: true });
 const mockCalls = { on: true as boolean | null };
 jest.mock('../call/voiceCall', () => ({ ...jest.requireActual('../call/voiceCall'), useVoiceCalls: () => mockCalls.on }));
-type HookOpts = { sid: () => string | null; onPlaced: (s: string) => void; onTurn: (e: unknown) => void; onOver: (s: string | null) => void };
+type HookOpts = { sid: () => string | null; model: () => string; onPlaced: (s: string, m: string) => void; onTurn: (e: unknown) => void; onOver: (s: string | null) => void };
 const mockHook: { opts: HookOpts | null } = { opts: null };
 jest.mock('../call/CallBar', () => {
   const actual = jest.requireActual('../call/CallBar');
@@ -65,17 +72,59 @@ async function open(h: CustomHarness, slot: Partial<Slot> = {}) {
 beforeEach(() => {
   mockConv.send.mockClear(); mockConv.adopt.mockClear(); mockConv.msgs = [];
   mockFeed.made = []; mockFeed.folded = []; mockFeed.ended = 0; mockRecord.mockClear();
-  born.mockClear(); ran.mockClear(); mockCalls.on = true; mockHook.opts = null;
+  born.mockClear(); ran.mockClear(); mockCalls.on = true; mockHook.opts = null; mockTurns.mockReset(); mockTurns.mockResolvedValue({ turns: [] });
   el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
-test('a voice setup’s new task has Start call where the composer is, and no message box', async () => {
+test('a voice setup’s new task has the call bar where the composer is, and no message box', async () => {
   await open(H());
-  const start = el.querySelector('.tk-newp .ac-hero [data-testid="call-start"]');
-  expect(start?.textContent).toBe('Start call');
+  const start = el.querySelector('.tk-newp .ac-hero .call-bar [data-testid="call-start"]');
+  expect(start?.getAttribute('aria-label')).toBe('Start call');
+  expect(el.querySelector('.call-bar .call-top')!.textContent).toBe('Call Front desk');
   expect(el.querySelector('textarea')).toBeNull();
   expect(el.querySelector('.composer')).toBeNull();
+});
+
+const picker = () => el.querySelector<HTMLButtonElement>('.call-bar .pg-opts.in-bar .nw-pk[aria-haspopup="listbox"]');
+const options = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'));
+
+test('the bar has the text composer’s model picker at its left: the realtime models, each by its name, and the call goes on the one chosen', async () => {
+  await open(H({ additionalHeaders: ['x-tenant'] } as Partial<CustomHarness>));
+  const pk = picker()!;
+  expect(pk.textContent).toBe('Harness default (gpt-realtime-2.1)');
+  expect(pk.getAttribute('aria-label')).toBe('Model for this call: Harness default (gpt-realtime-2.1)');
+  expect(el.querySelectorAll('.call-bar .nw-pk')).toHaveLength(1);              // a call sends no headers: none offered
+  await act(async () => { pk.click(); });
+  expect(options().map((o) => o.querySelector('b')!.textContent)).toEqual(['Harness default (gpt-realtime-2.1)', 'gpt-realtime-2.1', 'gemini-3.8-live']);
+  expect(mockHook.opts!.model()).toBe('');                                      // the setup's own: the call names none
+  await act(async () => { options()[2].click(); });
+  expect(picker()!.textContent).toBe('gemini-3.8-live');
+  expect(mockHook.opts!.model()).toBe('gemini-3.8-live');
+});
+
+test('a call on the default comes back on the model it ran on, and its live replies name it', async () => {
+  await open(H());
+  await act(async () => { mockHook.opts!.onPlaced('sess_new', 'gpt-realtime-2.1'); });
+  expect(picker()!.textContent).toBe('gpt-realtime-2.1');
+  mockConv.msgs = [{ role: 'user', text: 'Hi' }, { role: 'assistant', blocks: [{ kind: 'text', text: 'Hello.' }], files: [], status: 'done' }];
+  await act(async () => { mockHook.opts!.onTurn({ type: 'response.completed' }); });
+  await open(H());
+  expect(Array.from(el.querySelectorAll('[data-testid="reply-line"]')).map((x) => x.textContent)).toEqual(['Realtime Harness · gpt-realtime-2.1·Done']);
+});
+
+test('an open task’s next call is on its last call’s model, and a task with calls on two models names each reply’s', async () => {
+  mockTurns.mockResolvedValue({ turns: [
+    { id: 'resp_1', realtime: true, model: 'gpt-realtime-2.1', served_model: 'gpt-realtime-2.1' },
+    { id: 'resp_2', realtime: true, model: 'gemini-3.8-live', served_model: 'gemini-3.8-live' },
+  ] });
+  const reply = (text: string) => ({ role: 'assistant', blocks: [{ kind: 'text', text }], files: [], status: 'done' });
+  mockConv.msgs = [{ role: 'user', text: 'The code word?' }, reply('Pineapple.'), { role: 'user', text: 'Spell it.' }, reply('P-I-N-E.')];
+  await open(H({ defaultModel: 'gpt-realtime-2.1' }), { key: 'sess_1', resume: 'sess_1' });
+  expect(picker()!.textContent).toBe('gemini-3.8-live');
+  expect(mockHook.opts!.model()).toBe('gemini-3.8-live');
+  expect(Array.from(el.querySelectorAll('[data-testid="reply-line"]')).map((x) => x.textContent))
+    .toEqual(['Realtime Harness · gpt-realtime-2.1·Done', 'Realtime Harness · gemini-3.8-live·Done']);
 });
 
 test('an open voice task keeps Start call at the conversation’s foot', async () => {
@@ -94,7 +143,7 @@ test('nothing is sent as text for a voice setup, not even a first request handed
 test('a call placed on a new task makes the task; its turns fold into it; once over, its record is read', async () => {
   await open(H());
   expect(mockHook.opts!.sid()).toBeNull();                          // a new task
-  await act(async () => { mockHook.opts!.onPlaced('sess_new'); });
+  await act(async () => { mockHook.opts!.onPlaced('sess_new', 'gpt-realtime-2.1'); });
   expect(mockConv.adopt).toHaveBeenCalledWith('sess_new');
   expect(born).toHaveBeenCalledWith('sess_new');
   expect(mockFeed.made).toEqual(['sess_new']);

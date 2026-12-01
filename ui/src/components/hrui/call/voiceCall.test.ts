@@ -38,14 +38,14 @@ type Track = ReturnType<typeof track>;
 /** The task's events feed, as the call reads it: each read is one open feed, ended by the test or by the call. */
 interface Feed { sid: string; on: (ev: ServerEvent) => void; signal: AbortSignal; end: (fail?: boolean) => void }
 
-function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sessionId: string }> = {}) {
+function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sessionId: string; model: string }> = {}) {
   FakeSocket.all = [];
   const tracks: Track[] = [track()];
   const stream = { getTracks: () => tracks, getAudioTracks: () => tracks } as unknown as MediaStream;
   const audio = { played: 0, cleared: 0, closed: 0, muted: false, level: 0.5, onFrame: null as null | ((f: ArrayBuffer) => void) };
   const actions: CallAction[] = [];
   const ended: string[] = [];
-  const placed: [string, string | null | undefined][] = [];
+  const placed: (string | null | undefined)[][] = [];
   const feeds: Feed[] = [];
   const turns: ServerEvent[] = [];
   const deps: CallDeps = {
@@ -58,8 +58,8 @@ function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sess
         level: () => audio.level,
       } as CallAudio;
     },
-    placeCall: async (hid, sid) => {
-      placed.push([hid, sid]);
+    placeCall: async (hid, sid, model) => {
+      placed.push(model === undefined ? [hid, sid] : [hid, sid, model]);
       return over.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'tok-1', maxMinutes: 10 };
     },
     endCall: (sid) => { ended.push(sid); },
@@ -71,7 +71,7 @@ function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sess
     socket: (url) => new FakeSocket(url) as unknown as WebSocket,
     now: () => 1000,
   };
-  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps, { sessionId: over.sessionId, onTurn: (ev) => turns.push(ev) });
+  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps, { sessionId: over.sessionId, model: over.model, onTurn: (ev) => turns.push(ev) });
   calls.push(call);
   return { call, deps, tracks, audio, actions, ended, placed, feeds, turns, types: () => actions.map((a) => (a.type === 'event' ? a.event.type : a.type)) };
 }
@@ -85,7 +85,7 @@ test('the call is placed once the microphone is granted, its task’s events are
   const w = world();
   await w.call.start();
   expect(w.deps.getUserMedia).toHaveBeenCalledWith({ audio: expect.objectContaining({ channelCount: 1, echoCancellation: true }) });
-  expect(w.placed).toEqual([['chrn_a', null]]);                 // a new task
+  expect(w.placed).toEqual([['chrn_a', null, null]]);           // a new task, on the setup's own model
   expect(w.feeds.map((f) => f.sid)).toEqual(['sess_1']);
   expect(FakeSocket.all.map((s) => s.url)).toEqual(['wss://voice.example/v1/realtime/connect?token=tok-1']);
   expect(FakeSocket.all[0].binaryType).toBe('arraybuffer');
@@ -96,7 +96,15 @@ test('the call is placed once the microphone is granted, its task’s events are
 test('a call in an open task goes on in it', async () => {
   const w = world({ sessionId: 'sess_open' });
   await w.call.start();
-  expect(w.placed).toEqual([['chrn_a', 'sess_open']]);
+  expect(w.placed).toEqual([['chrn_a', 'sess_open', null]]);
+});
+
+test('a call is placed on the model chosen for it, and says the model placing it answered', async () => {
+  const w = world({ sessionId: 'sess_open', model: 'gemini-3.8-live',
+    placed: { ok: true, sid: 'sess_open', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'tok-1', maxMinutes: 10, model: 'gemini-3.8-live' } });
+  await w.call.start();
+  expect(w.placed).toEqual([['chrn_a', 'sess_open', 'gemini-3.8-live']]);
+  expect(w.actions[1]).toEqual({ type: 'local.placed', sid: 'sess_open', maxMinutes: 10, model: 'gemini-3.8-live' });
 });
 
 test('the task’s turn events go to the conversation, the call’s own to the bar, and its end ends the call', async () => {
@@ -404,6 +412,18 @@ test('placing a call posts to the harness’s call route, in a new task or the o
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await expect(placeCall('h', 'sess_9')).resolves.toMatchObject({ ok: true, sid: 'sess_9', maxMinutes: 0 });
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9"}' }));
+});
+
+test('a call names its model when one was chosen, none when the setup’s own is meant, and reads the one it is on', async () => {
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT, max_minutes: 10, model: 'gemini-3.8-live' }));
+  await expect(placeCall('h', 'sess_9', 'gemini-3.8-live')).resolves.toMatchObject({ ok: true, model: 'gemini-3.8-live' });
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
+    expect.objectContaining({ body: '{"session_id":"sess_9","model":"gemini-3.8-live"}' }));
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_n', connect: CONNECT }));
+  await expect(placeCall('h', null, '')).resolves.not.toHaveProperty('model');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{}' }));
+  harnessFetch.mockResolvedValueOnce(answer(422, { error: { code: 'model_unavailable', message: 'x', param: 'model' } }));
+  await expect(placeCall('h', 'sess_9', 'gpt-5.4')).resolves.toEqual({ ok: false, error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true });
 });
 
 test('a setup that is not a voice one is refused in words', async () => {

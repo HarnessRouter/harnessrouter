@@ -1,30 +1,44 @@
 'use client';
-// Talking to a Realtime setup (Richard 11-30): its task has no message box. In the composer's place, at its width,
-// is one action, Start call; while a call is on, the same place is the call bar: where the call stands (Connecting…,
-// then Live and how long), the microphone's level, Mute, and Hang up. What is said fills the conversation above as
-// it is said (lib/conversation callFeed), drawn as a text task is. Hanging up brings Start call back, and the
-// conversation stays: a new task's first call makes the task, and Start call in an open task goes on in it.
+// Talking to a Realtime setup (Richard 11-30, 12-01): its task has no message box. In the composer's place is the
+// call bar, and it IS the text composer's box (reifyui's .uac-composer), the same size and shape, so a voice task and
+// a text task read as one component with different actions: a top line where the text box's words are, and the
+// composer's row under it.
 //
-// Errors are said in the bar itself, in words (the microphone refused, the call refused, the connection lost), with
-// Try again where calling again can help; nothing pops up. On a phone, Mute and Hang up are icons, their words kept
-// as their names and tooltips.
+//   between calls  the top line says what the bar does ("Call Front desk", in the placeholder's quiet style); the row
+//                  has the realtime model picker at its left (the text composer's own, Playground pgOpts), so each
+//                  call of a task can run on its own model, and at its right, where the send button is, a round green
+//                  call button: Start call.
+//   calling        the green button rings (a pulse) and takes no click; the top line says Calling…, and a round red
+//                  Hang up beside it lets the call go before it is answered.
+//   live           the top line has the live dot, Live and how long, and the microphone's level; the row has the
+//                  model the call is on, as words (no picker during a call), then Mute (neutral, pressed while muted)
+//                  and Hang up (red), round as a phone has them.
+//   failed         the top line says what went wrong, in words; the picker stays, so another model can be chosen,
+//                  with Dismiss and, where calling again can help, Try again as the green button.
+//
+// What is said fills the conversation above as it is said (lib/conversation callFeed), drawn as a text task is.
+// Hanging up brings the picker back, on the model just used, and the conversation stays: a new task's first call makes
+// the task, and a call in an open task goes on in it. Nothing pops up. The round buttons are a finger's width at every
+// width, their words their names and tooltips.
 //
 // The call is held by useVoiceCall, in the task's view (setup/Playground Test), not by the bar: the bar is drawn in
 // the composer's two places (a new task's, then the conversation's foot once something is said) and moving between
 // them must not end the call. Leaving the task ends it, as leaving the page does.
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { callReducer, clock, endWords, inCall, initialCall, stateWords, type CallState, type ServerEvent } from './callState';
 import { VoiceCall, type CallDeps } from './voiceCall';
 import './call.css';
 
 const IC = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const PHONE_PATH = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z';
-export const PHONE_IC = <svg {...IC}><path d={PHONE_PATH} /></svg>;
+// a round button's icon: a size up from the bar's 16, as a phone's call buttons carry theirs
+const RIC = { ...IC, width: 20, height: 20 } as const;
+const PHONE_IC = <svg {...RIC}><path d={PHONE_PATH} /></svg>;
 // the receiver put down
-const HANG_IC = <svg {...IC}><path d={PHONE_PATH} transform="rotate(135 12 12)" /></svg>;
-const MIC_IC = <svg {...IC}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" /></svg>;
-const MIC_OFF_IC = <svg {...IC}><path d="M2 2l20 20M15 9.3V5a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 5.1 2.1M19 10v1a7 7 0 0 1-1.1 3.8M5 10v1a7 7 0 0 0 11.6 5.3M12 18v4" /></svg>;
-const X_IC = <svg {...IC}><path d="M6 6l12 12M18 6L6 18" /></svg>;
+const HANG_IC = <svg {...RIC}><path d={PHONE_PATH} transform="rotate(135 12 12)" /></svg>;
+const MIC_IC = <svg {...RIC}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" /></svg>;
+const MIC_OFF_IC = <svg {...RIC}><path d="M2 2l20 20M15 9.3V5a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 5.1 2.1M19 10v1a7 7 0 0 1-1.1 3.8M5 10v1a7 7 0 0 0 11.6 5.3M12 18v4" /></svg>;
+const X_IC = <svg {...RIC}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 
 export interface VoiceCallView {
   s: CallState;
@@ -38,13 +52,15 @@ export interface VoiceCallView {
   level: () => number;
 }
 
-/** One task's calls, one at a time. `sid` is read as a call starts (the open task's, or null for a new task).
- *  `onPlaced` hears the task a call was placed in, `onTurn` each of its turns' live events, and `onOver` that the
- *  call is over (its task, to read again). The call ends with the view. */
-export function useVoiceCall({ harnessId, sid, onPlaced, onTurn, onOver, deps }: {
+/** One task's calls, one at a time. `sid` and `model` are read as a call starts (the open task's, or null for a new
+ *  task; the realtime model chosen for it, or '' for the setup's own). `onPlaced` hears the task a call was placed in
+ *  and the model it runs on, `onTurn` each of its turns' live events, and `onOver` that the call is over (its task, to
+ *  read again). The call ends with the view. */
+export function useVoiceCall({ harnessId, sid, model, onPlaced, onTurn, onOver, deps }: {
   harnessId: string;
   sid: () => string | null;
-  onPlaced?: (sid: string) => void;
+  model?: () => string;
+  onPlaced?: (sid: string, model: string) => void;
   onTurn?: (ev: ServerEvent) => void;
   onOver?: (sid: string | null) => void;
   /** stand-ins for the browser and the service (tests, the screenshots' mocked call) */
@@ -52,8 +68,8 @@ export function useVoiceCall({ harnessId, sid, onPlaced, onTurn, onOver, deps }:
 }): VoiceCallView {
   const [s, dispatch] = useReducer(callReducer, undefined, initialCall);
   const call = useRef<VoiceCall | null>(null);
-  const cb = useRef({ sid, onPlaced, onTurn, onOver, deps });
-  cb.current = { sid, onPlaced, onTurn, onOver, deps };
+  const cb = useRef({ sid, model, onPlaced, onTurn, onOver, deps });
+  cb.current = { sid, model, onPlaced, onTurn, onOver, deps };
   useEffect(() => () => { call.current?.dispose(); call.current = null; }, []);
   const start = useCallback(() => {
     if (call.current && !call.current.over) return;
@@ -61,8 +77,8 @@ export function useVoiceCall({ harnessId, sid, onPlaced, onTurn, onOver, deps }:
     const c = new VoiceCall(harnessId, (a) => {
       if (call.current !== c) return;
       dispatch(a);
-      if (a.type === 'local.placed') cb.current.onPlaced?.(a.sid);
-    }, cb.current.deps, { sessionId: cb.current.sid(), onTurn: (ev) => cb.current.onTurn?.(ev) });
+      if (a.type === 'local.placed') cb.current.onPlaced?.(a.sid, a.model || '');
+    }, cb.current.deps, { sessionId: cb.current.sid(), model: cb.current.model?.() || null, onTurn: (ev) => cb.current.onTurn?.(ev) });
     call.current = c;
     void c.start();
   }, [harnessId]);
@@ -116,10 +132,16 @@ export function callNotice(s: CallState): string {
   return s.phase === 'ended' && s.ending !== 'lost' ? endWords(s) : '';
 }
 
-export function CallBar({ v, off }: {
+export function CallBar({ v, off, picker, model, hint }: {
   v: VoiceCallView;
   /** this instance takes no calls: said in the bar's place */
   off?: boolean;
+  /** the realtime model picker (the text composer's own), at the row's left between calls */
+  picker?: ReactNode;
+  /** the model a call is being placed on, said in the row until placing it answers with the call's own */
+  model?: string;
+  /** the top line between calls, where a text task's box has its placeholder: what the bar does ("Call Front desk") */
+  hint?: string;
 }) {
   const { s } = v;
   const on = inCall(s);
@@ -139,48 +161,66 @@ export function CallBar({ v, off }: {
   if (off && !on) {
     return <div className="readonly call-off" data-testid="call-off"><span>Calls are turned off on this instance.</span></div>;
   }
+  let top: ReactNode, left: ReactNode, right: ReactNode;
   if (on) {
-    return (
-      <div className="uac-composer call-bar" role="group" aria-label="Call" data-testid="call-bar" data-phase={s.phase}>
-        <div className="uac-composer-row">
-          <span className={`dot ${live && !s.muted ? 'ok' : live ? '' : 'run'}`} aria-hidden="true" />
-          <span className="call-st" role="status" data-testid="call-state">{stateWords(s)}</span>
-          {live ? <span className="call-clock" data-testid="call-clock">{clock(now - (s.liveAt ?? now))}</span> : null}
-          {live && !s.muted ? <MicLevel level={v.level} /> : null}
-          <span className="uac-composer-sp" />
-          <button type="button" className="btn small call-b" data-testid="call-mute" aria-pressed={s.muted}
+    const answered = live || s.phase === 'reconnecting';
+    const m = s.model || model || '';
+    top = (
+      <>
+        <span className={`dot ${live && !s.muted ? 'ok' : live ? '' : 'run'}`} aria-hidden="true" />
+        <span className="call-st" role="status" data-testid="call-state">{stateWords(s)}</span>
+        {live ? <span className="call-clock" data-testid="call-clock">{clock(now - (s.liveAt ?? now))}</span> : null}
+        {live && !s.muted ? <MicLevel level={v.level} /> : null}
+      </>
+    );
+    // the model the call is on, where the picker is between calls: its words, in the picker's own place and type
+    left = m ? (
+      <div className="pg-opts in-bar call-on-model">
+        <span className="nw-pk" data-testid="call-model" title={`This call is on ${m}`}><b className="mono">{m}</b></span>
+      </div>
+    ) : null;
+    right = (
+      <>
+        {answered ? (
+          <button type="button" className="call-c neutral" data-testid="call-mute" aria-pressed={s.muted}
             aria-label={s.muted ? 'Unmute' : 'Mute'} title={s.muted ? 'Unmute' : 'Mute'} disabled={!live}
-            onClick={() => v.setMuted(!s.muted)}>{s.muted ? MIC_OFF_IC : MIC_IC}<span className="call-l">{s.muted ? 'Unmute' : 'Mute'}</span></button>
-          <button ref={hangRef} type="button" className="btn small del-go call-b" data-testid="call-hangup" aria-label="Hang up" title="Hang up"
-            onClick={() => { want.current = 'start'; v.hangUp(); }}>{HANG_IC}<span className="call-l">Hang up</span></button>
-        </div>
-      </div>
+            onClick={() => v.setMuted(!s.muted)}>{s.muted ? MIC_OFF_IC : MIC_IC}</button>
+        ) : (
+          // ringing until the call is answered: the call button, not to be pressed again
+          <button type="button" className="call-c go ringing" data-testid="call-ringing" aria-label="Calling" title="Calling" disabled>{PHONE_IC}</button>
+        )}
+        <button ref={hangRef} type="button" className="call-c end" data-testid="call-hangup" aria-label="Hang up" title="Hang up"
+          onClick={() => { want.current = 'start'; v.hangUp(); }}>{HANG_IC}</button>
+      </>
+    );
+  } else if (failed) {
+    top = <span className="call-err" role="alert" data-testid="call-error">{s.phase === 'failed' ? s.error : endWords(s)}</span>;
+    left = picker;
+    right = (
+      <>
+        <button ref={s.retry ? undefined : startRef} type="button" className="call-c neutral" data-testid="call-dismiss" aria-label="Dismiss" title="Dismiss"
+          onClick={v.dismiss}>{X_IC}</button>
+        {s.retry ? (
+          <button ref={startRef} type="button" className="call-c go" data-testid="call-again" aria-label="Try again" title="Try again" onClick={start}>{PHONE_IC}</button>
+        ) : null}
+      </>
+    );
+  } else {
+    top = <span className="call-hint" data-testid="call-hint">{hint || 'Start a call'}</span>;
+    left = picker;
+    right = (
+      <button ref={startRef} id="call-start" type="button" className="call-c go" data-testid="call-start" aria-label="Start call" title="Start call"
+        onClick={start}>{PHONE_IC}</button>
     );
   }
-  if (failed) {
-    const said = s.phase === 'failed' ? s.error : endWords(s);
-    return (
-      <div className="uac-composer call-bar is-error" data-testid="call-bar" data-phase={s.phase}>
-        <div className="uac-composer-row">
-          <span className="dot bad" aria-hidden="true" />
-          <span className="call-err" role="alert" data-testid="call-error">{said}</span>
-          <span className="uac-composer-sp" />
-          {s.retry ? (
-            <button ref={startRef} type="button" className="btn small primary call-b" data-testid="call-again" onClick={start}>Try again</button>
-          ) : null}
-          <button ref={s.retry ? undefined : startRef} type="button" className="icon-btn call-x" data-testid="call-dismiss" aria-label="Dismiss" title="Dismiss"
-            onClick={v.dismiss}>{X_IC}</button>
-        </div>
-      </div>
-    );
-  }
-  const note = callNotice(s);
+  const note = !on && !failed ? callNotice(s) : '';
   return (
     <>
       {note ? <div className="uac-notice" role="status" data-testid="call-why">{note}</div> : null}
-      <button ref={startRef} id="call-start" type="button" className="btn primary call-start" data-testid="call-start" onClick={start}>
-        {PHONE_IC}<span>Start call</span>
-      </button>
+      <div className={`uac-composer call-bar${failed ? ' is-error' : ''}`} role="group" aria-label="Call" data-testid="call-bar" data-phase={s.phase}>
+        <div className="call-top">{top}</div>
+        <div className="uac-composer-row call-row">{left}<span className="uac-composer-sp" />{right}</div>
+      </div>
     </>
   );
 }

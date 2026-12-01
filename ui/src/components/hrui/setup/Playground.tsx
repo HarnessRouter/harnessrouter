@@ -27,11 +27,13 @@
 // takes a message that goes on as a task of your own; anywhere else a bar says it is a recorded task,
 // with Follow up (a new task of yours, run live).
 //
-// A Realtime setup is talked to by voice (Richard 11-30): its task has no message box. Start call stands in the
-// composer's place, and while a call is on that place is the call bar (call/CallBar.tsx). A new task's first call
-// makes the task; Start call in an open task goes on in it. What is said fills the conversation as it is said, the
-// same turns a text task draws (lib/conversation callFeed), and once the call is over the task is read again from its
-// record, which is what a reload shows.
+// A Realtime setup is talked to by voice (Richard 11-30): its task has no message box. In the composer's place is the
+// call bar (call/CallBar.tsx), the text composer's box with a call button where send is. A new task's first call makes
+// the task; a call in an open task goes on in it. Each call picks its realtime model as each typed message does (Richard
+// 12-01): the same picker sits at the bar's left, on the task's last call's model (else the setup's own), and the call
+// is placed on the model chosen. What is said fills the conversation as it is said, the same turns a text task draws
+// (lib/conversation callFeed), each reply's line naming its model as a text reply's does, and once the call is over
+// the task is read again from its record, which is what a reload shows.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
@@ -67,6 +69,13 @@ import { inCall } from '../call/callState';
 import { useVoiceCalls } from '../call/voiceCall';
 const MAX_FILE = 25 * 1024 * 1024;
 
+/** The model a turn ran on, as its record says: the one it asked for where the record names it (a call's turns
+ *  always do), else the one it was served on, without its provider ("openai/gpt-6.1-sol"). */
+function turnModelOf(t: unknown): string {
+  const x = t as { _model?: string; model?: string | null; realtime?: boolean; served_model?: string | null };
+  return String(x._model || (x.realtime && x.model) || (x.served_model ? x.served_model.split('/').pop() : '') || '');
+}
+
 /** What memory did in each turn, as the turns' records say: what it kept (or that keeping it failed), and how many
  *  things the platform recalled for it as it began. */
 interface TurnMemory { kept: Remembered | null; atStart: number }
@@ -94,8 +103,10 @@ function readFile(f: File): Promise<Attach> {
 }
 
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref }: {
+function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
+  /** a voice setup's call was placed on this model: the picker shows it from then on (one left on the default, too) */
+  onCallModel?: (model: string) => void;
   /** the agent's own memory (0.40), where what a turn remembered is kept: its records are linked from the turn */
   memoryId?: string;
   /** the open task's title, as its bar shows it (a reply's Download all names its zip after it) */
@@ -159,12 +170,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     const read = (n: number) => loadSessionTurns(resume).then(({ turns }) => {
       if (!alive) return;
       fromRecord.current = true;
-      // the model each turn asked for; where the record does not carry it, the one it was served on,
-      // without its provider ("openai/gpt-6.1-sol")
-      setTurnModels(turns.map((t) => {
-        const x = t as { _model?: string; served_model?: string | null };
-        return String(x._model || (x.served_model ? x.served_model.split('/').pop() : '') || '');
-      }));
+      setTurnModels(turns.map(turnModelOf));
       setTurnIds(turns.map((x) => String(x.id || '')));
       setTurnMem(memoryOfTurns(turns));
       setTurnBranch(branchableTurns(turns));
@@ -205,15 +211,25 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   // fold into this conversation as they are said; once it is over, the task is read again from its record.
   const voice = isVoiceBase(r.h.base);
   const callsOn = useVoiceCalls();
+  // the model a call is placed on: the one chosen, or with "Same model" the task's last one (a call names none only
+  // where the task has had none, and then runs on the setup's own, as a text task's first message does)
+  const callModel = () => model || [...turnModels].reverse().find(Boolean) || '';
+  // the model the call on now (or just over) runs on, as placing it answered: its turns' lines say it until the
+  // record is read again
+  const [liveModel, setLiveModel] = useState('');
   const feed = useRef<CallFeed | null>(null);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; feed.current?.end(); feed.current = null; }; }, []);
   const call = useVoiceCall({
     harnessId: r.h.id,
     sid: () => sid || conv.liveSessionId || null,
-    onPlaced: (s) => {
+    model: callModel,
+    onPlaced: (s, m) => {
       // a new task's first call made the task: from here this conversation is its, and the page lists and keeps it
       if (!sid && !conv.liveSessionId) { conv.adopt(s); setSid(s); onBorn(s); } else onRan();
+      const on = m || callModel();
+      setLiveModel(on);
+      if (on) onCallModel?.(on);
       feed.current?.end();
       feed.current = callFeed(s);
     },
@@ -226,6 +242,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
       void readCallRecord(s, undefined, () => here.current).then((turns) => {
         if (!turns || !here.current) return;
         setTurnIds(turns.map((x) => String(x.id || ''))); setTurnMem(memoryOfTurns(turns)); setTurnBranch(branchableTurns(turns));
+        setTurnModels(turns.map(turnModelOf));
       });
     },
   });
@@ -331,7 +348,10 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     atEnd.current = true;
     requestAnimationFrame(() => { const sc = chatRef.current?.querySelector<HTMLElement>('.uac-scroll'); if (sc) sc.scrollTop = sc.scrollHeight; });
   }, [resume, branch, conv.msgs.length]);
-  const mixed = new Set(turnModels.filter(Boolean)).size > 1;
+  // a call's turns not read from the record yet are on the model the call runs on
+  const answers = conv.msgs.filter((m) => m.role === 'assistant').length;
+  const liveTurnModel = voice && liveModel && answers > turnModels.length ? liveModel : '';
+  const mixed = new Set([...turnModels, liveTurnModel].filter(Boolean)).size > 1;
   const opening = !!resume && conv.msgs.length === 0;
   /** a message goes out on the model chosen now; the turn is recorded with it once it is taken */
   const sendNow = (text: string, files: { name: string; dataUri: string }[]) => {
@@ -446,7 +466,10 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
       onAnswer={(answer, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, answer }] }); }} />
   ) : null;
   // a voice setup's task has the call in the composer's place, and no message box
-  const composer = (ph: string) => (voice ? <CallBar v={call} off={callsOn === false} /> : recorded && !offerFork ? (
+  const composer = (ph: string) => (voice ? (
+    <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
+      model={callModel() || defaultModel || oobDefaultModel(oob)} />
+  ) : recorded && !offerFork ? (
     <div className="readonly"><span>Recorded task</span>
       {onFollowUp ? <button type="button" className="btn small" onClick={onFollowUp}>Follow up</button> : null}
     </div>
@@ -489,7 +512,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   /** a reply's one quiet line, after it (agentMeta, am-foot): the model when it is not the setup's own
    *  (every reply's, once the test has run on more than one), how it ended, and its actions */
   const foot = (t: number, m: AsstMsg) => {
-    const tm = turnModels[t] || (t >= turnModels.length ? model : '');
+    const tm = turnModels[t] || (t >= turnModels.length ? liveTurnModel || (voice ? '' : model) : '');
     const note = tm && (tm !== defaultModel || mixed) ? tm : '';
     // how long it took: the turn's own clock when this page watched it, else what the record kept. A
     // turn that did not finish says so in its own outcome line above (stopped, incomplete, failed)
@@ -670,6 +693,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const cat = catalog.value;
   const providers = useModelProviders();
   const oob = oobById(r.h.base);
+  // a Realtime setup's task is called, not written to: the same picker chooses each call's model
+  const voice = isVoiceBase(r.h.base);
   // the setup's own model; '' when it has none: a message sent with no model runs on the setup's
   // default, or, in a task that has run, on its last model (the server decides; nothing is guessed here)
   const defaultModel = r.h.defaultModel || '';
@@ -697,7 +722,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const [pop, setPop] = useState<'model' | 'headers' | null>(null);
   const [q, setQ] = useState('');
   const [hv, setHv] = useState<Record<string, string>>({});
-  const declared = (r.h.additionalHeaders || []).filter(Boolean);
+  // (a call sends no headers: a voice setup's bar offers none)
+  const declared = voice ? [] : (r.h.additionalHeaders || []).filter(Boolean);
   const nset = declared.filter((h) => (hv[h] || '').trim()).length;
   const optsRef = useRef<HTMLDivElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -743,7 +769,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
   const shown = (models || []).filter((m) => nameOf(m).toLowerCase().includes(q.trim().toLowerCase()));
   const choose = (m: string) => { if (codexBlocked(oob?.backend, seen, m)) return; setModel(m); setPop(null); setQ(''); pkRef.current?.focus(); };
-  const forWhat = started ? 'Model for your next message' : 'Model for this test';
+  const forWhat = voice ? (started ? 'Model for your next call' : 'Model for this call')
+    : started ? 'Model for your next message' : 'Model for this test';
   // the composer's bar holds the model, as in Claude Code (pgOpts in the bar)
   const pgOpts = () => (
     <div className="pg-opts in-bar" ref={optsRef}>
@@ -800,7 +827,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         top={top} hold={hold} recording={slot.recorded || (handed ? handedRec : null)} instant={!!slot.recorded}
         onFollowUp={onFollowUp} onReplay={onReplay} memoryId={own.read?.memory?.id || ''}
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
-        branch={slot.branch} onBranch={onBranch} taskHref={taskHref} />
+        branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
+        onCallModel={(m) => setModel((cur) => cur || m)} />
       {modelPop}
       {headersPop}
     </>

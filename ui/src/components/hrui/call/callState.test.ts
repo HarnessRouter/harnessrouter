@@ -10,24 +10,24 @@ const run = (actions: CallAction[], from: CallState = initialCall()) => actions.
 const live = (at = 1000) => run([{ type: 'local.start' }, { type: 'local.placing' }, { type: 'local.placed', sid: 'sess_1', maxMinutes: 10 },
   ev({ type: 'realtime.session.live' }, at)]);
 
-test('idle until a call starts; then the microphone, calling, connecting, and live when the call says so', () => {
+test('idle until a call starts; then the microphone, calling until it is answered, and live when the call says so', () => {
   let s = initialCall();
   expect([s.phase, inCall(s), stateWords(s)]).toEqual(['idle', false, '']);
   s = callReducer(s, { type: 'local.start' });
   expect([s.phase, inCall(s), stateWords(s)]).toEqual(['mic', true, 'Waiting for your microphone…']);
   s = callReducer(s, { type: 'local.placing' });
   expect(stateWords(s)).toBe('Calling…');
-  s = callReducer(s, { type: 'local.placed', sid: 'sess_1', maxMinutes: 10 });
-  expect([s.phase, s.sid, s.maxMinutes, stateWords(s)]).toEqual(['connecting', 'sess_1', 10, 'Connecting…']);
+  s = callReducer(s, { type: 'local.placed', sid: 'sess_1', maxMinutes: 10, model: 'gemini-3.8-live' });
+  expect([s.phase, s.sid, s.maxMinutes, s.model, stateWords(s)]).toEqual(['connecting', 'sess_1', 10, 'gemini-3.8-live', 'Calling…']);
   s = callReducer(s, ev({ type: 'realtime.session.live' }, 5000));
   expect([s.phase, s.liveAt, stateWords(s)]).toEqual(['live', 5000, 'Live']);
   s = callReducer(s, { type: 'local.muted', muted: true });
   expect(stateWords(s)).toBe('Muted');
 });
 
-test('a placed call that does not say its limit claims none', () => {
+test('a placed call that does not say its limit or its model claims neither', () => {
   const s = run([{ type: 'local.start' }, { type: 'local.placed', sid: 's', maxMinutes: 0 }]);
-  expect(s.maxMinutes).toBeNull();
+  expect([s.maxMinutes, s.model]).toEqual([null, null]);
 });
 
 test('a new call keeps the task the last one was held in, and nothing else of it', () => {
@@ -98,9 +98,13 @@ test('a setup that is not a voice one, and an instance that places no calls, are
   expect(placeError(409, 'session_busy')).toMatchObject({ error: expect.stringMatching(/^This task is busy/), retry: true });
 });
 
+test('a model that cannot take calls here asks for another, which the picker beside it offers, and can be tried again', () => {
+  expect(placeError(422, 'model_unavailable')).toEqual({ error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true });
+});
+
 test('every refusal of a call, and of the microphone, has words that name nothing of how it is built', () => {
   const words = [
-    placeError(403, 'realtime_not_enabled'), placeError(404, 'not_found'), placeError(401, ''), placeError(422, 'invalid_input'),
+    placeError(403, 'realtime_not_enabled'), placeError(404, 'not_found'), placeError(401, ''), placeError(422, 'invalid_input'), placeError(422, 'model_unavailable'),
     placeError(409, 'realtime_base_only'), placeError(409, 'session_busy'), placeError(503, 'realtime_needs_harness'),
     placeError(429, ''), placeError(503, 'provider_error'), placeError(502, 'provider_error'), placeError(503, 'server_error'),
     micError({ name: 'NotAllowedError' }), micError({ name: 'NotFoundError' }), micError({ name: 'NotReadableError' }), micError(new Error('x')),
