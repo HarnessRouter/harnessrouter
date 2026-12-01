@@ -23,9 +23,13 @@
 // The builder and every setup run on this instance's own model keys: with no key that runs a model,
 // the line under the box says to connect one, and Save waits (the hosted console's request check and
 // free requests are not part of this edition).
+//
+// The Realtime base is a harness you talk to by voice (its tasks are calls: call/CallBar.tsx). The list offers it
+// only where this instance takes calls (GET /v1/bases `voiceCalls`), says what it is for in a few words, and Auto
+// never picks it (the server's composer does not either).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
-import { offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { isVoiceBase, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
@@ -39,6 +43,7 @@ import { DEMOS, baseName, demoPick, runnableModels } from './start/demos';
 import { Handoff } from './start/Handoff';
 import { tooShort } from './start/names';
 import { useHtml } from './Markup';
+import { useVoiceCalls } from './call/voiceCall';
 
 export interface NewSetupPre { job?: string; demo?: number }
 
@@ -53,6 +58,8 @@ const SENTENCE = 'Write it as a sentence, e.g. Answer support emails in our tone
 // takes no skills (a decision model), nor one that runs on the organization's own token alone
 // (setup_check.NO_FREE_BASES on the server, which makes the same choice).
 const OWN_TOKEN_ONLY = ['qoder'];
+/** What the voice base is for, in the list's own small words. */
+const VOICE_HINT = 'talk to it by voice';
 
 /** Reads like a change to the person's own code: say once where that belongs, without blocking. */
 function codeAsk(t: string): boolean {
@@ -74,7 +81,9 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const bases = basesRead.value;
   const catalog = catalogRead.value;
   const providers = useModelProviders();
-  const offered = offeredOob(bases);
+  // the voice base where this instance takes calls; until it is known, not offered (nothing appears to be taken back)
+  const calls = useVoiceCalls();
+  const offered = offeredOob(bases).filter((o) => !isVoiceBase(o.id) || calls === true);
   const demo = pre?.demo != null && DEMOS[pre.demo] ? pre.demo : null;
   const [job, setJob] = useState(() => (demo != null ? DEMOS[demo].instr : pre?.job || ''));
   // Auto unless a demo names its pair; a demo's model lands with the catalog
@@ -127,7 +136,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const hAuto = h === AUTO, mAuto = m === AUTO;
   const hName = h && !hAuto ? baseName(h, bases) : '';
   // the harnesses Auto may pick, as the server's composer reads them
-  const autoBases = useMemo(() => offeredOob(bases).filter((o) => bases?.[o.id]?.takesSkills !== false && !OWN_TOKEN_ONLY.includes(o.id)).map((o) => o.id), [bases]);
+  const autoBases = useMemo(() => offeredOob(bases).filter((o) => bases?.[o.id]?.takesSkills !== false && !OWN_TOKEN_ONLY.includes(o.id) && !isVoiceBase(o.id)).map((o) => o.id), [bases]);
   // the models on offer: the harness's own, or with the harness on Auto every model one of Auto's harnesses runs
   const models = useMemo(() => {
     if (!catalog) return [];
@@ -256,6 +265,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
             return (
               <button key={o.id} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseH(o.id)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="dd-hb"><span className="dd-hn">{logo(o.id)}{baseName(o.id, bases)}</span></b>
+                {isVoiceBase(o.id) ? <small>{VOICE_HINT}</small> : null}
               </button>
             );
           })}

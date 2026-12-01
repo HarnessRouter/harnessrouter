@@ -304,7 +304,7 @@ def test_the_builder_runs_on_the_instances_own_model_reading_this_workspace_only
     assert next(x for x in ws["skills"] if x["id"] == "skill:reply-tone")["about"] == "How the shop writes to customers."
     assert [x["id"] for x in ws["mcp_servers"]] == [CRM] and "crm.acme.example" in ws["mcp_servers"][0]["about"]
     assert [x["id"] for x in ws["environments"]] == ["henv_a"]                   # the one with a built version
-    assert [x["id"] for x in ws["not_connected"]] == ["browser", "insforge", "vercel"]   # never Microsoft 365
+    assert [x["id"] for x in ws["not_connected"]] == ["browser", "insforge", "telem", "vercel"]   # never Microsoft 365
     assert "apps" not in ws
     flat = json.dumps(call0["json"])
     for theirs in ("other-secret", "other.example", "henv_b", "crm-token-not-real", "mcp.plugs"):
@@ -315,7 +315,7 @@ def test_the_builder_runs_on_the_instances_own_model_reading_this_workspace_only
     assert {(o, w) for o, w, t in env["lookups"] if t in gw._MEMORY_STACK} <= {(ORG_A, WS_A), (ORG_A, "default")}
     props = call0["json"]["tools"][1]["function"]["parameters"]["properties"]
     assert props["base"]["enum"] == ["hermes", "dsh"]                            # never one Auto may not pick
-    assert props["connections_needed"]["items"]["enum"] == ["browser", "insforge", "vercel"]
+    assert props["connections_needed"]["items"]["enum"] == ["browser", "insforge", "telem", "vercel"]
     assert "apps" not in props and "apps_needed" not in props
 
 

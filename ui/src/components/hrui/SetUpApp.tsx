@@ -12,7 +12,10 @@
 // The sheet claims nothing it cannot read: the gateway's task cards do not say whether a task came
 // from an app or from here, so it never says the app is connected. The app's tasks show in the
 // setup's task list like every other task.
-import { useRef, useState } from 'react';
+//
+// The steps themselves are useConnectSteps: the sheet draws them, and so does Publish › Your app on the
+// setup page (setup/Publish.tsx), one implementation for both.
+import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Sheet } from './Sheet';
 import type { SetupRow } from './setups';
 import { useCopyConfirm } from './start/copy';
@@ -25,13 +28,18 @@ import { agentMemoryOf } from '@/lib/memories';
 const X = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>;
 const CHECK = <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>;
 
-export function SetUpApp({ r, onClose, kit, kitTitle }: {
-  r: SetupRow; onClose: () => void;
+/** The two steps of Connect your app as list items for an `ol.hx` (the prompt, an API key), with what the
+ *  sheet around them needs: whether the prompt was copied and a key made, the words for this setup, and the
+ *  key step's entry. */
+export function useConnectSteps({ r, kit, kitTitle, preId = 'copySrc' }: {
+  r: SetupRow;
   /** the kit this setup runs, when the caller knows it (a kit's own page): its app is the starter */
   kit?: string;
   /** the kit's own name, for the starter prompt (else the setup's) */
   kitTitle?: string;
-}) {
+  /** the prompt well's id (the page's own when drawn inline, so it never repeats the sheet's) */
+  preId?: string;
+}): { steps: ReactNode; copied: boolean; ready: boolean; starter: boolean; runs: string; perUser: boolean; keyEntry: RefObject<HTMLElement | null> } {
   const folder = starterFolder(kit);
   const starter = !!folder;
   // a setup that remembers each person apart needs every task to name its user (its record says, from 0.40)
@@ -41,16 +49,35 @@ export function SetUpApp({ r, onClose, kit, kitTitle }: {
   const src = useRef<HTMLPreElement | null>(null);
   const keyEntry = useRef<HTMLElement | null>(null);
   const { copy, failed } = useCopyConfirm();
-  // the prompt was copied in this sheet
+  // the prompt was copied here
   const [copied, setCopied] = useState(false);
-  // the key made in this sheet, once copied (each time the sheet opens its step starts over)
+  // the key made here, once copied (each time the steps are drawn anew they start over)
   const [key, setKey] = useState<MadeKey | null>(null);
   const text = starter ? starterPrompt(a, folder, kitTitle || r.h.name) : promptText(a);
   const runs = r.baseName || 'its agent harness';
 
   const onCopy = () => copy(text, src, 'Copied. Paste it into your coding agent.', () => setCopied(true));
   const s1: StepState = copied ? 'built' : 'next';
-  const done = copied && !!key;
+  const steps = (
+    <>
+      <PromptStep state={s1} text={text} preId={preId} preRef={src} copied={copied} failed={failed} onCopy={onCopy} />
+      <KeyStep n={2} k={k} surface={starter ? 'set_up_kit' : 'set_up_app'} base={keySlug(r.h.name) || KEY_BASE}
+        state={s1 === 'built' ? 'next' : 'empty'} onKey={setKey} entry={keyEntry} />
+    </>
+  );
+  return { steps, copied, ready: copied && !!key, starter, runs, perUser, keyEntry };
+}
+
+export function SetUpApp({ r, onClose, kit, kitTitle }: {
+  r: SetupRow; onClose: () => void;
+  /** the kit this setup runs, when the caller knows it (a kit's own page): its app is the starter */
+  kit?: string;
+  /** the kit's own name, for the starter prompt (else the setup's) */
+  kitTitle?: string;
+}) {
+  const c = useConnectSteps({ r, kit, kitTitle });
+  const { starter, runs, perUser, copied, keyEntry } = c;
+  const done = c.ready;
 
   return (
     // the key step takes focus when it is the step at hand, as in the guides; otherwise the sheet
@@ -67,11 +94,7 @@ export function SetUpApp({ r, onClose, kit, kitTitle }: {
         <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>{X}</button>
       </div>
       <div className="hand">
-        <ol className="hx">
-          <PromptStep state={s1} text={text} preId="copySrc" preRef={src} copied={copied} failed={failed} onCopy={onCopy} />
-          <KeyStep n={2} k={k} surface={starter ? 'set_up_kit' : 'set_up_app'} base={keySlug(r.h.name) || KEY_BASE}
-            state={s1 === 'built' ? 'next' : 'empty'} onKey={setKey} entry={keyEntry} />
-        </ol>
+        <ol className="hx">{c.steps}</ol>
         <div className="hand-foot">
           {done ? <span className="grow ok-t">{CHECK}Ready for your coding agent</span> : <span className="grow" />}
           <button type="button" className="link-q" onClick={onClose}>{done ? 'Done' : 'Close'}</button>

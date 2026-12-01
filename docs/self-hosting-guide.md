@@ -12,6 +12,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 - [Plugins](#plugins)
 - [Memories](#memories)
 - [Environments](#environments)
+- [Chat apps](#chat-apps)
 - [What it is](#what-it-is)
 - [Why self-host](#why-self-host)
 - [The Unified Harness Protocol](#the-unified-harness-protocol)
@@ -795,6 +796,7 @@ Disabled, Not connected), what it costs, and how many harnesses include it.
 | Vercel | The connected project: deployments and domains. | An access token, the project id and team id. |
 | InsForge | The connected backend: its tables and records. | The API key and the backend's address. |
 | Microsoft 365 | SharePoint sites, OneDrive files, Outlook mail and calendar and the directory's people, read as each signed-in person or as your own application. Nine read tools. | Your organization's Microsoft Entra application (directory id, application id, client secret); then each person signs in with Microsoft once. |
+| Telem | Web search and page reading: `telem_search` and `telem_fetch`, forwarded to Telem's own server with each call's session id, and its response id and branched-from session id when known (`X-Telem-Session-Id`, `X-Telem-Turn-Id`, `X-Telem-Parent-Session-Id`). Two read tools. | Your own Telem API key. |
 
 **Your own browser.** `HR_BROWSER_CDP_URL` on the container (`-e HR_BROWSER_CDP_URL=http://host.docker.internal:9222`
 for a Chrome started on the host with `--remote-debugging-port=9222`, or any Chrome DevTools
@@ -1031,6 +1033,13 @@ System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a
 `/v1/environments`, in the [API reference](#using-the-api) and in the
 [Environments chapter](../protocol/versions/2026-09-28/environments.md) of the protocol.
 
+## Chat apps
+
+A harness can answer as its own bot in Telegram, Slack and WhatsApp: someone @-mentions it in a group, or writes to it
+directly, and it acknowledges, shows its progress, and posts the answer in the chat. It needs the instance on a public
+https address, set as `HARNESS_PUBLIC_BASE_URL` (behind the console: `https://<your host>/api/harness`). How to connect
+each app, what each needs from you, and the webhook addresses: [Harness Tag](harness-tag.md).
+
 ## What it is
 
 An *agent harness* is the runtime layer around a model; Codex, Claude Code, and Hermes are harnesses. In this repo's API you also create *harness* objects: a saved configuration whose `base` is one of those runtimes, plus a model, instructions, and limits. A *task* is one run of that configuration, a real conversation against a real POSIX workspace with bash and git, streamed back as it happens.
@@ -1166,6 +1175,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 | `HR_WORKSPACE_TTL_HOURS` | `72` | Idle session workspaces are removed after this. They rehydrate from their checkpoint, so this costs time, not work. `0` keeps them forever. |
 | `HR_RELAY_UPSTREAM_TIMEOUT_S` | `600` | How long one model call may go without sending anything before the task is told the provider did not answer. Several model APIs send nothing while a model thinks (OpenAI's Chat Completions sends nothing at all), so a shorter wait cuts long thinking off. Lower it only if you would rather end a stuck call sooner than wait out a long think. It was `180` in 0.31.0 only. |
 | `HR_ENTRA_AUTHORITY` | `https://login.microsoftonline.com` | Where an Azure connection that signs in with Microsoft Entra asks for its token. A sovereign cloud names its own. |
+| `HR_REALTIME` | off | `1` serves voice calls on Realtime setups: a call is a task of the setup, relayed by the Realtime Harness beside the gateway (needs `realtime` in `HR_BACKENDS` and `HR_REALTIME_HARNESS_PUBLIC_URL`), streamed while it happens and kept turn by turn. Off, placing one answers `403`. See [Voice calls](realtime.md#voice-calls). |
 | `HARNESS_RESP_HOLD_S` | `3` | How long the gateway lets the runner hold a request for a turn's events. `0` asks every 1.2 s as before 0.30.1. |
 | `HARNESS_INTERNAL_KEY` | generated | Per-container; never leaves the process tree. |
 
@@ -1440,6 +1450,12 @@ console.example.com {
 The `flush_interval -1` matters: without it a proxy buffers the event stream and the console
 looks frozen until the turn ends.
 
+A harness connected to Telegram, Slack or WhatsApp (its **Publish** tab) hears from those apps at
+`/api/harness/v1/tag/hooks/…` on this address, so they need to reach it from the internet. That
+prefix is the one path the sign-in gate leaves open to callers without a session: each request is
+checked against its app's secret or signature over the exact body before anything runs. If your
+proxy filters paths, let that prefix through, and do not rewrite request bodies.
+
 Pin the tag, and do not run `0.1.x` or `0.2.0`: they have no sign-in gate at all, so an instance
 running them is open to anyone who can reach the port. `0.3.0` is the first release with one.
 
@@ -1532,3 +1548,12 @@ Set `HR_BACKENDS=roder` for a Roder-only installation. Roder uses its native app
 and a Responses connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, or a custom
 endpoint with `api_format=responses`). See [Roder setup and verification](roder.md) for
 installation, session state, tool policy, MCP, and qualification limits.
+
+### Realtime Harness
+
+Add `realtime` to `HR_BACKENDS` to install the Realtime Harness, which runs a text turn on a
+realtime speech model. It is opt-in, and needs an Azure OpenAI connection with an API key. It is
+not a coding agent: its tools are the harness's MCP servers' and `run_command`, one shell command in
+the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
+[Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
+and what is not measured yet.

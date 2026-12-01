@@ -18,6 +18,9 @@ import { mergeText, mergeTitle } from './merge';
 const SAVE_IDLE_MS = 1500;       // a pause in typing
 const SAVE_MAX_MS = 10_000;      // and no longer than this behind someone who never pauses
 const DROP_AFTER_MS = 60_000;    // a document nobody has open
+// a page's last POST and the end of its stream race (a closed tab, a reload, another record): its edits still land
+// this long after the stream has gone, if the gateway says its access still allows them
+const LEFT_GRACE_MS = 10_000;
 const RECHECK_MS = 60_000;       // a privilege taken away ends the connection within this
 const HEARTBEAT_MS = 15_000;
 const AGENT_SHOWN_MS = 5_000;
@@ -68,6 +71,7 @@ class LiveDoc {
   awareness = new Awareness(this.doc);
   epoch = crypto.randomUUID();
   conns = new Map<string, Conn>();
+  left = new Map<string, { conn: Conn; until: number }>();
   base = { title: '', body: '' };     // what the memory holds, as far as this document knows
   record: RecordRead | null = null;
   gone = false;
@@ -116,7 +120,7 @@ class LiveDoc {
   }
 
   private touched(connId: string) {
-    const c = this.conns.get(connId);
+    const c = this.conns.get(connId) || this.left.get(connId)?.conn;
     if (c) this.editor = c.who;
     if (!this.dirtySince) this.dirtySince = Date.now();
     this.schedule();
@@ -240,6 +244,7 @@ class LiveDoc {
 
   join(conn: Conn) {
     if (this.dropTimer) { clearTimeout(this.dropTimer); this.dropTimer = null; }
+    this.left.delete(conn.id);
     this.conns.set(conn.id, conn);
     conn.send('hello', {
       epoch: this.epoch, state: b64(Y.encodeStateAsUpdate(this.doc)), sv: b64(Y.encodeStateVector(this.doc)),
@@ -248,10 +253,14 @@ class LiveDoc {
     });
   }
 
-  leave(id: string) {
+  /** `grace`: the stream ended, not the access, so a last POST behind it still lands (LEFT_GRACE_MS). */
+  leave(id: string, grace = false) {
     const c = this.conns.get(id);
     if (!c) return;
     this.conns.delete(id);
+    const now = Date.now();
+    for (const [k, v] of this.left) if (v.until <= now) this.left.delete(k);
+    if (grace) this.left.set(id, { conn: c, until: now + LEFT_GRACE_MS });
     clearInterval(c.beat);
     clearInterval(c.check);
     if (c.clients.size) removeAwarenessStates(this.awareness, [...c.clients], 'left');
@@ -404,15 +413,27 @@ class Hub {
       }, RECHECK_MS),
     };
     d.join(conn);
-    return () => d.leave(connId);
+    return () => d.leave(connId, true);
   }
 
-  update(mid: string, rid: string, connId: string, update?: Uint8Array, aw?: Uint8Array) {
+  async update(mid: string, rid: string, connId: string, update?: Uint8Array, aw?: Uint8Array) {
     const d = this.docs.get(this.key(mid, rid));
-    const c = d?.conns.get(connId);
+    const late = d?.left.get(connId);
+    const c = d?.conns.get(connId) || (late && late.until > Date.now() ? late.conn : undefined);
     if (!d || !c) {
       if (!update) return;     // only who's here, from a page that's gone or still connecting: nothing is lost
       throw new Refused(409, 'reconnect');
+    }
+    if (c === late?.conn) {
+      // a page that has gone: who's here from it is nobody. Nothing rechecks a stream that has ended, so its edit asks
+      // the gateway again rather than trust what the stream was allowed; a gateway that can't say refuses it
+      if (!update) return;
+      const p = await this.privileges(mid, c.who).catch(() => [] as string[]);
+      if (!p.includes('read') || this.docs.get(this.key(mid, rid)) !== d) throw new Refused(409, 'reconnect');
+      if (!p.includes('write')) throw new Refused(403);
+      if (d.gone) throw new Refused(409, 'gone');
+      d.apply(connId, update);
+      return;
     }
     if (update && !c.canWrite) throw new Refused(403);
     if (update && d.gone) throw new Refused(409, 'gone');
