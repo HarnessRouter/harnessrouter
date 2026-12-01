@@ -44,6 +44,7 @@ import { seededSetup } from '@/components/hrui/start/seed';
 import { useBuildStack } from '@/components/hrui/start/buildStack';
 import { useRecordedRunState } from '@/components/hrui/start/replay';
 import { toast } from '@/components/hrui/toast';
+import { useWorkspace, workspaceElsewhere } from '@/lib/workspace';
 
 const enc = encodeURIComponent;
 // at and below this width the list and the open task take turns (hrui.css: the 860 px rules)
@@ -56,6 +57,14 @@ export default function SetupPage() {
   const rawTab = params.get('tab');
   const tab: SetupTab = tabOf(rawTab);
   const { row, cards, missing, failed, reload } = useSetup(id);
+  // a setup opened by its link from another workspace than the console's: its page and tasks read, and it runs only
+  // there, so the composer's place says where it is, with Switch (the rail's switcher's own: choose it, load again)
+  const ws = useWorkspace();
+  const elsewhere = row ? workspaceElsewhere(row.h.workspace, ws) : null;
+  const away = elsewhere ? {
+    name: elsewhere.name,
+    switchTo: elsewhere.name ? () => { ws.setCurrent(elsewhere.id); window.location.reload(); } : undefined,
+  } : null;
   // the demo run this setup was saved from, named on its own record (start/replay.ts): its first task,
   // always the list's oldest row (undefined while the recordings are read; a read that failed is said
   // below, never taken for "none")
@@ -367,7 +376,7 @@ export default function SetupPage() {
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
                   slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
-                  taskTitle={barCard?.title?.trim() || undefined} />
+                  taskTitle={barCard?.title?.trim() || undefined} away={away} />
               </div>
             </>
           )}

@@ -943,7 +943,8 @@ def test_a_relayed_calls_turns_read_in_the_sessions_conversation_as_a_text_tasks
     assert len(turns) == 2                                           # the turn with nothing said is not one
     first, second = turns
     assert first["user"] == "Any open pull requests?" and first["assistant"] == "Two are open."
-    assert first["tools"] == [{"name": "github__list_pull_requests", "arguments": "{\"state\":\"open\"}"}]
+    assert first["tools"] == [{"name": "github__list_pull_requests", "arguments": "{\"state\":\"open\"}",
+                               "output": "2 open pull requests"}]
     assert first["status"] == "completed" and first["model"] == "gpt-realtime-2.1" and first["realtime"] is True
     assert first["served_model"] == "gpt-realtime-2.1" and first["completed_at"] is not None
     assert second["user"] == "" and second["assistant"] == "And the first one is" and second["status"] == "cancelled"
@@ -958,6 +959,38 @@ def test_a_relayed_calls_turns_read_in_the_sessions_conversation_as_a_text_tasks
     assert "AAAA" not in json.dumps(stored) and "item_1" not in json.dumps(stored)      # words only, no audio, no foreign ids
     idx = [v for v in w.graph.values() if v.get("session_id") == sid]
     assert len(idx) == 2 and {v["org"] for v in idx} == {ORG} and {v["store"] for v in idx} == {"1"}
+
+
+def test_after_the_hang_up_every_tool_step_of_a_call_still_has_its_answer(w):
+    """A call's turns read back with each tool's answer, not only a memory tool's. Seen 12-01: once the call was hung
+    up, "Ran <command>" showed no output, and a plugin's tool that takes no arguments (deskclock__uhp_time) drew as a
+    row with nothing to open. Each answer is capped and redacted as a typed turn's memory answers are; a typed turn
+    still keeps only those (test_memory_provisioning), and a share link shows none of them."""
+    call, rec = rp.SID_PREFIX + "4" * 32, _call_rec(sid="hsess" + "4" * 32)
+    sid = rec["session_id"]
+    long = "line\n" * 3000                                             # 15,000 bytes, over the 8 KiB a step keeps
+    asyncio.run(gw._realtime_turns(call, rec, [{
+        "id": "resp_h1", "status": "completed", "created_at": 1_900_000_010, "model": "gpt-realtime-2.1", "usage": None,
+        "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Time, then the files"}]}],
+        "output": [
+            {"type": "function_call", "call_id": "c1", "name": "deskclock__uhp_time", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": {"status": "done", "output": "12:04 UTC"}},
+            {"type": "function_call", "call_id": "c2", "name": "run_command", "arguments": "{\"command\": \"cat notes.txt\"}"},
+            {"type": "function_call_output", "call_id": "c2",
+             "output": json.dumps({"status": "done", "output": "notes.txt says key=sk-live-abcdef1234567890"})},
+            {"type": "function_call", "call_id": "c3", "name": "run_command", "arguments": "{\"command\": \"yes line\"}"},
+            {"type": "function_call_output", "call_id": "c3", "output": long},
+            {"type": "function_call", "call_id": "c4", "name": "uhp_echo", "arguments": "{\"text\": \"hi\"}"},
+            {"type": "function_call_output", "call_id": "c4", "output": {"error": "refused", "detail": "Not allowed here."}},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "It is 12:04."}]}]}]))
+    (t,) = w.turns(sid)
+    clock, cat, big, echo = t["tools"]
+    assert clock == {"name": "deskclock__uhp_time", "arguments": "{}", "output": "12:04 UTC"}
+    assert cat["output"].startswith("notes.txt says key=") and "sk-live-abcdef1234567890" not in cat["output"]
+    assert len(big["output"].encode()) == 8 * 1024 and big["output"].startswith("line\nline")
+    assert echo["output"] == "refused: Not allowed here."
+    shared = gw._turns_for_a_link(asyncio.run(gw._session_turns_data(sid)))["turns"][0]
+    assert [x.get("output") for x in shared["tools"]] == [None] * 4 and shared["assistant"] == "It is 12:04."
 
 
 def test_a_turn_kept_again_unchanged_is_not_written_again_and_words_said_late_are(w, monkeypatch):
@@ -1071,7 +1104,7 @@ def test_each_spoken_exchange_is_kept_as_it_completes_and_the_call_ends_when_the
     asyncio.run(gw.REALTIME.keep(out["call_id"]))
     (t,) = w.turns(out["session_id"])
     assert t["user"] == "Any open pull requests?" and t["assistant"] == "Two are open." and t["realtime"] is True
-    assert t["tools"] == [{"name": "github__list_pull_requests", "arguments": "{}"}]
+    assert t["tools"] == [{"name": "github__list_pull_requests", "arguments": "{}", "output": "2 open pull requests"}]
     assert t["status"] == "completed" and t["model"] == rp.MODEL
     assert w.graph[out["call_id"]]["status"] == rp.LIVE and w.usage == []            # the call goes on
     # then the device hangs up: the harness ends the call, and the follower ends it here
