@@ -422,26 +422,25 @@ text:
   one-minute call started.
 - The gateway's log holds no client secret and no Entra secret.
 
+Run on 2026-11-30 on a test instance, as spoken calls through the console's call bar, in Chromium with
+its fake microphone playing recorded speech. Each call was relayed by the Realtime Harness to the
+provider:
+
+- Calls on `gpt-realtime-2.1` (Azure OpenAI) and on `gemini-3.8-live` (Google AI Studio).
+- A plugin's tools, two skills loaded one step after the other, and `run_command`.
+- A call that reconnected and went on.
+- A second call that continued the same task.
+
 Not verified:
 
-- **A relayed call, anywhere but in tests.** The gateway's side is tested against a stand-in for
-  the harness, and the harness's side against a stand-in for the gateway. The two have not run
-  against each other, and no relayed call has reached a real provider. The token figure has not been
-  compared with a provider's bill.
-- **A spoken call over WebRTC.** The script used a WebSocket and text, so the SDP exchange, the
-  audio and a browser were not part of it.
-- **A tool run on a live call.** The harness in the run had no plugs, so a call's tool was listed
-  and run only in the tests, with the plugs server stood in.
-- **A browser client of a direct call.** None ships here; "The browser's part" is written from
-  Microsoft's guide and the routes, not from a client run against them.
-- **The console's Call against a running harness.** Its audio framing, its handling of the call's events
-  and every way it ends are tested with stand-ins (`ui/src/components/hrui/call`), and the sheet was
-  drawn against a mocked call; no spoken call has gone through it. Nor has echo with speakers: the
-  console asks the browser for echo cancellation, and how well a browser cancels audio played this way
-  has not been measured.
+- **A relayed call's token figure against the provider's bill.**
+- **A browser client of a direct call, over WebRTC.** None ships here; "The browser's part" is written
+  from Microsoft's guide and the routes, not from a client run against them.
+- **Echo with real speakers.** The console asks the browser for echo cancellation; the calls above used
+  a fake microphone, so how well a browser cancels audio played aloud in a room has not been measured.
 - The measurements quoted in `gateway/realtime_plane.py` (what `session.update` changes, the
   secret's lifetime) were taken on Azure with the same code in the hosted service, not here.
-- **What changed after that run** is covered by the tests only: `max_cost_usd` as where a call
+- **What changed after the 2026-11-27 run** is covered by the tests only: `max_cost_usd` as where a call
   stops (and the sweep's spend check on a relayed call), what makes a relayed call free, the plugs
   credential's lifetime and its refusal once the call has ended, the four credentials counted under
   a lock, a record that cannot be written refusing the call or its end, and the sweep on an instance
