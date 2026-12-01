@@ -20566,7 +20566,13 @@ async def _plugs_attach(org: str, hid: str, v: dict | None, plugs: list[str], to
     cur = _mcp_list(v)
     prev = next((e for e in cur if str(e.get("id") or "") == _PLUGS_ENTRY["id"]), None) or {}
     prev_key = _vault_key(prev.get("auth"))
-    key = prev_key if prev_key.startswith(_HOSTED_SECRET_PREFIX) else _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    key = _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    if prev_key.startswith(_HOSTED_SECRET_PREFIX) and prev_key != key:
+        # The entry's own record only when it is this harness's: an entry copied from another
+        # harness names that harness's record, and writing there would take its plugs away from it
+        # (_memories_ensure keeps to its own record for the same reason).
+        if str((await _hosted_record(org, prev_key) or {}).get("harness") or "") == hid:
+            key = prev_key
     record = {"server": _PLUGS_SERVER, "harness": hid, "workspace": workspace, "plugs": plugs,
               **({"tools_enabled": tools} if tools else {}), "updated_at": int(time.time() * 1000)}
     await _hosted_put_record(org, key, record, secret=False, param="plugs")
@@ -20639,7 +20645,8 @@ async def _plugs_ensure_required(org: str, hid: str) -> bool:
             if rec and rec.get("harness") == hid else [])
     if entry and set(want) <= set(have):
         return False
-    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec or {}).get("tools_enabled") or None)
+    own = bool(rec) and rec.get("harness") == hid
+    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec.get("tools_enabled") or None) if own else None)
     return True
 
 
