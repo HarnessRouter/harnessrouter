@@ -19778,6 +19778,14 @@ _PLUG_GUIDES: dict[str, str] = {
         "page does not exist: do not try other spellings of it. There is no InsForge key in the "
         "environment. If these tools are not in your tool list, look them up (they may be deferred) "
         "first."),
+    "telem": (
+        "## Telem\n"
+        "This task can search the web and read web pages through the `plugs` server, with the "
+        "workspace's own Telem account. Its tools: {tools}. telem_search takes one or more queries "
+        "(and, if it helps, the goal of the search and a range of publication dates) and answers the "
+        "results with their sources; telem_fetch reads the pages at the addresses it is given. There "
+        "is no Telem key in the environment. If these tools are not in your tool list, look them up "
+        "(they may be deferred) first."),
 }
 
 
@@ -19788,7 +19796,7 @@ def _agent_doc_with_plugs(agent_doc: str, plug_types: list[str]) -> str:
         parts.append(_BROWSER_GUIDE)
     if "microsoft365" in plug_types:
         parts.append(_M365_GUIDE)
-    for plug in ("github", "vercel", "insforge"):
+    for plug in ("github", "vercel", "insforge", "telem"):
         if plug in plug_types:
             parts.append(_PLUG_GUIDES[plug].format(tools=_plug_tool_names(plug)))
     return "\n\n".join(parts)
@@ -19905,6 +19913,9 @@ _PLUG_FORMS: dict[str, dict] = {
     # "delegated" (each person signs in with Microsoft once; the record then holds one refresh
     # token per person under rt-<member slug>) or "application" (client credentials).
     "microsoft365": {"secrets": ["client_secret"], "config": ["tenant_id", "client_id", "mode"], "source": "local"},
+    # Web search and page reading at Telem, with the workspace's own Telem key: the key is all it
+    # takes, and there is no platform key behind it (each workspace brings its own, as for InsForge).
+    "telem": {"secrets": ["api_key"], "config": [], "source": "local"},
     # A memory provider: the workspace's own account at a memory service, connected the way every
     # plug is (its key in the secret store, never on the record). It offers an agent no tools of
     # its own: memories kept there are attached to a harness through /v1/harnesses/{id}/memories.
@@ -20098,6 +20109,17 @@ async def _plug_save(org: str, workspace: str, plug_type: str, body: PlugBody) -
                 # the memories on it say why, where they are read; it isn't a write that failed: what worked still does
                 await memory_plane.mark(org, str(m["id"]), refusal, write=False)
             raise uhp_error(422, "memory_invalid", refusal, "secrets.api_key" if given else "config.base_url")
+    if plug_type == plugs_plane.TELEM:
+        # A new Telem key is tried before it is kept, as a memory engine's and Microsoft 365's are:
+        # a key Telem refuses is refused here in Microsoft 365's shape, and what was stored stays.
+        # Whenever one is sent, on or off: a key kept untried while the plug is off would connect
+        # untried when it is turned on. Only a key sent now: turning the plug back on with none
+        # tries nothing, so Telem being down then is never said as a bad key.
+        given = str((body.secrets or {}).get("api_key") or "").strip()
+        if given:
+            refusal = await plugs_plane.telem_check(given)
+            if refusal:
+                raise uhp_error(400, "invalid_credential", refusal, "secrets")
     for field, value in (body.secrets or {}).items():
         if field not in form["secrets"]:
             raise uhp_error(400, "invalid_input", f"{plug_type} takes no secret {field!r}.", "secrets")
@@ -20606,7 +20628,13 @@ async def _plugs_attach(org: str, hid: str, v: dict | None, plugs: list[str], to
     cur = _mcp_list(v)
     prev = next((e for e in cur if str(e.get("id") or "") == _PLUGS_ENTRY["id"]), None) or {}
     prev_key = _vault_key(prev.get("auth"))
-    key = prev_key if prev_key.startswith(_HOSTED_SECRET_PREFIX) else _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    key = _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    if prev_key.startswith(_HOSTED_SECRET_PREFIX) and prev_key != key:
+        # The entry's own record only when it is this harness's: an entry copied from another
+        # harness names that harness's record, and writing there would take its plugs away from it
+        # (_memories_ensure keeps to its own record for the same reason).
+        if str((await _hosted_record(org, prev_key) or {}).get("harness") or "") == hid:
+            key = prev_key
     record = {"server": _PLUGS_SERVER, "harness": hid, "workspace": workspace, "plugs": plugs,
               **({"tools_enabled": tools} if tools else {}), "updated_at": int(time.time() * 1000)}
     await _hosted_put_record(org, key, record, secret=False, param="plugs")
@@ -20679,7 +20707,8 @@ async def _plugs_ensure_required(org: str, hid: str) -> bool:
             if rec and rec.get("harness") == hid else [])
     if entry and set(want) <= set(have):
         return False
-    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec or {}).get("tools_enabled") or None)
+    own = bool(rec) and rec.get("harness") == hid
+    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec.get("tools_enabled") or None) if own else None)
     return True
 
 
@@ -20751,6 +20780,24 @@ async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: 
         # What was served is what is metered: a call the vendor refused still ran here; a call
         # refused before any credential was resolved did not.
         _report_usage(org, "plug.call", 1.0, workspace=workspace, task_id=sid, harness_id=hid)
+
+
+async def _telem_ids(sid: str) -> dict:
+    """The ids a Telem call is sent with, as this gateway holds them: the session the credential
+    was minted for; the response it is running (running_response_id, stamped when the turn was
+    accepted and read here while it runs); and when the session is a branch, the session it was
+    branched from. Each only when known. The turn header carries the response id, which is what
+    the gateway names a turn by. Best effort: a session that cannot be read sends its own id alone."""
+    if not sid:
+        return {}
+    out = {"session_id": sid}
+    try:
+        sv = await _vertex_get(sid) or {}
+    except Exception:  # noqa: BLE001
+        return out
+    resp = str(sv.get("running_response_id") or "")
+    parent = _branch_origin(sv.get("branched_from")).get("session_id", "")
+    return {**out, **({"response_id": resp} if resp else {}), **({"parent_session_id": parent} if parent else {})}
 
 
 @app.post("/v1/mcp/plugs")
@@ -20828,14 +20875,21 @@ async def plugs_mcp(request: Request):
             f"The workspace's {label} plug was not granted {need} access, so {tool} cannot run. The person can "
             "grant it on the app installation and reconnect the plug.", True))
     # The audit row names the resource the call addressed (a site, a person, a path, a folder, a
-    # repository), so access is accounted for by resource and not only by tool.
-    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id")
+    # repository, the searches and page addresses sent to a web plug), so access is accounted for
+    # by resource and not only by tool.
+    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id",
+                                                "queries", "urls")
                 if isinstance(args, dict) and args.get(k) not in (None, "")} or None
     if plug == plugs_plane.MICROSOFT365:
         # A delegated identity is the person this session runs for: the plane reads their own
         # sign-in from the record's fields and never another person's.
         sv = await _vertex_get(sid) if sid else None
         config = {**config, "member": str((sv or {}).get("member_id") or (sv or {}).get("member") or "")}
+    if plug == plugs_plane.TELEM:
+        # Telem is told which work the call belongs to, as headers (plugs_plane._telem). Only the
+        # gateway names these ids: a record's own settings never stand in for them.
+        ids = {f for f, _ in plugs_plane.TELEM_IDS}
+        config = {**{k: v for k, v in config.items() if k not in ids}, **await _telem_ids(sid)}
     try:
         text = await plugs_plane.call(plug, tool, args if isinstance(args, dict) else {}, fields, config)
     except plugs_plane.PlugToolError as e:

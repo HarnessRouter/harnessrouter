@@ -18,7 +18,7 @@ import { partIcon } from '../bricks';
 import { toast } from '../toast';
 import { Sheet, SheetTop } from '../Sheet';
 import { Skel, SkLine } from '../Skel';
-import { ABOUT, BLURB, FIELD, HIDDEN_FIELDS, M365_MODES, MARK, REQUIRED, SHOWN } from './plugCopy';
+import { ABOUT, AGENT_TOOL_NAMES, BLURB, FIELD, HIDDEN_FIELDS, M365_MODES, MARK, REQUIRED, SHOWN } from './plugCopy';
 import '../mcp/mcp.css';
 import './plugins.css';
 import { Markup } from '../Markup';
@@ -370,7 +370,7 @@ export function PlugSheet({ p, onClose, onChanged, onDone }: {
         <div className="set-f">
           <span className="mcp-to-l" id="pcToolsL">{tools.length === 1 ? '1 tool' : `${tools.length} tools`} an agent gets</span>
           <ul className="mcp-tools" aria-labelledby="pcToolsL">
-            {tools.map((t) => <li key={t.name} className="mcp-tool"><b className="mono">{t.name}</b>{t.description ? <small title={t.description}>{t.description}</small> : null}</li>)}
+            {tools.map((t) => <li key={t.name} className="mcp-tool"><b className="mono">{AGENT_TOOL_NAMES.has(cur.type) ? `${cur.type}_${t.name}` : t.name}</b>{t.description ? <small title={t.description}>{t.description}</small> : null}</li>)}
           </ul>
         </div>
       ) : null}
