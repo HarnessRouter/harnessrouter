@@ -63,6 +63,7 @@ Returns one harness object, or `404` with `code: "harness_not_found"`.
 | `disabledTools` | string[] | no | Tools withheld from the agent |
 | `maxStep` | integer \| null | no | Default step budget |
 | `timeoutSeconds` | integer \| null | no | Default wall-clock budget |
+| `voice` | string | no | The voice its [calls](tasks.md#8-voice-calls) speak in, for a harness whose model speaks: one of that model's `voices` ([§3](#3-models)). Empty: the model's default |
 | `createdAt` | integer | yes | Unix milliseconds |
 
 The memories a harness's agent reaches are not a field of this object. The agent is a member and
@@ -107,6 +108,27 @@ GET /v1/harnesses/{harness_id}/models
   "models": [ { "id": "claude-opus-5", "available": true, "default": false } ]
 }
 ```
+
+A model that speaks, one a [voice call](tasks.md#8-voice-calls) can be placed on, lists the voices it
+speaks in, in both views:
+
+```json
+{ "id": "gpt-realtime-2.1", "label": "gpt-realtime-2.1", "backend": "realtime", "available": true, "default": true,
+  "voices": [ { "id": "alloy", "label": "Alloy", "default": false },
+              { "id": "marin", "label": "Marin", "default": true } ] }
+```
+
+- `voices[].id` is the value a call's `voice` and a harness's `voice` take, written as the model's
+  vendor writes it. A server SHOULD accept it in any case and answer it as written here.
+- `label` is the name a person is shown. `default: true` marks the one voice a call on the model
+  speaks in when neither the call nor its harness names one the model has.
+- Each model has its own list, and two models' lists may share nothing: a vendor's voices are its
+  own. A client offers a call's voices from the model the call is on, never from another model's
+  list. For example, the reference server lists OpenAI's ten realtime voices (`alloy` … `cedar`,
+  default `marin`) on `gpt-realtime-2.1` and Google's thirty prebuilt voices (`Zephyr` … `Sulafat`,
+  default `Puck`) on `gemini-3.8-live`.
+- A model that does not speak has no `voices`. A client MUST NOT read an absent list as "no
+  voices to choose from, so any will do".
 
 `fallback` is deprecated, and is removed no earlier than the second version after this one. It names
 the model a server would run in place of one it cannot serve, which
@@ -161,7 +183,8 @@ that serves this route returns this shape (`BaseCatalog` in the [schema](schema.
   offering it. A client treats any other value as not ready.
 - `models` is the same computed view as [`GET /v1/models`](#3-models) for the base's `backend`;
   `available` is the promise of [§3.1](#31-available-is-a-promise). `reasoning` lists the levels a
-  model takes, lowest first, and is empty when none is known.
+  model takes, lowest first, and is empty when none is known. `voices`, on a model that speaks, is the
+  list of [§3](#3-models).
 - `tools[].name` is the value `disabled_tools` takes ([§4.3](#43-disabled-tools)). `enforcement` is
   `hard` when a disabled tool is withheld from the agent, `instruction` when the agent is only told
   not to use it.
@@ -170,6 +193,9 @@ that serves this route returns this shape (`BaseCatalog` in the [schema](schema.
 - `takesSkills`, `takesEnvironments` and `takesInputRequests` say whether a harness on the base takes
   `skills`, an `environment`, and whether a task on it can end by asking the person
   ([Tasks §3.2](tasks.md#32-asking-the-person)).
+- `voiceCalls` says whether a harness here takes [voice calls](tasks.md#8-voice-calls):
+  `{"transport": "websocket", "bases": ["realtime"]}`, how a device carries one and the bases whose
+  harnesses take one, or `null` (or absent) where this server places none.
 - `runtimeDefaults` are the limits a task gets when neither the request nor the harness sets one.
   `capabilities` repeats, for these bases, the booleans [`GET /v1/uhp`](lifecycle.md) reports under the
   same names.
@@ -302,7 +328,11 @@ A server MUST refuse, rather than store as nothing, what it cannot keep:
 
 - a field the harness object does not have: `422`, naming the field and, when one is close, the
   field it was probably meant to be;
-- a `default_model` its base does not run: `422` with `code: "model_not_available"`.
+- a `default_model` its base does not run: `422` with `code: "model_not_available"`;
+- a `voice` that is not one of its model's `voices` (its `default_model`, else its base's default),
+  or any `voice` on a harness whose model does not speak: `422` with `code: "voice_unavailable"`,
+  `param: "voice"`, and the model's voices in `detail.available`. A client that changes a harness's
+  model sends a voice the new model has, or none.
 
 What the harness object comes back with and cannot be written (`id`, `object`, `createdAt` and the
 server's own read-only fields) MUST be accepted and ignored, so that a harness read and sent back
