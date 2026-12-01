@@ -30,18 +30,34 @@ whatever the switch says by then: the end route takes no switch, and the sweep r
 
 TWO PROVIDERS. AzureRealtime hands the caller's browser a client secret and the browser talks to Azure
 itself: nothing sits on the call, so the browser can change its own call's instructions and tools, and
-nothing here can hang up. HarnessRealtime (HR_REALTIME_PROVIDER=harness) places the call on a Realtime
-Harness instead, which relays it: the device talks to the harness, the harness to Azure. The harness
-keeps the configuration the gateway handed it, runs the call's tools itself against the plugs server,
-hangs up when told, and knows what each turn said and used. So a relayed call is ended for real, billed
-by its tokens and leaves a transcript. The provider key still never leaves this process: the harness
+nothing here can hang up. HarnessRealtime (HR_REALTIME_PROVIDER=harness, the default) places the call on a
+Realtime Harness instead, which relays it: the device talks to the harness, the harness to Azure. The
+harness keeps the configuration the gateway handed it, runs the call's tools itself against the plugs
+server, hangs up when told, and knows what each turn said and used. So a relayed call is ended for real,
+billed by its tokens and leaves a transcript. The provider key still never leaves this process: the harness
 asks for a short-lived credential per connection, with a token good for its one call.
+
+A CALL IS A TASK OF A REALTIME SETUP. The gateway's routes place a call only on a setup whose base is
+`realtime`, and only through a provider that relays it (the harness): a call is a session of that setup like
+a typed task, listed at once, whose conversation streams while it happens and is kept turn by turn as each
+spoken exchange completes. The call itself has a record of its own (an `hrrt_` id: its limits, its provider
+ref, its meter), and the session it belongs to is named on that record (`session_id`). A call may also start
+a new session or continue one, and one session may hold typed turns and calls one after another.
+
+  follow       for each live relayed call, one task reads the harness's event stream, keeps each turn as it
+               completes (ports.turns, with an id derived from the call and the harness's turn) and ends
+               the call here the moment the harness says it ended (the device hung up or went away, its
+               limit, the provider).
+  stream       what a client watching the session is sent: the harness's events for the call, from its
+               first, as the same Responses events a streamed text turn sends (CallStream).
 """
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -126,15 +142,29 @@ NOT_SET_UP = ("Voice calls need an Azure OpenAI connection with a realtime deplo
               "has none.")
 ENDED_DETAIL = "This call has ended."
 
-# Which provider carries a call: "azure" (the browser and Azure, directly) or "harness" (a Realtime Harness
-# relays it). The harness is reached by this gateway at HARNESS_URL and by the caller's device at
+# Which provider carries a call: "harness" (a Realtime Harness relays it, the default) or "azure" (the browser
+# and Azure, directly). The harness is reached by this gateway at HARNESS_URL and by the caller's device at
 # HARNESS_PUBLIC_URL, a ws:// or wss:// address: a device connects to the harness itself, and the console's
-# own port carries no WebSocket.
-PROVIDER = os.environ.get("HR_REALTIME_PROVIDER", "azure").strip().lower() or "azure"
+# own port carries no WebSocket. A call of a realtime setup streams its conversation and keeps it turn by
+# turn, which only a relayed call can: an instance set to "azure" places none (NEEDS_HARNESS).
+PROVIDER = os.environ.get("HR_REALTIME_PROVIDER", "harness").strip().lower() or "harness"
 HARNESS_URL = os.environ.get("HR_REALTIME_HARNESS_URL", "").strip().rstrip("/")
 HARNESS_PUBLIC_URL = os.environ.get("HR_REALTIME_HARNESS_PUBLIC_URL", "").strip().rstrip("/")
 HARNESS_NOT_SET_UP = ("Voice calls are set to run on a Realtime Harness, and this instance does not say where it "
                       "is: HR_REALTIME_HARNESS_URL, HR_REALTIME_HARNESS_PUBLIC_URL and HR_REALTIME_HARNESS_KEY.")
+NEEDS_HARNESS = ("Calls on this instance are set to go straight to the provider, which cannot show the call's "
+                 "conversation as it happens. Its operator sets HR_REALTIME_PROVIDER=harness to place them.")
+BASE_ONLY = "Calls are for Realtime setups."
+CALL_BUSY = "A call is already live on this task."
+TURN_BUSY = "This task is running a turn. Call once it has finished."
+# The statuses of a harness's turn that are final: a turn is kept in the session's conversation once it has one.
+TURN_FINAL = ("completed", "cancelled", "failed", "incomplete")
+# What the harness says ended a call, as this gateway's reason for it (its own end route says "ended").
+HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost": "device_lost",
+                      "provider_closed": "provider_closed", "error": "error"}
+FOLLOW_RETRY_MAX_S = 30.0        # the longest a follower waits before it reads the harness's events again
+# The most of the conversation before a call that the call starts with, in characters, newest kept first.
+CONTEXT_MAX = 12000
 # How many provider credentials one relayed call may be given: its first connection, and the harness's
 # replacements when the provider drops (it makes at most two), with one to spare.
 MAX_UPSTREAM_MINTS = 4
@@ -145,6 +175,7 @@ UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count
 USD_PER_M = {"text_in": 4.00, "audio_in": 32.00, "cached_in": 0.40, "text_out": 24.00, "audio_out": 64.00}
 
 clock = time.time                                     # tests move it
+sleep = asyncio.sleep                                 # tests: a follower's wait before it reads the harness again
 transport: httpx.AsyncBaseTransport | None = None     # tests: the provider's API
 
 _SID_RE = re.compile(r"^hrrt_[0-9a-f]{32}$")
@@ -172,6 +203,8 @@ def _err(status: int, code: str, message: str, param: str | None = None) -> HTTP
 
 # ── the request bodies ───────────────────────────────────────────────────────────────────────────
 class SessionBody(BaseModel):
+    # the session (task) of this setup the call continues; none: the call starts a new one
+    session_id: str | None = None
     voice: str | None = None
     max_minutes: int | None = None
     max_cost_usd: float | None = None
@@ -559,11 +592,253 @@ class HarnessRealtime:
             return None
         return [r for r in doc.get("responses") or [] if isinstance(r, dict)]
 
+    async def events(self, ref: dict) -> typing.AsyncIterator[dict]:
+        """The call's events as the harness streams them (GET /v1/sessions/{id}/events): every one from the
+        call's first, then each as it happens, ending with `realtime.session.ended`. A harness that no longer
+        holds the call answers 404 (ProviderError 404); one that cannot be reached, ProviderError 502."""
+        rid = str((ref or {}).get("session") or "")
+        key = (self._key() or "").strip()
+        if not (rid and self.base and key):
+            raise ProviderError(503, HARNESS_NOT_SET_UP)
+        url = f"{self.base}/v1/sessions/{urllib.parse.quote(rid)}/events"
+        # the harness writes a keep-alive every 15 s, so a read that waits 60 s for anything is a stream gone quiet
+        timeout = httpx.Timeout(10.0, read=60.0)
+        try:
+            async with httpx.AsyncClient(transport=transport, timeout=timeout) as c:
+                async with c.stream("GET", url, headers={"authorization": f"Bearer {key}",
+                                                         "accept": "text/event-stream"}) as r:
+                    if r.status_code == 404:
+                        raise ProviderError(404, "The voice service no longer holds this call.")
+                    if r.status_code != 200:
+                        raise ProviderError(502, f"The voice service would not stream the call (HTTP {r.status_code}).")
+                    data: list[str] = []
+                    async for line in r.aiter_lines():
+                        if line.startswith("data:"):
+                            data.append(line[5:].strip())
+                        elif not line.strip() and data:
+                            try:
+                                ev = json.loads("".join(data))
+                            except ValueError:
+                                ev = None
+                            data = []
+                            if isinstance(ev, dict):
+                                yield ev
+        except httpx.HTTPError as e:
+            raise ProviderError(502, f"The voice service could not be reached ({type(e).__name__}).") from None
+
+
+def turn_id(call_id: str, harness_turn: str) -> str:
+    """The id one of a call's turns has in this gateway: the same from every reader of the harness's record (the
+    follower that keeps it, the end that keeps the rest, every client's stream), so a turn is one response however
+    many times it is seen, and a stream and the session's conversation name it alike."""
+    return "resp_" + hashlib.sha256(f"{call_id}\x00{harness_turn}".encode()).hexdigest()[:32]
+
+
+# ── a call's events as a streamed text turn's ────────────────────────────────────────────────────
+class CallStream:
+    """The harness's events for one call, as the events this gateway streams for a text turn (POST /v1/responses
+    with stream: true), so a client draws a call with what draws a typed task.
+
+    Fed every event of the call from its first (the harness streams each reader the call from the start), so what
+    it knows of each turn is the harness's own. Per turn of the model: response.created and response.in_progress,
+    then per item response.output_item.added (a message, a function_call, a function_call_output), for a message
+    response.content_part.added, response.output_text.delta for each piece of what the model says aloud,
+    response.output_text.done and response.content_part.done, for a function call
+    response.function_call_arguments.delta and .done, then response.output_item.done; and the turn's end,
+    response.completed, or response.failed (status cancelled when the caller cut it off, or failed) or
+    response.incomplete. Each carries `response_id`, the turn's id in the session (turn_id).
+
+    What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
+    is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
+    them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
+    .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason}.
+
+    `sequence_number` counts this stream's events from 0, and is the same for every reader of the call."""
+
+    PASS = ("realtime.session.live", "realtime.session.paused", "realtime.session.resumed",
+            "realtime.session.provider_reconnected", "realtime.speech_started")
+
+    def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None):
+        self.session_id, self.call_id, self.model, self.prev = session_id, call_id, model, prev or None
+        self.seq = 0
+        self.turns: dict[str, dict] = {}      # harness turn id: {gid, prev, created, opened, has_input, status, items}
+        self.order: list[str] = []
+        self.current: str | None = None
+        self.last_out: str | None = None      # the last turn that said or called anything: the next one's previous
+
+    def _ev(self, type_: str, **f) -> dict:
+        e = {"type": type_, "sequence_number": self.seq, **f}
+        self.seq += 1
+        return e
+
+    def _response(self, t: dict, status: str, src: dict | None = None) -> dict:
+        src = src or {}
+        out = [self._item(i) for i in src.get("output") or [] if isinstance(i, dict)] if src else []
+        u = src.get("usage") if isinstance(src.get("usage"), dict) else None
+        return {"id": t["gid"], "object": "response", "created_at": int(t["created"]), "status": status,
+                "error": ({"type": "harness_error", "code": "turn_failed", "message": "The model's turn failed."}
+                          if status == "failed" else None),
+                "incomplete_details": None, "previous_response_id": t["prev"], "model": self.model,
+                "output": [i for i in out if i], "store": True,
+                "usage": ({k: int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")} if u else None),
+                "connection": "", "served_model": self.model, "reasoning": None,
+                "metadata": {"session_id": self.session_id, "realtime": True}}
+
+    @staticmethod
+    def _item(i: dict) -> dict | None:
+        kind = i.get("type")
+        if kind == "message":
+            text = "".join(str(c.get("text") or "") for c in i.get("content") or [] if isinstance(c, dict))
+            return {"id": str(i.get("id") or ""), "type": "message", "status": str(i.get("status") or "completed"),
+                    "role": "assistant", "content": [{"type": "output_text", "text": text, "annotations": []}]}
+        if kind == "function_call":
+            args = i.get("arguments")
+            return {"id": str(i.get("id") or ""), "type": "function_call", "call_id": str(i.get("call_id") or ""),
+                    "name": str(i.get("name") or ""), "status": "completed",
+                    "arguments": args if isinstance(args, str) else json.dumps(args or {}, default=str)}
+        if kind == "function_call_output":
+            o = i.get("output")
+            return {"id": str(i.get("id") or ""), "type": "function_call_output", "call_id": str(i.get("call_id") or ""),
+                    "output": o if isinstance(o, str) else json.dumps(o, default=str), "status": "completed"}
+        return None
+
+    def _turn(self, hid: str, src: dict | None = None) -> dict:
+        t = self.turns.get(hid)
+        if t is None:
+            src = src or {}
+            t = {"gid": turn_id(self.call_id, hid), "prev": None, "created": _f(src.get("created_at")) or 0.0,
+                 "opened": False, "has_input": bool(src.get("input")), "status": "in_progress", "items": {}}
+            self.turns[hid] = t
+            self.order.append(hid)
+        return t
+
+    def _open(self, t: dict) -> list[dict]:
+        """A turn is shown from its first item: one the model said or called nothing in is not a turn here."""
+        if t["opened"]:
+            return []
+        t["opened"] = True
+        t["prev"] = self.last_out or self.prev
+        self.last_out = t["gid"]
+        snap = self._response(t, "in_progress")
+        return [self._ev("response.created", response_id=t["gid"], response=snap),
+                self._ev("response.in_progress", response_id=t["gid"], response=snap)]
+
+    def feed(self, ev: dict) -> list[dict]:
+        kind = str(ev.get("type") or "")
+        if kind == "response.created":
+            resp = ev.get("response") if isinstance(ev.get("response"), dict) else {}
+            hid = str(resp.get("id") or "")
+            if hid:
+                self._turn(hid, resp)
+                self.current = hid
+            return []
+        if kind == "realtime.input_transcript.done":
+            # as the harness gives the words a turn (realtime_harness CallRecord.user_said)
+            target = None
+            cur = self.turns.get(self.current or "")
+            last = self.turns.get(self.order[-1]) if self.order else None
+            if cur is not None and not cur["has_input"]:
+                target = cur
+            elif cur is None and last is not None and not last["has_input"] and last["status"] == "completed":
+                target = last
+            if target is not None:
+                target["has_input"] = True
+            return [self._ev("realtime.input_transcript.done", item_id=str(ev.get("item_id") or ""),
+                             transcript=str(ev.get("transcript") or ""),
+                             response_id=target["gid"] if target is not None else None)]
+        if kind in ("response.output_item.added", "response.output_item.done", "realtime.output_transcript.delta",
+                    "realtime.output_transcript.done", "response.function_call_arguments.done"):
+            hid = str(ev.get("response_id") or "")
+            if not hid:
+                return []
+            t = self._turn(hid)
+            out = self._open(t)
+            gid = t["gid"]
+            if kind == "response.output_item.added":
+                item = self._item(ev.get("item") if isinstance(ev.get("item"), dict) else {})
+                if not item:
+                    return out
+                oi = int(_f(ev.get("output_index")))
+                t["items"][item["id"]] = oi
+                if item["type"] == "message":
+                    out.append(self._ev("response.output_item.added", response_id=gid, output_index=oi,
+                                        item={**item, "status": "in_progress", "content": []}))
+                    out.append(self._ev("response.content_part.added", response_id=gid, item_id=item["id"], output_index=oi,
+                                        content_index=0, part={"type": "output_text", "text": "", "annotations": []}))
+                elif item["type"] == "function_call":
+                    out.append(self._ev("response.output_item.added", response_id=gid, output_index=oi,
+                                        item={**item, "arguments": "", "status": "in_progress"}))
+                    out.append(self._ev("response.function_call_arguments.delta", response_id=gid, item_id=item["id"],
+                                        output_index=oi, delta=item["arguments"]))
+                else:
+                    out.append(self._ev("response.output_item.added", response_id=gid, output_index=oi, item=item))
+                return out
+            if kind == "realtime.output_transcript.delta":
+                iid = str(ev.get("item_id") or "")
+                out.append(self._ev("response.output_text.delta", response_id=gid, item_id=iid,
+                                    output_index=t["items"].get(iid, 0), content_index=0, delta=str(ev.get("delta") or "")))
+                return out
+            if kind == "realtime.output_transcript.done":
+                iid, text = str(ev.get("item_id") or ""), str(ev.get("transcript") or "")
+                oi = t["items"].get(iid, 0)
+                out.append(self._ev("response.output_text.done", response_id=gid, item_id=iid, output_index=oi,
+                                    content_index=0, text=text))
+                out.append(self._ev("response.content_part.done", response_id=gid, item_id=iid, output_index=oi,
+                                    content_index=0, part={"type": "output_text", "text": text, "annotations": []}))
+                return out
+            if kind == "response.function_call_arguments.done":
+                iid = str(ev.get("item_id") or "")
+                out.append(self._ev("response.function_call_arguments.done", response_id=gid, item_id=iid,
+                                    output_index=t["items"].get(iid, int(_f(ev.get("output_index")))),
+                                    arguments=str(ev.get("arguments") or "")))
+                return out
+            item = self._item(ev.get("item") if isinstance(ev.get("item"), dict) else {})       # output_item.done
+            if item:
+                out.append(self._ev("response.output_item.done", response_id=gid,
+                                    output_index=t["items"].get(item["id"], int(_f(ev.get("output_index")))), item=item))
+            return out
+        if kind in ("response.completed", "response.failed", "response.incomplete"):
+            resp = ev.get("response") if isinstance(ev.get("response"), dict) else {}
+            hid = str(resp.get("id") or "")
+            if not hid:
+                return []
+            t = self._turn(hid, resp)
+            status = str(resp.get("status") or {"response.completed": "completed",
+                                                  "response.incomplete": "incomplete"}.get(kind, "failed"))
+            t["status"] = status
+            if self.current == hid:
+                self.current = None
+            if not t["opened"] and not resp.get("output"):
+                return []                                    # nothing said or called: not a turn of the conversation
+            out = self._open(t)
+            out.append(self._ev(kind, response_id=t["gid"], response=self._response(t, status, resp)))
+            return out
+        if kind == "realtime.session.ended":
+            return [self._ev("realtime.session.ended", reason=str(ev.get("reason") or "hangup"),
+                             session_id=self.session_id)]
+        if kind == "error":
+            err = ev.get("error") if isinstance(ev.get("error"), dict) else {}
+            return [self._ev("error", code=str(err.get("code") or "call_failed"),
+                             message=str(err.get("message") or "The call could not continue."), param=None)]
+        if kind in self.PASS:
+            f = {k: v for k, v in ev.items() if k not in ("type", "sequence_number", "session_id")}
+            return [self._ev(kind, **f, session_id=self.session_id)]
+        return []
+
 
 # ── what a call is made of ───────────────────────────────────────────────────────────────────────
-def instructions(system_prompt: str) -> str:
+def instructions(system_prompt: str, context: str = "") -> str:
+    """The harness's instructions, the call's own line, and for a call that continues a session what was said in
+    it so far (`context`, the gateway's block of it: the session's turns, oldest first). The Realtime Harness
+    takes a call's earlier conversation only for a session it holds itself, and the session is this gateway's,
+    so it reaches the model here, where the model reads it before the caller says anything."""
     base = (system_prompt or "").strip()
-    return f"{base}\n\n{CALL_NOTE}" if base else CALL_NOTE
+    out = f"{base}\n\n{CALL_NOTE}" if base else CALL_NOTE
+    ctx = (context or "").strip()
+    if ctx:
+        out += ("\n\nThis call continues a conversation you already had with the caller in this session. Do not "
+                "repeat it; take it up from where it stands.\n" + ctx[-CONTEXT_MAX:])
+    return out
 
 
 def function_tools(mcp_tools: list[dict]) -> list[dict]:
@@ -747,7 +1022,13 @@ class Ports:
     # lasts until `until` (epoch seconds: the call's limit).
     # turns(session, record, responses): the ended call's turns, kept in the session's conversation.
     servers: typing.Callable[[str, str, float], typing.Awaitable[list[dict]]] | None = None
+    # turns(call, record, responses): a relayed call's turns, kept in the conversation of the session the record
+    # names, each as it completes; written again unchanged costs no write. Called by the follower during the call
+    # and once more at its end.
     turns: typing.Callable[[str, dict, list[dict]], typing.Awaitable[None]] | None = None
+    # spawn(coroutine): runs it beside the request that placed the call (the call's follower); None: no follower,
+    # and a call is kept and ended only by its end, the sweep and the delete
+    spawn: typing.Callable[[typing.Coroutine], None] | None = None
 
 
 class Service:
@@ -755,19 +1036,33 @@ class Service:
         self.provider, self.ports = provider, ports
         self._answers: dict[tuple[str, str], dict] = {}     # (session, call id): a retried call's answer
         self._spend_read: dict[str, float] = {}             # session: when the sweep last read its spend
+        self._following: set[str] = set()                   # the calls this process follows
 
     # ── what a client is told ──
     def offered(self) -> dict | None:
         """This instance's voice calls as a client is told of them (GET /v1/bases `voiceCalls`): None while the
-        switch is off, else how a device carries a call. `websocket`: a Realtime Harness relays it, and the device
-        speaks the harness's device protocol (the console's Call does). `webrtc`: the device speaks to the provider
-        itself. Read from the provider the calls are placed on, so it says what the first route will answer."""
-        if not enabled():
+        switch is off or while calls cannot be placed (a provider that does not relay them), else how a device
+        carries a call and which bases take one. `websocket`: a Realtime Harness relays it, and the device speaks
+        the harness's device protocol (the console's Call does). Read from the provider the calls are placed on,
+        so it says what the first route will answer."""
+        if not enabled() or not self.relays():
             return None
-        return {"transport": "websocket" if getattr(self.provider, "runs_tools", False) else "webrtc"}
+        return {"transport": "websocket", "bases": ["realtime"]}
+
+    def relays(self) -> bool:
+        """Whether the provider carries the call (a Realtime Harness): the one kind whose conversation streams
+        and is kept as it happens, so the one a realtime setup's call is placed on."""
+        return bool(getattr(self.provider, "runs_tools", False))
 
     # ── create ──
-    async def create(self, p: dict, hid: str, hv: dict, body: SessionBody, acting_for: str = "") -> dict:
+    async def create(self, p: dict, hid: str, hv: dict, body: SessionBody, acting_for: str = "", *,
+                     session_id: str = "", context: str = "", prev: str | None = None,
+                     workspace: str | None = None) -> dict:
+        """Place a call. `session_id`: the session it belongs to, which the route has made or checked (a new task
+        of the setup, or one it continues); `context`, what was said in that session before, and `prev`, its last
+        response, which the call's first turn follows; `workspace`, that session's (else the harness's). Without a
+        session_id the call is a session of its own, under its own id (a direct call, as this plane placed them
+        first)."""
         org = str(p.get("org") or "")
         voice, minutes, cap = voice_of(body.voice), minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
         # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
@@ -779,6 +1074,7 @@ class Service:
                                              "harness, which runs a call's tools itself.", "client_tools")
         meta = body.metadata or {}
         sid = SID_PREFIX + uuid.uuid4().hex
+        session_id = session_id or sid
         created = clock()
         member = str(p.get("member") or "")
         person = member if p.get("via") == "person" and member else ""
@@ -787,7 +1083,8 @@ class Service:
                "member_id": member, "person": person, "acting_for": acting_for,
                "source": "person" if person else "api" if p.get("via") == "api_key" else "",
                "harness_id": hid, "harness_name": str(hv.get("name") or ""),
-               "workspace": str(hv.get("workspace") or ""), "task_ref": str(meta.get("task_ref") or "")[:120],
+               "workspace": str(hv.get("workspace") or "") if workspace is None else workspace,
+               "task_ref": str(meta.get("task_ref") or "")[:120],
                # the harness's owner pays, as for a turn (and a harness runs only for its own organization)
                "billing_org": str(hv.get("org") or "") or org,
                "created_at": str(created), "created_at_inv": prefix.rsplit("/", 1)[-1].split("_", 1)[0],
@@ -795,6 +1092,8 @@ class Service:
                "rt_usd_per_min": repr(USD_PER_MIN), "rt_voice": voice, "spend_usd": "0.0",
                # "1" until the call is metered: what the sweep looks for, a deleted session's call included
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
+               # the session (task) the call belongs to, and the response its first turn follows
+               "session_id": session_id, "rt_prev": prev or "",
                **({"rt_max_cost_usd": repr(cap)} if cap is not None else {})}
         # the record first: no call is minted that nothing would meter
         if not await self.ports.put(sid, rec):
@@ -806,7 +1105,7 @@ class Service:
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
             servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
-            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or "")), tools + page,
+            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers)))
         except ProviderError as e:
@@ -833,17 +1132,51 @@ class Service:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         rec.update(live)
-        await self.ports.card(sid, rec)
+        await self.ports.card(session_id, {**rec, "id": sid})
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} tools={len(names)} "
-              f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else ""),
-              flush=True)
-        return {"session_id": sid, "client_secret": minted.client_secret, "expires_at": _iso(minted.expires_at),
+              f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
+              + (f" continues={session_id}" if context else ""), flush=True)
+        self._spawn_follower(sid)
+        return {"session_id": session_id, "call_id": sid,
+                "connect": {"transport": minted.transport, "url": minted.webrtc_url, "token": minted.client_secret,
+                            "expires_at": _iso(minted.expires_at)},
+                "client_secret": minted.client_secret, "expires_at": _iso(minted.expires_at),
                 "transport": minted.transport, "connect_url": minted.webrtc_url,
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
-                "deployment": minted.deployment, "voice": minted.voice,
+                "deployment": minted.deployment, "model": MODEL, "voice": minted.voice,
                 "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes}
 
     # ── a session the caller may use ──
+    async def call_of(self, p: dict, sid: str) -> str:
+        """The call a route's id names: a call's own id, or the id of a session (a task), whose call is the one it
+        holds now or held last. "" for a session of the caller's that never held one; the same 404 as an unknown
+        id for one that is not the caller's."""
+        if _SID_RE.match(sid or ""):
+            return sid
+        try:
+            v = await self.ports.get(sid) if sid else None
+        except Exception:  # noqa: BLE001 — unread is not absent
+            raise _err(503, "server_error", "The call could not be read just now. Try again.") from None
+        if (not v or str(v.get("tenant") or "") != str(p.get("org") or "") or str(v.get("status") or "") == "deleted"
+                or not await self.ports.reach(p, v)):
+            raise _err(404, "session_not_found", "No session with that id.", "session_id")
+        return str(v.get("rt_call") or "")
+
+    async def live_call(self, session: dict | None) -> dict | None:
+        """The call live on a session now (its record, with its id), or None: the session names a call that is
+        being placed or is live, and within its time. An unread record is not live."""
+        call = str((session or {}).get("rt_call") or "")
+        if not _SID_RE.match(call):
+            return None
+        try:
+            v = await self.ports.get(call)
+        except Exception:  # noqa: BLE001
+            return None
+        if (not v or str(v.get("kind") or "") != KIND or str(v.get("rt_open")) != "1"
+                or str(v.get("status") or "") not in (LIVE, "minting") or clock() >= _f(v.get("rt_deadline"))):
+            return None
+        return {**v, "id": call}
+
     async def _own(self, p: dict, sid: str) -> dict:
         if not _SID_RE.match(sid or ""):
             raise _err(404, "session_not_found", "No session with that id.", "session_id")
@@ -858,7 +1191,11 @@ class Service:
 
     # ── tool calls ──
     async def tool_call(self, p: dict, sid: str, body: ToolCallBody) -> dict:
-        v = await self._own(p, sid)
+        call = await self.call_of(p, sid)
+        if not call:
+            return {"status": "refused", "detail": ENDED_DETAIL}
+        v = await self._own(p, call)
+        sid = call
         if str(v.get("status")) != LIVE:
             return {"status": "refused", "detail": ENDED_DETAIL}
         if clock() >= _f(v.get("rt_deadline")):
@@ -930,7 +1267,12 @@ class Service:
 
     # ── the end ──
     async def end(self, p: dict, sid: str) -> dict:
-        v = await self._own(p, sid)
+        """Hang up the call `sid` names (a call, or the session it belongs to). A session with no call live is
+        answered with what its last call came to, or nothing: ending twice is ending once."""
+        call = await self.call_of(p, sid)
+        if not call:
+            return {"minutes": 0.0, "spend_usd": 0.0}
+        v = await self._own(p, call)
         if str(v.get("status")) == ENDED:
             return {"minutes": _f(v.get("rt_minutes")), "spend_usd": _f(v.get("spend_usd"))}
         if str(v.get("status")) != LIVE:
@@ -986,19 +1328,21 @@ class Service:
             await self.ports.unlock(claim)                # nothing was metered: the next asker ends it
             raise
         org = str(v.get("billing_org") or v.get("tenant") or "")
-        self.ports.usage(org, METRIC, usd, workspace=str(v.get("workspace") or ""), task_id=sid,
+        session_id = str(v.get("session_id") or sid)
+        self.ports.usage(org, METRIC, usd, workspace=str(v.get("workspace") or ""), task_id=session_id,
                          harness_id=str(v.get("harness_id") or ""), title="Voice call",
                          harness_name=str(v.get("harness_name") or ""))
-        try:
-            await self.ports.card(sid, {**v, **ended})
-        except Exception as e:  # noqa: BLE001 — the record is the truth; the list takes the next write
-            print(f"[realtime] card not written sid={sid}: {type(e).__name__}", flush=True)
-        # what was said, kept in the session's conversation: not for a session that is being deleted
+        # what was said, kept in the session's conversation (the turns the follower has not kept yet, and the last
+        # one, which the hang-up closed): not for a session that is being deleted
         if turns and self.ports.turns and str(v.get("status")) == LIVE and reason != "deleted":
             try:
                 await self.ports.turns(sid, {**v, **ended}, turns)
             except Exception as e:  # noqa: BLE001 — the call is ended and metered; its words are the loss
                 print(f"[realtime] transcript not kept sid={sid}: {type(e).__name__}", flush=True)
+        try:
+            await self.ports.card(session_id, {**v, **ended})
+        except Exception as e:  # noqa: BLE001 — the record is the truth; the list takes the next write
+            print(f"[realtime] card not written sid={sid}: {type(e).__name__}", flush=True)
         print(f"[realtime] ended sid={sid} reason={reason} minutes={minutes} usd={usd} billed_by={billed}"
               + (f" turns={len(turns)}" if turns is not None else ""), flush=True)
         return {"minutes": minutes, "spend_usd": usd}
@@ -1008,7 +1352,15 @@ class Service:
         """Meter a call that is still open now, for a reason other than its caller's end: its session is being
         deleted (the delete keeps only a marker, so this is the last moment its record can be read), or the
         sweep found it. A mint that never finished is closed with nothing to bill: its secret reached nobody.
-        None when there was nothing to meter."""
+        None when there was nothing to meter. `v` may be the session's record rather than the call's: the call it
+        names is the one settled."""
+        if v and str(v.get("kind")) != KIND and _SID_RE.match(str(v.get("rt_call") or "")):
+            call = str(v["rt_call"])
+            try:
+                cv = await self.ports.get(call)
+            except Exception:  # noqa: BLE001 — unread: the sweep meters it at its limit
+                return None
+            return await self.settle(call, cv, reason) if cv and str(cv.get("kind")) == KIND else None
         if not v or str(v.get("kind")) != KIND or str(v.get("rt_open")) != "1":
             return None
         status = str(v.get("status"))
@@ -1033,6 +1385,8 @@ class Service:
             if status in (LIVE, "minting") and not past:
                 if status == LIVE and str(v.get("rt_relayed")) == "1" and _cap(v) is not None:
                     spending.append({**v, "id": sid})
+                if status == LIVE and str(v.get("rt_relayed")) == "1":
+                    self._spawn_follower(sid)              # a call placed by a process that has since stopped
                 continue
             try:
                 if await self.settle(sid, v, status or "closed"):
@@ -1073,6 +1427,141 @@ class Service:
             except HTTPException:
                 pass                                       # another replica is ending it, or the end was not written
         return n
+
+    # ── a relayed call, as it happens ──
+    def _spawn_follower(self, call: str) -> None:
+        if (self.ports.spawn is None or call in self._following or not self.relays()
+                or getattr(self.provider, "events", None) is None):
+            return
+        self._following.add(call)
+        try:
+            self.ports.spawn(self.follow(call))
+        except Exception as e:  # noqa: BLE001 — the end and the sweep still keep and end it
+            self._following.discard(call)
+            print(f"[realtime] follower not started sid={call}: {type(e).__name__}", flush=True)
+
+    async def keep(self, call: str, v: dict | None = None) -> int:
+        """Keep the call's turns that have completed, from the harness's record, in its session's conversation.
+        A turn kept before and unchanged is not written again (ports.turns). The number of final turns."""
+        if self.ports.turns is None:
+            return 0
+        v = v if v is not None else await self.ports.get(call)
+        if not v or str(v.get("kind")) != KIND or str(v.get("status")) != LIVE:
+            return 0
+        try:
+            ref = json.loads(v.get("rt_ref") or "{}")
+        except ValueError:
+            return 0
+        responses = await self.provider.transcript(ref)
+        final: list[dict] = []
+        for r in responses or []:
+            if str(r.get("status") or "") not in TURN_FINAL:
+                break                                      # the turn in progress, and nothing after it, waits
+            final.append(r)
+        if final:
+            await self.ports.turns(call, {**v, "id": call}, final)
+        return len(final)
+
+    async def follow(self, call: str) -> None:
+        """While the call is live: read the harness's events for it, keep each turn the moment it ends (and again
+        when words the caller said reach a turn that has ended), and when the harness says the call is over (the
+        device hung up or did not come back, its limit, the provider), end it here: metered, its last turns kept,
+        its task no longer running. A stream that breaks is read again, from where it was; a harness that no
+        longer holds the call ends it here too (billed by the clock: the record that would say otherwise is gone)."""
+        wait, seen = 1.0, -1
+        try:
+            while True:
+                try:
+                    v = await self.ports.get(call)
+                except Exception:  # noqa: BLE001 — unread: try again
+                    v = {}
+                if v is None or (v and (str(v.get("kind")) != KIND or str(v.get("status")) != LIVE)):
+                    return
+                ended = ""
+                if v:
+                    try:
+                        ref = json.loads(v.get("rt_ref") or "{}")
+                    except ValueError:
+                        return
+                    try:
+                        ended, seen, read = await self._read_events(call, ref, seen)
+                        if read:
+                            wait = 1.0
+                    except ProviderError as e:
+                        if e.status == 404:
+                            ended = "provider_lost"
+                    except Exception as e:  # noqa: BLE001 — the stream broke: read it again
+                        print(f"[realtime] the call's events broke off sid={call}: {type(e).__name__}", flush=True)
+                if ended:
+                    v = await self.ports.get(call)
+                    if v and str(v.get("kind")) == KIND and str(v.get("status")) == LIVE:
+                        try:
+                            await self._finish({**v, "id": call}, ended)
+                        except HTTPException:
+                            pass                           # its caller or the sweep is ending it
+                    return
+                await sleep(wait)
+                wait = min(wait * 2, FOLLOW_RETRY_MAX_S)
+        finally:
+            self._following.discard(call)
+
+    async def _read_events(self, call: str, ref: dict, seen: int) -> tuple[str, int, bool]:
+        """One read of the harness's stream for a call, which starts from the call's first event: the events after
+        `seen` are handled (a turn's end, or words that reached a turn: its turns are kept). Returns the reason the
+        call ended for ("" while it goes on), the last event handled, and whether any event was new."""
+        read = False
+        async with contextlib.aclosing(self.provider.events(ref)) as stream:     # its connection let go at the end
+            async for ev in stream:
+                n = ev.get("sequence_number")
+                if isinstance(n, int):
+                    if n <= seen:
+                        continue
+                    seen = n
+                read = True
+                kind = str(ev.get("type") or "")
+                if kind in ("response.completed", "response.failed", "response.incomplete",
+                            "realtime.input_transcript.done"):
+                    try:
+                        await self.keep(call)
+                    except Exception as e:  # noqa: BLE001 — kept at the next turn, or at the end
+                        print(f"[realtime] turns not kept yet sid={call}: {type(e).__name__}", flush=True)
+                elif kind == "realtime.session.ended":
+                    return HARNESS_END_REASON.get(str(ev.get("reason") or ""), "ended"), seen, read
+        return "", seen, read
+
+    async def stream(self, p: dict, session_id: str, session: dict) -> typing.AsyncIterator[dict]:
+        """What a client watching a session is sent (GET /v1/sessions/{id}/events): while a call is live on it, the
+        call from its first event, as CallStream makes it, until realtime.session.ended. With none live, that one
+        event at once, with the reason the last call ended for (`no_call` when it never had one)."""
+        v = await self.live_call(session)
+        events = getattr(self.provider, "events", None)
+        if v is None or str(v.get("rt_relayed")) != "1" or events is None:
+            last = str((session or {}).get("rt_call") or "")
+            reason = ""
+            if _SID_RE.match(last):
+                try:
+                    reason = str((await self.ports.get(last) or {}).get("rt_end_reason") or "")
+                except Exception:  # noqa: BLE001
+                    reason = ""
+            yield {"type": "realtime.session.ended", "sequence_number": 0, "reason": reason or "no_call",
+                   "session_id": session_id}
+            return
+        try:
+            ref = json.loads(v.get("rt_ref") or "{}")
+        except ValueError:
+            ref = {}
+        cs = CallStream(session_id, v["id"], str(v.get("model") or MODEL), prev=str(v.get("rt_prev") or "") or None)
+        try:
+            async with contextlib.aclosing(events(ref)) as stream:      # its connection let go when the call ends
+                async for ev in stream:
+                    for out in cs.feed(ev):
+                        yield out
+                    if str(ev.get("type") or "") == "realtime.session.ended":
+                        return
+        except ProviderError as e:
+            if e.status == 404:                            # the harness holds the call no more: it is over
+                for out in cs.feed({"type": "realtime.session.ended", "reason": "provider_lost"}):
+                    yield out
 
     async def sweep_once(self) -> int:
         """One sweep, by one replica: the open calls are read first, and with none open nothing else is done (no

@@ -1,5 +1,13 @@
 # Voice calls on a harness
 
+> **Calls now belong to Realtime setups.** Since 2026-11-30 a call is placed only on a setup whose
+> base is `realtime`, is relayed by the Realtime Harness (`HR_REALTIME_PROVIDER=harness`, now the
+> default), and is a task of that setup: a new one, or one it continues. Its conversation streams
+> on `GET /v1/sessions/{id}/events` while it happens and is kept turn by turn as each exchange
+> completes. [docs/realtime.md, "Voice calls"](realtime.md#voice-calls) is the contract; what
+> follows is the design this grew from, and where it says a call can be placed on any harness, or
+> goes straight from the browser to Azure, it no longer holds.
+
 A voice call is a spoken conversation with a harness: the caller's browser speaks to a
 speech-to-speech model, and the model answers with the harness's own instructions and its plug
 tools. This page is the design of record for the self-hosted server.
@@ -328,7 +336,7 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
   address. The console's own port carries no WebSocket, so the harness's port is published on its
   own (`-p 8790:8790`), behind TLS wherever the console is.
 
-**The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER=harness` and no `HR_REALTIME_HARNESS_URL`,
+**The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER` unset or `harness` and no `HR_REALTIME_HARNESS_URL`,
 an instance that has the realtime base installed (`realtime` in `HR_BACKENDS`) starts the harness beside the
 gateway: as an unprivileged user, with an operator key made at that start and held by no file, listening on
 `HR_REALTIME_HARNESS_PORT` (8790). Publish that port behind TLS and give its address as
@@ -340,15 +348,16 @@ The harness's other transport, WebRTC, is not used: its media library's wheels b
 
 ## Calling from the console
 
-A harness's page has a **Call** button where the instance serves calls the console can carry: relayed
-ones. The console learns that from `GET /v1/bases`, which it reads anyway:
+A Realtime setup's page has a **Start call** button in the chat box's place where the instance serves
+calls. The console learns that from `GET /v1/bases`, which it reads anyway:
 
 ```json
-{"bases": […], "voiceCalls": {"transport": "websocket"}}
+{"bases": […], "voiceCalls": {"transport": "websocket", "bases": ["realtime"]}}
 ```
 
-`voiceCalls` is `null` while `HR_REALTIME` is off, and `{"transport": "webrtc"}` for direct calls, which
-the console does not place. It is not under `capabilities`, which repeats the protocol's own list.
+`voiceCalls` is `null` while `HR_REALTIME` is off, and while the instance is set to send calls straight to
+the provider (it places none then). It is not under `capabilities`, which repeats the protocol's own list.
+How the console draws the call as it happens is in [docs/realtime.md](realtime.md#voice-calls).
 
 Call opens a sheet that asks for the microphone, places the call with the instance's defaults (voice,
 `max_minutes`), and connects to `connect_url?token=<client_secret>`. It sends the microphone as PCM16
@@ -379,7 +388,7 @@ What the browser needs:
 | `HR_REALTIME_TRANSCRIBE_DEPLOYMENT` | none | A transcription deployment on the same resource (`gpt-4o-transcribe`, for one). Without it the provider does not transcribe the caller's speech. |
 | `HR_REALTIME_VOICE` | `marin` | The voice of a call that names none. |
 | `HR_REALTIME_USD_PER_MIN` | `0.10` | What a minute of call is metered at. |
-| `HR_REALTIME_PROVIDER` | `azure` | `harness` relays calls through a Realtime Harness. |
+| `HR_REALTIME_PROVIDER` | `harness` | `harness` relays calls through a Realtime Harness. `azure` (the browser and Azure, directly) places no call of a Realtime setup. |
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
 | `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `ws://` or `wss://`. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |

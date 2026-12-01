@@ -9,7 +9,11 @@ lets the verification suites drive it the way they drive every other base.
 It is not a coding agent. The model has no shell and no file tools. What it can do is answer,
 call the tools of the MCP servers the harness configures, and load the harness's skills.
 
-Voice calls themselves are not part of this base. They are a separate piece of work.
+A setup on this base also takes **voice calls**. In the console, a Realtime setup has a **Start
+call** button where other setups have the chat box: once the call is on, the person talks, and
+the conversation streams into the task as it happens, the steps and tool calls included, drawn
+the way a typed task is drawn. Hanging up ends the call. Calls exist only on this base. See
+[Voice calls](#voice-calls) below.
 
 ## How a turn runs
 
@@ -177,6 +181,169 @@ Limits to know:
 Not measured yet: whether a live model loads the right skill unprompted. The tests below run
 against a scripted provider.
 
+## Voice calls
+
+A call is a task of a Realtime setup, like a typed one. It is carried by the
+[Realtime Harness](https://github.com/HarnessRouter/RealtimeHarness), which runs beside the
+gateway: the person's device sends its audio to the harness and hears the model from it, the
+harness holds the provider's connection and runs the call's tools, and the gateway places the
+call, follows it, keeps what was said and meters it. Audio is never kept.
+
+```
+device ── POST /v1/harnesses/{id}/realtime/sessions ──▶ gateway ──▶ Realtime Harness (the call is created)
+device ◀── session_id, connect {url, token} ─────────── gateway
+device ══ PCM16 audio and events over a WebSocket ═══════════════▶ Realtime Harness ══▶ the model
+device ── GET /v1/sessions/{session_id}/events ───────▶ gateway ◀── the call's events
+device ── GET /v1/sessions/{session_id}/turns ────────▶ gateway (each exchange, kept as it completes)
+device ── POST /v1/realtime/sessions/{session_id}/end ▶ gateway ──▶ Realtime Harness (hung up)
+```
+
+### Turning it on
+
+- `HR_REALTIME=1` turns calls on. Off, placing one answers 403 `realtime_not_enabled`.
+- `realtime` in `HR_BACKENDS`: the base's venv holds the harness, and the image starts it beside
+  the gateway on `HR_REALTIME_HARNESS_PORT` (8790).
+- `HR_REALTIME_HARNESS_PUBLIC_URL`: the `wss://` address a device reaches that port at. Publish
+  the port behind TLS. The console's own port carries no WebSocket.
+- An Azure OpenAI connection with a realtime deployment, as for a typed turn on this base. The
+  harness holds no key: for each connection it opens, it asks the gateway for a short-lived
+  credential good for that one call.
+
+`HR_REALTIME_PROVIDER` is `harness`, the default. Set to `azure`, calls would go straight from
+the browser to the provider, which cannot stream a call's conversation back or keep it, so an
+instance set that way places no call (503 `realtime_needs_harness`).
+
+`GET /v1/bases` says whether calls are on: `voiceCalls` is
+`{"transport": "websocket", "bases": ["realtime"]}`, or `null` when they are off.
+
+### Starting a call
+
+`POST /v1/harnesses/{harness_id}/realtime/sessions`, as the setup's caller (the same checks as
+a typed turn on it). The body is optional:
+
+| Field | |
+|---|---|
+| `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
+| `voice` | One of the model's voices (default `marin`). |
+| `max_minutes` | How long the call may last, 1 to 30 (default 10). |
+| `max_cost_usd` | Where the call stops when its tokens reach this figure. |
+
+- **A new task** (no `session_id`) is listed at once, as a running task titled "Voice call",
+  while the call runs.
+- **A task continued** (`session_id`): the model starts from what was said in it, typed turns and
+  earlier calls alike. The session's turns, oldest first and the newest kept within 12,000
+  characters, are added to the call's instructions; the call's first turn follows the task's
+  last response.
+- A setup on another base answers **409** `realtime_base_only` ("Calls are for Realtime
+  setups.").
+- A task with a call already live, or a typed turn running, answers **409** `session_busy`.
+  A task of another setup, or one the caller cannot reach, answers 404 `session_not_found`.
+
+The answer, 201:
+
+```json
+{
+  "session_id": "hsess…",
+  "call_id": "hrrt_…",
+  "continued": false,
+  "connect": {"transport": "websocket", "url": "wss://<public>/v1/realtime/connect",
+              "token": "<one connection, within a minute>", "expires_at": "2026-11-30T18:00:00Z"},
+  "model": "gpt-realtime-2.1", "voice": "marin", "max_minutes": 10, "tools": [],
+  "client_secret": "<the same token>", "connect_url": "<the same url>", "transport": "websocket",
+  "expires_at": "…", "deployment": "gpt-realtime-2.1", "client_tools": []
+}
+```
+
+`tools` names the setup's plug tools the call was offered (the harness also reaches the setup's
+own MCP servers). The last six fields repeat `connect` in the shape the first version answered.
+
+### The device
+
+The device opens `connect.url?token=<connect.token>` as a WebSocket. Binary messages are PCM16
+mono audio at 24 kHz, both ways. Text messages are JSON events; the first one the device gets is
+`realtime.session.resume_token`. The device may send four events, `realtime.input.mute`,
+`realtime.input.unmute`, `realtime.response.cancel` and `realtime.session.end`; anything else is
+ignored and counted. Closing the socket with code 1000 hangs up. Any other drop pauses the call
+for 20 seconds, within which the device can come back at the same URL with its resume token.
+
+### Watching the call: `GET /v1/sessions/{session_id}/events`
+
+A server-sent event stream, read as the task's other reads are (its organization, its
+workspace). It starts with a `: connected` comment and writes a `: keepalive` comment every 15
+seconds. While a call is live on the task, it sends the call **from its first event**, then each
+event as it happens, and ends with `realtime.session.ended`. With no call live it sends
+`realtime.session.ended` at once, with the reason the last call ended for (`no_call` when the
+task never had one).
+
+Each model turn is sent as the events `POST /v1/responses` with `stream: true` sends for a typed
+turn, in the same shapes, with `response_id` (the turn's id) added to each:
+
+| Event | Carries |
+|---|---|
+| `response.created`, `response.in_progress` | `response`: `{id, object: "response", status: "in_progress", model, previous_response_id, output: [], metadata: {session_id, realtime: true}, …}` |
+| `response.output_item.added` | `output_index`, `item`: a `message` (role assistant, `content: []`), a `function_call` (`call_id`, `name`, `arguments: ""`), or a `function_call_output` (`call_id`, `output`) |
+| `response.content_part.added` | `item_id`, `output_index`, `content_index: 0`, `part: {type: "output_text", text: ""}` |
+| `response.output_text.delta` | `item_id`, `output_index`, `content_index: 0`, `delta`: the next words of what the model is saying |
+| `response.output_text.done`, `response.content_part.done` | the whole of what that message said (`text`, `part`) |
+| `response.function_call_arguments.delta`, `.done` | `item_id`, `output_index`, `delta` / `arguments` |
+| `response.output_item.done` | `output_index`, the finished `item` |
+| `response.completed` | `response` with its `output` and `usage` (`input_tokens`, `output_tokens`, `total_tokens`) |
+| `response.failed` | `response.status` is `cancelled` when the caller cut the model off, `failed` when the turn failed |
+| `response.incomplete` | the provider ended the response itself |
+
+A turn is sent from its first item: a turn in which the model said and called nothing is not
+sent, and is not kept. Around the turns:
+
+| Event | Carries |
+|---|---|
+| `realtime.input_transcript.done` | `item_id`, `transcript` (what the caller said, one utterance), `response_id`: the turn those words are the input of, or `null` while they wait for the model's answer (the next turn takes them) |
+| `realtime.session.live` | the call is connected: `model`, `tools`, `max_call_minutes` |
+| `realtime.speech_started` | the caller started speaking (over the model, when it was talking) |
+| `realtime.session.paused`, `.resumed` | the device dropped and came back (`resume_within_seconds`) |
+| `realtime.session.provider_reconnected` | the provider's connection was replaced mid-call |
+| `error` | `code`, `message`, as for a typed turn |
+| `realtime.session.ended` | `reason`, as the harness gives it for a live call: `hangup` (the device, the end route or Stop), `budget` (its time), `device_lost`, `provider_closed`, `error`, or `provider_lost` (the harness no longer holds it). With no call live, the reason the task's last call was ended for: `ended`, `hangup`, `max_minutes`, `max_cost_usd`, `device_lost`, `deleted`, … or `no_call` |
+
+`sequence_number` counts the stream's events from 0, and is the same for every reader of a call.
+The transcription of what the caller said often arrives after the model has begun answering it,
+which is what `response_id` on `realtime.input_transcript.done` is for: the words go before that
+turn's answer.
+
+A client that opens the task mid-call opens this stream first and then reads the turns: a turn in
+both has the same id, and the client keeps one.
+
+### What is kept: `GET /v1/sessions/{session_id}/turns`
+
+Each spoken exchange is a turn of the task, written **as it completes**, not at the hang-up. Its
+`user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
+called (the same fields a typed turn uses), `model` and `served_model` the realtime model,
+`status` `completed`, `cancelled` (cut off by the caller or by the hang-up) or `failed`, and
+`realtime: true`. Words the caller said that were transcribed after the turn was written are added
+to it when they arrive. A reload mid-call shows the conversation so far, and after the hang-up the
+task reads like any other. Each turn is also a response: `GET /v1/responses/{id}`.
+
+### Ending a call
+
+- `POST /v1/realtime/sessions/{session_id}/end` (the call's own id works too) hangs up: the
+  harness closes the device's connection, the call is metered by the tokens its turns reported,
+  and its last turns are kept. Asked again, it answers the same figures.
+- **Stop** on the task (`POST /v1/sessions/{session_id}/cancel`) does the same.
+- The device hanging up or going away, the call's `max_minutes`, its `max_cost_usd` and the
+  provider closing all end it in the harness, and the gateway ends it the moment the harness
+  says so.
+- Deleting the task hangs the call up and meters it; nothing it said is kept.
+
+Billing is by the tokens each turn reported (`media.usd`), with the clock only where the harness's
+record cannot be read; the sweep ends a call nobody ended at its limit. The plug tools a call runs
+go through the plugs server with the same consent as a typed turn's.
+
+### A typed turn and a call share a task
+
+A typed turn on a task is refused while a call is live on it (409 `session_busy`), and a call
+while a typed turn runs. After a call, the next typed turn is given what was said in the calls
+since the last typed turn, so the model answers from the whole conversation; a call after typed
+turns starts from them.
+
 ## Verification
 
 The unit and registration tests need no provider key:
@@ -185,7 +352,11 @@ The unit and registration tests need no provider key:
 python -m pytest runner/tests/test_realtime_backend.py runner/tests/test_realtime_route.py
 python -m pytest runner/tests/test_realtime_skills.py
 python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instruction_file_label.py
+python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
 ```
+
+The last three are the calls: the routes, the event stream, the turns kept as they complete and
+the end, on a stand-in harness and provider.
 
 The driver's tests run in an environment that has the Realtime Harness installed (they skip
 anywhere else), against a scripted provider on the OpenAI realtime wire:

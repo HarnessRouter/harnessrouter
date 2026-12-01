@@ -6432,6 +6432,10 @@ async def cancel_session(sid: str, request: Request) -> dict:
     runner_turn_id, so any replica can do it), mark the session cancelled in the
     vertex + manifest, and broadcast a terminal event so open Workbenches settle."""
     org, v = await _owned_session(request, sid)
+    if str(v.get("rt_call") or "") and await REALTIME.live_call(v):
+        # a call live on the task: Stop hangs it up, as its end route does (metered, its last turns kept)
+        figures = await REALTIME.end(await _principal(request), sid)
+        return {"session_id": sid, "status": "done", "cancelled": True, "call_ended": True, **figures}
     # A follow-up turn leaves the PREVIOUS turn's terminal turn_status on the vertex until the
     # new turn's first upsert — so check BOTH fields for a live turn, else Stop during warmup
     # of turn N+1 reads turn N's "done" and refuses ("no running turn") while the CLI spins up.
@@ -13112,6 +13116,8 @@ async def create_response(body: CreateResponseBody, request: Request):
         elif isinstance(_pend, dict) and _pend.get("state") == "pending":
             await _input_request_settle(org, _chained, _prev, "voided")
             voided = [str(_pend.get("id") or "")]
+    if backend == realtime_plane.KIND and not branching:
+        prompt = await _realtime_typed_turn(sid, prompt)
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -13827,6 +13833,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       # a turn the task was started with (Tasks §2.1): nothing ran, nothing was spent
                       "imported": bool(rec.get("_imported")),
                       **({"cost_usd": 0.0} if rec.get("_imported") else {}),
+                      # a spoken exchange of a call (what the caller said, and the model's spoken answer)
+                      **({"realtime": True} if rec.get("_realtime") else {}),
                       # a branch can be made from it (Sessions §1.1): the branch route's own test, on this record
                       **({"branchable": can_branch.get(rid, False)} if branchable else {}),
                       "_model": rec.get("model") or "",
@@ -27388,12 +27396,14 @@ async def delete_harness_public(hid: str, request: Request) -> dict:
     return {"id": hid, "deleted": True, **await _harness_delete(org, hid, v, _caller)}
 
 
-# ── voice calls on a harness ────────────────────────────────────────────────────────────────────────
-# The gateway's half of a call is realtime_plane.py: the provider (Azure OpenAI's realtime API on one of
-# this instance's Azure connections), the contract and the meter. This block only wires it to what this
-# gateway has: the checks a turn makes on its caller and harness, the plugs server, the session record and
-# card, the usage meter and a one-holder lock. Every port looks its function up when called, so a test's
-# stand-in is the one used.
+# ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────
+# The gateway's half of a call is realtime_plane.py: the provider (a Realtime Harness that relays the call,
+# with Azure OpenAI's realtime API behind it on one of this instance's Azure connections), the contract and
+# the meter. This block only wires it to what this gateway has: the checks a turn makes on its caller and
+# harness, the plugs server, the session (task) a call belongs to and its card, the turns kept in that
+# session's conversation, the usage meter and a one-holder lock. Every port looks its function up when
+# called, so a test's stand-in is the one used. A call is placed only on a setup whose base is `realtime`
+# (docs/realtime.md, "Voice calls").
 #
 # OFF BY DEFAULT. Placing a call and running its tools answer 403 until the operator sets HR_REALTIME=1.
 # Ending a call is what the switch does not close: a call that started is ended and metered whatever the
@@ -27492,7 +27502,46 @@ async def _realtime_unlock(name: str) -> None:
 
 
 async def _realtime_card(sid: str, rec: dict) -> None:
-    await _index_manifest(str(rec.get("trace_blob") or ""), realtime_plane.card_of(sid, rec))
+    """A call's place in the lists. For a call of a session (a task), that session's card and record: running while
+    the call is live, done after, under the session's own title (a new task is a "Voice call"), with what the call
+    cost added to what the session had spent once it ends. A call that is a session of its own has its own card."""
+    call = str(rec.get("id") or "")
+    if sid == call or not sid or not str(rec.get("session_id") or ""):
+        await _index_manifest(str(rec.get("trace_blob") or ""), realtime_plane.card_of(sid, rec))
+        return
+    v = await _vertex_get(sid)
+    if not v or str(v.get("status") or "") == "deleted":
+        return
+    live = str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+    if not live and call and str(v.get("rt_call") or "") not in ("", call):
+        return                                   # a later call holds the session now: its card is that call's
+    await _vertex_upsert(sid, {"status": "live" if live else "done", "rt_call": call or str(v.get("rt_call") or ""),
+                               "model": str(rec.get("model") or realtime_plane.MODEL), "updated_at": str(time.time())})
+    base = _prefix_from_vertex(sid, v) or ""
+    if not base:
+        return
+    pm = await _prior_manifest(base)
+    credits, usage = await _prior_session_totals(base, pm)
+    spent = realtime_plane._f(pm.get("spend_usd"))
+    if not live:
+        spent = round(spent + realtime_plane._f(rec.get("spend_usd")), 6)
+    chosen = str(pm.get("title_custom") or "") == "1"
+    await _index_manifest(base, {
+        "session_id": sid, "org_id": v.get("tenant"), "tenant": v.get("tenant"),
+        "billing_org": rec.get("billing_org") or v.get("tenant"),
+        "member_id": v.get("member_id") or rec.get("member_id") or "",
+        "harness_id": v.get("harness_id") or rec.get("harness_id") or "",
+        "workspace": v.get("workspace") or "", "harness_name": v.get("harness_name") or rec.get("harness_name") or "",
+        "backend": realtime_plane.KIND, "model": str(rec.get("model") or realtime_plane.MODEL),
+        "title": str(pm.get("title") or "") or "Voice call", **({"title_custom": "1"} if chosen else {}),
+        "user_prompt": str(pm.get("user_prompt") or ""), "status": "running" if live else "completed",
+        "result": str(pm.get("result") or "") if live else f"Voice call, {realtime_plane._f(rec.get('rt_minutes')):.1f} min",
+        "trace_blob": base, "chunks": pm.get("chunks") or [], "finished_at": time.time(), "schema_version": 1,
+        "credits": credits, "usage": usage, "spend_usd": spent,
+        **({"last_response_id": pm["last_response_id"]} if pm.get("last_response_id") else {}),
+        # the call this card was last written for: live while it is, and how it ended once it has
+        "call": {"id": call, "live": live, **({} if live else {"reason": str(rec.get("rt_end_reason") or "")})},
+    }, prior=pm, known_live=True)
 
 
 # ── a call relayed by a Realtime Harness (HR_REALTIME_PROVIDER=harness) ──
@@ -27564,7 +27613,7 @@ async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
       read for this harness's workspace), so the call and a typed turn have the same tools. A server started as a
       process cannot be reached by the harness and is left out, as the realtime base leaves it out. A tool the
       harness disables by the name a person sees (mcp__<server>__<tool>) is that server's own disabled tool.
-      Without these a call on a harness whose tools are its own servers had none (sslip, 2026-11-29).
+      Without these a call on a harness whose tools are its own servers had none.
     Empty for a harness with neither."""
     v = await _harness_vertex(hid)
     out: list[dict] = []
@@ -27649,18 +27698,31 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
     return inp, out
 
 
+# What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
+# of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
+_REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
+_REALTIME_KEPT: dict[str, str] = {}
+_REALTIME_KEPT_MAX = 5000
+
+
 async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
-    """A relayed call's turns as its session's response records, oldest first, so the call reads in the
-    session's conversation as a text task does (who said what, and which tools ran). Each turn gets an id of
-    this gateway's own and is chained to the one before; the harness's id for it is kept in its metadata. A
-    turn with nothing said and nothing called is not a turn of the conversation. Raises when a record cannot
-    be written: the plane logs it, and the call stays ended and metered."""
+    """A relayed call's turns as response records of the session the call belongs to (its record's session_id; a
+    call that is a session of its own, its own), oldest first, so the call reads in the session's conversation as a
+    typed task does: who said what, which tools ran and what they answered, the model and the status.
+
+    Called as each turn completes (the call's follower) and once more when the call ends, with every final turn
+    the harness has recorded so far. A turn's id is derived from the call and the harness's id for it
+    (realtime_plane.turn_id), so a turn written again is the same response, and one whose record already says the
+    same is not written at all. The first turn follows the session's last response before the call, and each the
+    one before it. A turn with nothing said and nothing called is not a turn of the conversation. Raises when a
+    record cannot be written: the caller logs it, and the call stays ended and metered."""
+    session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
-    at, prev = float(rec.get("created_at") or time.time()), None
+    at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
     for turn in (responses or [])[:_REALTIME_TURNS_MAX]:
         if not isinstance(turn, dict):
             continue
-        rid = _rid("resp")
+        rid = realtime_plane.turn_id(sid, str(turn.get("id") or ""))
         inp, out = _realtime_turn_items(turn, rid)
         if not inp and not out:
             continue
@@ -27673,37 +27735,67 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
         # a turn cut off by the caller or by the hang-up is cancelled, as the harness says; one it never closed too
         status = _REALTIME_TURN_STATUS.get(str(turn.get("status") or ""), "cancelled")
         stored = {"id": rid, "object": "response", "created_at": int(at), "status": status, "error": None,
-                  "served_model": model or None, "reasoning": None, "incomplete_details": None,
-                  "previous_response_id": prev, "model": model, "store": True, "output": out,
+                  "served_model": str(turn.get("model") or "") or model or None, "reasoning": None,
+                  "incomplete_details": None, "previous_response_id": prev, "model": model, "store": True, "output": out,
                   # the provider's own count for the turn, or none: never a zero it did not report
                   "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}
                             if usage else None),
-                  "metadata": {"session_id": sid, "realtime": True, "realtime_turn": str(turn.get("id") or "")[:80]},
-                  "_session_id": sid, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
+                  "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
+                               "realtime_turn": str(turn.get("id") or "")[:80]},
+                  "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
+        sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
+        if _REALTIME_KEPT.get(rid) == sig:
+            prev = rid                                  # kept by this process as it is now: nothing to read or write
+            continue
+        try:
+            had = await _resp_get(rid)
+        except Exception:  # noqa: BLE001 — unread: written again, which changes nothing
+            had = None
+        if isinstance(had, dict) and all(had.get(k) == stored[k] for k in _REALTIME_TURN_SAME):
+            _REALTIME_KEPT[rid] = sig
+            prev = rid
+            continue
+        # when it ended: the first time it was kept final, which a later write of the same turn keeps
+        stored["_completed_at"] = (had.get("_completed_at") if isinstance(had, dict) and had.get("status") == status
+                                   and had.get("_completed_at") else time.time())
         _resp_cache_forget(rid)
         if not await _blob_put(f"responses/{rid}.json", json.dumps(stored, default=str).encode(), kb=RESP_BLOB_KB):
             raise RuntimeError("a turn's record was refused")
-        await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": sid, "previous_response_id": prev or "",
+        await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
+        _REALTIME_KEPT[rid] = sig
+        while len(_REALTIME_KEPT) > _REALTIME_KEPT_MAX:
+            _REALTIME_KEPT.pop(next(iter(_REALTIME_KEPT)))
         prev = rid
 
 
 _REALTIME_AZURE = realtime_plane.AzureRealtime(lambda: _integrations_doc(), sign_in=lambda conn: _entra_token(conn))
 if realtime_plane.PROVIDER not in ("azure", "harness"):
     print(f"[realtime] HR_REALTIME_PROVIDER is {realtime_plane.PROVIDER!r}, which is neither azure nor harness: "
-          "calls run on azure", flush=True)
+          "calls are relayed by the harness", flush=True)
+# The harness relays every call; AzureRealtime is what it asks for a provider credential per connection. Set to
+# "azure", the instance keeps the direct provider, which places no call of a realtime setup (NEEDS_HARNESS).
 REALTIME = realtime_plane.Service(
+    _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
     realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
-                                   upstream=lambda sid: _realtime_upstream_of(sid))
-    if realtime_plane.PROVIDER == "harness" else _REALTIME_AZURE,
+                                   upstream=lambda sid: _realtime_upstream_of(sid)),
     realtime_plane.Ports(
         plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
         card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",
         reach=lambda *a: _realtime_reach(*a), usage=lambda *a, **k: _report_usage(*a, **k),
         lock=lambda *a: _realtime_lock(*a), unlock=lambda *a: _realtime_unlock(*a),
         live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
-        servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a)))
+        servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
+        spawn=lambda coro: _realtime_spawn(coro)))
+_REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
+
+
+def _realtime_spawn(coro) -> None:
+    """Run a call's follower beside the request that placed it (realtime_plane.Service.follow)."""
+    t = asyncio.get_running_loop().create_task(coro)
+    _REALTIME_TASKS.add(t)
+    t.add_done_callback(_REALTIME_TASKS.discard)
 
 
 async def _realtime_caller(request: Request) -> dict:
@@ -27716,17 +27808,130 @@ async def _realtime_caller(request: Request) -> dict:
     return p
 
 
+_TURN_RUNNING = ("running", "starting", "queued")
+
+
+async def _realtime_typed_turn(sid: str, prompt: str) -> str:
+    """A typed turn on a Realtime setup's session, which calls may share: refused while a call is live on it (one
+    thing talks to the model at a time), and given what was said in its calls since its last typed turn. The base
+    replays a session from its own record (runner/realtime_driver.py), which holds typed turns only, so without
+    this a question typed after a call would be asked of a model that never heard the call."""
+    v = await _vertex_get(sid) or {}
+    if not str(v.get("rt_call") or ""):
+        return prompt
+    if await REALTIME.live_call(v):
+        raise uhp_error(409, "session_busy", "A call is live on this task. Type once it has ended.",
+                        "metadata.session_id")
+    turns = (await _session_turns_data(sid)).get("turns") or []
+    spoken: list[dict] = []
+    for t in reversed(turns):
+        if not t.get("realtime"):
+            break
+        spoken.append(t)
+    return _history_prompt(list(reversed(spoken)), prompt) if spoken else prompt
+
+
+async def _realtime_context(sid: str) -> tuple[str, str | None]:
+    """What was said in a session before a call that continues it, as the block a follow-up on a base that cannot
+    resume reads (_history_prompt), and its last response: the call's first turn follows it."""
+    data = await _session_turns_data(sid, strict=True)
+    block = _history_prompt(data.get("turns") or [], "", max_bytes=realtime_plane.CONTEXT_MAX)
+    return block.strip(), (str(data.get("last_response_id") or "") or None)
+
+
 @app.post("/v1/harnesses/{harness_id}/realtime/sessions", status_code=201, include_in_schema=False)
 async def realtime_session_create(harness_id: str, request: Request,
                                   body: realtime_plane.SessionBody | None = None) -> dict:
-    """A voice call on a harness, checked as a turn on it is: the harness the caller's organization's, not
-    deleted, and in a workspace the caller reaches (_harness_in_reach, _turn_harness_owned). A built-in base
-    has no record, so no call."""
+    """A voice call on a Realtime setup, checked as a turn on it is: the harness the caller's organization's, not
+    deleted, and in a workspace the caller reaches (_harness_in_reach, _turn_harness_owned). A built-in base has
+    no record, so no call; a setup on another base takes none (409 realtime_base_only).
+
+    The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
+    the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
+    with a call already live, or a typed turn running, is busy (409 session_busy)."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
     _turn_harness_owned(p, hv)
-    return await REALTIME.create(p, harness_id, hv, body, acting_for=str(p.get("member") or "")[:200])
+    if _backend_of_harness(hv) != realtime_plane.KIND:
+        raise uhp_error(409, "realtime_base_only", realtime_plane.BASE_ONLY, "harness_id")
+    if not REALTIME.relays():
+        raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
+    org, member = str(p.get("org") or ""), str(p.get("member") or "")
+    asked = str(body.session_id or "").strip()
+    context, prev, fresh = "", None, not asked
+    if asked:
+        _org, v = await _owned_session(request, asked)
+        if str(v.get("harness_id") or "") != harness_id:
+            raise uhp_error(404, "session_not_found", "No session of this setup with that id.", "session_id")
+        sid = asked
+    else:
+        sid, _ = await _resp_resolve_session(org, member, None, realtime_plane.KIND, harness_id=harness_id,
+                                             harness_name=str(hv.get("name") or ""),
+                                             workspace=str(p.get("workspace") or ""), caller=p)
+        v = await _vertex_get(sid) or {}
+    claim = f"realtime-session::{sid}"
+    if not await _realtime_lock(claim, 60):
+        raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+    try:
+        if not fresh:
+            v = await _vertex_get(sid) or v
+            if await REALTIME.live_call(v):
+                raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+            if {str(v.get("status") or ""), str(v.get("turn_status") or "")} & set(_TURN_RUNNING):
+                raise uhp_error(409, "session_busy", realtime_plane.TURN_BUSY, "session_id")
+            context, prev = await _realtime_context(sid)
+        out = await REALTIME.create(p, harness_id, hv, body, acting_for=member[:200], session_id=sid,
+                                    context=context, prev=prev, workspace=str(v.get("workspace") or ""))
+    except BaseException:
+        if fresh:
+            # a new task the call never started in holds nothing: it is not left in the lists as an empty one
+            await _vertex_upsert(sid, {"status": "failed", "end_reason": "call not started"})
+        raise
+    finally:
+        await _realtime_unlock(claim)
+    return {**out, "continued": not fresh}
+
+
+@app.get("/v1/sessions/{sid}/events", include_in_schema=False)
+async def session_events(sid: str, request: Request):
+    """A session's call as it happens (SSE), read as the session's other reads are (_owned_session). While a call
+    is live on the session: the call from its first event, as the same Responses events a streamed text turn
+    sends, one turn after another, with what the caller said as realtime.input_transcript.done, ending with
+    realtime.session.ended (realtime_plane.CallStream). With no call live: realtime.session.ended at once.
+    A comment line every 15 s keeps a quiet call's stream open."""
+    p = await _principal(request)
+    _org, v = await _owned_session(request, sid)
+    gen = REALTIME.stream(p, sid, v)
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for ev in gen:
+                await q.put(ev)
+        except Exception as e:  # noqa: BLE001 — the stream ends; a client opens it again
+            print(f"[realtime] a session's events stopped sid={sid}: {type(e).__name__}", flush=True)
+        finally:
+            await q.put(None)
+
+    async def body():
+        task = asyncio.create_task(pump())
+        try:
+            yield ": connected\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if ev is None:
+                    return
+                yield f"data: {json.dumps(ev, default=str)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(body(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
 
 
 @app.post("/v1/realtime/sessions/{sid}/tool-calls", include_in_schema=False)

@@ -1,18 +1,21 @@
-"""Voice calls on a harness: the three routes, on this gateway's own ports.
+"""Voice calls on a Realtime setup: the routes, on this gateway's own ports.
 
 test_realtime_plane.py tests the plane on ports a test owns. Here the ports are the gateway's: the
 record is its graph (a dict here), the tools are its plugs server (a stand-in that records the
-request it was sent), the provider is Azure's realtime API as an httpx MockTransport, and the caller
-is whoever `_principal` says. So what is asserted is who may place, use and end a call, what the
-plugs server and Azure were asked, and that nothing happens while the switch is off.
+request it was sent), the call is carried by a Realtime Harness and Azure stands behind it (one httpx
+MockTransport that tells them apart by host), and the caller is whoever `_principal` says. So what is
+asserted is who may place, use and end a call, which session it is a task of, what the plugs server,
+the harness and Azure were asked, what was kept, and that nothing happens while the switch is off.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import json
 import os
 import pathlib
+import re
 import sys
 
 import httpx
@@ -32,6 +35,9 @@ KEY_A = {"org": ORG, "member": "svc-a", "workspace": "space.a", "workspace_defau
 KEY_B = {"org": ORG, "member": "svc-b", "workspace": "space.b", "workspace_default": False, "via": "api_key"}
 OTHER_ORG = {"org": "org-x", "member": "eve", "workspace": "", "workspace_default": False, "via": "api_key"}
 AZURE_KEY = "SENTINEL-azure-key-never-leaves"
+OPERATOR_KEY = "SENTINEL-operator-key"
+CONNECT_TOKEN = "connect-token-for-the-device"
+RTH, PUBLIC = "http://rth.internal:8790", "wss://voice.example"
 PLUGS_RECORD = gw._HOSTED_SECRET_PREFIX + "plugs-1"
 T0 = 1_900_000_000.0
 MCP_TOOLS = [{"name": "github__list_pull_requests", "description": "Open pull requests.",
@@ -49,24 +55,67 @@ def _plugs_entry() -> dict:
             "auth": "vault:" + PLUGS_RECORD}
 
 
-def _harness(hid, org=ORG, ws="space.a", deleted="0", plugs=True) -> dict:
-    return {"id": hid, "org": org, "workspace": ws, "deleted": deleted, "name": "Neo",
+def _harness(hid, org=ORG, ws="space.a", deleted="0", plugs=True, base="realtime") -> dict:
+    return {"id": hid, "org": org, "workspace": ws, "deleted": deleted, "name": "Neo", "base": base,
             "system_prompt": "You are Neo.", "mcp_servers": json.dumps([_plugs_entry()] if plugs else [])}
+
+
+class Rth:
+    """The Realtime Harness's API as this gateway uses it: each call it was asked to place, with its record (the
+    turns it holds) and its events (what GET /v1/sessions/{id}/events streams)."""
+
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.calls: dict[str, dict] = {}
+        self.create_status = 201
+
+    def handle(self, r: httpx.Request) -> httpx.Response:
+        self.requests.append(r)
+        if r.method == "POST" and r.url.path == "/v1/realtime/sessions":
+            if self.create_status != 201:
+                return httpx.Response(self.create_status, json={"error": {"code": "invalid_input", "message": OPERATOR_KEY}})
+            rid = f"hsess_relay{len(self.calls) + 1}"
+            self.calls[rid] = {"body": json.loads(r.content), "responses": [], "events": [], "status": "connecting",
+                               "record": {}}
+            return httpx.Response(201, json={"id": rid, "object": "session", "kind": "realtime", "status": "connecting",
+                                             "connect": {"transport": "websocket", "url": "ws://rth.internal:8790/v1/realtime/connect",
+                                                         "token": f"{CONNECT_TOKEN}-{len(self.calls)}",
+                                                         "expires_at": "2030-03-17T17:47:40Z"}})
+        m = re.match(r"^/v1/sessions/([^/]+)(/cancel|/events)?$", r.url.path)
+        c = self.calls.get(m.group(1)) if m else None
+        if c is None:
+            return httpx.Response(404, json={"error": {"code": "session_not_found"}})
+        if m.group(2) == "/cancel":
+            c["status"] = "ended"
+            return httpx.Response(200, json={"id": m.group(1), "status": "ended"})
+        if m.group(2) == "/events":
+            body = ": keep-alive\n\n" + "".join(f"data: {json.dumps(e)}\n\n" for e in c["events"])
+            return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(200, json={"id": m.group(1), "status": c["status"], "responses": c["responses"], **c["record"]})
+
+    def body(self, i: int = -1) -> dict:
+        creates = [r for r in self.requests if r.url.path == "/v1/realtime/sessions"]
+        return json.loads(creates[i].content)
 
 
 class World:
     def __init__(self, monkeypatch):
+        self.labels: dict[str, str] = {}             # the label each vertex was first written under
         self.graph = {"chrn_a": _harness("chrn_a"), "chrn_b": _harness("chrn_b", ws="space.b"),
                       "chrn_gone": _harness("chrn_gone", deleted="1"), "chrn_x": _harness("chrn_x", org="org-x"),
-                      "chrn_bare": _harness("chrn_bare", plugs=False)}
+                      "chrn_bare": _harness("chrn_bare", plugs=False), "chrn_code": _harness("chrn_code", base="claude-code")}
         self.now = [T0]
         self.azure: list[httpx.Request] = []
+        self.rth = Rth()
         self.plugs: list[tuple] = []                 # (claims of the credential, the JSON-RPC request)
         self.plugs_answer = lambda req: {"result": ({"tools": MCP_TOOLS} if req["method"] == "tools/list" else
                                                      {"content": [{"type": "text", "text": "2 open pull requests"}]})}
         self.usage: list[tuple] = []
         self.cards: list[dict] = []
+        self.blobs: dict[str, bytes] = {}
+        self.blob_ok = True
         self.spawned: list[str] = []
+        self.followers: list[str] = []
         self.connections = [{"name": "Azure OpenAI", "provider": "azure-foundry",
                              "config": {"base_url": "https://voice-res.openai.azure.com/openai/v1", "api_key": AZURE_KEY}}]
         self.who = dict(PERSON)
@@ -79,14 +128,13 @@ class World:
         async def vertex_get(vid):
             return dict(self.graph[vid]) if vid in self.graph else None
 
-        async def graph_get(vid):
-            return dict(self.graph[vid]) if vid in self.graph else None
-
         async def graph_upsert(label, vid, props, **kw):
+            self.labels.setdefault(vid, label)
             self.graph.setdefault(vid, {}).update({k: v for k, v in props.items()})
 
-        async def graph_find(label, where):
-            return [{**v, "id": k} for k, v in self.graph.items() if all(str(v.get(f)) == str(x) for f, x in where.items())]
+        async def graph_find(label, where=None, **kw):
+            return [{**v, "id": k} for k, v in self.graph.items() if self.labels.get(k, label) == label
+                    and all(str(v.get(f)) == str(x) for f, x in (where or {}).items())]
 
         async def integrations():
             return self.connections
@@ -108,12 +156,34 @@ class World:
             return httpx.Response(200, json={"value": "ek_secret_1", "expires_at": self.now[0] + 120,
                                              "session": {"id": "sess_1", "audio": {"output": {"voice": "marin"}}}})
 
+        async def blob_put(file_id, data, kb=None):
+            if self.blob_ok:
+                self.blobs[file_id] = data
+            return self.blob_ok
+
+        async def blob_get(file_id, kb=None):
+            return self.blobs.get(file_id)
+
+        async def nothing(*a, **k):
+            return None
+
+        def spawn(coro):
+            self.followers.append(coro.cr_frame.f_locals.get("call", "") if coro.cr_frame else "")
+            coro.close()                              # a test runs a follower itself, when it means to
+
         mp.setattr(gw, "_principal", principal)
         mp.setattr(gw, "_vertex_get", vertex_get)
         mp.setattr(gw, "_harness_vertex", vertex_get)
-        mp.setattr(gw.BACKING.graph, "get", graph_get)
+        mp.setattr(gw.BACKING.graph, "get", vertex_get)
         mp.setattr(gw.BACKING.graph, "upsert", graph_upsert)
         mp.setattr(gw.BACKING.graph, "find", graph_find)
+        mp.setattr(gw.BACKING.graph, "find_strict", graph_find)
+        mp.setattr(gw, "_vg_edge", nothing)
+        mp.setattr(gw, "_blob_put", blob_put)
+        mp.setattr(gw, "_blob_get", blob_get)
+        mp.setattr(gw, "_blob_get_or_raise", blob_get)
+        mp.setattr(gw, "_RESP_CACHE", collections.OrderedDict())
+        mp.setattr(gw, "_REALTIME_KEPT", {})
         mp.setattr(gw, "_integrations_doc", integrations)
         mp.setattr(gw, "_index_manifest", index_manifest)
         mp.setattr(gw, "plugs_mcp", plugs_mcp)
@@ -121,9 +191,15 @@ class World:
         mp.setattr(gw, "_spawn_forever", lambda name, fn: self.spawned.append(name))
         mp.setattr(gw.control_store, "enabled", lambda: False)
         mp.setattr(gw, "_REALTIME_LOCKS", {})
-        mp.setattr(rp, "transport", httpx.MockTransport(azure))
+        mp.setattr(rp, "transport", httpx.MockTransport(
+            lambda r: self.rth.handle(r) if r.url.host == "rth.internal" else azure(r)))
         mp.setattr(rp, "clock", lambda: self.now[0])
         mp.setattr(rp, "ENABLED", True)
+        mp.setattr(gw.REALTIME, "provider", rp.HarnessRealtime(
+            gw._REALTIME_AZURE, key=lambda: OPERATOR_KEY, base=RTH, public=PUBLIC,
+            upstream=lambda sid: gw._realtime_upstream_of(sid)))
+        mp.setattr(gw.REALTIME.ports, "spawn", spawn)
+        mp.setattr(gw.REALTIME, "_following", set())
 
     def off(self):
         self._mp.setattr(rp, "ENABLED", False)
@@ -137,8 +213,31 @@ class World:
     def end(self, sid):
         return asyncio.run(gw.realtime_session_end(sid, _Req()))
 
-    def sessions(self) -> dict:
+    def calls(self) -> dict:
         return {k: v for k, v in self.graph.items() if k.startswith(rp.SID_PREFIX)}
+
+    def harness_call(self, out) -> dict:
+        """The call the harness holds for a call this gateway placed."""
+        ref = json.loads(self.graph[out["call_id"]]["rt_ref"])
+        return self.rth.calls[ref["session"]]
+
+    def turns(self, sid) -> list[dict]:
+        return asyncio.run(gw._session_turns_data(sid))["turns"]
+
+    def events(self, sid) -> list:
+        """GET /v1/sessions/{sid}/events, read to its end: the comments and each event."""
+        async def go():
+            resp = await gw.session_events(sid, _Req(method="GET"))
+            out = []
+            async for chunk in resp.body_iterator:
+                text = chunk if isinstance(chunk, str) else chunk.decode()
+                for frame in text.split("\n\n"):
+                    if frame.startswith("data: "):
+                        out.append(json.loads(frame[6:]))
+                    elif frame.startswith(":"):
+                        out.append(frame)
+            return out
+        return asyncio.run(go())
 
 
 @pytest.fixture
@@ -163,7 +262,7 @@ def test_the_instance_serves_no_call_until_its_operator_turns_them_on(w):
     assert e.status_code == 403 and _code(e) == "realtime_not_enabled" and e.detail["message"] == rp.NOT_OPEN
     e = _refused(lambda: w.tool(rp.SID_PREFIX + "0" * 32))
     assert e.status_code == 403 and _code(e) == "realtime_not_enabled"
-    assert w.azure == [] and w.plugs == [] and w.sessions() == {}
+    assert w.azure == [] and w.rth.requests == [] and w.plugs == [] and w.calls() == {}
 
 
 def test_the_switch_is_off_as_shipped():
@@ -188,14 +287,16 @@ def test_the_sweep_runs_whatever_the_switch_says(w):
 
 
 def test_a_call_opened_before_the_switch_went_off_is_ended_by_the_sweep_of_an_instance_started_with_it_off(w):
-    sid = w.create(max_minutes=1)["session_id"]
+    out = w.create(max_minutes=1)
     w.off()                                               # the operator turns calls off and starts the instance again
     asyncio.run(gw._start_realtime_sweep())
     assert w.spawned == ["realtime-sweep"]
     w.now[0] += 120
     assert asyncio.run(gw.REALTIME.sweep_once()) == 1
-    assert w.graph[sid]["status"] == "done" and w.graph[sid]["rt_open"] == "0"
+    call = w.graph[out["call_id"]]
+    assert call["status"] == "done" and call["rt_open"] == "0" and w.harness_call(out)["status"] == "ended"
     assert [(u[0], u[1]) for u in w.usage] == [(ORG, rp.METRIC)] and w.usage[0][2] == pytest.approx(0.1)
+    assert w.graph[out["session_id"]]["status"] == "done"                 # and its task is no longer running
     e = _refused(w.create)                                # and placing a call is still refused
     assert e.status_code == 403 and _code(e) == "realtime_not_enabled"
 
@@ -209,7 +310,7 @@ def test_with_no_call_open_the_sweep_takes_no_lock_and_asks_no_provider(w, monke
     monkeypatch.setattr(gw, "_realtime_lock", lock)
     w.off()
     assert asyncio.run(gw.REALTIME.sweep_once()) == 0
-    assert locks == [] and w.azure == [] and w.plugs == [] and w.usage == []
+    assert locks == [] and w.azure == [] and w.rth.requests == [] and w.plugs == [] and w.usage == []
 
 
 def test_a_call_that_started_is_ended_and_metered_after_the_switch_goes_off(w):
@@ -221,25 +322,143 @@ def test_a_call_that_started_is_ended_and_metered_after_the_switch_goes_off(w):
     assert [(u[0], u[1]) for u in w.usage] == [(ORG, rp.METRIC)] and w.usage[0][2] == pytest.approx(0.15)
 
 
-# ── who may place a call ────────────────────────────────────────────────────────────────────────
-def test_a_call_is_placed_on_the_callers_own_harness_and_recorded_before_it_is_minted(w):
-    out = w.create()
-    sid = out["session_id"]
-    assert out["client_secret"] == "ek_secret_1" and out["webrtc_url"] == "https://voice-res.openai.azure.com/openai/v1/realtime/calls"
-    assert out["tools"] == ["github__list_pull_requests"]
-    rec = w.graph[sid]
-    assert rec["tenant"] == ORG and rec["harness_id"] == "chrn_a" and rec["workspace"] == "space.a"
-    assert rec["kind"] == rp.KIND and rec["status"] == rp.LIVE and rec["rt_open"] == "1"
-    assert rec["member_id"] == "ana@example.com" and rec["acting_for"] == "ana@example.com"
-    assert rec["trace_blob"].startswith(f"{ORG}/") and rec["trace_blob"].endswith("_" + sid)
-    assert w.cards and w.cards[-1]["session_id"] == sid and w.cards[-1]["title"] == "Voice call"
-    body = json.loads(w.azure[0].content)
-    assert body["session"]["instructions"].startswith("You are Neo.")
-    assert [t["name"] for t in body["session"]["tools"]] == ["github__list_pull_requests"]
+# ── calls are for Realtime setups ───────────────────────────────────────────────────────────────
+def test_a_setup_on_another_base_takes_no_call_and_nothing_is_written_or_asked(w):
+    before = dict(w.graph)
+    e = _refused(lambda: w.create("chrn_code"))
+    assert e.status_code == 409 and _code(e) == "realtime_base_only" and e.detail["message"] == "Calls are for Realtime setups."
+    assert w.graph == before and w.cards == [] and w.rth.requests == [] and w.azure == [] and w.plugs == []
+
+
+def test_an_instance_whose_calls_go_straight_to_the_provider_places_none(w, monkeypatch):
+    monkeypatch.setattr(gw.REALTIME, "provider", gw._REALTIME_AZURE)
+    e = _refused(w.create)
+    assert e.status_code == 503 and _code(e) == "realtime_needs_harness" and e.detail["message"] == rp.NEEDS_HARNESS
+    assert w.calls() == {} and w.azure == [] and gw.REALTIME.offered() is None
+
+
+def test_the_bases_say_calls_are_carried_over_a_websocket_and_for_which_base(w):
+    assert gw.REALTIME.offered() == {"transport": "websocket", "bases": ["realtime"]}
+    w.off()
+    assert gw.REALTIME.offered() is None
+
+
+# ── a call is a task of its setup ───────────────────────────────────────────────────────────────
+def test_a_call_with_no_session_starts_a_new_task_listed_at_once_while_it_runs(w):
+    out = w.create(voice="cedar", max_minutes=7)
+    sid, call = out["session_id"], out["call_id"]
+    assert sid.startswith("hsess") and call.startswith(rp.SID_PREFIX) and out["continued"] is False
+    # how the device connects: the harness's address and its one-time token
+    assert out["connect"] == {"transport": "websocket", "url": PUBLIC + "/v1/realtime/connect",
+                              "token": f"{CONNECT_TOKEN}-1", "expires_at": "2030-03-17T17:47:40Z"}
+    assert out["client_secret"] == out["connect"]["token"] and out["connect_url"] == out["connect"]["url"]
+    assert out["transport"] == "websocket" and "webrtc_url" not in out and out["model"] == rp.MODEL
+    # the task: a session of this setup, live while the call is, named on the call's record
+    s = w.graph[sid]
+    assert s["tenant"] == ORG and s["harness_id"] == "chrn_a" and s["workspace"] == "space.a" and s["backend"] == "realtime"
+    assert s["status"] == "live" and s["rt_call"] == call
+    assert w.cards[-1]["session_id"] == sid and w.cards[-1]["status"] == "running" and w.cards[-1]["title"] == "Voice call"
+    assert w.cards[-1]["backend"] == "realtime" and w.cards[-1]["call"] == {"id": call, "live": True}
+    rec = w.graph[call]
+    assert rec["session_id"] == sid and rec["status"] == rp.LIVE and rec["kind"] == rp.KIND and rec["rt_relayed"] == "1"
+    assert rec["workspace"] == "space.a" and rec["rt_prev"] == "" and rec["member_id"] == "ana@example.com"
+    # placed on the harness with the setup's instructions, nothing earlier to say, and the call's own credentials
+    h = w.rth.body()["harness"]
+    assert h["instructions"] == f"You are Neo.\n\n{rp.CALL_NOTE}" and h["voice"] == "cedar" and h["max_call_minutes"] == 7
+    assert w.azure == []                                  # the provider is asked when the harness connects, not now
+    assert w.followers == [call]                          # and its follower started beside the request
     seen = json.dumps(out) + json.dumps(w.graph, default=str) + json.dumps(w.cards, default=str)
-    assert AZURE_KEY not in seen and "ek_secret_1" not in json.dumps(w.graph, default=str)
+    assert AZURE_KEY not in seen and OPERATOR_KEY not in seen and CONNECT_TOKEN not in json.dumps(w.graph, default=str)
 
 
+def _said(w, sid, *pairs):
+    """Turns already in a session, as a typed task leaves them."""
+    prev = None
+    for n, (user, assistant) in enumerate(pairs):
+        rid = f"resp_{sid[-6:]}{n:026d}"
+        w.blobs[f"responses/{rid}.json"] = json.dumps({
+            "id": rid, "object": "response", "status": "completed", "model": "gpt-realtime-2.1", "previous_response_id": prev,
+            "_input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": user}]}],
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": assistant}]}],
+            "_session_id": sid, "_org": ORG, "created_at": int(T0) - 100 + n}).encode()
+        w.graph[rid] = {"session_id": sid, "org": ORG, "created_at": str(T0 - 100 + n), "status": "completed"}
+        prev = rid
+    return prev
+
+
+def _typed_session(w, sid="hsess" + "1" * 32, hid="chrn_a", ws="space.a", **extra):
+    w.graph[sid] = {"tenant": ORG, "harness_id": hid, "workspace": ws, "status": "done", "backend": "realtime",
+                    "trace_blob": f"{ORG}/0001_{sid}", "created_at": str(T0 - 200), **extra}
+    return sid
+
+
+def test_a_call_on_a_session_continues_it_from_what_was_said_in_it(w):
+    sid = _typed_session(w)
+    last = _said(w, sid, ("What is the code word?", "It is pineapple."), ("Spell it.", "P-I-N-E-A-P-P-L-E."))
+    out = w.create(session_id=sid)
+    assert out["session_id"] == sid and out["continued"] is True
+    h = w.rth.body()["harness"]["instructions"]
+    assert h.startswith(f"You are Neo.\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
+    assert "user: What is the code word?\nassistant: It is pineapple." in h and h.index("pineapple") < h.index("P-I-N-E")
+    rec = w.graph[out["call_id"]]
+    assert rec["session_id"] == sid and rec["rt_prev"] == last          # its first turn follows the session's last
+    assert w.graph[sid]["status"] == "live" and w.graph[sid]["rt_call"] == out["call_id"]
+    assert len([k for k in w.graph if k.startswith("hsess")]) == 1        # no new task
+
+
+def test_what_a_continued_call_starts_from_is_bounded_newest_kept(w):
+    sid = _typed_session(w)
+    _said(w, sid, *[(f"question {n} " + "q" * 400, f"answer {n} " + "a" * 400) for n in range(60)])
+    w.create(session_id=sid)
+    h = w.rth.body()["harness"]["instructions"]
+    assert "answer 59" in h and "question 0 " not in h and len(h) < rp.CONTEXT_MAX + 1000
+
+
+@pytest.mark.parametrize("make", [
+    lambda w: _typed_session(w, hid="chrn_bare"),                       # another setup's task
+    lambda w: _typed_session(w, ws="space.b") and "hsess" + "1" * 32,   # another workspace's, for a key of space.a
+    lambda w: "hsess" + "9" * 32,                                       # no such task
+    lambda w: _typed_session(w, status="deleted"),                      # a deleted one
+], ids=["other-setup", "other-workspace", "unknown", "deleted"])
+def test_a_session_that_is_not_this_setups_or_not_the_callers_is_not_found(w, make):
+    w.who = dict(KEY_A)
+    sid = make(w)
+    e = _refused(lambda: w.create(session_id=sid))
+    assert e.status_code == 404 and _code(e) == "session_not_found"
+    assert w.calls() == {} and w.rth.requests == []
+
+
+def test_a_session_with_a_call_live_or_a_turn_running_is_busy(w):
+    out = w.create()
+    e = _refused(lambda: w.create(session_id=out["session_id"]))
+    assert e.status_code == 409 and _code(e) == "session_busy" and e.detail["message"] == rp.CALL_BUSY
+    sid = _typed_session(w, "hsess" + "2" * 32, status="running", turn_status="running")
+    e = _refused(lambda: w.create(session_id=sid))
+    assert e.status_code == 409 and _code(e) == "session_busy" and e.detail["message"] == rp.TURN_BUSY
+    assert len(w.calls()) == 1
+
+
+def test_a_call_that_ended_leaves_its_session_ready_for_the_next(w):
+    out = w.create()
+    w.now[0] += 30
+    w.end(out["session_id"])
+    assert w.graph[out["session_id"]]["status"] == "done"
+    again = w.create(session_id=out["session_id"])
+    assert again["session_id"] == out["session_id"] and again["call_id"] != out["call_id"]
+    assert w.graph[out["session_id"]]["rt_call"] == again["call_id"]
+
+
+def test_a_new_task_whose_call_did_not_start_is_not_left_running(w):
+    w.rth.create_status = 503
+    e = _refused(w.create)
+    assert e.status_code == 502 and OPERATOR_KEY not in json.dumps(e.detail)
+    (sid,) = [k for k in w.graph if k.startswith("hsess")]
+    assert w.graph[sid]["status"] == "failed" and w.cards == []
+    (rec,) = w.calls().values()
+    assert rec["status"] == "failed" and rec["rt_open"] == "0" and w.usage == []
+
+
+# ── who may place a call ────────────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("who, hid", [
     (KEY_B, "chrn_a"),            # another workspace's key
     (KEY_A, "chrn_b"),            # another workspace's harness
@@ -247,13 +466,14 @@ def test_a_call_is_placed_on_the_callers_own_harness_and_recorded_before_it_is_m
     (OTHER_ORG, "chrn_a"),        # another organization's caller
     (PERSON, "chrn_gone"),        # a deleted harness
     (PERSON, "chrn_nope"),        # no such harness
-    (PERSON, "claude-code"),      # a built-in base: no record, so no call
+    (PERSON, "realtime"),         # a built-in base: no record, so no call
 ], ids=["key-of-b", "harness-of-b", "harness-of-x", "caller-of-x", "deleted", "unknown", "base-id"])
 def test_a_harness_that_is_not_the_callers_takes_no_call_and_nothing_is_written(w, who, hid):
     w.who = dict(who)
+    before = dict(w.graph)
     e = _refused(lambda: w.create(hid))
     assert e.status_code == 404 and _code(e) == "harness_not_found"
-    assert w.azure == [] and w.plugs == [] and w.sessions() == {}
+    assert w.rth.requests == [] and w.plugs == [] and w.graph == before
 
 
 def test_a_caller_with_no_organization_is_refused(w):
@@ -264,20 +484,20 @@ def test_a_caller_with_no_organization_is_refused(w):
 
 # ── the tools are the harness's plugs, asked as its own CLI asks ────────────────────────────────
 def test_the_plugs_server_is_asked_with_a_credential_for_this_harness_this_call_and_its_record(w):
-    sid = w.create()["session_id"]
-    assert w.tool(sid, arguments='{"state": "open"}') == {"status": "done", "output": "2 open pull requests"}
-    (listed_as, listed), (ran_as, ran) = w.plugs
-    assert listed_as == ran_as == ("chrn_a", sid, PLUGS_RECORD)
-    assert listed["method"] == "tools/list"
-    assert ran["method"] == "tools/call" and ran["params"] == {
-        "name": "github__list_pull_requests", "arguments": {"state": "open"}}
+    out = w.create()
+    ((listed_as, listed),) = w.plugs
+    assert listed_as == ("chrn_a", out["call_id"], PLUGS_RECORD) and listed["method"] == "tools/list"
+    assert out["tools"] == ["github__list_pull_requests"]
+    # the harness runs the call's tools: the tool calls route runs none, by the session's id or the call's
+    for sid in (out["session_id"], out["call_id"]):
+        assert w.tool(sid) == {"status": "refused", "detail": "This call's tools are run by the harness that carries it."}
+    assert len(w.plugs) == 1
 
 
 def test_a_harness_with_no_plugs_starts_a_call_with_no_tools_and_the_server_is_not_asked(w):
     out = w.create("chrn_bare")
-    assert out["tools"] == [] and w.plugs == []
-    assert "tools" not in json.loads(w.azure[0].content)["session"]
-    assert asyncio.run(gw._realtime_plugs("chrn_bare", out["session_id"], "tools/call", {"name": "x"})) == (
+    assert out["tools"] == [] and w.plugs == [] and w.rth.body()["harness"]["mcp_servers"] == []
+    assert asyncio.run(gw._realtime_plugs("chrn_bare", out["call_id"], "tools/call", {"name": "x"})) == (
         gw._tool_text("No plugins are included on this agent.", True), None)
 
 
@@ -295,39 +515,52 @@ def test_a_plugs_server_that_refuses_or_errs_is_a_call_with_no_tools_and_a_tool_
     out = w.create()
     assert out["tools"] == [] and "could not be listed" in capsys.readouterr().out
     w.plugs_answer = lambda req: {"error": {"code": -32601, "message": "method not found: tools/call"}}
-    result, parked = asyncio.run(gw._realtime_plugs("chrn_a", out["session_id"], "tools/call", {"name": "x"}))
+    result, parked = asyncio.run(gw._realtime_plugs("chrn_a", out["call_id"], "tools/call", {"name": "x"}))
     assert parked is None and result == gw._tool_text("method not found: tools/call", True)
 
 
 # ── a call is its caller's to use and to end ────────────────────────────────────────────────────
 @pytest.mark.parametrize("who", [KEY_B, OTHER_ORG], ids=["another-workspace", "another-organization"])
 def test_another_callers_call_is_not_found_and_nothing_runs_or_is_metered(w, who):
-    sid = w.create()["session_id"]
-    asked = len(w.plugs)
+    out = w.create()
     w.who = dict(who)
     w.now[0] += 60
-    for call in (lambda: w.tool(sid), lambda: w.end(sid)):
-        e = _refused(call)
-        assert e.status_code == 404 and _code(e) == "session_not_found"
-    assert len(w.plugs) == asked and w.usage == [] and w.graph[sid]["status"] == rp.LIVE
+    for sid in (out["session_id"], out["call_id"]):
+        for call in (lambda: w.tool(sid), lambda: w.end(sid)):
+            e = _refused(call)
+            assert e.status_code == 404 and _code(e) == "session_not_found"
+    assert w.usage == [] and w.graph[out["call_id"]]["status"] == rp.LIVE
 
 
-def test_a_session_that_is_not_a_call_is_not_one_on_these_routes(w):
-    w.graph["hsess_a"] = {"tenant": ORG, "workspace": "space.a", "status": "idle", "harness_id": "chrn_a"}
-    for call in (lambda: w.tool("hsess_a"), lambda: w.end("hsess_a"), lambda: w.end(rp.SID_PREFIX + "f" * 32)):
-        e = _refused(call)
-        assert e.status_code == 404 and _code(e) == "session_not_found"
-    assert w.plugs == [] and w.usage == []
+def test_a_session_that_never_held_a_call_is_ended_as_nothing(w):
+    sid = _typed_session(w)
+    assert w.end(sid) == {"minutes": 0.0, "spend_usd": 0.0}
+    assert w.tool(sid)["status"] == "refused" and w.plugs == [] and w.usage == []
+    e = _refused(lambda: w.end(rp.SID_PREFIX + "f" * 32))
+    assert e.status_code == 404 and _code(e) == "session_not_found"
 
 
-def test_a_key_of_the_calls_own_workspace_uses_and_ends_it(w):
-    sid = w.create()["session_id"]
+def test_a_key_of_the_calls_own_workspace_ends_it_by_its_session_and_once(w):
+    out = w.create()
     w.who = dict(KEY_A)
-    assert w.tool(sid)["status"] == "done"
     w.now[0] += 60
-    assert w.end(sid)["minutes"] == pytest.approx(1.0)
-    assert w.end(sid)["minutes"] == pytest.approx(1.0)                 # asked again: the same figures
-    assert len(w.usage) == 1                                           # and metered once
+    assert w.end(out["session_id"])["minutes"] == pytest.approx(1.0)
+    assert w.end(out["session_id"])["minutes"] == pytest.approx(1.0)      # asked again: the same figures
+    assert w.end(out["call_id"])["minutes"] == pytest.approx(1.0)         # and by the call's own id
+    assert len(w.usage) == 1                                              # and metered once
+    assert w.usage[0][3]["task_id"] == out["session_id"]                  # to the task it belongs to
+    assert w.harness_call(out)["status"] == "ended"                       # hung up on the harness
+    s = w.graph[out["session_id"]]
+    assert s["status"] == "done" and w.cards[-1]["status"] == "completed" and w.cards[-1]["call"]["live"] is False
+    assert w.cards[-1]["spend_usd"] == pytest.approx(0.1)
+
+
+def test_stop_on_a_task_with_a_call_live_hangs_it_up(w):
+    out = w.create()
+    w.now[0] += 30
+    r = asyncio.run(gw.cancel_session(out["session_id"], _Req()))
+    assert r["cancelled"] is True and r["call_ended"] is True and r["minutes"] == pytest.approx(0.5)
+    assert w.graph[out["call_id"]]["status"] == "done" and w.graph[out["session_id"]]["status"] == "done"
 
 
 def test_a_calibration_credential_reaches_only_calls_of_the_harness_it_drives():
@@ -338,7 +571,7 @@ def test_a_calibration_credential_reaches_only_calls_of_the_harness_it_drives():
     assert asyncio.run(gw._realtime_reach(PERSON, {"harness_id": "chrn_a", "workspace": "space.b"}))   # a person is not narrowed
 
 
-# ── the provider's connection ───────────────────────────────────────────────────────────────────
+# ── the provider's connection, given to the harness per connection ──────────────────────────────
 def test_an_entra_connection_mints_with_the_gateways_own_sign_in_on_the_deployment_its_row_names(w, monkeypatch):
     asked = []
 
@@ -351,24 +584,26 @@ def test_an_entra_connection_mints_with_the_gateways_own_sign_in_on_the_deployme
     w.connections = [{"name": "Azure", "provider": "azure-foundry", "config": cfg, "rows_v": 2,
                       "models": [{"canonical": rp.MODEL, "provider_id": "gpt-realtime-2-1"}]}]
     out = w.create()
+    tok = w.rth.body()["upstream"]["token"]
+    got = asyncio.run(gw.realtime_upstream(_Req({"authorization": "Bearer " + tok})))
     req = w.azure[0]
     assert req.headers["authorization"] == "Bearer entra-token-1" and "api-key" not in req.headers
     assert asked == [{**cfg, "provider": "azure-foundry"}]
-    assert out["deployment"] == "gpt-realtime-2-1" == json.loads(req.content)["session"]["model"]
-    assert "SENTINEL-entra-secret" not in json.dumps(out) + json.dumps(w.graph, default=str)
+    assert got["deployment"] == "gpt-realtime-2-1" == json.loads(req.content)["session"]["model"]
+    assert "SENTINEL-entra-secret" not in json.dumps(out) + json.dumps(got) + json.dumps(w.graph, default=str)
 
 
-def test_an_instance_with_no_azure_connection_says_so_and_keeps_no_open_call(w):
+def test_an_instance_with_no_azure_connection_says_so_when_the_harness_asks(w):
     w.connections = [{"name": "OpenRouter", "provider": "openrouter", "config": {"api_key": "sk-or"}}]
-    e = _refused(w.create)
+    w.create()
+    tok = w.rth.body()["upstream"]["token"]
+    e = _refused(lambda: asyncio.run(gw.realtime_upstream(_Req({"authorization": "Bearer " + tok}))))
     assert e.status_code == 503 and e.detail["message"] == rp.NOT_SET_UP
-    (rec,) = w.sessions().values()
-    assert rec["status"] == "failed" and rec["rt_open"] == "0" and w.usage == []
 
 
 # ── a call whose session is deleted ─────────────────────────────────────────────────────────────
 def _delete(w, sid, monkeypatch):
-    """DELETE /v1/sessions/{sid} with its storage steps stood in; what the record said when the tombstone landed."""
+    """DELETE /v1/sessions/{sid} with its storage steps stood in; what the records said when the tombstone landed."""
     seen = {}
 
     async def tombstone(label, vid, props, **kw):
@@ -387,26 +622,30 @@ def _delete(w, sid, monkeypatch):
     return out, seen
 
 
-def test_a_call_still_open_when_its_session_is_deleted_is_metered_before_the_record_is_reduced(w, monkeypatch):
-    sid = w.create()["session_id"]
+def test_a_call_still_live_when_its_task_is_deleted_is_hung_up_and_metered_and_nothing_kept(w, monkeypatch):
+    out = w.create()
+    hc = w.harness_call(out)
+    hc["responses"] = [{"id": "resp_h1", "status": "completed", "output": [
+        {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Hello."}]}]}]
     w.now[0] += 90
-    out, at_tombstone = _delete(w, sid, monkeypatch)
-    assert out["deleted"] is True
+    gone, _ = _delete(w, out["session_id"], monkeypatch)
+    assert gone["deleted"] is True
+    call = w.graph[out["call_id"]]
+    assert call["rt_open"] == "0" and call["rt_end_reason"] == "deleted" and hc["status"] == "ended"
     assert [(u[0], u[1]) for u in w.usage] == [(ORG, rp.METRIC)] and w.usage[0][2] == pytest.approx(0.15)
-    assert at_tombstone["rt_open"] == "0" and at_tombstone["rt_end_reason"] == "deleted"
-    assert w.graph[sid]["status"] == "deleted" and "rt_open" not in w.graph[sid]      # the marker says nothing of a call
-    assert asyncio.run(gw.REALTIME.sweep()) == 0 and len(w.usage) == 1                # and nothing is left to find
+    assert not [b for b in w.blobs if b.startswith("responses/")]                  # what was said is not kept
+    assert asyncio.run(gw.REALTIME.sweep()) == 0 and len(w.usage) == 1             # and nothing is left to find
 
 
-def test_deleting_a_call_that_was_ended_or_a_session_that_is_no_call_meters_nothing_more(w, monkeypatch):
-    sid = w.create()["session_id"]
+def test_deleting_a_task_whose_call_ended_or_that_held_none_meters_nothing_more(w, monkeypatch):
+    out = w.create()
     w.now[0] += 60
-    w.end(sid)
-    _delete(w, sid, monkeypatch)
+    w.end(out["session_id"])
+    _delete(w, out["session_id"], monkeypatch)
     assert len(w.usage) == 1
-    w.graph["sess_text"] = {"tenant": ORG, "workspace": "space.a", "status": "done"}
-    _delete(w, "sess_text", monkeypatch)
-    assert len(w.usage) == 1 and w.graph["sess_text"]["status"] == "deleted"
+    sid = _typed_session(w, "hsess" + "3" * 32)
+    _delete(w, sid, monkeypatch)
+    assert len(w.usage) == 1 and w.graph[sid]["status"] == "deleted"
 
 
 # ── the ports ───────────────────────────────────────────────────────────────────────────────────
@@ -510,9 +749,9 @@ def test_a_relayed_calls_tools_are_reached_at_the_plugs_server_with_a_credential
 
 
 def test_a_relayed_call_has_the_harness_own_mcp_servers_as_a_typed_turn_does(w, monkeypatch):
-    """A call on a harness whose tools are its own MCP servers had none: the model said it could not reach the tool
-    (sslip, 2026-11-29). The call is given the servers a text turn is given, resolved the same way; a process
-    server is left out, and a tool disabled by its shown name is that server's own disabled tool."""
+    """A call on a harness whose tools are its own MCP servers had none: the model said it could not reach the tool.
+    The call is given the servers a text turn is given, resolved the same way; a process server is left out, and a
+    tool disabled by its shown name is that server's own disabled tool."""
     seen = {}
 
     async def plugins(hid, org, hdr, hv=None, sid=None):
@@ -564,22 +803,22 @@ def _plugs_ask(cred: str, method: str = "initialize") -> dict:
 def test_the_plugs_server_refuses_a_voice_calls_credential_once_the_call_has_ended(w):
     w.who = dict(PERSON)
     out = w.create(max_minutes=5)
-    sid = out["session_id"]
-    cred = gw._mint_hosted_cred("chrn_a", sid, PLUGS_RECORD)                  # even one minted with a turn's hours
+    call = out["call_id"]
+    cred = gw._mint_hosted_cred("chrn_a", call, PLUGS_RECORD)                 # even one minted with a turn's hours
     assert _plugs_ask(cred)["result"]["serverInfo"]["name"] == "plugs"         # live: it opens the server
     w.now[0] += 60
-    w.end(sid)
+    w.end(out["session_id"])
     for method in ("initialize", "tools/list", "tools/call"):
         e = _refused(lambda: _plugs_ask(cred, method))
         assert e.status_code == 401
     # past its limit, even while nobody has ended it yet
-    sid2 = w.create(max_minutes=1)["session_id"]
-    cred2 = gw._mint_hosted_cred("chrn_a", sid2, PLUGS_RECORD)
+    call2 = w.create(max_minutes=1)["call_id"]
+    cred2 = gw._mint_hosted_cred("chrn_a", call2, PLUGS_RECORD)
     assert "result" in _plugs_ask(cred2)
     w.now[0] += 61
     assert _refused(lambda: _plugs_ask(cred2)).status_code == 401
-    # a deleted call's session, one that is no call, and a call whose record cannot be read open nothing
-    w.graph[sid2] = {"status": "deleted"}
+    # a deleted call's record, one that is no call, and a call whose record cannot be read open nothing
+    w.graph[call2] = {"status": "deleted"}
     assert _refused(lambda: _plugs_ask(cred2)).status_code == 401
     unknown = gw._mint_hosted_cred("chrn_a", rp.SID_PREFIX + "0" * 32, PLUGS_RECORD)
     assert _refused(lambda: _plugs_ask(unknown)).status_code == 401
@@ -603,15 +842,18 @@ def test_the_harness_calls_this_gateway_back_at_the_address_a_runner_beside_it_u
     assert e.value.status == 503
 
 
-def test_as_shipped_calls_run_on_azure_and_the_relay_is_wired_for_when_they_do_not():
-    assert rp.PROVIDER == "azure" and gw.REALTIME.provider.name == "azure" and gw.REALTIME.provider.runs_tools is False
-    assert gw.REALTIME.ports.servers is not None
-    assert "/v1/realtime/upstream" in [r.path for r in gw.app.routes]
+def test_as_shipped_calls_are_relayed_by_a_realtime_harness_beside_the_gateway():
+    assert rp.PROVIDER == "harness" and gw.REALTIME.provider.name == "harness" and gw.REALTIME.provider.runs_tools is True
+    assert gw.REALTIME.provider._inner is gw._REALTIME_AZURE                    # which holds the key and mints per connection
+    assert gw.REALTIME.ports.servers is not None and gw.REALTIME.ports.turns is not None
+    assert gw.REALTIME.ports.spawn is not None
+    paths = [r.path for r in gw.app.routes]
+    assert "/v1/realtime/upstream" in paths and "/v1/sessions/{sid}/events" in paths
 
 
 # ── what a relayed call said, kept in its session's conversation ────────────────────────────────
 CALL_TURNS = [
-    {"id": "resp_h1", "status": "completed", "created_at": 1_900_000_010,
+    {"id": "resp_h1", "status": "completed", "created_at": 1_900_000_010, "model": "gpt-realtime-2.1",
      "input": [{"id": "item_1", "type": "message", "role": "user",
                 "content": [{"type": "input_text", "text": "Any open pull requests?"}]}],
      "output": [{"type": "function_call", "call_id": "c1", "name": "github__list_pull_requests", "arguments": "{\"state\":\"open\"}"},
@@ -619,67 +861,92 @@ CALL_TURNS = [
                 {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Two are open."}],
                  "audio": "AAAA"}],
      "usage": {"input_tokens": 900, "output_tokens": 120, "total_tokens": 1020, "input_audio_tokens": 500}},
-    {"id": "resp_h2", "status": "in_progress", "created_at": 1_900_000_005, "input": [], "usage": None,
+    {"id": "resp_h2", "status": "cancelled", "created_at": 1_900_000_005, "input": [], "usage": None,
      "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "And the first one is"}]}]},
     {"id": "resp_h3", "status": "cancelled", "input": [], "output": [], "usage": None},
     "junk",
 ]
 
 
-def _keep(w, monkeypatch, turns=CALL_TURNS, sid=None):
-    blobs: dict[str, bytes] = {}
-
-    async def blob_put(file_id, data, kb=None):
-        blobs[file_id] = data
-        return w.blob_ok
-
-    async def blob_get(file_id, kb=None):
-        return blobs.get(file_id)
-
-    async def find_strict(label, where=None, **kw):
-        return [{**v, "id": k} for k, v in w.graph.items() if all(str(v.get(f)) == str(x) for f, x in (where or {}).items())]
-    w.blob_ok = True
-    monkeypatch.setattr(gw, "_blob_put", blob_put)
-    monkeypatch.setattr(gw, "_blob_get", blob_get)
-    monkeypatch.setattr(gw.BACKING.graph, "find_strict", find_strict)
-    sid = sid or rp.SID_PREFIX + "9" * 32
-    rec = {"tenant": ORG, "member_id": "ana@example.com", "model": "gpt-realtime-2.1", "created_at": str(T0)}
-    return sid, rec, blobs
+def _call_rec(sid="hsess" + "5" * 32, prev=None) -> dict:
+    return {"tenant": ORG, "member_id": "ana@example.com", "model": "gpt-realtime-2.1", "created_at": str(T0),
+            "session_id": sid, "rt_prev": prev or ""}
 
 
-def test_a_relayed_calls_turns_read_in_the_sessions_conversation_as_a_text_tasks_do(w, monkeypatch):
-    sid, rec, blobs = _keep(w, monkeypatch)
-    asyncio.run(gw._realtime_turns(sid, rec, CALL_TURNS))
-    turns = asyncio.run(gw._session_turns_data(sid))["turns"]
+def test_a_relayed_calls_turns_read_in_the_sessions_conversation_as_a_text_tasks_do(w):
+    call, rec = rp.SID_PREFIX + "9" * 32, _call_rec()
+    sid = rec["session_id"]
+    asyncio.run(gw._realtime_turns(call, rec, CALL_TURNS))
+    turns = w.turns(sid)
     assert len(turns) == 2                                           # the turn with nothing said is not one
     first, second = turns
     assert first["user"] == "Any open pull requests?" and first["assistant"] == "Two are open."
     assert first["tools"] == [{"name": "github__list_pull_requests", "arguments": "{\"state\":\"open\"}"}]
-    assert first["status"] == "completed" and first["model"] == "gpt-realtime-2.1"
+    assert first["status"] == "completed" and first["model"] == "gpt-realtime-2.1" and first["realtime"] is True
+    assert first["served_model"] == "gpt-realtime-2.1" and first["completed_at"] is not None
     assert second["user"] == "" and second["assistant"] == "And the first one is" and second["status"] == "cancelled"
     assert first["created_at"] <= second["created_at"]              # in the order said, whatever the harness's clock says
-    stored = [json.loads(b) for b in blobs.values()]
+    stored = [json.loads(b) for k, b in w.blobs.items() if k.startswith("responses/")]
     a = next(x for x in stored if x["metadata"]["realtime_turn"] == "resp_h1")
     b = next(x for x in stored if x["metadata"]["realtime_turn"] == "resp_h2")
-    assert a["id"].startswith("resp_") and a["id"] != "resp_h1" and b["previous_response_id"] == a["id"]
+    assert a["id"] == rp.turn_id(call, "resp_h1") and b["previous_response_id"] == a["id"]
     assert a["previous_response_id"] is None and a["_session_id"] == sid and a["_org"] == ORG and a["_backend"] == "realtime"
+    assert a["metadata"]["call_id"] == call and a["metadata"]["session_id"] == sid
     assert a["usage"] == {"input_tokens": 900, "output_tokens": 120, "total_tokens": 1020} and b["usage"] is None
     assert "AAAA" not in json.dumps(stored) and "item_1" not in json.dumps(stored)      # words only, no audio, no foreign ids
     idx = [v for v in w.graph.values() if v.get("session_id") == sid]
     assert len(idx) == 2 and {v["org"] for v in idx} == {ORG} and {v["store"] for v in idx} == {"1"}
 
 
+def test_a_turn_kept_again_unchanged_is_not_written_again_and_words_said_late_are(w, monkeypatch):
+    call, rec = rp.SID_PREFIX + "8" * 32, _call_rec(prev="resp_" + "7" * 32)
+    late = [dict(CALL_TURNS[1], input=[])]
+    asyncio.run(gw._realtime_turns(call, rec, late))
+    writes = []
+    real = gw._blob_put
+
+    async def counting(file_id, data, kb=None):
+        writes.append(file_id)
+        return await real(file_id, data, kb=kb)
+    monkeypatch.setattr(gw, "_blob_put", counting)
+    asyncio.run(gw._realtime_turns(call, rec, late))
+    assert writes == []                                              # the same turn, the same record: no write
+    said = [dict(late[0], input=[{"type": "message", "content": [{"type": "input_text", "text": "Read it out."}]}])]
+    asyncio.run(gw._realtime_turns(call, rec, said))
+    assert writes == [f"responses/{rp.turn_id(call, 'resp_h2')}.json"]
+    (t,) = w.turns(rec["session_id"])
+    assert t["user"] == "Read it out." and t["id"] == rp.turn_id(call, "resp_h2")
+    stored = json.loads(w.blobs[writes[0]])
+    assert stored["previous_response_id"] == "resp_" + "7" * 32      # its first turn follows the session's last
+
+
+def test_a_turn_this_process_kept_as_it_now_reads_is_not_read_again(w, monkeypatch):
+    call, rec = rp.SID_PREFIX + "6" * 32, _call_rec()
+    asyncio.run(gw._realtime_turns(call, rec, CALL_TURNS[:2]))
+    reads = []
+
+    async def resp_get(rid, **kw):
+        reads.append(rid)
+        return None
+    monkeypatch.setattr(gw, "_resp_get", resp_get)
+    asyncio.run(gw._realtime_turns(call, rec, CALL_TURNS[:2]))
+    assert reads == []
+    changed = [CALL_TURNS[0], dict(CALL_TURNS[1], status="completed")]
+    asyncio.run(gw._realtime_turns(call, rec, changed))
+    assert reads == [rp.turn_id(call, "resp_h2")]                     # only the turn that changed
+
+
 def test_what_was_said_is_cut_to_a_length_and_a_call_to_a_number_of_turns(w, monkeypatch):
-    sid, rec, blobs = _keep(w, monkeypatch)
+    call, rec = rp.SID_PREFIX + "9" * 32, _call_rec()
     monkeypatch.setattr(gw, "_REALTIME_TEXT_MAX", 10)
     monkeypatch.setattr(gw, "_REALTIME_TURNS_MAX", 3)
-    long = {"id": "t", "status": "completed", "input": [{"type": "message", "content": "x" * 50}],
+    long = {"status": "completed", "input": [{"type": "message", "content": "x" * 50}],
             "output": [{"type": "function_call", "call_id": "c", "name": "n", "arguments": {"q": "y" * 50}},
                        {"type": "function_call_output", "call_id": "c", "output": {"rows": "z" * 50}},
                        {"type": "message", "content": [{"type": "output_text", "text": "w" * 50}]},
                        {"type": "reasoning", "summary": "not a thing a call's record keeps"}]}
-    asyncio.run(gw._realtime_turns(sid, rec, [long] * 5))
-    stored = [json.loads(b) for b in blobs.values()]
+    asyncio.run(gw._realtime_turns(call, rec, [dict(long, id=f"t{n}") for n in range(5)]))
+    stored = [json.loads(b) for k, b in w.blobs.items() if k.startswith("responses/")]
     assert len(stored) == 3
     one = stored[0]
     assert one["_input"][0]["content"][0]["text"] == "x" * 10
@@ -688,10 +955,228 @@ def test_what_was_said_is_cut_to_a_length_and_a_call_to_a_number_of_turns(w, mon
     assert one["output"][2]["content"][0]["text"] == "w" * 10
 
 
-def test_a_turn_that_cannot_be_written_is_an_error_the_plane_logs(w, monkeypatch):
-    sid, rec, blobs = _keep(w, monkeypatch)
+def test_a_turn_that_cannot_be_written_is_an_error_the_plane_logs(w):
+    call, rec = rp.SID_PREFIX + "9" * 32, _call_rec()
     w.blob_ok = False
     with pytest.raises(RuntimeError):
-        asyncio.run(gw._realtime_turns(sid, rec, CALL_TURNS))
-    assert [v for v in w.graph.values() if v.get("session_id") == sid] == []       # no index entry for a record that is not there
+        asyncio.run(gw._realtime_turns(call, rec, CALL_TURNS))
+    assert [v for v in w.graph.values() if v.get("session_id") == rec["session_id"]] == []
     assert gw.REALTIME.ports.turns is not None
+
+
+# ── as it happens: the follower keeps each turn, and ends the call when the harness does ───────
+def _turn_events(rid, said=None, answer="Two are open.", status="completed", with_tool=True):
+    """What the harness streams for one turn of the model (realtime_harness CallRecord)."""
+    evs = [{"type": "response.created", "response": {"id": rid, "status": "in_progress", "input": [], "output": []}}]
+    out = []
+    if with_tool:
+        fc = {"id": f"fc_{rid}", "type": "function_call", "status": "completed", "call_id": f"c_{rid}",
+              "name": "github__list_pull_requests", "arguments": "{}"}
+        fco = {"id": f"fco_{rid}", "type": "function_call_output", "call_id": f"c_{rid}", "output": "2 open pull requests"}
+        evs += [{"type": "response.output_item.added", "response_id": rid, "output_index": 0, "item": fc},
+                {"type": "response.function_call_arguments.done", "response_id": rid, "output_index": 0,
+                 "item_id": fc["id"], "arguments": "{}"},
+                {"type": "response.output_item.done", "response_id": rid, "output_index": 0, "item": fc},
+                {"type": "response.output_item.added", "response_id": rid, "output_index": 1, "item": fco},
+                {"type": "response.output_item.done", "response_id": rid, "output_index": 1, "item": fco}]
+        out += [fc, fco]
+    msg = {"id": f"msg_{rid}", "type": "message", "role": "assistant", "status": "completed",
+           "content": [{"type": "output_text", "text": answer, "annotations": []}]}
+    n = len(out)
+    evs += [{"type": "response.output_item.added", "response_id": rid, "output_index": n, "item": {**msg, "content": []}}]
+    evs += [{"type": "realtime.output_transcript.delta", "response_id": rid, "item_id": msg["id"], "delta": w_}
+            for w_ in answer.split(" ")]
+    evs += [{"type": "realtime.output_transcript.done", "response_id": rid, "item_id": msg["id"], "transcript": answer},
+            {"type": "response.output_item.done", "response_id": rid, "output_index": n, "item": msg}]
+    if said:
+        evs.append({"type": "realtime.input_transcript.done", "item_id": f"in_{rid}", "transcript": said})
+    out.append(msg)
+    turn = {"id": rid, "object": "response", "status": status, "created_at": int(T0) + 5, "model": rp.MODEL,
+            "input": ([{"id": f"in_{rid}", "type": "message", "role": "user",
+                        "content": [{"type": "input_text", "text": said}]}] if said else []),
+            "output": out, "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}
+    evs.append({"type": "response.completed" if status == "completed" else "response.failed", "response": turn})
+    return evs, turn
+
+
+def test_each_spoken_exchange_is_kept_as_it_completes_and_the_call_ends_when_the_harness_says(w):
+    out = w.create()
+    hc = w.harness_call(out)
+    evs, turn = _turn_events("resp_h1", said="Any open pull requests?")
+    hc["events"] = [{"type": "realtime.session.live", "session_id": "hsess_relay1", "model": rp.MODEL}] + evs
+    hc["responses"] = [turn, {"id": "resp_h2", "status": "in_progress", "input": [], "output": []}]
+    # the harness's stream for a call still on, read to where it stands: the turn that completed is kept now
+    asyncio.run(gw.REALTIME.keep(out["call_id"]))
+    (t,) = w.turns(out["session_id"])
+    assert t["user"] == "Any open pull requests?" and t["assistant"] == "Two are open." and t["realtime"] is True
+    assert t["tools"] == [{"name": "github__list_pull_requests", "arguments": "{}"}]
+    assert t["status"] == "completed" and t["model"] == rp.MODEL
+    assert w.graph[out["call_id"]]["status"] == rp.LIVE and w.usage == []            # the call goes on
+    # then the device hangs up: the harness ends the call, and the follower ends it here
+    hc["events"] = hc["events"] + [{"type": "realtime.session.ended", "reason": "device_lost"}]
+    hc["responses"][1] = {**hc["responses"][1], "status": "cancelled"}
+    w.now[0] += 45
+    asyncio.run(gw.REALTIME.follow(out["call_id"]))
+    call = w.graph[out["call_id"]]
+    assert call["status"] == "done" and call["rt_end_reason"] == "device_lost" and len(w.usage) == 1
+    assert w.graph[out["session_id"]]["status"] == "done" and w.cards[-1]["status"] == "completed"
+    assert [x["id"] for x in w.turns(out["session_id"])] == [rp.turn_id(out["call_id"], "resp_h1")]
+    assert out["call_id"] not in gw.REALTIME._following
+
+
+def test_a_follower_of_a_call_the_harness_no_longer_holds_ends_it_billed_by_the_clock(w):
+    out = w.create()
+    w.rth.calls.clear()                                   # the harness restarted: the call is gone
+    w.now[0] += 60
+    asyncio.run(gw.REALTIME.follow(out["call_id"]))
+    call = w.graph[out["call_id"]]
+    assert call["status"] == "done" and call["rt_end_reason"] == "provider_lost" and call["rt_billed_by"] == "clock"
+    assert w.usage[0][2] == pytest.approx(0.1)
+
+
+def test_the_sweep_follows_a_live_call_this_process_does_not(w):
+    out = w.create()
+    gw.REALTIME._following.clear()
+    w.followers.clear()
+    asyncio.run(gw.REALTIME.sweep())
+    assert w.followers == [out["call_id"]]
+    asyncio.run(gw.REALTIME.sweep())
+    assert w.followers == [out["call_id"]]               # once
+
+
+# ── the session's live history ──────────────────────────────────────────────────────────────────
+def test_a_session_with_no_call_live_says_so_at_once(w):
+    sid = _typed_session(w)
+    evs = w.events(sid)
+    assert evs[0] == ": connected" and evs[1:] == [{"type": "realtime.session.ended", "sequence_number": 0,
+                                                    "reason": "no_call", "session_id": sid}]
+    out = w.create(session_id=sid)
+    w.end(sid)
+    assert w.events(sid)[-1]["reason"] == "ended"
+    assert w.graph[out["call_id"]]["rt_end_reason"] == "ended"
+
+
+def test_a_live_call_streams_as_a_text_turn_does_one_turn_after_another(w):
+    out = w.create()
+    sid, call = out["session_id"], out["call_id"]
+    hc = w.harness_call(out)
+    e1, _ = _turn_events("resp_h1", said="Any open pull requests?")
+    e2, _ = _turn_events("resp_h2", answer="Bye.", with_tool=False)
+    hc["events"] = ([{"type": "realtime.session.live", "session_id": "hsess_relay1", "model": rp.MODEL, "tools": []}]
+                    + e1 + [{"type": "realtime.input_transcript.done", "item_id": "in_2", "transcript": "Thanks."}]
+                    + e2 + [{"type": "realtime.session.ended", "reason": "hangup", "ignored_device_events": 0}])
+    evs = [e for e in w.events(sid) if isinstance(e, dict)]
+    types = [e["type"] for e in evs]
+    g1, g2 = rp.turn_id(call, "resp_h1"), rp.turn_id(call, "resp_h2")
+    assert types[0] == "realtime.session.live" and evs[0]["session_id"] == sid and "hsess_relay1" not in json.dumps(evs)
+    first = [e for e in evs if e.get("response_id") == g1]
+    assert [e["type"] for e in first] == [
+        "response.created", "response.in_progress",
+        "response.output_item.added", "response.function_call_arguments.delta",
+        "response.function_call_arguments.done", "response.output_item.done",
+        "response.output_item.added", "response.output_item.done",
+        "response.output_item.added", "response.content_part.added",
+        "response.output_text.delta", "response.output_text.delta", "response.output_text.delta",
+        "response.output_text.done", "response.content_part.done", "response.output_item.done",
+        "realtime.input_transcript.done", "response.completed"]
+    assert first[0]["response"]["id"] == g1 and first[0]["response"]["status"] == "in_progress"
+    assert first[0]["response"]["metadata"] == {"session_id": sid, "realtime": True}
+    assert first[2]["item"]["type"] == "function_call" and first[2]["item"]["name"] == "github__list_pull_requests"
+    assert first[6]["item"]["type"] == "function_call_output" and first[6]["item"]["output"] == "2 open pull requests"
+    assert [e["delta"] for e in first if e["type"] == "response.output_text.delta"] == ["Two", "are", "open."]
+    assert first[16] == {"type": "realtime.input_transcript.done", "sequence_number": first[16]["sequence_number"],
+                         "item_id": "in_resp_h1", "transcript": "Any open pull requests?", "response_id": g1}
+    done = first[-1]["response"]
+    assert done["status"] == "completed" and [i["type"] for i in done["output"]] == ["function_call", "function_call_output", "message"]
+    assert done["usage"] == {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15} and done["model"] == rp.MODEL
+    # words said after a turn ended, before the next answer, wait for it; the next turn follows the first
+    waiting = next(e for e in evs if e.get("item_id") == "in_2")
+    assert waiting["response_id"] is None
+    second = [e for e in evs if e.get("response_id") == g2]
+    assert second[0]["response"]["previous_response_id"] == g1 and second[-1]["type"] == "response.completed"
+    assert evs[-1]["type"] == "realtime.session.ended" and evs[-1]["reason"] == "hangup"
+    assert [e["sequence_number"] for e in evs] == list(range(len(evs)))
+    # and what the stream names each turn is what the conversation names it once kept
+    hc["responses"] = [_turn_events("resp_h1", said="Any open pull requests?")[1]]
+    asyncio.run(gw.REALTIME.keep(call))
+    assert [t["id"] for t in w.turns(sid)] == [g1]
+
+
+def test_a_session_events_are_the_callers_to_read_only(w):
+    out = w.create()
+    w.who = dict(KEY_B)
+    e = _refused(lambda: w.events(out["session_id"]))
+    assert e.status_code == 404 and _code(e) == "session_not_found"
+
+
+# ── a typed turn and a call share a session ─────────────────────────────────────────────────────
+def test_a_typed_turn_waits_for_the_call_and_then_hears_what_was_said_in_it(w):
+    out = w.create()
+    sid = out["session_id"]
+    e = _refused(lambda: asyncio.run(gw._realtime_typed_turn(sid, "And the second one?")))
+    assert e.status_code == 409 and _code(e) == "session_busy"
+    hc = w.harness_call(out)
+    hc["responses"] = [_turn_events("resp_h1", said="Any open pull requests?")[1]]
+    w.now[0] += 30
+    w.end(sid)
+    prompt = asyncio.run(gw._realtime_typed_turn(sid, "And the second one?"))
+    assert prompt.startswith("<conversation_so_far>") and prompt.endswith("And the second one?")
+    assert "user: Any open pull requests?\nassistant: Two are open." in prompt
+    # a session that never held a call is asked as it was
+    plain = _typed_session(w, "hsess" + "4" * 32)
+    assert asyncio.run(gw._realtime_typed_turn(plain, "Hi")) == "Hi"
+
+
+def test_a_typed_turn_on_a_realtime_setup_is_checked_against_its_call_before_anything_is_reserved_or_run():
+    import inspect
+    src = inspect.getsource(gw.create_response)
+    at = src.index("_realtime_typed_turn(sid, prompt)")
+    assert at < src.index("control_store.idem_reserve(") and at < src.index("_resp_execute(")
+    assert "backend == realtime_plane.KIND and not branching" in src[at - 120:at]
+
+
+# ── a call the Realtime Harness itself recorded ─────────────────────────────────────────────────
+RECORDED = json.loads(pathlib.Path(__file__).with_name("realtime_harness_call.json").read_text())
+
+
+def test_a_call_recorded_on_the_realtime_harness_streams_as_text_turns_and_is_kept_turn_by_turn(w):
+    """The events and records of a real call on Realtime Harness 0.1.0 (its scripted provider, its fixture MCP
+    server): what a client is sent, and what the conversation keeps mid-call and after the hang-up, agree."""
+    out = w.create()
+    sid, call = out["session_id"], out["call_id"]
+    hc = w.harness_call(out)
+    turns = RECORDED["record"]["responses"]
+    g = [rp.turn_id(call, t["id"]) for t in turns]
+    # mid-call: the first exchange is kept as it completed, the second is not there yet
+    hc["responses"] = RECORDED["record_mid"]["responses"]
+    asyncio.run(gw.REALTIME.keep(call))
+    (first,) = w.turns(sid)
+    assert first["id"] == g[0] and first["user"] == "What is the weather in Paris?"
+    assert first["assistant"] == "Paris is clear and 18 degrees." and first["tools"][0]["name"] == "weather"
+    # what a client watching the session is sent
+    hc["events"] = RECORDED["events"]
+    evs = [e for e in w.events(sid) if isinstance(e, dict)]
+    by_turn = {gid: [e["type"] for e in evs if e.get("response_id") == gid and not e["type"].startswith("realtime.")]
+               for gid in g}
+    assert by_turn[g[0]][:2] == ["response.created", "response.in_progress"] and by_turn[g[0]][-1] == "response.completed"
+    assert by_turn[g[1]][:2] == ["response.created", "response.in_progress"] and by_turn[g[1]][-1] == "response.completed"
+    done = [e["response"] for e in evs if e["type"] == "response.completed"]
+    assert [d["id"] for d in done] == g and done[1]["previous_response_id"] == g[0]
+    assert [i["type"] for i in done[0]["output"]] == ["function_call", "function_call_output", "message"]
+    text = "".join(e["delta"] for e in evs if e["type"] == "response.output_text.delta" and e["response_id"] == g[0])
+    assert text == "Paris is clear and 18 degrees."
+    said = [e for e in evs if e["type"] == "realtime.input_transcript.done"]
+    assert [e["transcript"] for e in said] == ["What is the weather in Paris?", "Thanks, and is it warm there?"]
+    # transcribed before the model answered: each waits, and the next turn takes it, as the record says
+    assert [e["response_id"] for e in said] == [None, None]
+    assert [t["input"][0]["id"] for t in turns] == [e["item_id"] for e in said]
+    assert evs[-1]["type"] == "realtime.session.ended" and evs[-1]["reason"] == "hangup"
+    # the device hung up: the follower ends the call here, and the conversation reads like any task's
+    hc["responses"] = turns
+    w.now[0] += 20
+    asyncio.run(gw.REALTIME.follow(call))
+    kept = w.turns(sid)
+    assert [t["id"] for t in kept] == g and [t["user"] for t in kept] == [e["transcript"] for e in said]
+    assert all(t["status"] == "completed" and t["realtime"] for t in kept)
+    assert w.graph[call]["status"] == "done" and w.graph[call]["rt_end_reason"] == "hangup"
+    assert w.graph[sid]["status"] == "done" and w.cards[-1]["status"] == "completed"
