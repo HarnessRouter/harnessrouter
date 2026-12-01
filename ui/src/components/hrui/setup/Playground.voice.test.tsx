@@ -47,10 +47,10 @@ jest.mock('reifyui/agent-chat', () => ({
 const mockCalls = { on: true as boolean | null };
 jest.mock('../call/voiceCall', () => ({ ...jest.requireActual('../call/voiceCall'), useVoiceCalls: () => mockCalls.on }));
 type HookOpts = { sid: () => string | null; model: () => string; onPlaced: (s: string, m: string) => void; onTurn: (e: unknown) => void; onOver: (s: string | null) => void };
-const mockHook: { opts: HookOpts | null } = { opts: null };
+const mockHook: { opts: HookOpts | null; phase: string } = { opts: null, phase: 'idle' };
 jest.mock('../call/CallBar', () => {
   const actual = jest.requireActual('../call/CallBar');
-  return { ...actual, useVoiceCall: (o: HookOpts) => { mockHook.opts = o; return { s: { phase: 'idle' }, start: jest.fn(), hangUp: jest.fn(), setMuted: jest.fn(), dismiss: jest.fn(), level: () => 0 }; } };
+  return { ...actual, useVoiceCall: (o: HookOpts) => { mockHook.opts = o; return { s: { phase: mockHook.phase }, start: jest.fn(), hangUp: jest.fn(), setMuted: jest.fn(), dismiss: jest.fn(), level: () => 0 }; } };
 });
 
 import { rowOf } from '../setups';
@@ -61,18 +61,20 @@ const H = (o: Partial<CustomHarness> = {}) => ({ id: 'chrn_v', name: 'Front desk
 let root: Root; let el: HTMLElement;
 const born = jest.fn();
 const ran = jest.fn();
+const said = jest.fn();          // the open task's model, as the page hears it (its bar and Agent stack name it)
 const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
 async function open(h: CustomHarness, slot: Partial<Slot> = {}) {
   await act(async () => {
     root.render(<Playground r={rowOf(h, h.base === 'realtime' ? 'Realtime Harness' : 'Hermes', [], false)} onRan={ran} onBorn={born} onPreview={() => {}}
-      slot={{ key: 'k1', resume: null, ...slot }} />);
+      slot={{ key: 'k1', resume: null, ...slot }} onModel={said} />);
   });
   await flush();
 }
 beforeEach(() => {
   mockConv.send.mockClear(); mockConv.adopt.mockClear(); mockConv.msgs = [];
   mockFeed.made = []; mockFeed.folded = []; mockFeed.ended = 0; mockRecord.mockClear();
-  born.mockClear(); ran.mockClear(); mockCalls.on = true; mockHook.opts = null; mockTurns.mockReset(); mockTurns.mockResolvedValue({ turns: [] });
+  born.mockClear(); ran.mockClear(); said.mockClear(); mockCalls.on = true; mockHook.opts = null; mockHook.phase = 'idle';
+  mockTurns.mockReset(); mockTurns.mockResolvedValue({ turns: [] });
   el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
@@ -125,6 +127,54 @@ test('an open task’s next call is on its last call’s model, and a task with 
   expect(mockHook.opts!.model()).toBe('gemini-3.8-live');
   expect(Array.from(el.querySelectorAll('[data-testid="reply-line"]')).map((x) => x.textContent))
     .toEqual(['Realtime Harness · gpt-realtime-2.1·Done', 'Realtime Harness · gemini-3.8-live·Done']);
+});
+
+// The page's bar ("Realtime Harness · gemini-3.8-live") and its Agent stack named the setup's own model through a call on
+// another: they name the open task's latest turn's or call's, the model its replies' lines name.
+const lastSaid = () => said.mock.calls[said.mock.calls.length - 1]?.[0];
+
+test('the page names the model of the call on now, from when placing it answers, and of its turns once it is over', async () => {
+  mockTurns.mockResolvedValue({ turns: [{ id: 'resp_1', realtime: true, model: 'gemini-3.8-live', served_model: 'gemini-3.8-live' }] });
+  mockConv.msgs = [{ role: 'user', text: 'Hi' }, { role: 'assistant', blocks: [{ kind: 'text', text: 'Hello.' }], files: [], status: 'done' }];
+  await open(H({ defaultModel: 'gemini-3.8-live' }), { key: 'sess_1', resume: 'sess_1' });
+  expect(lastSaid()).toBe('gemini-3.8-live');
+  // a call on gpt-realtime-2.1: named while it rings, before anything is said in it
+  mockHook.phase = 'placing';
+  await open(H({ defaultModel: 'gemini-3.8-live' }), { key: 'sess_1', resume: 'sess_1' });
+  expect(lastSaid()).toBe('gemini-3.8-live');                             // not placed yet: the task's last
+  mockHook.phase = 'connecting';
+  await act(async () => { mockHook.opts!.onPlaced('sess_1', 'gpt-realtime-2.1'); });
+  expect(lastSaid()).toBe('gpt-realtime-2.1');
+  // its answer, said: still that model, as its reply's line says
+  mockHook.phase = 'live';
+  mockConv.msgs = [...mockConv.msgs, { role: 'user', text: 'And now?' }, { role: 'assistant', blocks: [{ kind: 'text', text: 'Still here.' }], files: [], status: 'done' }];
+  await act(async () => { mockHook.opts!.onTurn({ type: 'response.completed' }); });
+  await open(H({ defaultModel: 'gemini-3.8-live' }), { key: 'sess_1', resume: 'sess_1' });
+  expect(lastSaid()).toBe('gpt-realtime-2.1');
+  expect(Array.from(el.querySelectorAll('[data-testid="reply-line"]')).map((x) => x.textContent))
+    .toEqual(['Realtime Harness · gemini-3.8-live·Done', 'Realtime Harness · gpt-realtime-2.1·Done']);
+  // hung up: the record, read again, says the same
+  mockHook.phase = 'ended';
+  mockRecord.mockResolvedValueOnce([{ id: 'resp_1', realtime: true, model: 'gemini-3.8-live' }, { id: 'resp_2', realtime: true, model: 'gpt-realtime-2.1' }] as never);
+  await act(async () => { mockHook.opts!.onOver('sess_1'); });
+  await flush();
+  expect(lastSaid()).toBe('gpt-realtime-2.1');
+  // the task closed: the page goes back to the setup's own
+  act(() => root.unmount());
+  expect(lastSaid()).toBe('');
+  root = createRoot(el);
+});
+
+test('a task with nothing run yet leaves the page on the setup’s own model', async () => {
+  await open(H({ defaultModel: 'gemini-3.8-live' }));
+  expect(said).toHaveBeenCalled();
+  expect(said.mock.calls.every(([m]) => m === '')).toBe(true);
+});
+
+test('a text task names its latest turn’s model to the page, the same way', async () => {
+  mockTurns.mockResolvedValue({ turns: [{ id: 'resp_1', _model: 'gpt-5.4' }, { id: 'resp_2', _model: 'gpt-5.5' }] });
+  await open(H({ base: 'hermes', defaultModel: 'gpt-5.4' }), { key: 'sess_t', resume: 'sess_t' });
+  expect(lastSaid()).toBe('gpt-5.5');
 });
 
 test('an open voice task keeps Start call at the conversation’s foot', async () => {

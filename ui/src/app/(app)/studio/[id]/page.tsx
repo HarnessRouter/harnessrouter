@@ -199,6 +199,9 @@ export default function SetupPage() {
   const [dirty, setDirty] = useState(() => hasSettingsDraft(id));
   // the bricks the open test's running turn is working through now (null when none runs)
   const [working, setWorking] = useState<string[] | null>(null);
+  // the open task's model, its latest turn's or call's ('' until it has run one): the bar and the Agent stack name it
+  // instead of the setup's own while the task is open, as its replies' lines do
+  const [taskModel, setTaskModel] = useState('');
   // a setup just made here is still being saved (start/build.ts): the Agent stack follows its answers,
   // and the record is read again as the save ends
   const build = useBuildOf(id);
@@ -260,10 +263,11 @@ export default function SetupPage() {
     );
   }
   const sheets = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} />;
+  const shownModel = tab === 'tasks' ? taskModel : '';
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} taskModel={shownModel} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
-      now={bstack.now} drops={bstack.drops} />
+      now={bstack.now} drops={bstack.drops} taskModel={shownModel} />
   );
 
   if (tab === 'settings') {
@@ -361,7 +365,7 @@ export default function SetupPage() {
               <div className="convo" hidden={linkFailed}>
                 <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }}
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
-                  slot={slot} onBorn={bornTest} onLive={setWorking} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
+                  slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
                   taskTitle={barCard?.title?.trim() || undefined} />
               </div>

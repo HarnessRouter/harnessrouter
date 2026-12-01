@@ -49,7 +49,8 @@ export function HealthPill({ r }: { r: SetupRow }) {
 
 /** The setup page's one bar (agentHead, as the hosted console's setup page redesign draws it): back to
  *  Harness Studio; the name on the first line, its agent harness and model on the second (the Harness ID
- *  is the first row of Settings › Agent harness); the setup's actions, Deploy to Cloud (DeployCloud.tsx) and
+ *  is the first row of Settings › Agent harness; while a task is open, the model is its latest turn's or call's,
+ *  `taskModel`, the one its replies' lines name); the setup's actions, Deploy to Cloud (DeployCloud.tsx) and
  *  Connect your app (a voice setup is called from its task, where the composer would be: call/CallBar.tsx); and
  *  Tasks · Settings · Publish at the bar's right end, each with its icon, where the building page's bar
  *  draws them too. Publish is where a chat app reaches it (setup/Publish.tsx). */
@@ -58,9 +59,11 @@ export function HealthPill({ r }: { r: SetupRow }) {
 // (audit, 10-21): the bar that draws next puts it back on the selected tab.
 let refocusTab = false;
 
-export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
+export function AgentHead({ r, tab, onTab, onSetUpApp, dirty, taskModel }: {
   r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void; onSetUpApp: () => void;
   dirty?: boolean;
+  /** the open task's model, its latest turn's or call's ('' with no task open, or none run yet: the setup's own) */
+  taskModel?: string;
 }) {
   const logo = harnessLogoSrc(r.h.base);
   const tabsRef = useRef<HTMLDivElement | null>(null);
@@ -69,7 +72,7 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
     refocusTab = false;
     tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }, [tab]);
-  const model = r.h.defaultModel || '';
+  const model = taskModel || r.h.defaultModel || '';
   const tb = (k: SetupTab, icon: React.ReactNode, label: React.ReactNode) => (
     <button type="button" role="tab" aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} className={tab === k ? 'on' : ''} onClick={() => onTab(k)}>{icon}{label}</button>
   );
@@ -168,14 +171,19 @@ const PART_FAM: Record<string, string> = { plugin: 'plugin', skill: 'skill', mcp
  *  `off` and `onToggle`: folded or open, as the page decides (sideTog); `focus`: beside Settings,
  *  the open layer, whose brick stays solid while the rest step back (setSide).
  *  While a new setup is being set up (start/build.ts): `now` is the status line the save says
- *  ("Saving · your setup"), and `drops` the bricks landing as each save answers. */
-export function StackPanel({ r, live, off, onToggle, focus, now, drops }: {
+ *  ("Saving · your setup"), and `drops` the bricks landing as each save answers.
+ *  `taskModel`: beside an open task, its latest turn's or call's model, which the model brick and the Model row
+ *  name instead of the setup's own, as the bar does. */
+export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskModel }: {
   r: SetupRow; live?: string[] | null;
   off: boolean; onToggle: () => void; focus?: LayerKey;
   now?: React.ReactNode; drops?: Drops | null;
+  taskModel?: string;
 }) {
   const memories = useHarnessMemories(r.h.id);
-  const set = memories ? withMemories(r.tower, memories.length) : r.tower;
+  const own = taskModel ? { ...r.tower, model: taskModel } : r.tower;
+  const set = memories ? withMemories(own, memories.length) : own;
+  const model = taskModel || r.h.defaultModel;
   const tower = live ? liveTower(set, live) : set;
   const st = tower.st;
   const built = LAYERS.filter((L) => st[L.key] === 'built' || st[L.key] === 'run').length;
@@ -231,7 +239,7 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops }: {
       <div className="zones">
         {zr('run', 'HarnessRouter', st.backend === 'run' ? 'Running a task' : `Included · ${subsOn} parts`, st.backend === 'run' ? 'run' : '', 'backend')}
         {zr('you', 'Agent harness', r.baseName ? <>{logo ? <img className="h-logo" src={logo} alt="" /> : null}{r.baseName}</> : 'Not chosen yet', '', 'b-runtime')}
-        {zr('mdl', 'Model', r.h.defaultModel ? <span className="mono">{r.h.defaultModel}</span> : 'Harness default', '', 'model')}
+        {zr('mdl', 'Model', model ? <span className="mono">{model}</span> : 'Harness default', '', 'model')}
       </div>
     </aside>
   );

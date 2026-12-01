@@ -34,6 +34,9 @@
 // is placed on the model chosen. What is said fills the conversation as it is said, the same turns a text task draws
 // (lib/conversation callFeed), each reply's line naming its model as a text reply's does, and once the call is over
 // the task is read again from its record, which is what a reload shows.
+//
+// The page's bar and its Agent stack name the open task's model, text or voice alike: its latest turn's, or the call's
+// on now, as its replies' lines name them (onModel), and the setup's own until the task has run one.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
@@ -103,10 +106,12 @@ function readFile(f: File): Promise<Attach> {
 }
 
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel }: {
+function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
   /** a voice setup's call was placed on this model: the picker shows it from then on (one left on the default, too) */
   onCallModel?: (model: string) => void;
+  /** the model of this task's latest turn or call, as its replies' lines name it ('' before it has run one) */
+  onModel?: (model: string) => void;
   /** the agent's own memory (0.40), where what a turn remembered is kept: its records are linked from the turn */
   memoryId?: string;
   /** the open task's title, as its bar shows it (a reply's Download all names its zip after it) */
@@ -352,6 +357,14 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   const answers = conv.msgs.filter((m) => m.role === 'assistant').length;
   const liveTurnModel = voice && liveModel && answers > turnModels.length ? liveModel : '';
   const mixed = new Set([...turnModels, liveTurnModel].filter(Boolean)).size > 1;
+  // the model of the task's latest turn or call, for the page's bar and Agent stack: the call on now once placing it
+  // has answered (before it has said anything), else the newest turn's, from the same list the replies' lines read
+  const placed = calling && call.s.phase !== 'mic' && call.s.phase !== 'placing';
+  const taskModel = (placed && liveModel) || [...turnModels, liveTurnModel].reverse().find(Boolean) || '';
+  const modelRef = useRef(onModel);
+  modelRef.current = onModel;
+  useEffect(() => { modelRef.current?.(taskModel); }, [taskModel]);
+  useEffect(() => () => modelRef.current?.(''), []);
   const opening = !!resume && conv.msgs.length === 0;
   /** a message goes out on the model chosen now; the turn is recorded with it once it is taken */
   const sendNow = (text: string, files: { name: string; dataUri: string }[]) => {
@@ -641,8 +654,10 @@ export interface Slot {
   branch?: BranchDraft | null;
 }
 
-export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref }: {
+export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel }: {
   r: SetupRow; onRan: () => void;
+  /** the open task's model, its latest turn's or call's ('' before it has run one): the page's bar and Agent stack */
+  onModel?: (model: string) => void;
   /** the setup's first request handed over by its save, for an unchanged demo: the recorded run its
    *  send plays (the page's: its build's, or the setup's own when the page opened cold) */
   handedRec?: RecordedRun | null;
@@ -828,7 +843,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         onFollowUp={onFollowUp} onReplay={onReplay} memoryId={own.read?.memory?.id || ''}
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
         branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
-        onCallModel={(m) => setModel((cur) => cur || m)} />
+        onCallModel={(m) => setModel((cur) => cur || m)} onModel={onModel} />
       {modelPop}
       {headersPop}
     </>
