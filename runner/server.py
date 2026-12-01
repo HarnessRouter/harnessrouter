@@ -17759,8 +17759,28 @@ def _hydrate_restore(identifier: str, ws: str, spool_path: str, nbytes: int, sha
     return restored, n
 
 
+# One change to a session's folder at a time. /hydrate wipes and unpacks and DELETE /workspace removes; both run
+# their disk work off the event loop, so two of them for the same session (a retried hydrate, a delete while a
+# hydrate unpacks) would otherwise interleave in the folder. Keyed as _ws names the folder; other sessions never wait.
+_WS_CHANGE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _ws_change_lock(identifier: str) -> asyncio.Lock:
+    key = _SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default"
+    lock = _WS_CHANGE_LOCKS.get(key)
+    if lock is None:
+        lock = _WS_CHANGE_LOCKS[key] = asyncio.Lock()
+    return lock
+
+
 @app.post("/hydrate")
 async def hydrate(request: Request, identifier: str = "") -> dict:
+    """See _hydrate: one change to a session's folder at a time (_ws_change_lock)."""
+    async with _ws_change_lock(identifier):
+        return await _hydrate(request, identifier)
+
+
+async def _hydrate(request: Request, identifier: str = "") -> dict:
     """Restore /workspace from a checkpoint tarball (the request body). Empty body = a fresh
     repo. The CLI conversation state under .harness/ is restored too, so `--resume` can continue
     a prior turn that ran on a DIFFERENT sandbox.
@@ -19076,6 +19096,12 @@ def _remove_workspace(ws: str) -> bool:
 
 @app.delete("/workspace")
 async def delete_workspace(identifier: str = "", body: WorkspaceDelete | None = None) -> dict:
+    """See _delete_workspace: one change to a session's folder at a time (_ws_change_lock)."""
+    async with _ws_change_lock(identifier):
+        return await _delete_workspace(identifier, body)
+
+
+async def _delete_workspace(identifier: str = "", body: WorkspaceDelete | None = None) -> dict:
     """Remove a session's working folder for good (session delete, Sessions §6).
 
     This lives in the runner and not the gateway on purpose: the gateway runs as an unprivileged
