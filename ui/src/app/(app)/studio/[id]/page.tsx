@@ -299,6 +299,16 @@ export default function SetupPage() {
     );
   }
 
+  if (tab === 'publish') {
+    return (
+      <div className="tk-page">
+        {head}
+        <PublishPage key={id} r={row} ch={ch} onCh={onCh} />
+        {appSheet}
+      </div>
+    );
+  }
+
   // the open task's card: the list's, else (a test just sent, not listed yet) what was sent, from the
   // moment it was sent (before the task has its session, the new test's own entry)
   const openCard = testSid ? list.byId.get(testSid) || null : null;

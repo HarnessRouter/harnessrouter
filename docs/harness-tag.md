@@ -118,6 +118,10 @@ The manifest asks for these bot scopes: `app_mentions:read`, `chat:write`, `reac
 `groups:history`, `im:history`, `mpim:history`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`,
 `users:read.email`.
 
+`users:read.email` is there only so you can add an approved person by their email in People: the address is looked up
+once (`users.lookupByEmail`) and only the member ID and name that come back are kept, never the email. If you only add
+people by member ID, the scope is never used.
+
 ## WhatsApp
 
 WhatsApp goes through the WhatsApp Business Platform with your own Meta app and number. It answers approved people in
