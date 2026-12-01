@@ -20809,8 +20809,10 @@ async def plugs_mcp(request: Request):
             f"The workspace's {label} plug was not granted {need} access, so {tool} cannot run. The person can "
             "grant it on the app installation and reconnect the plug.", True))
     # The audit row names the resource the call addressed (a site, a person, a path, a folder, a
-    # repository), so access is accounted for by resource and not only by tool.
-    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id")
+    # repository, the searches and page addresses sent to a web plug), so access is accounted for
+    # by resource and not only by tool.
+    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id",
+                                                "queries", "urls")
                 if isinstance(args, dict) and args.get(k) not in (None, "")} or None
     if plug == plugs_plane.MICROSOFT365:
         # A delegated identity is the person this session runs for: the plane reads their own

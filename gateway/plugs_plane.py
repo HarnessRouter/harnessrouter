@@ -1309,8 +1309,10 @@ async def telem_check(api_key: str) -> str:
     try:
         async with client() as c:
             r = await c.post(TELEM_MCP, content=json.dumps(body).encode(), headers=_telem_headers(api_key, {}))
-    except httpx.HTTPError as e:
-        return f"Telem could not be reached to try the key: {type(e).__name__}."
+    except httpx.TimeoutException:
+        return "Telem did not answer in time, so the key could not be tried. Try again in a moment."
+    except httpx.HTTPError:
+        return "Telem could not be reached to try the key. Try again in a moment."
     if r.status_code in (401, 403):
         return f"Telem refused the key (HTTP {r.status_code})."
     if r.status_code >= 400:

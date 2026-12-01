@@ -346,6 +346,15 @@ def test_a_session_with_no_turn_or_origin_sends_its_own_id_alone(client, world):
     assert h["X-Telem-Session-Id"] == "sessT2" and "X-Telem-Turn-Id" not in h and "X-Telem-Parent-Session-Id" not in h
 
 
+def test_the_audit_row_names_the_searches_and_the_pages(client, world):
+    hid = _included(client)
+    tok = gw._mint_hosted_cred(hid, "sessT4", gw._hosted_secret_key(hid, "mcp.plugs"))
+    assert _rpc(client, tok, "tools/call", {"name": "telem_search", "arguments": {"queries": ["perovskite"]}})["isError"] is False
+    assert _rpc(client, tok, "tools/call", {"name": "telem_fetch", "arguments": {"urls": ["https://example.com/p"]}})["isError"] is False
+    details = sorted((json.loads(r["detail"]) for r in _rows(hid)), key=lambda d: sorted(d))
+    assert details == [{"queries": "['perovskite']"}, {"urls": "['https://example.com/p']"}]
+
+
 def test_a_refusal_is_the_agents_tool_error_and_the_audit_row_holds_no_key(client, world):
     telem, posted = world
     hid = _included(client)
