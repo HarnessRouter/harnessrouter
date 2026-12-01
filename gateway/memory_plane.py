@@ -1025,6 +1025,11 @@ async def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
+# How many memories prime reads at once. A set can hold up to RECALL_MAX_MEMORIES; read one by one before, they now
+# overlap, and an engine (a vendor's API, a small self-hosted server) should not get 200 reads from one turn at once.
+PRIME_CONCURRENCY = 8
+
+
 async def _gather_ordered(coros) -> list:
     """Run coroutines concurrently, returning results in input order; on the first error in
     input order (or cancellation), cancel and drain unfinished siblings before raising."""
@@ -1041,10 +1046,12 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
     first always kept. Each record names the memory it is in."""
     bind_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
     tasks: list[asyncio.Task] = []
+    slots = asyncio.Semaphore(PRIME_CONCURRENCY)
 
     async def _prime_one(m: dict, bind_task: asyncio.Task) -> dict:
         prov = await asyncio.shield(bind_task)
-        return await prov.prime(str(m["id"]), budget)
+        async with slots:
+            return await prov.prime(str(m["id"]), budget)
 
     try:
         # Read-only bind reuse: Announced._above is only consulted on writes.
