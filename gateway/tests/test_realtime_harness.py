@@ -22,7 +22,7 @@ from fastapi import HTTPException
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import realtime_plane as rp  # noqa: E402
-from test_realtime_plane import AZURE_KEY, HID, HV, MCP_TOOLS, ORG, P, PROMPT, SECRET, T0, World  # noqa: E402
+from test_realtime_plane import AZURE_KEY, HID, HV, MCP_TOOLS, NOW_T0, ORG, P, PROMPT, SECRET, T0, World  # noqa: E402
 
 OPERATOR_KEY = "SENTINEL-operator-key"
 UPSTREAM_TOKEN = "SENTINEL-upstream-token"
@@ -136,7 +136,7 @@ def test_a_relayed_call_is_created_on_the_harness_with_the_gateways_configuratio
     assert body["transport"] == "websocket" and body["model"] == rp.MODEL
     h = body["harness"]
     assert h["id"] == HID and h["name"] == "Neo" and h["voice"] == "cedar" and h["max_call_minutes"] == 7
-    assert h["instructions"] == f"{PROMPT}\n\n{rp.CALL_NOTE}" and h["mcp_servers"] == SERVERS
+    assert h["instructions"] == f"{PROMPT}\n\n{rp.CALL_NOTE}\n\n{NOW_T0}" and h["mcp_servers"] == SERVERS
     assert body["upstream"] == {"url": f"http://127.0.0.1:8080/v1/realtime/upstream?for={sid}", "token": UPSTREAM_TOKEN}
     assert r.servers_for == [(HID, sid, T0 + 7 * 60)]                   # its credential lasts as long as the call
     assert r.az.calls == []                                   # the provider is asked when the harness connects, not now
@@ -709,6 +709,29 @@ def test_a_call_that_continues_a_session_is_told_what_was_said_in_it_and_no_more
     assert out.startswith(f"{PROMPT}\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
     assert out.endswith("the newest words") and len(out) < len(PROMPT) + len(rp.CALL_NOTE) + rp.CONTEXT_MAX + 200
     assert rp.instructions("", "  ") == rp.CALL_NOTE
+
+
+# ── the date and time a session is told ─────────────────────────────────────────────────────────
+# At 23:19 Pacific on 30 November, "what's on my calendar tomorrow" was booked on 2 December by one model (the UTC
+# date's tomorrow) and on 1 December by the other: neither was told the date. A session's instructions now say it.
+LATE_ON_NOV_30 = 1_796_109_540.0          # 2026-12-01 07:19 UTC: 23:19 on Monday 30 November in California
+
+
+def test_a_session_is_told_the_date_and_time_where_the_caller_is_in_one_line():
+    assert rp.now_line("America/Los_Angeles", LATE_ON_NOV_30) == "Now: Monday 30 November 2026, 23:19 (America/Los_Angeles)."
+    assert rp.now_line("Asia/Kolkata", LATE_ON_NOV_30) == "Now: Tuesday 1 December 2026, 12:49 (Asia/Kolkata)."
+    assert rp.now_line(None, LATE_ON_NOV_30) == rp.now_line("UTC", LATE_ON_NOV_30) == "Now: Tuesday 1 December 2026, 07:19 (UTC)."
+    # a call's: after its own line, before what was said earlier in its task
+    out = rp.instructions(PROMPT, "user: hi", now=rp.now_line("America/Los_Angeles", LATE_ON_NOV_30))
+    assert out.startswith(f"{PROMPT}\n\n{rp.CALL_NOTE}\n\nNow: Monday 30 November 2026, 23:19 (America/Los_Angeles).\n\n"
+                          "This call continues a conversation")
+
+
+@pytest.mark.parametrize("zone", ["", "  ", "Mars/Olympus", "america/los_angeles", "../../etc/passwd", "/etc/localtime",
+                                  "America/Los_Angeles/..", "x" * 5000])
+def test_a_time_zone_this_instance_does_not_know_is_utc(zone):
+    assert rp.time_zone_of(zone) == "UTC"
+    assert rp.now_line(zone, LATE_ON_NOV_30) == "Now: Tuesday 1 December 2026, 07:19 (UTC)."
 
 
 def test_a_call_placed_on_a_session_records_it_and_cards_that_session(r):

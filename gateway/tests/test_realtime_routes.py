@@ -40,6 +40,7 @@ CONNECT_TOKEN = "connect-token-for-the-device"
 RTH, PUBLIC = "http://rth.internal:8790", "wss://voice.example"
 PLUGS_RECORD = gw._HOSTED_SECRET_PREFIX + "plugs-1"
 T0 = 1_900_000_000.0
+NOW_T0 = "Now: Sunday 17 March 2030, 17:46 (UTC)."      # the line a call placed at T0 is told the date by
 MCP_TOOLS = [{"name": "github__list_pull_requests", "description": "Open pull requests.",
               "inputSchema": {"type": "object", "properties": {"state": {"type": "string"}}}}]
 
@@ -395,7 +396,7 @@ def test_a_call_with_no_session_starts_a_new_task_listed_at_once_while_it_runs(w
     assert rec["workspace"] == "space.a" and rec["rt_prev"] == "" and rec["member_id"] == "ana@example.com"
     # placed on the harness with the setup's instructions, nothing earlier to say, and the call's own credentials
     h = w.rth.body()["harness"]
-    assert h["instructions"] == f"You are Neo.\n\n{rp.CALL_NOTE}" and h["voice"] == "cedar" and h["max_call_minutes"] == 7
+    assert h["instructions"] == f"You are Neo.\n\n{rp.CALL_NOTE}\n\n{NOW_T0}" and h["voice"] == "cedar" and h["max_call_minutes"] == 7
     assert w.azure == []                                  # the provider is asked when the harness connects, not now
     assert w.followers == [call]                          # and its follower started beside the request
     seen = json.dumps(out) + json.dumps(w.graph, default=str) + json.dumps(w.cards, default=str)
@@ -429,7 +430,7 @@ def test_a_call_on_a_session_continues_it_from_what_was_said_in_it(w):
     out = w.create(session_id=sid)
     assert out["session_id"] == sid and out["continued"] is True
     h = w.rth.body()["harness"]["instructions"]
-    assert h.startswith(f"You are Neo.\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
+    assert h.startswith(f"You are Neo.\n\n{rp.CALL_NOTE}\n\n{NOW_T0}\n\nThis call continues a conversation")
     assert "user: What is the code word?\nassistant: It is pineapple." in h and h.index("pineapple") < h.index("P-I-N-E")
     rec = w.graph[out["call_id"]]
     assert rec["session_id"] == sid and rec["rt_prev"] == last          # its first turn follows the session's last
@@ -1194,6 +1195,90 @@ def test_a_typed_turn_on_a_realtime_setup_is_checked_against_its_call_before_any
     at = src.index("_realtime_typed_turn(sid, prompt)")
     assert at < src.index("control_store.idem_reserve(") and at < src.index("_resp_execute(")
     assert "backend == realtime_plane.KIND and not branching" in src[at - 120:at]
+
+
+# ── the date and time a session is told ─────────────────────────────────────────────────────────
+# A realtime model is told no date by its provider: asked for "tomorrow" late in the evening in California, it counted
+# from the UTC date. A call names its caller's time zone (the console reads the browser's); a typed turn names none.
+def test_a_call_is_told_the_date_and_time_in_the_time_zone_it_names(w):
+    out = w.create(time_zone="America/Los_Angeles")
+    assert out["session_id"] and w.graph[out["call_id"]]["status"] == rp.LIVE
+    h = w.rth.body()["harness"]["instructions"]
+    assert h == f"You are Neo.\n\n{rp.CALL_NOTE}\n\nNow: Sunday 17 March 2030, 10:46 (America/Los_Angeles)."
+
+
+@pytest.mark.parametrize("zone", [None, "", "Not/AZone", "../../etc/passwd", "america/los_angeles"])
+def test_a_call_naming_no_time_zone_or_one_this_instance_does_not_know_is_placed_and_told_it_in_utc(w, zone):
+    out = w.create(**({} if zone is None else {"time_zone": zone}))
+    assert out["session_id"] and w.graph[out["call_id"]]["status"] == rp.LIVE
+    assert w.rth.body()["harness"]["instructions"] == f"You are Neo.\n\n{rp.CALL_NOTE}\n\n{NOW_T0}"
+
+
+def test_a_call_start_takes_its_time_zone_as_words_only():
+    from pydantic import ValidationError
+    assert rp.SessionBody(time_zone="Europe/Paris").time_zone == "Europe/Paris"
+    with pytest.raises(ValidationError):
+        rp.SessionBody(time_zone=5)
+
+
+def test_a_typed_turn_on_a_realtime_setup_is_told_the_date_and_time_in_utc(w, monkeypatch):
+    sid = _typed_session(w)
+    sent: dict = {}
+
+    async def runner(path, sid, method="POST", body=None, **kw):
+        if path == "/turn":
+            sent.setdefault("body", body)
+            return {"turn_id": "t1", "status": "running"}
+        if path.startswith("/turn/"):
+            return {"done": True, "status": "done", "n_total": 1,
+                    "events": [{"type": "result", "subtype": "success", "result": "Done."}]}
+        return {}
+
+    async def nothing(*a, **kw):
+        return None
+
+    async def none_of_them(*a, **kw):
+        return []
+
+    async def no(*a, **kw):
+        return False
+
+    async def yes(*a, **kw):
+        return True
+
+    async def plugins(*a, **kw):
+        return ([], [], [], [], [])
+
+    async def env(*a, **kw):
+        return ({}, [])
+
+    async def memory(*a, **kw):
+        return ("", {}, 0)
+
+    async def mapped(backend, model):
+        return {"name": "Azure OpenAI", "provider": "azure-foundry", "backend": "realtime",
+                "base_url": "https://voice-res.openai.azure.com/openai/v1", "api_key": AZURE_KEY}
+    for name, fn in (("_sandbox_json", runner), ("_hydrate", nothing), ("_harness_plugins", plugins),
+                     ("_harness_env", env), ("_harness_plug_types", none_of_them), ("_memories_turn_start", memory),
+                     ("_memories_person_begin", nothing), ("_image_auth", nothing), ("_mapped_integration_conn", mapped),
+                     ("_auth_from_conn", lambda *a, **kw: {"token": "t", "base_url": "https://voice-res.openai.azure.com"}),
+                     ("_turn_cancelled", no), ("_collect_produced", none_of_them), ("_checkpoint", nothing),
+                     ("_trace_finalize", nothing), ("_browser_close", nothing), ("_recover_trace_cursor", nothing),
+                     ("_trace_flush", yes), ("_memories_observe", nothing), ("_memories_note_kept", nothing),
+                     ("_write_running_card", nothing)):
+        monkeypatch.setattr(gw, name, fn)
+    monkeypatch.setattr(gw, "RESP_POLL_S", 0)
+    tr = gw._RespTranslator("resp_" + "7" * 32, "gpt-realtime-2.1", None, True, T0)
+
+    async def go():
+        return await gw._resp_execute(tr, org=ORG, member="ana@example.com", sid=sid, backend="realtime", chain=[],
+                                      prompt="What day is it tomorrow?", files_in=[], resume=None,
+                                      model_req="gpt-realtime-2.1", harness_id="chrn_a", hv=w.graph["chrn_a"],
+                                      emit=lambda ev: asyncio.sleep(0), user_text="What day is it tomorrow?")
+    status, _, rec = asyncio.run(go())
+    assert status == "completed", rec.get("tried")
+    # the setup's instructions, then the line: the session's instructions on this base (runner/realtime_driver.py)
+    assert sent["body"]["agent_doc"] == f"You are Neo.\n\n{NOW_T0}"
 
 
 # ── each call of a task on its own model ────────────────────────────────────────────────────────

@@ -2,9 +2,10 @@
 // where it stands). A call is held in a task of a Realtime setup, the way a text task's turns are:
 //
 //   1. the microphone, first: a call nobody can speak on is never placed (and so never metered)
-//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, model?}: the call, in a new task, or in the open task
-//      when it names one, on the realtime model the person chose for it (none: the setup's own). The answer names the
-//      task (`session_id`), the call's `model`, and where the device connects
+//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, model?, time_zone?}: the call, in a new task, or in the
+//      open task when it names one, on the realtime model the person chose for it (none: the setup's own), told the
+//      date and time in the browser's time zone. The answer names the task (`session_id`), the call's `model`, and
+//      where the device connects
 //      (`connect: {transport: "websocket", url, token, expires_at}`), with a token good for a short time
 //   3. GET /v1/sessions/{sid}/events, the task's live events: the call from its first event (each numbered,
 //      `sequence_number`), the caller's words as each is transcribed, and each of the model's turns as the same events
@@ -68,14 +69,21 @@ export function connectAddress(connectUrl: string, token: string): string | null
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const obj = (v: unknown) => (v && typeof v === 'object' ? v as Record<string, unknown> : null);
 
+/** The caller's IANA time zone as the browser says it ("America/Los_Angeles"), '' where it says none: the call is
+ *  told the date and time there (the service takes one it does not know as UTC). */
+export function callerTimeZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
+}
+
 /** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s; on `model`, or on
- *  the setup's own model when none is named. */
+ *  the setup's own model when none is named; told the date and time in the caller's time zone. */
 export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null): Promise<Placed> {
+  const tz = callerTimeZone();
   let r: Response;
   try {
     r = await harnessFetch(`/api/harness/v1/harnesses/${enc(harnessId)}/realtime/sessions`,
       { method: 'POST', headers: gwHeaders(),
-        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}) }) });
+        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(tz ? { time_zone: tz } : {}) }) });
   } catch { return { ok: false, error: NETWORK, retry: true }; }
   let d: Record<string, unknown> | null = null;
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }

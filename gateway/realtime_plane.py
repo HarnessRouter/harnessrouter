@@ -62,6 +62,7 @@ import asyncio
 import contextlib
 import dataclasses
 import datetime
+import functools
 import hashlib
 import json
 import os
@@ -70,6 +71,7 @@ import time
 import typing
 import urllib.parse
 import uuid
+import zoneinfo
 
 import httpx
 from fastapi import HTTPException
@@ -268,6 +270,9 @@ class SessionBody(BaseModel):
     # own (call_model). Each call of a task may name its own, as each typed turn may: a call continuing a task on
     # another model starts from what was said in it all the same
     model: str | None = None
+    # the caller's IANA time zone ("America/Los_Angeles"), so the model is told the date and time where the caller
+    # is (now_line); one this instance does not know, or none, is UTC
+    time_zone: str | None = None
     voice: str | None = None
     max_minutes: int | None = None
     max_cost_usd: float | None = None
@@ -1081,14 +1086,48 @@ class CallStream:
 
 
 # ── what a call is made of ───────────────────────────────────────────────────────────────────────
-def instructions(system_prompt: str, context: str = "", skills: str = "") -> str:
+# A realtime model is told no date by its provider. Asked at 23:19 Pacific on 30 November for "tomorrow", one model
+# booked 2 December, counting from the UTC date. So a realtime session's instructions say when it
+# starts, in one line: in the caller's time zone where a call names one (SessionBody.time_zone, which the console reads
+# from the browser), else in UTC, as on a typed turn, whose request names none.
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+
+
+@functools.lru_cache(maxsize=1)
+def _zones() -> frozenset[str]:
+    """The IANA time zones this instance knows (its time zone database), read once."""
+    return frozenset(zoneinfo.available_timezones())
+
+
+def time_zone_of(asked: str | None) -> str:
+    """The IANA time zone a call names, when it is one this instance knows; else UTC."""
+    z = str(asked or "").strip()
+    return z if z in _zones() else "UTC"
+
+
+def now_line(zone: str | None = None, now: float | None = None) -> str:
+    """The date and time a realtime session starts, as one line of its instructions, in `zone` (time_zone_of: UTC
+    when it is none or unknown): "Now: Monday 30 November 2026, 23:19 (America/Los_Angeles)."."""
+    zone = time_zone_of(zone)
+    try:
+        tz: datetime.tzinfo = datetime.timezone.utc if zone == "UTC" else zoneinfo.ZoneInfo(zone)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+        zone, tz = "UTC", datetime.timezone.utc
+    t = datetime.datetime.fromtimestamp(clock() if now is None else now, tz)
+    return f"Now: {_DAYS[t.weekday()]} {t.day} {_MONTHS[t.month - 1]} {t.year}, {t:%H:%M} ({zone})."
+
+
+def instructions(system_prompt: str, context: str = "", skills: str = "", now: str = "") -> str:
     """The harness's instructions, the list of its skills (`skills`, call_skills.catalog: the names and what each is
-    for, loaded with load_skill), the call's own line, and for a call that continues a session what was said in
-    it so far (`context`, the gateway's block of it: the session's turns, oldest first). The Realtime Harness
-    takes a call's earlier conversation only for a session it holds itself, and the session is this gateway's,
-    so it reaches the model here, where the model reads it before the caller says anything."""
+    for, loaded with load_skill), the call's own line, when it starts (`now`, now_line), and for a call that
+    continues a session what was said in it so far (`context`, the gateway's block of it: the session's turns,
+    oldest first). The Realtime Harness takes a call's earlier conversation only for a session it holds itself, and
+    the session is this gateway's, so it reaches the model here, where the model reads it before the caller says
+    anything."""
     base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip()) if x)
-    out = f"{base}\n\n{CALL_NOTE}" if base else CALL_NOTE
+    out = "\n\n".join(x for x in (base, CALL_NOTE, (now or "").strip()) if x)
     ctx = (context or "").strip()
     if ctx:
         out += ("\n\nThis call continues a conversation you already had with the caller in this session. Do not "
@@ -1404,7 +1443,8 @@ class Service:
                 ours.append(srv)
             servers = [*ours, *servers]
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
-                                                                    str(kit.get("catalog") or "")), tools + page,
+                                                                    str(kit.get("catalog") or ""),
+                                                                    now_line(body.time_zone)), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers),
                                                        model=model,

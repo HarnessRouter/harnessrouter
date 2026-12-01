@@ -158,6 +158,10 @@ so it holds none of them. The `gemini` extra adds `google-genai`, `google-auth`,
 - **Instructions.** The harness's instructions travel in the turn's job and become the
   session's instructions. This base reads no instruction file from the workspace, so the
   settings page calls the box "Instructions".
+- **The date and time.** A realtime model is told no date by its provider, so the session's
+  instructions carry one line, after the harness's own, that says when the turn starts, in UTC, since
+  a typed turn names no time zone: `Now: Tuesday 1 December 2026, 07:19 (UTC).` A call says it in the
+  caller's time zone (`time_zone`, [below](#starting-a-call)).
 - **Tools.** One is built in, `run_command` ([below](#run_command)). The rest are those of the
   harness's MCP servers, read from the servers at the start of every turn and offered as
   `mcp__<server>__<tool>`.
@@ -355,6 +359,7 @@ a typed turn on it). The body is optional:
 |---|---|
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
+| `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
 | `voice` | One of the model's voices (default `marin`). A call on Gemini Live uses the model's own voice. |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |

@@ -27,6 +27,8 @@ AZURE_KEY = "SENTINEL-azure-key-never-leaves"
 SECRET = "ek_test_client_secret_1"
 PROMPT = "You are Neo, the company's orchestrator."
 T0 = 1_900_000_000.0
+# the line a call placed at T0 is told the date by, in UTC (realtime_plane.now_line)
+NOW_T0 = "Now: Sunday 17 March 2030, 17:46 (UTC)."
 CONNECTIONS = [
     {"name": "OpenRouter", "provider": "openrouter", "config": {"api_key": "sk-or-not-this-one"}},
     {"name": "Azure OpenAI", "provider": "azure-foundry",
@@ -163,7 +165,7 @@ def test_a_call_is_minted_with_the_harness_prompt_its_tools_server_vad_and_trans
     assert body["expires_after"] == {"anchor": "created_at", "seconds": 120}
     s = body["session"]
     assert s["type"] == "realtime" and s["model"] == "gpt-realtime-2-1"        # the deployment, not the model id
-    assert s["instructions"] == f"{PROMPT}\n\n{rp.CALL_NOTE}"
+    assert s["instructions"] == f"{PROMPT}\n\n{rp.CALL_NOTE}\n\n{NOW_T0}"
     assert s["output_modalities"] == ["audio"]
     assert s["audio"]["input"]["turn_detection"] == {"type": "server_vad", "create_response": True,
                                                      "interrupt_response": True}

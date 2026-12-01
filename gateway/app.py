@@ -11602,6 +11602,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # response's metadata.memory
             translator.memory_note = {**(translator.memory_note or {}), "recalled_at_start": _mem_recalled}
             await _turn_memory_recalled(translator.resp_id, _mem_recalled)
+    if backend == realtime_plane.KIND:
+        # A realtime model is told no date by its provider: the session's instructions say when the turn starts,
+        # in UTC, since a typed turn names no time zone (a call says its caller's: realtime_plane.now_line).
+        agent_doc = (agent_doc + "\n\n" + realtime_plane.now_line()).strip()
     status = "failed"
     # A follow-up on a no-resume backend gets the conversation handed back in its prompt. Read
     # from the durable turn records; a read failure degrades to a fresh turn rather than failing

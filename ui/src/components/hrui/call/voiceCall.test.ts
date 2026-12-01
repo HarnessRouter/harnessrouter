@@ -431,26 +431,49 @@ test('a call placed after the task was left is ended at once', async () => {
 const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body }) as unknown as Response;
 
 const CONNECT = { transport: 'websocket', url: 'wss://voice.example/v1/realtime/connect', token: 'c', expires_at: '2026-11-30T10:02:00Z' };
+// the caller's time zone, as the browser says it: every call names it (the service tells the model the date there)
+const zoneIs = (timeZone: string | undefined) => {
+  const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+  return jest.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...real.call(this), timeZone } as Intl.ResolvedDateTimeFormatOptions; });
+};
+let zone: jest.SpyInstance;
+beforeEach(() => { zone = zoneIs('Europe/Paris'); });
+afterEach(() => zone.mockRestore());
 
 test('placing a call posts to the harness’s call route, in a new task or the open one, and reads where to connect', async () => {
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT, max_minutes: 10 }));
   await expect(placeCall('chrn_a b')).resolves.toEqual({ ok: true, sid: 'sess_9', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'c', maxMinutes: 10 });
-  expect(harnessFetch).toHaveBeenCalledWith('/api/harness/v1/harnesses/chrn_a%20b/realtime/sessions', expect.objectContaining({ method: 'POST', body: '{}' }));
+  expect(harnessFetch).toHaveBeenCalledWith('/api/harness/v1/harnesses/chrn_a%20b/realtime/sessions', expect.objectContaining({ method: 'POST', body: '{"time_zone":"Europe/Paris"}' }));
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await expect(placeCall('h', 'sess_9')).resolves.toMatchObject({ ok: true, sid: 'sess_9', maxMinutes: 0 });
-  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9"}' }));
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9","time_zone":"Europe/Paris"}' }));
 });
 
 test('a call names its model when one was chosen, none when the setup’s own is meant, and reads the one it is on', async () => {
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT, max_minutes: 10, model: 'gemini-3.8-live' }));
   await expect(placeCall('h', 'sess_9', 'gemini-3.8-live')).resolves.toMatchObject({ ok: true, model: 'gemini-3.8-live' });
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
-    expect.objectContaining({ body: '{"session_id":"sess_9","model":"gemini-3.8-live"}' }));
+    expect.objectContaining({ body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris"}' }));
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_n', connect: CONNECT }));
   await expect(placeCall('h', null, '')).resolves.not.toHaveProperty('model');
-  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{}' }));
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"time_zone":"Europe/Paris"}' }));
   harnessFetch.mockResolvedValueOnce(answer(422, { error: { code: 'model_unavailable', message: 'x', param: 'model' } }));
   await expect(placeCall('h', 'sess_9', 'gpt-5.4')).resolves.toEqual({ ok: false, error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true });
+});
+
+test('a call names the caller’s time zone as the browser says it, and none where the browser says none', async () => {
+  zone.mockRestore();
+  zone = zoneIs('America/Los_Angeles');
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h', 'sess_9', 'gpt-realtime-2.1');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
+    expect.objectContaining({ body: '{"session_id":"sess_9","model":"gpt-realtime-2.1","time_zone":"America/Los_Angeles"}' }));
+  zone.mockRestore();
+  zone = zoneIs(undefined);
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h', 'sess_9');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9"}' }));
 });
 
 test('a setup that is not a voice one is refused in words', async () => {
