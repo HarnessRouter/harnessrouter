@@ -507,11 +507,14 @@ def test_a_turn_over_its_step_budget_ends_error_max_turns_and_keeps_no_unanswere
     with FakeRealtime(script) as fake:
         events, result = turn(tmp_path, fake, mint, mcp_servers=[{"name": "desk", "url": mcp_url}], max_turns=1)
     assert result["subtype"] == "error_max_turns" and result["is_error"] is False and result["reason"] == "max_steps"
+    # a budget of one runs one round of calls (Realtime Harness 0.2.0; 0.1.0 ran none): the first call is run and
+    # answered, and the turn ends when the model asks for a second, which is shown and never run
+    assert kinds(events) == ["system/init", "tool_use", "tool_result", "tool_use", "result"]
     assert [c["name"] for e in events if e["type"] == "assistant" for c in e["message"]["content"]
-            if c["type"] == "tool_use"] == ["mcp__desk__step"]
+            if c["type"] == "tool_use"] == ["mcp__desk__step", "mcp__desk__step"]
     kept = json.loads((tmp_path / ".harness" / "realtime" / result["session_id"] / "items.json").read_text(encoding="utf-8"))
     # the call the budget cut off was never answered, and a replayed call with no answer stalls a provider
-    assert [i["type"] for i in kept] == ["message"]
+    assert [i["type"] for i in kept] == ["message", "function_call", "function_call_output"]
 
 
 @pytest.mark.parametrize("reason", ["content_filter", "max_output_tokens"])

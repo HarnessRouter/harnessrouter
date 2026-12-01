@@ -5674,7 +5674,7 @@ The realtime base offers `gemini-3.8-live` beside `gpt-realtime-2.1` (the defaul
 | The same, with an ephemeral token per provider connection, minted by a stand-in server with the key | The same checks | **11/11**, one token per connection |
 | A typed turn on the raw Live API | Tool call declared `BLOCKING`, a follow-up that replays the call | One turn per question; the follow-up answered from the replayed call |
 | The same harness, one call held 11.5 minutes on one ephemeral token | A question, silence past Gemini's ten-minute connection lifetime, a second question | Gemini closed the connection at 10:00 (1011); the session resumed on the same token 1.1 s later, and the second answer came from the first |
-| This instance's own column (the gateway, the runner's relay route, the console, on the test instance) | Not run: the image pins Realtime Harness 0.1.0, which has no Gemini Live, until a release that has it is locked | **not yet measured** |
+| This instance's own column (the gateway, the runner's relay route, the console, on the test instance) | Not run yet: the image's lock pins Realtime Harness 0.2.0, which has Gemini Live; this build is to be deployed on the test instance and run there | **not yet measured** |
 
 The harness's reports are in its repository (`docs/reports/realtime-checks-gemini-3.8-live-2026-11-30.json` and
 `…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.

@@ -1070,10 +1070,11 @@ if have != sys.argv[1]:
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
 # two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
 # "License"), so the venv holds none of them.
-REALTIME_PIN="${HR_REALTIME_VERSION:-0.1.0}"; REALTIME_PIN="${REALTIME_PIN#v}"
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.2.0}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
-REALTIME_SPEC="${HR_REALTIME_SPEC:-realtime-harness @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v${REALTIME_PIN}/realtime_harness-${REALTIME_PIN}-py3-none-any.whl}"
+# The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
+REALTIME_SPEC="${HR_REALTIME_SPEC:-realtime-harness[gemini] @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v${REALTIME_PIN}/realtime_harness-${REALTIME_PIN}-py3-none-any.whl}"
 REALTIME_REQS=("$REALTIME_SPEC")
 install_realtime() {
   # A failed install leaves NO venv behind: the executable is the definition of installed.
@@ -1086,6 +1087,8 @@ from realtime_harness.credentials import Connection  # noqa: F401
 from realtime_harness.textturn import Listener, TurnResult, run_text_turn  # noqa: F401
 from realtime_harness.tools import ToolExecutor  # noqa: F401
 import mcp, pipecat, websockets  # noqa: F401
+import google.genai  # noqa: F401  # a call on a Gemini Live model
+from realtime_harness import gemini  # noqa: F401  # a typed turn on one
 ' || { rm -rf "$TOOLS/realtime-venv"; return 1; }
   # the version it reports is the one pinned (an override says it is unverified, and is still checked), and
   # the command a relayed call's harness is started with is there

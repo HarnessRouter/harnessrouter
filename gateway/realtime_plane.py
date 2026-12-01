@@ -525,23 +525,39 @@ class GeminiRealtime:
     record or line: what leaves here is the ephemeral token, good for one session of one model.
 
     It is a relayed call's provider credential (HarnessRealtime.credential), never a browser's: Gemini has no
-    WebRTC, and a Realtime Harness carries every Gemini call."""
+    WebRTC, and a Realtime Harness carries every Gemini call.
+
+    Which connection: the one the instance routes the call's model to (`routed`, the gateway's model map: the
+    Keys page's "Which key serves each model"), so a call and a typed turn on the same setup use the same key.
+    HR_REALTIME_GOOGLE_INTEGRATION names one instead; with neither, the first Google connection with a key."""
 
     name = "gemini"
     runs_tools = False
 
     def __init__(self, integrations: typing.Callable[[], typing.Awaitable[list[dict]]], *, integration: str = "",
-                 ttl_s: int = 0):
+                 ttl_s: int = 0, routed: typing.Callable[[str], typing.Awaitable[str]] | None = None):
         self._integrations = integrations
+        self._routed = routed
         self.integration = integration or os.environ.get("HR_REALTIME_GOOGLE_INTEGRATION", "").strip()
         self.ttl_s = ttl_s or SECRET_TTL_S
 
-    async def configured(self) -> bool:
-        """Whether a token can be minted at all: the instance has a Google AI Studio connection with a key."""
-        return pick_google(await self._integrations(), self.integration) is not None
+    async def _connection(self, model: str) -> dict | None:
+        integrations = await self._integrations()
+        if self.integration or self._routed is None:
+            return pick_google(integrations, self.integration)
+        try:
+            name = str(await self._routed(model or GEMINI_MODEL) or "")
+        except Exception:  # noqa: BLE001 — unread is not a route: nothing is minted on a guess
+            return None
+        # no route: no connection serves the model (none has a key, or the model is switched off), as for a typed turn
+        return pick_google(integrations, name) if name else None
+
+    async def configured(self, model: str = "") -> bool:
+        """Whether a token can be minted for `model`: a Google AI Studio connection with a key serves it."""
+        return await self._connection(model) is not None
 
     async def mint(self, spec: CallSpec) -> Minted:
-        integ = pick_google(await self._integrations(), self.integration)
+        integ = await self._connection(spec.model)
         if not integ:
             raise ProviderError(503, GEMINI_NOT_SET_UP)
         key = str((integ.get("config") or {}).get("api_key") or "").strip()
@@ -669,7 +685,7 @@ class HarnessRealtime:
             harness["transcription_model"] = TRANSCRIBE
         model = spec.model or self.model
         # a Gemini call is refused here, before the harness is asked, when no token could be minted for it
-        if is_gemini(model) and (self._gemini is None or not await self._gemini.configured()):
+        if is_gemini(model) and (self._gemini is None or not await self._gemini.configured(model)):
             raise ProviderError(503, GEMINI_NOT_SET_UP)
         status, doc = await self._ask("POST", "/v1/realtime/sessions", {
             "transport": "websocket", "model": model, "harness": harness, "upstream": {"url": url, "token": token}})

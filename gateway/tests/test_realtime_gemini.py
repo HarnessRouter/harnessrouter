@@ -159,6 +159,50 @@ def test_an_answer_without_a_token_is_not_handed_on(g, monkeypatch):
     assert e.status_code == 502 and "without a token" in str(e.detail)
 
 
+# ── which Google connection a call uses ─────────────────────────────────────────────────────────
+OTHER_KEY = "SENTINEL-the-other-google-key"
+
+
+def test_a_call_uses_the_connection_the_model_is_routed_to_as_a_typed_turn_does(g, monkeypatch):
+    # two Google connections, the older one first: the model map routes gemini-3.8-live to the second
+    g.connections.insert(0, {"name": "Google AI Studio", "provider": "google", "config": {"api_key": OTHER_KEY}})
+    routes = {MODEL: "Gemini Live (test)"}
+
+    async def routed(model):
+        return routes.get(model, "")
+    g.gemini._routed = routed
+    sid = g.create_gemini()["session_id"]
+    g.upstream(sid)
+    assert g.google.calls[-1].headers["x-goog-api-key"] == GOOGLE_KEY
+    routes[MODEL] = "Google AI Studio"                               # routed elsewhere: that key, from the next mint
+    g.upstream(sid)
+    assert g.google.calls[-1].headers["x-goog-api-key"] == OTHER_KEY
+
+
+def test_a_model_no_connection_is_routed_for_starts_no_call(g):
+    async def routed(model):
+        return ""                                                    # switched off, or no Google key serves it
+    g.gemini._routed = routed
+    e = _refused(g.create_gemini)
+    assert e.status_code == 503 and rp.GEMINI_NOT_SET_UP in str(e.detail) and g.rth.calls == []
+
+
+def test_the_instance_may_name_the_connection_outright(monkeypatch):
+    monkeypatch.setenv("HR_REALTIME_GOOGLE_INTEGRATION", "Gemini Live (test)")
+    g = GeminiRelay(monkeypatch)
+    g.connections.insert(0, {"name": "Google AI Studio", "provider": "google", "config": {"api_key": OTHER_KEY}})
+
+    async def connections():
+        return g.connections
+
+    async def routed(model):
+        return "Google AI Studio"
+    g.gemini = g.provider._gemini = rp.GeminiRealtime(connections, routed=routed)
+    sid = g.create_gemini()["session_id"]
+    g.upstream(sid)
+    assert g.google.calls[-1].headers["x-goog-api-key"] == GOOGLE_KEY
+
+
 # ── what a Gemini call is billed ────────────────────────────────────────────────────────────────
 def test_a_gemini_call_is_billed_its_tokens_at_googles_prices(g):
     sid = g.create_gemini()["session_id"]
@@ -182,6 +226,19 @@ def test_the_app_wires_gemini_live_into_the_relayed_calls(monkeypatch):
     os.environ.setdefault("HR_BACKING", "local")
     import app as gw
     assert isinstance(gw._REALTIME_GEMINI, rp.GeminiRealtime)
+    # the call's connection is the model map's, the one a typed turn on the setup is given
+    conns = [{"name": "Google AI Studio", "provider": "google", "config": {"api_key": "a"}},
+             {"name": "Gemini Live (test)", "provider": "google", "config": {"api_key": "b"}}]
+
+    async def docs(*_a, **_k):
+        return conns
+
+    async def stored():
+        return {MODEL: "Gemini Live (test)"}
+    monkeypatch.setattr(gw, "_integrations_doc", docs)
+    monkeypatch.setattr(gw, "_model_map_doc", stored)
+    assert asyncio.run(gw._REALTIME_GEMINI._connection(MODEL))["name"] == "Gemini Live (test)"
+    assert asyncio.run(gw._mapped_integration_conn("realtime", MODEL))["name"] == "integration:Gemini Live (test)"
     if isinstance(gw.REALTIME.provider, rp.HarnessRealtime):
         assert gw.REALTIME.provider._gemini is gw._REALTIME_GEMINI
     assert OPERATOR_KEY and UPSTREAM_TOKEN          # (imported for the Relay world's own checks)

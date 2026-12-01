@@ -27907,8 +27907,13 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
 
 _REALTIME_AZURE = realtime_plane.AzureRealtime(lambda: _integrations_doc(), sign_in=lambda conn: _entra_token(conn))
 # A call on a Gemini Live model is minted on the instance's Google AI Studio connection (an ephemeral token per
-# connection of the call); the harness relays it like any other.
-_REALTIME_GEMINI = realtime_plane.GeminiRealtime(lambda: _integrations_doc())
+# connection of the call); the harness relays it like any other. The connection is the one the model map routes the
+# model to, as for a typed turn on the same setup.
+async def _realtime_route_of(model: str) -> str:
+    return str((await _effective_model_map()).get(model) or "")
+
+
+_REALTIME_GEMINI = realtime_plane.GeminiRealtime(lambda: _integrations_doc(), routed=lambda m: _realtime_route_of(m))
 if realtime_plane.PROVIDER not in ("azure", "harness"):
     print(f"[realtime] HR_REALTIME_PROVIDER is {realtime_plane.PROVIDER!r}, which is neither azure nor harness: "
           "calls are relayed by the harness", flush=True)

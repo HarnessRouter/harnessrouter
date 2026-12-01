@@ -52,7 +52,11 @@ default.
 | `gemini-3.8-live` | **Google AI Studio**, with a Gemini API key | The Realtime Harness's eleven realtime checks, on the Gemini API (2026-11-30) |
 
 A setup's model picks the connection: a Gemini Live model is reached on the instance's Google AI
-Studio connection, `gpt-realtime-2.1` on its Azure OpenAI one.
+Studio connection, `gpt-realtime-2.1` on its Azure OpenAI one. With more than one connection of that
+kind, the model is served by the one chosen under **Keys**, "Which key serves each model" (the
+integrations document's `model_map`), else by the first that can serve it; a typed turn and a call on
+the same setup use the same one. `HR_REALTIME_GOOGLE_INTEGRATION` names the Google connection for
+calls outright.
 
 **Azure OpenAI.** The model id is the name of the deployment.
 
@@ -100,17 +104,18 @@ docker run -e HR_BACKENDS=claude,codex,realtime ...
 ```
 
 The installer builds a virtual environment of its own at
-`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 67 distributions,
+`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 76 distributions,
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.1.0, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.2.0, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-Gemini Live needs a Realtime Harness release that speaks it, installed with its `gemini` extra
-(Google's `google-genai`, Apache-2.0, for calls). 0.1.0 does not: on it, a typed turn on
-`gemini-3.8-live` fails at once with "The Realtime Harness installed on this instance does not run
-Gemini Live models", before anything is minted, and so does a call's first connection.
+It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
+on. A Realtime Harness older than 0.2.0, set with `HR_REALTIME_VERSION` or `HR_REALTIME_SPEC`, does
+not speak Gemini Live: on it, a typed turn on `gemini-3.8-live` fails at once with "The Realtime
+Harness installed on this instance does not run Gemini Live models", before anything is minted,
+and so does a call's first connection.
 
 Set `HR_REALTIME_SPEC` to install the package from somewhere else (a fork, a mirror). Such an
 install is not covered by the lock, and the start log says it is not verified.
@@ -126,7 +131,9 @@ The Realtime Harness is Apache-2.0 and Pipecat is BSD-2-Clause. Pipecat's core i
 two LGPL packages, `soxr` and `num2words` (with its `docopt`), which the harness does not use: it
 stands in for `soxr` when that is absent (RealtimeHarness 0.1.0, `standins.py`), and never
 imports `num2words`. The lock leaves all three out, and the venv is installed with `--no-deps`,
-so it holds none of them.
+so it holds none of them. The `gemini` extra adds `google-genai`, `google-auth`, `requests`,
+`tenacity` and `distro` (Apache-2.0), `urllib3` and `charset-normalizer` (MIT), and `pyasn1` and
+`pyasn1-modules` (BSD-2-Clause).
 
 ## Sessions, instructions, tools
 
@@ -467,7 +474,7 @@ relay route, session replay, the session file read as a claim, tool policy, skil
 unavailable servers, the step budget, a response the provider ends incomplete, a refused mint, a
 turn that reaches its time, one stopped by SIGTERM and one killed after a tool call.
 `runner/tests/test_realtime_gemini_driver.py` runs a typed turn on a scripted Gemini Live provider,
-on a Realtime Harness that speaks it (it skips on 0.1.0).
+on the Realtime Harness the lock pins (it skips on one older than 0.2.0).
 
 None of them establishes a live provider column. The Realtime Harness's own realtime checks ran
 live on Azure OpenAI and on Gemini Live (its README); this instance's own column has not run for

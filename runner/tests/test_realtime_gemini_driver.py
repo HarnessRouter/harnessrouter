@@ -13,8 +13,8 @@ What these pin:
   a second turn replays the first, the tool call and its result as parts of the earlier turns
   a Realtime Harness that predates Gemini Live fails a google turn in words, before anything is minted
 
-They run on a Realtime Harness that speaks Gemini Live (its `gemini` module), and skip on one that does not, such as
-the 0.1.0 the image pins today: the scripted provider below needs no key.
+They run on a Realtime Harness that speaks Gemini Live (its `gemini` module, 0.2.0 on), the one docker/locks/realtime.lock.txt
+pins, and skip on one that does not: the scripted provider below needs no key.
 """
 import asyncio
 import http.server
