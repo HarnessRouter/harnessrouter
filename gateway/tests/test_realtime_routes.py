@@ -1784,6 +1784,66 @@ def test_a_calls_command_is_sent_none_of_the_setups_secret_variables(w, monkeypa
     assert sent[3]["env"] == {"REGION": "eu-west"} and "vault-value" not in json.dumps(sent[3])
 
 
+STUDIO = {"id": "henv_" + "c" * 32, "slug": "content-studio", "entry": "python3 render.py", "version": 3,
+          "path": "/env/content-studio"}
+
+
+def _setup_environment(w, monkeypatch, answer=None) -> list[tuple]:
+    """chrn_a names an environment, read as a task reads it (_environment_for_turn): STUDIO, or what `answer` gives
+    (an exception it raises). Returns each read, (org, id)."""
+    w.graph["chrn_a"]["environment"] = STUDIO["id"]
+    reads: list[tuple] = []
+
+    async def for_turn(org, env_id):
+        reads.append((org, env_id))
+        got = answer() if answer else dict(STUDIO)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    monkeypatch.setattr(gw, "_environment_for_turn", for_turn)
+    return reads
+
+
+def test_a_calls_command_runs_with_the_setups_environment_and_its_instructions_say_where_it_is(w, monkeypatch):
+    """A typed turn on a Realtime setup runs its commands with the setup's environment; a call's command is handed
+    to the runner naming the same layer, every command, as a turn's runner request names it, and the call's
+    instructions carry the environment's section in a typed turn's words."""
+    reads = _setup_environment(w, monkeypatch)
+    out = w.create()
+    said = w.rth.body()["harness"]["instructions"]
+    assert gw.call_shell.environment_section(STUDIO) in said and "`/env/content-studio`" in said
+    assert "How the project is run: `python3 render.py`" in said
+    cred = _shell_cred(w)
+    assert _run(cred, "python3 -c 'import moviepy'")["isError"] is False
+    assert _run(cred, "command -v ffmpeg")["isError"] is False
+    first, second = _execs(w)
+    want = {"id": STUDIO["id"], "slug": "content-studio", "entry": "python3 render.py"}
+    assert first[3]["environment"] == want and second[3]["environment"] == want
+    assert first[2] == out["session_id"]
+    assert set(reads) == {(ORG, STUDIO["id"])}                 # the harness's own organization's environment
+    # a setup that names none: nothing named to the runner, nothing said in the instructions
+    w.who = dict(KEY_B)
+    w.create("chrn_b")
+    assert "Project environment" not in w.rth.body()["harness"]["instructions"]
+    _run(_shell_cred(w), "true")
+    assert "environment" not in _execs(w)[-1][3] and len(_execs(w)) == 3
+
+
+@pytest.mark.parametrize(("code", "status", "why"), [
+    ("environment_not_ready", 409, "ENV_NOT_READY"), ("environment_not_found", 404, "ENV_GONE"),
+    ("environment_unavailable", 502, "ENV_UNREAD")])
+def test_a_command_whose_environment_cannot_be_used_is_refused_in_words_and_never_run_without_it(w, monkeypatch, code,
+                                                                                               status, why):
+    """A typed turn naming an environment with nothing built is refused before it starts; a call's command is refused,
+    and the model reads why. Nothing runs without the layer, and the instructions say nothing of it."""
+    _setup_environment(w, monkeypatch, answer=lambda: gw.uhp_error(status, code, "not now", "environment"))
+    out = w.create()
+    assert out["run_command"] is True and "Project environment" not in w.rth.body()["harness"]["instructions"]
+    got = _run(_shell_cred(w), "python3 -c 'import moviepy'")
+    assert got["isError"] is True and got["content"][0]["text"] == f"The command was not run: {getattr(gw.call_shell, why)}."
+    assert _execs(w) == [] and "rt_workspace_changed" not in w.graph[out["call_id"]]
+
+
 def test_a_command_the_runner_refuses_is_said_to_the_model(w):
     w.exec_answer = lambda body: httpx.Response(409, json={"detail": "a turn is running in this task"})
     w.create()
