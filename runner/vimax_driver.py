@@ -1,0 +1,340 @@
+"""One turn of ViMax's agent loop, as a runner subprocess.
+
+Spawned per turn by server.py with the job in its environment, the one-process-per-turn contract every
+other backend keeps: the runner reads NDJSON off stdout, and a stop is a SIGTERM, then a kill after a
+grace.
+
+ViMax (github.com/HKUDS/ViMax, MIT) is imported and run as it is. Nothing of it is copied here and
+none of its files is changed. What this driver does around it:
+
+THE CONVERSATION IS A FILE IN THE WORKSPACE: `.harness/vimax/<session>/history.json`. ViMax keeps a
+conversation in its loop object (`AgentLoop.history`, a list of the person's messages and its own
+answers) and nowhere else, so a process that lives for one turn would start every turn knowing
+nothing. The driver puts the list back before the turn and writes it after. ViMax's own state (its
+session index, its plan, its artifacts) is already on disk, under `.vimax/` and `.working_dir/` in the
+workspace, and is found again by ViMax itself.
+
+The file is in the workspace, where ViMax's own tools can write, so it is read as a claim: only a
+message with a role ViMax's history holds and text for its content is put back. Anything else is left
+out and the turn says how many (system/notice).
+
+THE EVENTS ARE CLAUDE CODE'S STREAM-JSON, so the runner's passthrough normaliser reads them: one
+`tool_use` and one `tool_result` per tool call, the answer as assistant text, and a `result`.
+ViMax asks its model without streaming, so the answer arrives whole: there are no text deltas.
+
+USAGE IS THE RELAY'S. ViMax reports none, and the planning pipelines inside its tools call the model
+too. Every one of those calls goes through the turn's relay route, which sums what the provider
+reported; the result here carries an empty usage and the runner fills it (_fill_relay_usage).
+
+IMAGES AND VIDEO ARE REFUSED ON THIS BASE FOR NOW. ViMax builds its image and its video generator
+inside its render tool, from two functions of its adapter module. They reach providers this instance
+has no connection for, with a key that falls back to the model's, which here is the relay's
+placeholder. The driver replaces both functions with one that raises, so a render fails with a
+sentence the model can pass on and no request leaves this process.
+
+A DISABLED TOOL IS NOT OFFERED: it is taken out of ViMax's registry before the turn, so the model is
+never told it exists. ViMax's shell tool is off on this base whatever the harness says (ViMax's own
+switch for it is left unset).
+
+MCP SERVERS AND SKILLS ARE NOT USED YET. ViMax has no MCP client and reads no skills. A harness that
+carries either is told so in `system/mcp_unavailable` and `system/skills_unavailable`, and the turn
+runs without them.
+
+A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP, and a SIGTERM ends it the same way: the history is saved
+with a line that says the turn was stopped, and the result is out before the runner kills the
+process. A pipeline that was running in a thread cannot be stopped from here, so the process leaves
+without waiting for it.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import pathlib
+import re
+import signal
+import sys
+import time
+import uuid
+
+# The turn's clock. The runner's starts at the spawn, a moment before this line.
+_STARTED = time.monotonic()
+
+# The turn ends itself this long before the runner's cap, so its history is saved and its result is
+# out before the runner stops the process.
+STOP_MARGIN_S = 3.0
+_SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
+# The roles ViMax's own history holds: the person, its answers, and the summary its compactor leaves.
+_ROLES = ("user", "assistant", "system")
+STOPPED_NOTE = "[This turn was stopped before it finished.]"
+NO_MEDIA = ("Image and video generation is not connected on this harness yet, so nothing was rendered "
+            "and nothing was charged. The plan and the script are kept.")
+
+
+def _emit(ev: dict) -> None:
+    print(json.dumps(ev, default=str), flush=True)
+
+
+# ── the conversation, between turns ───────────────────────────────────────────────────────────
+def history_path(cwd: pathlib.Path, sid: str) -> pathlib.Path:
+    return cwd / ".harness" / "vimax" / sid / "history.json"
+
+
+def well_formed(raw) -> tuple[list[dict], int]:
+    """(the messages that can be put back, how many entries were left out)."""
+    if not isinstance(raw, list):
+        return [], 0
+    kept: list[dict] = []
+    for it in raw:
+        if (isinstance(it, dict) and it.get("role") in _ROLES and isinstance(it.get("content"), str)):
+            kept.append({"role": it["role"], "content": it["content"]})
+    return kept, len(raw) - len(kept)
+
+
+def load_history(cwd: pathlib.Path, sid: str) -> tuple[list[dict], int]:
+    try:
+        raw = json.loads(history_path(cwd, sid).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [], 0
+    return well_formed(raw)
+
+
+def save_history(cwd: pathlib.Path, sid: str, history: list) -> None:
+    """Written beside and renamed, so a turn killed while writing leaves the file it had."""
+    kept, _ = well_formed(history)
+    path = history_path(cwd, sid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# ── ViMax, as it is, with what a turn on this base needs ──────────────────────────────────────
+class Instructions:
+    """ViMax's own prompt builder, with the harness's instructions as one more part of the system
+    prompt. Everything else is ViMax's: the loop calls `build_parts` and `trace`, and both are passed on."""
+
+    def __init__(self, inner, text: str, part_type) -> None:
+        self._inner, self._text, self._part = inner, text.strip(), part_type
+
+    def build_parts(self, user_input: str) -> list:
+        parts = list(self._inner.build_parts(user_input))
+        if self._text:
+            # before the person's request, which ViMax keeps last and leaves out of the system prompt
+            at = next((i for i, p in enumerate(parts) if getattr(p, "id", "") == "request.user"), len(parts))
+            parts.insert(at, self._part("harness.instructions", "Instructions from the owner of this agent",
+                                        self._text, "stable", "agent", True))
+        return parts
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def withhold(registry, names: list[str]) -> list[str]:
+    """Take the named tools out of ViMax's registry; -> the ones that were there. The registry has no
+    method for it, so its two tables are edited: a tool that is not in them is not listed to the model
+    and cannot be run by name or by alias."""
+    gone = []
+    for name in names:
+        canonical = registry.resolve_name(str(name))
+        if registry._specs.pop(canonical, None) is not None:
+            gone.append(canonical)
+            for alias in [a for a, target in registry._aliases.items() if target == canonical]:
+                registry._aliases.pop(alias, None)
+    return gone
+
+
+def refuse_media(adapters) -> None:
+    """Replace the two functions ViMax's render tool builds its generators from (see the top of this file)."""
+    def refused(*_a, **_k):
+        raise RuntimeError(NO_MEDIA)
+    for name in ("_build_image_generator", "_build_video_generator"):
+        if not callable(getattr(adapters, name, None)):
+            raise RuntimeError(f"ViMax's adapter module has no {name}: this driver was written for another version")
+        setattr(adapters, name, refused)
+
+
+def load_vimax(src: str):
+    """ViMax's modules, from its source tree. Its modules are top-level names there, as its own entry
+    points import them."""
+    if src and src not in sys.path:
+        sys.path.insert(0, src)
+    import agent_runtime
+    from agent_runtime import prompts, vimax_adapters
+    return agent_runtime, prompts, vimax_adapters
+
+
+def runtime_for(job: dict, cwd: pathlib.Path, llm=None):
+    """ViMax's loop for this turn -> (loop, tools withheld). `llm` is injectable for tests, in place of
+    ViMax's client and the address it reads from the environment."""
+    agent_runtime, prompts, adapters = load_vimax(str(job.get("src") or ""))
+    refuse_media(adapters)
+    loop = agent_runtime.build_runtime(cwd, llm=llm)
+    # ViMax reads its two prompt files from the workspace first and its own package second. The
+    # workspace is the task's, where its tools write: the package's are the ones this base runs on.
+    loop.prompt_builder.prompt_dir = pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts"
+    loop.prompt_builder = Instructions(loop.prompt_builder, str(job.get("agent_doc") or ""), prompts.PromptPart)
+    gone = withhold(loop.tool_registry, ["run_shell", *[str(t) for t in job.get("tools_disabled") or []]])
+    return loop, gone
+
+
+# ── one turn ──────────────────────────────────────────────────────────────────────────────────
+def _cap(job: dict) -> float | None:
+    try:
+        cap = float(job.get("timeout_seconds") or 0)
+    except (TypeError, ValueError):
+        return None
+    return cap if cap > 0 else None
+
+
+def _result_text(result: dict) -> str:
+    return str(result.get("content") if result.get("content") is not None else "")
+
+
+async def _run(job: dict, emit, llm=None, started: float | None = None) -> dict:
+    cwd = pathlib.Path(str(job.get("cwd") or ".")).resolve()
+    os.chdir(cwd)          # ViMax's configuration and its tools resolve paths against the current directory
+    asked = str(job.get("resume_session_id") or "")
+    sid = asked if _SID_RE.fullmatch(asked) else uuid.uuid4().hex
+    model = str(job.get("model") or "")
+    text = str(job.get("prompt") or "")
+    emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
+
+    servers = [s for s in job.get("mcp_servers") or [] if isinstance(s, dict) and s.get("name")]
+    if servers:
+        emit({"type": "system", "subtype": "mcp_unavailable", "servers": [{"name": str(s["name"])} for s in servers]})
+    skills = [s for s in job.get("skills") or [] if isinstance(s, dict) and s.get("name")]
+    if skills:
+        emit({"type": "system", "subtype": "skills_unavailable",
+              "skills": [{"name": str(s["name"]), "reason": "this base does not read skills"} for s in skills]})
+
+    loop, _gone = runtime_for(job, cwd, llm)
+    history, left_out = load_history(cwd, sid)
+    if left_out:
+        emit({"type": "system", "subtype": "notice",
+              "text": f"{left_out} entr{'y' if left_out == 1 else 'ies'} of the saved conversation could not "
+                      "be read and were left out."})
+    loop.history = history
+
+    started = _STARTED if started is None else started
+    cap = _cap(job)
+    margin = min(STOP_MARGIN_S, cap / 4) if cap else STOP_MARGIN_S
+    stop = asyncio.Event()
+    stopped: list[str] = []
+    aio = asyncio.get_running_loop()
+
+    def halt(why: str) -> None:
+        if not stopped:
+            stopped.append(why)
+        stop.set()
+
+    final: list[str] = []
+    failed: list[str] = []
+
+    async def body() -> None:
+        async for ev in loop.stream_events(text):
+            kind = ev.get("type")
+            if kind == "tool_start":
+                tool = ev.get("tool") or {}
+                args = tool.get("arguments")
+                emit({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": str(tool.get("id") or ""), "name": str(tool.get("name") or ""),
+                     "input": args if isinstance(args, dict) else {"arguments": args}}]}})
+                calls.append(str(tool.get("id") or ""))
+            elif kind == "tool_result":
+                res = ev.get("tool_result") or {}
+                emit({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": calls.pop(0) if calls else "",
+                     "is_error": not bool(res.get("ok")), "content": _result_text(res)}]}})
+            elif kind == "token":
+                said = str(ev.get("delta") or "")
+                if said:
+                    final.append(said)
+                    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
+            elif kind == "error":
+                failed.append(str(ev.get("message") or "The turn failed."))
+            # turn, status, tool_progress, terminal, prompt_trace, done, session: ViMax's own account of
+            # its progress, which has no place in the stream the runner reads yet
+
+    # ViMax runs a turn's tool calls one after another and reports each result after its start, so the
+    # result that arrives belongs to the oldest call still open. Its result event carries no call id.
+    calls: list[str] = []
+    timer = aio.call_later(max(started + cap - margin - time.monotonic(), 0.0), halt, "timeout") if cap else None
+    try:
+        aio.add_signal_handler(signal.SIGTERM, halt, "cancelled")
+        on_term = True
+    except (ValueError, RuntimeError, NotImplementedError):       # not the main thread, or no signals here
+        on_term = False
+    turn = asyncio.ensure_future(body())
+    halted = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({turn, halted}, return_when=asyncio.FIRST_COMPLETED)
+        halted.cancel()
+        if not turn.done():
+            turn.cancel()
+            await asyncio.wait({turn}, timeout=0.5)
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if on_term:
+            aio.remove_signal_handler(signal.SIGTERM)
+
+    crashed = turn.exception() if turn.done() and not turn.cancelled() else None
+    out = {"type": "result", "session_id": sid, "usage": {}}
+    answer = "".join(final)
+    if stopped and (not turn.done() or turn.cancelled()):
+        # ViMax writes a turn into its history only when the turn ends, so a stopped one would leave no
+        # trace: the next turn would not know the person had asked. The request is kept, with a line in
+        # place of the answer.
+        for call_id in calls:
+            emit({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": call_id, "is_error": True, "content": "cancelled"}]}})
+        loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": STOPPED_NOTE}])
+        out.update(subtype="incomplete", is_error=False, result=answer, reason=stopped[0])
+    elif crashed is not None:
+        out.update(subtype="error", is_error=True, reason="harness_error",
+                   result=f"The turn failed ({type(crashed).__name__}).")
+    elif failed:
+        # ViMax's own word that the turn failed: its model call was refused, or its tool loop ran out.
+        # It has written the request and that sentence into its history itself.
+        out.update(subtype="error", is_error=True, reason="provider_error", result=failed[-1])
+    else:
+        out.update(subtype="success", is_error=False, result=answer)
+    save_history(cwd, sid, loop.history)
+    emit(out)
+    return out
+
+
+def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None) -> dict:
+    """Run one turn and emit its events; returns the result event."""
+    return asyncio.run(_run(job, emit, llm, started))
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    raw = argv[0] if len(argv) == 1 else os.environ.pop("HR_DRIVER_JOB", "") if not argv else ""
+    if not raw:
+        print("usage: vimax_driver.py '<job json>' (or the job in HR_DRIVER_JOB)", file=sys.stderr)
+        return 2
+    job = json.loads(raw)
+    try:
+        result = asyncio.run(_run_and_leave(job))
+    except Exception as exc:  # noqa: BLE001 - a crash is a failed turn with its reason, never a silent exit
+        _emit({"type": "result", "subtype": "error", "is_error": True,
+               "result": f"The turn failed ({type(exc).__name__}).", "reason": "harness_error", "usage": {}})
+        return 1
+    return 0 if not result.get("is_error") else 1
+
+
+async def _run_and_leave(job: dict) -> dict:
+    """The turn, and then out: a pipeline still running in a thread would hold the interpreter until
+    it finished, long after the result was written and the runner's grace had passed."""
+    result = await _run(job, _emit, started=_STARTED)
+    if result.get("subtype") == "incomplete":
+        sys.stdout.flush()
+        os._exit(0)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

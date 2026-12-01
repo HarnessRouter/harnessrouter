@@ -1,0 +1,89 @@
+"""The vimax base: a turn of ViMax's agent loop (runner/vimax_driver.py is the turn).
+
+ViMax (github.com/HKUDS/ViMax, MIT) plans and renders a film from an idea, a script or a novel. Its
+loop asks a model which of its tools to run next: its own file, memory and todo tools, and three that
+each run a whole pipeline (narrative planning, novel planning, render).
+
+What the runner needs to know about it, kept in one place: its providers and default model, the venv
+its driver runs in and where ViMax's source is, how one turn's job is built, and how the session is
+found again.
+
+THE MODEL. ViMax's own client speaks OpenAI chat completions to the address in VIMAX_LLM_BASE_URL with
+the key in VIMAX_LLM_API_KEY, and the planning pipelines inside its tools read the same two. Both get
+the loopback relay and its placeholder, in the ENVIRONMENT, where the runner finds the turn's route
+(_relay_served_model, _relay_usage): ViMax reports no usage of its own, so the relay's count of what
+the provider said is the turn's.
+
+IMAGES AND VIDEO ARE NOT CONNECTED YET. ViMax's generators reach providers this instance holds no
+connection for, and its image and video keys fall back to the model's key, which here is the relay's
+placeholder. The driver replaces both builders with a refusal, so a render ends with a sentence and
+nothing is sent anywhere.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+
+# The providers ViMax's client can be pointed at: OpenAI chat completions on a base address.
+PROVIDERS = {"openai", "openai-api", "tokenrouter"}
+DEFAULT_MODEL = os.environ.get("VIMAX_DEFAULT_MODEL", "gpt-6.1-sol")
+PYTHON = os.environ.get("HR_VIMAX_PYTHON", "/data/agent-tools/vimax-venv/bin/python")
+# ViMax's source tree at the pinned commit: its modules are top-level names in it (agent_runtime,
+# pipelines, tools), which is how its own entry points import them.
+SRC = os.environ.get("HR_VIMAX_SRC", "/data/agent-tools/vimax-src")
+DRIVER = str(pathlib.Path(__file__).with_name("vimax_driver.py"))
+_SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
+# ViMax's own switches a harness's environment must not carry into the turn: its shell tool is off on
+# this base, and a second key would be sent to whatever address a workspace file names.
+_ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "VIMAX_VIDEO_API_KEY",
+            "VIMAX_EMBEDDING_API_KEY", "VIMAX_RERANKER_API_KEY")
+
+
+def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
+          mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None):
+    """One ViMax turn's command line, its job in the environment (driver_cmd).
+
+    `relay(base_url, api_key) -> (relay base, placeholder)` registers the turn's route. The harness's
+    instructions travel in the job: ViMax builds its own system prompt, and the driver adds them to it
+    as one more part, so nothing here reads a workspace file for them."""
+    from fastapi import HTTPException
+    pr = provider or "openai-api"
+    if pr not in PROVIDERS:
+        raise HTTPException(400, f"unknown vimax provider '{pr}' (one of {sorted(PROVIDERS)})")
+    if not auth.api_key or not auth.base_url:
+        raise HTTPException(400, "vimax needs a base_url and an API key (none configured)")
+    relay_base, token = relay(auth.base_url, auth.api_key)
+    for name in _ENV_OFF:
+        env.pop(name, None)
+    env["VIMAX_LLM_BASE_URL"] = relay_base
+    env["VIMAX_LLM_API_KEY"] = token          # the placeholder; the route is found by it
+    env["VIMAX_LLM_MODEL"] = model
+    job = {"cwd": cwd, "src": SRC, "model": model, "prompt": prompt,
+           "resume_session_id": resume_session_id or "",
+           # ViMax has no MCP client. The driver names these in system/mcp_unavailable and the turn runs
+           # without them, the remote-runtime precedent: a parameter accepted and dropped in silence is
+           # the defect this repository has met before.
+           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp")} for s in (mcp_servers or [])
+                           if isinstance(s, dict) and (s.get("url") or s.get("command"))],
+           "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
+           "timeout_seconds": timeout_seconds, "agent_doc": agent_doc or "",
+           "skills": [{"name": str(s.get("name") or "")} for s in (skills or []) if isinstance(s, dict)]}
+    return driver_cmd(PYTHON, DRIVER, job, env)
+
+
+def history_path(cwd: str, sid: str) -> pathlib.Path:
+    return pathlib.Path(cwd) / ".harness" / "vimax" / sid / "history.json"
+
+
+def session_present(cwd: str, cmd: list, sid: str) -> bool:
+    """Whether the session a turn was asked to continue is in this workspace (the runner's
+    _SESSION_PRESENT probe): its history file, the only place the conversation exists between turns."""
+    del cmd
+    if not _SID_RE.fullmatch(sid or ""):
+        return False
+    try:
+        return isinstance(json.loads(history_path(cwd, sid).read_text(encoding="utf-8")), list)
+    except (OSError, ValueError):
+        return False

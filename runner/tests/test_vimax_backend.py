@@ -1,0 +1,95 @@
+"""The vimax base, as the runner sees it (runner/vimax_backend.py).
+
+  the model's address and key in the turn's environment are the relay's and its placeholder, under the
+      names ViMax's own client reads; the connection's key is in neither the environment nor the job
+  ViMax's own switches and second keys are taken out of the environment a harness set
+  ViMax has no MCP client: the job carries the servers' names and nothing else of them
+  a provider this base cannot be pointed at, and a connection with no key, are refused before a process
+  the session is found by its history file, and only by an id that is one
+"""
+import json
+import pathlib
+import sys
+import types
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+pytest.importorskip("fastapi")
+
+import vimax_backend as vb  # noqa: E402
+
+KEY = "sk-the-connections-real-key"
+
+
+def build(env=None, **kw):
+    env = {} if env is None else env
+    seen = {}
+
+    def relay(base_url, api_key):
+        seen["relay"] = (base_url, api_key)
+        return "http://127.0.0.1:9/v1", "hr-relay-placeholder"
+
+    def driver_cmd(python, driver, job, env_):
+        seen["job"] = job
+        return [python, driver]
+
+    auth = types.SimpleNamespace(api_key=kw.pop("api_key", KEY), base_url=kw.pop("base_url", "https://api.example.com/v1"))
+    cmd = vb.build(kw.pop("provider", "openai-api"), auth, "m1", "a film", "/ws", env, relay=relay, driver_cmd=driver_cmd, **kw)
+    return cmd, env, seen
+
+
+def test_the_turn_gets_the_relay_and_its_placeholder_and_never_the_key():
+    cmd, env, seen = build()
+    assert cmd == [vb.PYTHON, vb.DRIVER]
+    assert seen["relay"] == ("https://api.example.com/v1", KEY)
+    assert env["VIMAX_LLM_BASE_URL"] == "http://127.0.0.1:9/v1"
+    assert env["VIMAX_LLM_API_KEY"] == "hr-relay-placeholder" and env["VIMAX_LLM_MODEL"] == "m1"
+    assert KEY not in json.dumps(env) and KEY not in json.dumps(seen["job"])
+    assert "hr-relay-placeholder" not in json.dumps(seen["job"])      # in the environment only, where the runner looks
+
+
+def test_vimaxs_own_switches_and_second_keys_are_taken_out_of_the_environment():
+    env = {name: "1" for name in vb._ENV_OFF}
+    env["KEPT"] = "yes"
+    _, env, _ = build(env=env)
+    assert not [name for name in vb._ENV_OFF if name in env]
+    assert env["KEPT"] == "yes"
+
+
+def test_the_job_carries_an_mcp_servers_name_and_nothing_else_of_it():
+    servers = [{"name": "weather", "url": "https://mcp.example.com", "auth": "Bearer secret-token",
+                "headers": {"authorization": "Bearer secret-token"}}, {"name": "no address"}, "not a server"]
+    _, _, seen = build(mcp_servers=servers, tools_disabled=["memory_write", ""], skills=[{"name": "pdf", "entry": "/x"}],
+                       resume_session_id="s1", timeout_seconds=600, agent_doc="Be brief.")
+    job = seen["job"]
+    assert job["mcp_servers"] == [{"name": "weather"}]
+    assert "secret-token" not in json.dumps(job)
+    assert job["tools_disabled"] == ["memory_write"] and job["skills"] == [{"name": "pdf"}]
+    assert (job["resume_session_id"], job["timeout_seconds"], job["agent_doc"]) == ("s1", 600, "Be brief.")
+    assert (job["cwd"], job["model"], job["prompt"], job["src"]) == ("/ws", "m1", "a film", vb.SRC)
+
+
+@pytest.mark.parametrize("kw", [{"provider": "anthropic"}, {"api_key": ""}, {"base_url": ""}])
+def test_what_this_base_cannot_run_on_is_refused_before_a_process(kw):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as e:
+        build(**kw)
+    assert e.value.status_code == 400
+
+
+def test_the_session_is_found_by_its_history_file(tmp_path):
+    assert vb.session_present(str(tmp_path), [], "s1") is False
+    path = vb.history_path(str(tmp_path), "s1")
+    path.parent.mkdir(parents=True)
+    path.write_text("[]", encoding="utf-8")
+    assert vb.session_present(str(tmp_path), [], "s1") is True
+    path.write_text('{"not": "a list"}', encoding="utf-8")
+    assert vb.session_present(str(tmp_path), [], "s1") is False
+    for bad in ("", "../s1", "s1\n", "a/b"):
+        assert vb.session_present(str(tmp_path), [], bad) is False
+
+
+def test_the_driver_and_the_backend_agree_on_where_the_history_is(tmp_path):
+    import vimax_driver
+    assert vimax_driver.history_path(tmp_path, "s1") == vb.history_path(str(tmp_path), "s1")
