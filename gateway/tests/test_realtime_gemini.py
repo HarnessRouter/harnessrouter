@@ -87,6 +87,28 @@ def test_a_setup_on_gemini_live_calls_on_it_and_any_other_model_calls_on_the_ins
     assert rp.call_model({}) == rp.MODEL and rp.call_model(None) == rp.MODEL
 
 
+def test_a_call_that_asks_for_a_model_runs_on_it_whatever_the_setups_and_one_no_call_takes_is_refused():
+    assert rp.call_model({"default_model": rp.MODEL}, MODEL) == MODEL
+    assert rp.call_model({"default_model": MODEL}, rp.MODEL) == rp.MODEL
+    assert rp.call_model({"default_model": MODEL}, "  ") == MODEL                   # nothing asked: the setup's own
+    for asked in ("gemini-3.8-flash", "gpt-5.4", "nonsense"):
+        e = _refused(lambda: rp.call_model({"default_model": MODEL}, asked))
+        assert e.status_code == 422 and f"'{asked}'" in str(e.detail)               # never another model instead
+
+
+def test_a_call_of_a_setup_on_the_instances_model_may_run_on_gemini_live_and_is_minted_and_billed_for_it(g):
+    out = asyncio.run(g.svc.create(P, HID, HV, rp.SessionBody(model=MODEL, max_minutes=10)))
+    sid = out["session_id"]
+    assert out["model"] == MODEL and g.rth.body()["model"] == MODEL
+    rec = g.records[sid]
+    assert rec["model"] == MODEL and float(rec["rt_usd_per_min"]) == rp.USD_PER_MIN_GEMINI
+    assert g.upstream(sid)["provider"] == "gemini" and g.google.body()["bidiGenerateContentSetup"]["model"] == f"models/{MODEL}"
+    assert g.az.calls == []
+    g.now[0] = T0 + 90
+    want = (200 * 0.75 + 600 * 3.00 + 200 * 0.75 + 50 * 4.50 + 250 * 12.00) / 1_000_000   # TURNS at Google's prices
+    assert g.end(sid)["spend_usd"] == pytest.approx(round(want, 6))
+
+
 def test_a_gemini_call_is_placed_on_the_harness_for_its_model_with_its_clock_rate(g):
     out = g.create_gemini(max_minutes=10)
     sid = out["session_id"]

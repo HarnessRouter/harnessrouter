@@ -1164,6 +1164,95 @@ def test_a_typed_turn_on_a_realtime_setup_is_checked_against_its_call_before_any
     assert "backend == realtime_plane.KIND and not branching" in src[at - 120:at]
 
 
+# ── each call of a task on its own model ────────────────────────────────────────────────────────
+GEMINI = rp.GEMINI_MODEL
+GOOGLE_KEY = "SENTINEL-google-key-never-leaves"
+
+
+def _with_gemini(w):
+    """The instance also holds a Google AI Studio connection, and a call on Gemini Live is placed through it."""
+    w.connections.append({"name": "Gemini Live (test)", "provider": "google",
+                          "config": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                                     "api_key": GOOGLE_KEY}})
+    w._mp.setattr(gw.REALTIME, "provider", rp.HarnessRealtime(
+        gw._REALTIME_AZURE, key=lambda: OPERATOR_KEY, base=RTH, public=PUBLIC,
+        upstream=lambda sid: gw._realtime_upstream_of(sid), gemini=gw._REALTIME_GEMINI))
+
+
+def _spoken(w, out, rid, said, answer, model):
+    """What the harness recorded of one spoken exchange of a call, on the model it was said by."""
+    w.harness_call(out)["responses"].append({**_turn_events(rid, said=said, answer=answer, with_tool=False)[1], "model": model})
+
+
+def test_each_call_of_a_task_runs_on_the_model_it_asks_for_and_hears_what_was_said_on_another(w):
+    _with_gemini(w)
+    first = w.create()                                # no model asked: the setup's own (it names none: the instance's)
+    sid = first["session_id"]
+    assert first["model"] == rp.MODEL and w.rth.body()["model"] == rp.MODEL
+    _spoken(w, first, "resp_h1", "What is the code word?", "It is pineapple.", rp.MODEL)
+    w.now[0] += 30
+    w.end(sid)
+    # the next call of the same task asks for Gemini Live
+    second = w.create(session_id=sid, model=GEMINI)
+    assert second["session_id"] == sid and second["continued"] is True and second["model"] == GEMINI
+    placed = w.rth.body()
+    assert placed["model"] == GEMINI
+    # the earlier conversation reaches the new model: what was said on the first, in the call's instructions
+    assert "user: What is the code word?\nassistant: It is pineapple." in placed["harness"]["instructions"]
+    rec = w.graph[second["call_id"]]
+    assert rec["model"] == GEMINI and float(rec["rt_usd_per_min"]) == rp.USD_PER_MIN_GEMINI
+    assert json.loads(rec["rt_ref"])["model"] == GEMINI                     # what its usage is priced by
+    assert rec["rt_prev"] == rp.turn_id(first["call_id"], "resp_h1")        # its first turn follows the first call's
+    assert w.graph[sid]["model"] == GEMINI                                  # the task says the model it is on now
+    _spoken(w, second, "resp_g1", "Spell it.", "P-I-N-E-A-P-P-L-E.", GEMINI)
+    w.now[0] += 30
+    w.end(sid)
+    # each turn kept on the model that said it, in the order said
+    turns = w.turns(sid)
+    assert [(t["assistant"], t["model"], t["served_model"]) for t in turns] == [
+        ("It is pineapple.", rp.MODEL, rp.MODEL), ("P-I-N-E-A-P-P-L-E.", GEMINI, GEMINI)]
+    # each call billed at its own model's prices: 10 tokens in and 5 out
+    first_usd = (10 * rp.USD_PER_M["text_in"] + 5 * rp.USD_PER_M["text_out"]) / 1e6
+    second_usd = (10 * rp.USD_PER_M_GEMINI["text_in"] + 5 * rp.USD_PER_M_GEMINI["text_out"]) / 1e6
+    assert [u[2] for u in w.usage] == [pytest.approx(first_usd), pytest.approx(second_usd)]
+    assert [u[3]["task_id"] for u in w.usage] == [sid, sid]
+    # a typed turn on the task afterwards hears both calls, and goes on from the model the last one was on
+    prompt = asyncio.run(gw._realtime_typed_turn(sid, "And backwards?"))
+    assert "It is pineapple." in prompt and "P-I-N-E-A-P-P-L-E." in prompt and prompt.endswith("And backwards?")
+    last = asyncio.run(gw._session_turns_data(sid))["last_response_id"]
+    assert last == rp.turn_id(second["call_id"], "resp_g1") and asyncio.run(gw._resp_get(last))["model"] == GEMINI
+    assert asyncio.run(gw._resolve_model_policy(GEMINI, w.graph["chrn_a"], rp.KIND, ORG)) == GEMINI
+    seen = json.dumps(w.graph, default=str) + json.dumps(w.cards, default=str) + json.dumps(second)
+    assert GOOGLE_KEY not in seen and AZURE_KEY not in seen
+
+
+def test_a_call_names_its_model_back_and_the_setups_own_model_still_answers_when_it_names_none(w):
+    _with_gemini(w)
+    w.graph["chrn_a"]["default_model"] = GEMINI
+    assert w.create()["model"] == GEMINI                      # the setup's own
+    out = w.create(model=rp.MODEL)                            # a call of it on the instance's model instead
+    assert out["model"] == rp.MODEL and w.rth.body()["model"] == rp.MODEL and w.graph[out["call_id"]]["model"] == rp.MODEL
+    assert float(w.graph[out["call_id"]]["rt_usd_per_min"]) == rp.USD_PER_MIN
+
+
+@pytest.mark.parametrize("model,why", [
+    ("gpt-5.4", "a chat model, served here, that no call can be placed on"),
+    (GEMINI, "a realtime model no connection here serves"),
+    ("gpt-realtime-9", "no model the realtime base has"),
+])
+def test_a_call_on_a_model_this_instance_cannot_call_on_is_refused_before_anything_is_made(w, model, why):
+    e = _refused(lambda: w.create(model=model))
+    assert e.status_code == 422 and _code(e) == "model_unavailable" and e.detail["param"] == "model", why
+    assert f"'{model}'" in e.detail["message"]
+    assert [k for k in w.graph if k.startswith("hsess")] == [] and w.calls() == {} and w.rth.requests == []
+    assert w.cards == [] and gw._REALTIME_LOCKS == {}
+    # nor is a task it would have continued touched
+    sid = _typed_session(w)
+    before = dict(w.graph[sid])
+    e = _refused(lambda: w.create(session_id=sid, model=model))
+    assert e.status_code == 422 and w.graph[sid] == before and w.calls() == {}
+
+
 # ── a call the Realtime Harness itself recorded ─────────────────────────────────────────────────
 RECORDED = json.loads(pathlib.Path(__file__).with_name("realtime_harness_call.json").read_text())
 

@@ -27982,6 +27982,24 @@ async def _realtime_context(sid: str) -> tuple[str, str | None]:
     return block.strip(), (str(data.get("last_response_id") or "") or None)
 
 
+async def _realtime_call_model(asked: str | None, org: str) -> str:
+    """The model a call asked for, checked before anything is made for it: one a call can be placed on
+    (realtime_plane.PRICES) and one the realtime base offers here as available, in the view every model picker reads
+    (GET /v1/models, _harness_models_view): a connection this instance has serves it. Anything else is 422
+    `model_unavailable` naming `model`, as a typed turn's model nothing serves is. "" when the call asked for none:
+    the setup's own model then (realtime_plane.call_model)."""
+    m = str(asked or "").strip()
+    if not m:
+        return ""
+    kind = realtime_plane.KIND
+    offered = m in realtime_plane.PRICES and any(
+        x.get("id") == m and x.get("available")
+        for x in (await _harness_models_view({}, kind, await _servable_models(org, kind))).get("models") or [])
+    if not offered:
+        raise uhp_error(422, "model_unavailable", realtime_plane.model_unavailable(m), "model")
+    return m
+
+
 @app.post("/v1/harnesses/{harness_id}/realtime/sessions", status_code=201, include_in_schema=False)
 async def realtime_session_create(harness_id: str, request: Request,
                                   body: realtime_plane.SessionBody | None = None) -> dict:
@@ -27991,7 +28009,12 @@ async def realtime_session_create(harness_id: str, request: Request,
 
     The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
     the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
-    with a call already live, or a typed turn running, is busy (409 session_busy)."""
+    with a call already live, or a typed turn running, is busy (409 session_busy).
+
+    `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
+    each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
+    a task on another model than the task's last call starts from what was said in it all the same: the
+    conversation reaches the model as the call's instructions, whatever model said it."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
@@ -28001,6 +28024,8 @@ async def realtime_session_create(harness_id: str, request: Request,
     if not REALTIME.relays():
         raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
     org, member = str(p.get("org") or ""), str(p.get("member") or "")
+    # the model first: a call refused for its model makes no task and takes no lock
+    body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
     asked = str(body.session_id or "").strip()
     context, prev, fresh = "", None, not asked
     if asked:

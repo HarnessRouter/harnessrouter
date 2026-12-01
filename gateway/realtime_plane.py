@@ -30,7 +30,8 @@ answers 403 `realtime_not_enabled` and no call is minted. A call that started is
 whatever the switch says by then: the end route takes no switch, and the sweep runs on every instance.
 
 THE CALL'S MODEL picks its provider: a Gemini Live model (gemini-…) is minted by GeminiRealtime, every other
-by AzureRealtime. It is the setup's own model when that is one of CALL_MODELS, else MODEL, the instance's.
+by AzureRealtime. It is the one the call asks for (SessionBody.model), else the setup's own model when that is one
+of PRICES, else MODEL, the instance's: so each call of a task may run on its own model, as each typed turn may.
 
 TWO WAYS A CALL IS CARRIED. AzureRealtime hands the caller's browser a client secret and the browser talks to Azure
 itself: nothing sits on the call, so the browser can change its own call's instructions and tools, and
@@ -221,11 +222,25 @@ def is_gemini(model: str) -> bool:
     return str(model or "").strip().lower().startswith("gemini-")
 
 
-def call_model(hv: dict | None) -> str:
-    """The realtime model a setup's call runs: the setup's own when it is one a call can be placed on (PRICES),
-    else the instance's MODEL."""
+def call_model(hv: dict | None, asked: str | None = None) -> str:
+    """The realtime model a call runs: the one the call asked for (SessionBody.model, which the route has checked
+    this instance serves), else the setup's own when it is one a call can be placed on (PRICES), else the
+    instance's MODEL. A model asked for that no call can be placed on is refused (model_unavailable), never
+    swapped for another: the caller said which model the call is on."""
+    a = str(asked or "").strip()
+    if a:
+        if a not in PRICES:
+            raise _err(422, "model_unavailable", model_unavailable(a), "model")
+        return a
     m = str((hv or {}).get("default_model") or "").strip()
     return m if m in PRICES else MODEL
+
+
+def model_unavailable(model: str) -> str:
+    """What a call placed on a model this instance cannot call on is told (422 model_unavailable)."""
+    return (f"Model '{model[:80]}' is not available for calls on this instance: it is not one of the realtime "
+            "base's models, or no connected provider serves it. GET /v1/models lists the realtime base's models, "
+            "each marked available or not.")
 
 
 def usd_per_min(model: str) -> float:
@@ -249,6 +264,10 @@ def _err(status: int, code: str, message: str, param: str | None = None) -> HTTP
 class SessionBody(BaseModel):
     # the session (task) of this setup the call continues; none: the call starts a new one
     session_id: str | None = None
+    # the realtime model this call runs on, one of the realtime base's that this instance serves; none: the setup's
+    # own (call_model). Each call of a task may name its own, as each typed turn may: a call continuing a task on
+    # another model starts from what was said in it all the same
+    model: str | None = None
     voice: str | None = None
     max_minutes: int | None = None
     max_cost_usd: float | None = None
@@ -1301,7 +1320,7 @@ class Service:
         first)."""
         org = str(p.get("org") or "")
         voice, minutes, cap = voice_of(body.voice), minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
-        model = call_model(hv)
+        model = call_model(hv, body.model)
         rate = usd_per_min(model)
         # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
         limit = limit_minutes(minutes, rate, cap)

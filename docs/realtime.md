@@ -275,6 +275,7 @@ a typed turn on it). The body is optional:
 | Field | |
 |---|---|
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
+| `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `voice` | One of the model's voices (default `marin`). A call on Gemini Live uses the model's own voice. |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
@@ -285,6 +286,11 @@ a typed turn on it). The body is optional:
   earlier calls alike. The session's turns, oldest first and the newest kept within 12,000
   characters, are added to the call's instructions; the call's first turn follows the task's
   last response.
+- **Each call picks its model**, as each typed turn does: a task may hold a call on `gpt-realtime-2.1` and
+  then one on `gemini-3.8-live`. A call continuing a task on another model than its last call starts from
+  what was said in it all the same, and its turns, its live events and its bill carry its own model.
+  A `model` that is not one of the realtime base's models, or that no connection here serves, answers
+  **422** `model_unavailable` (`param: "model"`) before anything is made.
 - A setup on another base answers **409** `realtime_base_only` ("Calls are for Realtime
   setups.").
 - A task with a call already live, or a typed turn running, answers **409** `session_busy`.
