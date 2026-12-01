@@ -796,6 +796,7 @@ Disabled, Not connected), what it costs, and how many harnesses include it.
 | Vercel | The connected project: deployments and domains. | An access token, the project id and team id. |
 | InsForge | The connected backend: its tables and records. | The API key and the backend's address. |
 | Microsoft 365 | SharePoint sites, OneDrive files, Outlook mail and calendar and the directory's people, read as each signed-in person or as your own application. Nine read tools. | Your organization's Microsoft Entra application (directory id, application id, client secret); then each person signs in with Microsoft once. |
+| Telem | Web search and page reading: `telem_search` and `telem_fetch`, forwarded to Telem's own server with each call's session id, and its response id and branched-from session id when known (`X-Telem-Session-Id`, `X-Telem-Turn-Id`, `X-Telem-Parent-Session-Id`). Two read tools. | Your own Telem API key. |
 
 **Your own browser.** `HR_BROWSER_CDP_URL` on the container (`-e HR_BROWSER_CDP_URL=http://host.docker.internal:9222`
 for a Chrome started on the host with `--remote-debugging-port=9222`, or any Chrome DevTools
