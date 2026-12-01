@@ -28,9 +28,13 @@ connection's key still never reaches the turn's process:
 1. The turn is given a relay placeholder (`HR_REALTIME_KEY`) and the relay's address.
 2. The driver posts the placeholder to the relay. The relay does not forward what the driver
    sent: it makes the request itself, for the turn's model and nothing else, with the real key,
-   to the provider's client-secret endpoint (`POST …/realtime/client_secrets`).
-3. The provider answers with a short-lived secret for one session (120 seconds to start it).
-4. The driver opens the provider's WebSocket with that secret.
+   to the provider's own mint: Azure's client-secret endpoint (`POST …/realtime/client_secrets`),
+   or Gemini's ephemeral-token endpoint (`POST /v1beta/auth_tokens`, the key in `x-goog-api-key`).
+3. The provider answers with a short-lived secret for one session (120 seconds to start it). A
+   Gemini token is good for one session of the turn's model, which it holds whatever the session
+   asks for.
+4. The driver opens the provider's WebSocket with that secret: the OpenAI realtime wire on Azure,
+   or the Live API's `BidiGenerateContentConstrained` method on Gemini.
 
 The turn's relay route makes that one request, once, and nothing else. Any other path or method
 sent with the placeholder, and a second mint, is answered 403 by the relay and never reaches
@@ -39,9 +43,18 @@ relay.
 
 ## Connections
 
-An **Azure OpenAI / Azure AI Foundry** connection **with an API key**. The model id is the
-name of the deployment. The catalog holds one model, `gpt-realtime-2.1`, the one the Realtime
-Harness was measured on.
+The catalog holds two models, each on its own kind of connection. `gpt-realtime-2.1` is the
+default.
+
+| Model | Connection | Measured |
+|---|---|---|
+| `gpt-realtime-2.1` | **Azure OpenAI / Azure AI Foundry**, with an API key | The Realtime Harness's eleven realtime checks, on Azure OpenAI (2026-10-27) |
+| `gemini-3.8-live` | **Google AI Studio**, with a Gemini API key | The Realtime Harness's eleven realtime checks, on the Gemini API (2026-11-30) |
+
+A setup's model picks the connection: a Gemini Live model is reached on the instance's Google AI
+Studio connection, `gpt-realtime-2.1` on its Azure OpenAI one.
+
+**Azure OpenAI.** The model id is the name of the deployment.
 
 A deployment is named by whoever made the resource. Where yours is not named
 `gpt-realtime-2.1`, add a model row to the connection (**Keys**, the connection, **Add
@@ -56,8 +69,27 @@ Not supported yet:
   request nor a WebSocket. A turn on one is refused with that reason before it starts.
 - **An instance that is not in owner trust** (`HR_SANDBOX_TRUST` other than `owner`), for the
   same reason.
-- **Any other provider.** OpenAI speaks the same wire and is added when it has a measured
-  column. No aggregator carries the realtime socket, and no custom endpoint format names it.
+- **Any other provider.** OpenAI speaks Azure's wire and is added when it has a measured
+  column. No aggregator carries a realtime socket, and no custom endpoint format names one.
+  Gemini Live on Vertex AI is not supported: only the Gemini API mints ephemeral tokens.
+
+**Google AI Studio (Gemini Live).** The connection's key is a Gemini API key (`AIza…`, or a
+newer `AQ.` key); its base address stays Google's (`…/v1beta/openai`), and no model row is needed:
+the id is Google's own. The key is sent to Google only, in `x-goog-api-key`, to mint each turn's
+and each call's ephemeral token. A key restricted to IP addresses must allow the instance's
+outbound address, over IPv6 as well when the instance reaches Google over IPv6.
+
+What differs on Gemini Live, measured on `gemini-3.8-live` (Realtime Harness design §1.8):
+
+- **It answers in audio only.** A typed turn's text is Google's transcript of what the model
+  said, and the turn is billed as audio output.
+- **A turn ends a few seconds after its answer.** The Live API closes a turn once its audio would
+  have finished playing (about 4 s for one sentence), and the turn's usage comes then.
+- **Tools are declared blocking**, so a tool call, its result and the answer are one turn.
+- **The served model is not reported**: the Live API names none. The token holds the session to
+  the turn's model.
+- **Voices.** A call on Gemini uses the model's own voice; the call's `voice` names an OpenAI
+  voice and is not sent to Google.
 
 ## Installation
 
@@ -74,6 +106,11 @@ the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
 The Realtime Harness is installed from its release wheel (0.1.0, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
+
+Gemini Live needs a Realtime Harness release that speaks it, installed with its `gemini` extra
+(Google's `google-genai`, Apache-2.0, for calls). 0.1.0 does not: on it, a typed turn on
+`gemini-3.8-live` fails at once with "The Realtime Harness installed on this instance does not run
+Gemini Live models", before anything is minted, and so does a call's first connection.
 
 Set `HR_REALTIME_SPEC` to install the package from somewhere else (a fork, a mirror). Such an
 install is not covered by the lock, and the start log says it is not verified.
@@ -205,9 +242,13 @@ device ── POST /v1/realtime/sessions/{session_id}/end ▶ gateway ──▶ 
   the gateway on `HR_REALTIME_HARNESS_PORT` (8790).
 - `HR_REALTIME_HARNESS_PUBLIC_URL`: the `wss://` address a device reaches that port at. Publish
   the port behind TLS. The console's own port carries no WebSocket.
-- An Azure OpenAI connection with a realtime deployment, as for a typed turn on this base. The
-  harness holds no key: for each connection it opens, it asks the gateway for a short-lived
-  credential good for that one call.
+- An Azure OpenAI connection with a realtime deployment, as for a typed turn on this base, or for a
+  setup on `gemini-3.8-live`, a Google AI Studio connection with a key. The harness holds no key:
+  for each connection it opens, it asks the gateway for a short-lived credential good for that one
+  call. On Gemini that is an ephemeral token for one session of the call's model, taking the call's
+  messages for as long as the call may last; Gemini closes a connection after about ten minutes,
+  and the harness resumes the session on the same token. A Gemini call on an instance with no
+  Google AI Studio key answers 503 `provider_error` when it is placed.
 
 `HR_REALTIME_PROVIDER` is `harness`, the default. Set to `azure`, calls would go straight from
 the browser to the provider, which cannot stream a call's conversation back or keep it, so an
@@ -224,7 +265,7 @@ a typed turn on it). The body is optional:
 | Field | |
 |---|---|
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
-| `voice` | One of the model's voices (default `marin`). |
+| `voice` | One of the model's voices (default `marin`). A call on Gemini Live uses the model's own voice. |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
 
@@ -344,6 +385,20 @@ while a typed turn runs. After a call, the next typed turn is given what was sai
 since the last typed turn, so the model answers from the whole conversation; a call after typed
 turns starts from them.
 
+### What a call is billed
+
+A call is billed by the tokens its turns used, at the provider's list price for its model, and by
+the clock only where the harness could not say what it used:
+
+| Model | Per million tokens: text in, audio in, cached in, text out, audio out | Clock rate | Read on |
+|---|---|---|---|
+| `gpt-realtime-2.1` | $4.00, $32.00, $0.40, $24.00, $64.00 | $0.10 a minute (`HR_REALTIME_USD_PER_MIN`) | OpenAI's pricing, 2026-11-27 |
+| `gemini-3.8-live` | $0.75, $3.00, none listed (billed as text), $4.50 (thinking included), $12.00 | $0.023 a minute: Google's $0.005 audio in and $0.018 audio out | [Gemini API pricing](https://aistudio.google.com/docs/pricing), 2026-11-30 |
+
+On Gemini each turn's input is the whole conversation the model re-read for it, and Google bills
+it each turn, so a long call's turns cost more than its first. The clock rate is also where a
+`max_cost_usd` first sets the call's limit; the call's tokens hang it up when they reach the cap.
+
 ## Verification
 
 The unit and registration tests need no provider key:
@@ -353,6 +408,7 @@ python -m pytest runner/tests/test_realtime_backend.py runner/tests/test_realtim
 python -m pytest runner/tests/test_realtime_skills.py
 python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instruction_file_label.py
 python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
+python -m pytest gateway/tests/test_realtime_gemini.py runner/tests/test_realtime_gemini_route.py
 ```
 
 The last three are the calls: the routes, the event stream, the turns kept as they complete and
@@ -369,6 +425,10 @@ anywhere else), against a scripted provider on the OpenAI realtime wire:
 These tests check the event stream, that the key never reaches the turn, the one-request
 relay route, session replay, the session file read as a claim, tool policy, skills,
 unavailable servers, the step budget, a response the provider ends incomplete, a refused mint, a
-turn that reaches its time, one stopped by SIGTERM and one killed after a tool call. They do
-**not** establish a live provider column. No support-matrix result exists for
-this base yet, and none has been copied from another base.
+turn that reaches its time, one stopped by SIGTERM and one killed after a tool call.
+`runner/tests/test_realtime_gemini_driver.py` runs a typed turn on a scripted Gemini Live provider,
+on a Realtime Harness that speaks it (it skips on 0.1.0).
+
+None of them establishes a live provider column. The Realtime Harness's own realtime checks ran
+live on Azure OpenAI and on Gemini Live (its README); this instance's own column has not run for
+either (docs/support-matrix-notes.md, "Realtime: Gemini Live").

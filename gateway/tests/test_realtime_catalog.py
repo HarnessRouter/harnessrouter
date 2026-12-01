@@ -1,7 +1,8 @@
 """The realtime base: what the catalog promises is what the router and the runner can run.
 
 A realtime speech model is reached over a WebSocket and answers no chat call, so its id lives in
-the one vendor table whose provider the base is wired to, and only the realtime base lists it.
+the one vendor table whose provider serves it (gpt-realtime-2.1 on Azure OpenAI, gemini-3.8-live on
+Google AI Studio), and only the realtime base lists it.
 The base has nothing built in: no tools of its own and no environment layer. Skills reach it as
 a list and a tool that loads one. Its
 connection's key stays on the runner's relay, which the broker cannot stand in for, so a brokered
@@ -20,22 +21,26 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "runner"))
 import realtime_backend  # noqa: E402
 
 MODEL = "gpt-realtime-2.1"
+GEMINI = "gemini-3.8-live"
 
 
-def test_the_model_is_on_the_one_provider_the_base_is_wired_to_and_nowhere_else():
-    assert gw._VENDOR_MODELS["azure-foundry"][MODEL] == MODEL
-    assert gw._provider_model_id("azure-foundry", MODEL) == MODEL
-    assert gw._provider_model_id("azure", MODEL) == MODEL        # the runner's name for the same vendor
-    for vendor, table in gw._VENDOR_MODELS.items():
-        if vendor != "azure-foundry":
-            assert MODEL not in table, f"{vendor} lists a realtime model nothing reaches through it"
+def test_each_model_is_on_the_one_provider_that_serves_it_and_nowhere_else():
+    for model, vendor, runner_name in ((MODEL, "azure-foundry", "azure"), (GEMINI, "google", "google")):
+        assert gw._VENDOR_MODELS[vendor][model] == model
+        assert gw._provider_model_id(vendor, model) == model
+        assert gw._provider_model_id(runner_name, model) == model     # the runner's name for the same vendor
+        for other, table in gw._VENDOR_MODELS.items():
+            if other != vendor:
+                assert model not in table, f"{other} lists a realtime model nothing reaches through it"
 
 
-def test_only_the_realtime_base_offers_it_and_it_offers_nothing_else():
-    assert gw._MODEL_CATALOG["realtime"] == {"default": MODEL, "models": [MODEL]}
+def test_only_the_realtime_base_offers_them_and_it_offers_nothing_else():
+    # gpt-realtime-2.1 stays the default; Gemini Live is offered beside it
+    assert gw._MODEL_CATALOG["realtime"] == {"default": MODEL, "models": [MODEL, GEMINI]}
     for backend, cat in gw._MODEL_CATALOG.items():
         if backend != "realtime":
-            assert MODEL not in cat.get("models", []), f"{backend} offers a model that answers no chat call"
+            for model in (MODEL, GEMINI):
+                assert model not in cat.get("models", []), f"{backend} offers a model that answers no chat call"
     # still qualifying: this instance's own provider column has not run
     assert "realtime" in gw._STILL_QUALIFYING
 
@@ -43,7 +48,7 @@ def test_only_the_realtime_base_offers_it_and_it_offers_nothing_else():
 def test_the_gateway_and_the_runner_name_the_same_default_and_the_same_providers():
     assert gw._MODEL_CATALOG["realtime"]["default"] == realtime_backend.DEFAULT_MODEL
     wired = {k[0]: v for k, v in gw._INTEGRATION_WIRING.items() if k[1] == "realtime"}
-    assert wired == {"azure-foundry": "azure"}
+    assert wired == {"azure-foundry": "azure", "google": "google"}
     # what the runner is told the provider is, for every wiring row, is a provider it builds a turn for. The
     # turn carries the wiring's value AS IT IS (the turn body's conn["provider"]): _RUNNER_VENDOR maps names only
     # for model-table lookups. This test once mapped it through _RUNNER_VENDOR, which the live path does not, and
@@ -55,9 +60,10 @@ def test_the_gateway_and_the_runner_name_the_same_default_and_the_same_providers
     assert set(wired.values()) == realtime_backend.PROVIDERS
 
 
-def test_an_azure_connection_drives_the_base_and_no_other_provider_claims_to():
+def test_an_azure_or_a_google_connection_drives_the_base_and_no_other_provider_claims_to():
     assert gw._integration_serves_backend({"provider": "azure-foundry"}, "realtime")
-    for provider in ("openai", "openrouter", "tokenrouter", "vercel", "llmtr", "anthropic", "google",
+    assert gw._integration_serves_backend({"provider": "google"}, "realtime")
+    for provider in ("openai", "openrouter", "tokenrouter", "vercel", "llmtr", "anthropic",
                      "harnessrouter", "typesafe", "qoder"):
         assert not gw._integration_serves_backend({"provider": provider}, "realtime"), provider
     # no custom format speaks the realtime socket
@@ -179,6 +185,35 @@ def test_a_deployment_named_otherwise_is_reached_by_the_connections_own_row(monk
     # without a row, the model id is the deployment's name
     integ["models"] = []
     assert asyncio.run(gw._mapped_integration_conn("realtime", MODEL))["model"] == MODEL
+
+
+def test_a_gemini_live_turn_is_routed_to_the_google_connection_with_its_key_and_its_own_address(monkeypatch):
+    """A setup on gemini-3.8-live is a turn on the instance's Google AI Studio connection: the runner is told the
+    provider `google`, Google's own id, the key and the connection's base, from which it derives the token mint
+    and the Live API's address. The key reaches the runner's relay only in owner trust, as for Azure."""
+    integ = {"name": "Gemini Live (test)", "provider": "google", "rows_v": 2,
+             "config": {"api_key": "AQ.k-0123456789", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai"},
+             "models": []}
+
+    async def docs(*_a, **_k):
+        return [integ]
+
+    async def model_map():
+        return {GEMINI: "Gemini Live (test)"}
+
+    monkeypatch.setattr(gw, "_integrations_doc", docs)
+    monkeypatch.setattr(gw, "_effective_model_map", model_map)
+    monkeypatch.setattr(gw, "SANDBOX_TRUST", "owner")
+    conn = asyncio.run(gw._mapped_integration_conn("realtime", GEMINI))
+    assert conn["provider"] == "google" and conn["model"] == GEMINI
+    auth = gw._auth_from_conn(conn, "sess_1")
+    assert auth["api_key"] == "AQ.k-0123456789"
+    assert realtime_backend.gemini_mint_base(auth["base_url"]) == "https://generativelanguage.googleapis.com/v1beta"
+    assert realtime_backend.gemini_socket_url(auth["base_url"]) == (
+        "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService."
+        "BidiGenerateContentConstrained")
+    monkeypatch.setattr(gw, "SANDBOX_TRUST", "")
+    assert gw._auth_from_conn(conn, "sess_1") is None         # brokered: refused, as for Azure
 
 
 def test_setup_never_picks_it_automatically(monkeypatch):

@@ -1719,10 +1719,12 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # qoder runs on Qoder's own hosted runtime and bills through Qoder's model access: a connection
     # carries a Qoder PAT or SAT and nothing else drives it, so the one pair is its own provider.
     ("qoder", "qoder"): "qoder",
-    # realtime speaks the OpenAI realtime wire over a WebSocket, and Azure OpenAI is the one provider
-    # it is measured on (Realtime Harness design §1.7, gpt-realtime-2.1). No aggregator carries that
-    # socket and no custom format names it, so this is its one row until another provider has a column.
+    # realtime speaks a provider's realtime WebSocket: the OpenAI realtime wire on Azure OpenAI (Realtime
+    # Harness design §1.7, gpt-realtime-2.1) and Gemini Live on a Google AI Studio key (design §1.8,
+    # gemini-3.8-live, its realtime checks run live 2026-11-30). No aggregator carries either socket and no
+    # custom format names one, so these are its rows until another provider has a column.
     ("azure-foundry", "realtime"): "azure",
+    ("google", "realtime"): "google",
     ("tokenrouter", "openhands"): "tokenrouter", ("vercel", "openhands"): "tokenrouter",
     ("llmtr", "openhands"): "tokenrouter",
     ("custom", "openhands"): "openai-api",
@@ -9310,6 +9312,10 @@ _GOOGLE_ANSWERS_AS_ANOTHER = {"gemini-3.7-flash", "gemini-3.5-flash"}
 # pricing pages give them; not yet called here, see the catalog's note.
 _VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
                             if m not in _GOOGLE_ANSWERS_AS_ANOTHER}
+# Gemini Live, added to Google AI Studio's table once it is built, as gpt-realtime-2.1 is to Azure's: Google's newest
+# Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
+# Live API's WebSocket (runner/realtime_backend.py). It answers no chat call, so only the realtime base lists it.
+_VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
 
 
 # ── one order for every model list ────────────────────────────────────────────────────────────
@@ -10118,11 +10124,12 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
                            # the five console scenarios. Qoder also lists cmodel (Cantus), not measured
                            # and not offered: one turn there costs about 16 credits
                            "models": list(_VENDOR_MODELS["qoder"])}
-# realtime: the one realtime speech model the Realtime Harness is measured on (its eleven realtime
-# checks, on Azure OpenAI). A chat model is not offered here: this base opens the provider's realtime
-# socket, which a chat model does not answer. Opt-in and still qualifying (_STILL_QUALIFYING): this
-# instance's own provider column has not run.
-_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1"]}
+# realtime: the realtime speech models the Realtime Harness is measured on, each through its eleven realtime
+# checks: gpt-realtime-2.1 on Azure OpenAI (the default), and gemini-3.8-live on Gemini Live
+# (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
+# provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
+# (_STILL_QUALIFYING): this instance's own provider column has not run.
+_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1", "gemini-3.8-live"]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
 # harness (2026-09-13, five scenarios each): llama-4-maverick on OpenRouter under qwen writes the
 # tool call as prose; llama-3.3-70b on OpenRouter fails the recall under goose, the artifact under
@@ -27771,6 +27778,9 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
 
 
 _REALTIME_AZURE = realtime_plane.AzureRealtime(lambda: _integrations_doc(), sign_in=lambda conn: _entra_token(conn))
+# A call on a Gemini Live model is minted on the instance's Google AI Studio connection (an ephemeral token per
+# connection of the call); the harness relays it like any other.
+_REALTIME_GEMINI = realtime_plane.GeminiRealtime(lambda: _integrations_doc())
 if realtime_plane.PROVIDER not in ("azure", "harness"):
     print(f"[realtime] HR_REALTIME_PROVIDER is {realtime_plane.PROVIDER!r}, which is neither azure nor harness: "
           "calls are relayed by the harness", flush=True)
@@ -27779,7 +27789,7 @@ if realtime_plane.PROVIDER not in ("azure", "harness"):
 REALTIME = realtime_plane.Service(
     _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
     realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
-                                   upstream=lambda sid: _realtime_upstream_of(sid)),
+                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI),
     realtime_plane.Ports(
         plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
         card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",

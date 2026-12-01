@@ -146,7 +146,8 @@ def test_a_relayed_call_is_created_on_the_harness_with_the_gateways_configuratio
     assert out["tools"] == ["github__list_pull_requests", "github__merge_pull_request"] and out["voice"] == "cedar"
     rec = r.records[sid]
     assert rec["status"] == "live" and rec["rt_provider"] == "harness" and rec["rt_relayed"] == "1"
-    assert json.loads(rec["rt_tools"]) == [] and json.loads(rec["rt_ref"]) == {"provider": "harness", "session": "hsess_relay1"}
+    assert json.loads(rec["rt_tools"]) == [] and json.loads(rec["rt_ref"]) == {"provider": "harness", "session": "hsess_relay1",
+                                                                              "model": rp.MODEL}
     kept = json.dumps(out) + json.dumps(r.records) + json.dumps(r.cards, default=str)
     for secret in (OPERATOR_KEY, UPSTREAM_TOKEN, PLUGS_CRED, AZURE_KEY):
         assert secret not in kept

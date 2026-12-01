@@ -10,7 +10,8 @@ THREE PIECES, so a second provider or a realtime harness takes one of them over 
 
   Provider     mint(spec) -> Minted, end(ref), usage(ref) -> Usage | None. The one place a vendor's
                API is spoken. AzureRealtime is the first: Azure OpenAI's GA realtime surface on the
-               instance's Azure OpenAI connection.
+               instance's Azure OpenAI connection. GeminiRealtime is the second: Gemini Live, with an
+               ephemeral token minted on the instance's Google AI Studio connection.
   Ports        what the gateway lends the service: its plugs server (one MCP call, made as the
                agent's CLI makes it), its session record and card, its usage meter and a one-holder
                lock. app.py builds them from functions it already has and wires three routes.
@@ -28,7 +29,10 @@ OFF BY DEFAULT. HR_REALTIME=1 turns the routes that place a call and run its too
 answers 403 `realtime_not_enabled` and no call is minted. A call that started is always ended and metered,
 whatever the switch says by then: the end route takes no switch, and the sweep runs on every instance.
 
-TWO PROVIDERS. AzureRealtime hands the caller's browser a client secret and the browser talks to Azure
+THE CALL'S MODEL picks its provider: a Gemini Live model (gemini-…) is minted by GeminiRealtime, every other
+by AzureRealtime. It is the setup's own model when that is one of CALL_MODELS, else MODEL, the instance's.
+
+TWO WAYS A CALL IS CARRIED. AzureRealtime hands the caller's browser a client secret and the browser talks to Azure
 itself: nothing sits on the call, so the browser can change its own call's instructions and tools, and
 nothing here can hang up. HarnessRealtime (HR_REALTIME_PROVIDER=harness, the default) places the call on a
 Realtime Harness instead, which relays it: the device talks to the harness, the harness to Azure. The
@@ -173,6 +177,26 @@ UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count
 # relayed call is billed by, from the usage the provider reports for each turn. Azure's own page listed no
 # figure that day. A cached token costs the same whether it was text or audio.
 USD_PER_M = {"text_in": 4.00, "audio_in": 32.00, "cached_in": 0.40, "text_out": 24.00, "audio_out": 64.00}
+# Gemini Live: Google's published paid-tier prices for gemini-3.8-live (aistudio.google.com/docs/pricing and the
+# model's page, read 2026-11-30): text in $0.75, audio in $3.00, text out $4.50 (thinking tokens included), audio
+# out $12.00 per million tokens. Google lists no cached price, and the model has no context caching: a cached
+# token, should one be reported, is billed as a text token, never below what Google charges for it. Each turn's
+# input is the whole context the model re-read that turn, which Google bills, and so is billed here.
+GEMINI_MODEL = "gemini-3.8-live"
+USD_PER_M_GEMINI = {"text_in": 0.75, "audio_in": 3.00, "cached_in": 0.75, "text_out": 4.50, "audio_out": 12.00}
+# Google's own per-minute equivalents for the same model: audio in $0.005 and audio out $0.018 a minute, both
+# directions full $0.023. The clock rate of a Gemini call (where no usage is read, and what a max_cost_usd's
+# limit is first set by); a relayed call is billed by its tokens.
+USD_PER_MIN_GEMINI = 0.023
+# The realtime models a call can be placed on, and each one's prices: MODEL (the instance's, on Azure OpenAI)
+# and Gemini Live. A setup whose model is one of these calls on it; any other setup calls on MODEL.
+PRICES = {MODEL: USD_PER_M, GEMINI_MODEL: USD_PER_M_GEMINI}
+GEMINI_NOT_SET_UP = ("Calls on a Gemini Live model need a Google AI Studio connection with an API key, and this "
+                     "instance has none.")
+GEMINI_HOST = "generativelanguage.googleapis.com"
+# the Live API's WebSocket method an ephemeral token opens (the key's own method takes only a key)
+GEMINI_LIVE_URL = (f"wss://{GEMINI_HOST}/ws/google.ai.generativelanguage.v1beta.GenerativeService."
+                   "BidiGenerateContentConstrained")
 
 clock = time.time                                     # tests move it
 sleep = asyncio.sleep                                 # tests: a follower's wait before it reads the harness again
@@ -187,6 +211,22 @@ _AZURE_HOSTS = (".openai.azure.com", ".cognitiveservices.azure.com", ".services.
 def enabled() -> bool:
     """Whether this instance serves voice calls (the switch)."""
     return ENABLED
+
+
+def is_gemini(model: str) -> bool:
+    return str(model or "").strip().lower().startswith("gemini-")
+
+
+def call_model(hv: dict | None) -> str:
+    """The realtime model a setup's call runs: the setup's own when it is one a call can be placed on (PRICES),
+    else the instance's MODEL."""
+    m = str((hv or {}).get("default_model") or "").strip()
+    return m if m in PRICES else MODEL
+
+
+def usd_per_min(model: str) -> float:
+    """The clock rate of a call on `model`: Google's per-minute figure for Gemini Live, else USD_PER_MIN."""
+    return USD_PER_MIN_GEMINI if is_gemini(model) else USD_PER_MIN
 
 
 def _plain_error(status: int, code: str, message: str, param: str | None = None) -> HTTPException:
@@ -235,6 +275,7 @@ class CallSpec:
     harness_id: str = ""
     harness_name: str = ""
     servers: tuple = ()
+    model: str = ""                  # the call's realtime model (call_model); "" is the provider's own
 
 
 @dataclasses.dataclass(frozen=True)
@@ -444,10 +485,107 @@ class AzureRealtime:
         return None                      # what was said went between the browser and Azure
 
 
+# ── Gemini Live ──────────────────────────────────────────────────────────────────────────────────
+def pick_google(integrations: list[dict], name: str = "") -> dict | None:
+    """The Google AI Studio connection a Gemini call's token is minted with: the one named, else the first
+    enabled `google` connection with a key."""
+    for integ in integrations or []:
+        if not isinstance(integ, dict) or integ.get("enabled") is False:
+            continue
+        if name and str(integ.get("name") or "") != name:
+            continue
+        if str(integ.get("provider") or "").strip().lower() != "google":
+            continue
+        if str((integ.get("config") or {}).get("api_key") or "").strip():
+            return integ
+    return None
+
+
+def _rfc3339(t: float) -> str:
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def gemini_token_body(model: str, now: float, session_until: float, start_within_s: float) -> dict:
+    """The ephemeral token's request (POST /v1beta/auth_tokens): one session (`uses: 1`) that must start within
+    `start_within_s`, whose messages are taken until `session_until`, and that runs `model` whatever its setup
+    names (`fieldMask: model` over `bidiGenerateContentSetup`). Measured on gemini-3.8-live, 2026-11-30: the
+    token opens one session and no second (1011 "Token has been used too many times"); the session resumes on it
+    after its connection ends; and a setup that named another model was answered by the token's."""
+    return {"uses": 1, "expireTime": _rfc3339(session_until), "newSessionExpireTime": _rfc3339(now + start_within_s),
+            "bidiGenerateContentSetup": {"model": f"models/{model}"}, "fieldMask": "model"}
+
+
+class GeminiRealtime:
+    """Gemini Live on the instance's Google AI Studio connection, read at every mint (a rotated key is used at
+    once). The key is sent to Google's API host only, in the `x-goog-api-key` header, and appears in no answer,
+    record or line: what leaves here is the ephemeral token, good for one session of one model.
+
+    It is a relayed call's provider credential (HarnessRealtime.credential), never a browser's: Gemini has no
+    WebRTC, and a Realtime Harness carries every Gemini call."""
+
+    name = "gemini"
+    runs_tools = False
+
+    def __init__(self, integrations: typing.Callable[[], typing.Awaitable[list[dict]]], *, integration: str = "",
+                 ttl_s: int = 0):
+        self._integrations = integrations
+        self.integration = integration or os.environ.get("HR_REALTIME_GOOGLE_INTEGRATION", "").strip()
+        self.ttl_s = ttl_s or SECRET_TTL_S
+
+    async def configured(self) -> bool:
+        """Whether a token can be minted at all: the instance has a Google AI Studio connection with a key."""
+        return pick_google(await self._integrations(), self.integration) is not None
+
+    async def mint(self, spec: CallSpec) -> Minted:
+        integ = pick_google(await self._integrations(), self.integration)
+        if not integ:
+            raise ProviderError(503, GEMINI_NOT_SET_UP)
+        key = str((integ.get("config") or {}).get("api_key") or "").strip()
+        model = spec.model or GEMINI_MODEL
+        now = clock()
+        # the session's messages are taken for as long as the call may last, and a minute more: a resumed
+        # connection uses the same token
+        body = gemini_token_body(model, now, now + max(spec.max_minutes, 1) * 60 + 60, min(self.ttl_s, 600))
+        try:
+            async with httpx.AsyncClient(transport=transport, timeout=15.0) as c:
+                r = await c.post(f"https://{GEMINI_HOST}/v1beta/auth_tokens", json=body,
+                                 headers={"x-goog-api-key": key, "content-type": "application/json"})
+        except httpx.HTTPError as e:
+            raise ProviderError(502, f"The voice service could not be reached ({type(e).__name__}).") from None
+        if r.status_code >= 400:
+            # Google's own status word, never its message: a message can quote the request
+            try:
+                code = str(((r.json() or {}).get("error") or {}).get("status") or "")[:64]
+            except (ValueError, AttributeError):
+                code = ""
+            raise ProviderError(502 if r.status_code >= 500 or r.status_code == 429 else 503,
+                                f"The voice service refused to start the call (HTTP {r.status_code}"
+                                + (f", {code}" if code else "") + ").")
+        try:
+            doc = r.json()
+        except ValueError:
+            doc = {}
+        token = str((doc or {}).get("name") or "") if isinstance(doc, dict) else ""
+        if not token.startswith("auth_tokens/"):
+            raise ProviderError(502, "The voice service answered without a token.")
+        return Minted(client_secret=token, expires_at=now + min(self.ttl_s, 600), webrtc_url=GEMINI_LIVE_URL,
+                      deployment=model, model=model, voice=spec.voice, ref={"provider": self.name},
+                      transport="websocket")
+
+    async def end(self, ref: dict) -> None:
+        return None                      # the harness that carries the call hangs up
+
+    async def usage(self, ref: dict) -> Usage | None:
+        return None                      # the harness's record of the call says what it used
+
+    async def transcript(self, ref: dict) -> list[dict] | None:
+        return None
+
+
 # ── a Realtime Harness ───────────────────────────────────────────────────────────────────────────
-def tokens_usd(responses: list[dict]) -> tuple[float, dict] | None:
-    """What a call's turns cost at USD_PER_M, and the tokens counted; None when no turn reported usage (the
-    clock meters then: a figure is never made up from nothing).
+def tokens_usd(responses: list[dict], prices: dict | None = None) -> tuple[float, dict] | None:
+    """What a call's turns cost at `prices` (the call's model's, PRICES; USD_PER_M when not given), and the tokens
+    counted; None when no turn reported usage (the clock meters then: a figure is never made up from nothing).
 
     A turn's usage says how many input tokens were audio and how many were cached, not how many of the
     cached ones were audio. The cached ones are counted against the text first, the cheaper kind to lose,
@@ -472,9 +610,10 @@ def tokens_usd(responses: list[dict]) -> tuple[float, dict] | None:
     cached_text = min(cached, text_in)
     cached_audio = cached - cached_text
     audio_out = min(t["output_audio_tokens"], t["output_tokens"])
-    usd = ((text_in - cached_text) * USD_PER_M["text_in"] + (audio_in - cached_audio) * USD_PER_M["audio_in"]
-           + cached * USD_PER_M["cached_in"] + (t["output_tokens"] - audio_out) * USD_PER_M["text_out"]
-           + audio_out * USD_PER_M["audio_out"]) / 1_000_000
+    p = prices or USD_PER_M
+    usd = ((text_in - cached_text) * p["text_in"] + (audio_in - cached_audio) * p["audio_in"]
+           + cached * p["cached_in"] + (t["output_tokens"] - audio_out) * p["text_out"]
+           + audio_out * p["audio_out"]) / 1_000_000
     return round(usd, 6), t
 
 
@@ -485,16 +624,18 @@ class HarnessRealtime:
     the call's tools are reached at, how long it may last) and the call's own way to the provider (`upstream`:
     a URL on this gateway and a token good for that one call).
 
-    `inner` is the provider that holds the key (AzureRealtime): the harness never does. `key` answers the
-    operator key this gateway calls the harness with, read when asked and sent to the harness's own address
-    only. `upstream` answers (url, token) for one call's id."""
+    `inner` is the provider that holds the key for the instance's model (AzureRealtime), and `gemini` the one
+    for a Gemini Live model (GeminiRealtime): the harness never holds either key. `key` answers the operator key
+    this gateway calls the harness with, read when asked and sent to the harness's own address only. `upstream`
+    answers (url, token) for one call's id."""
 
     name = "harness"
     runs_tools = True
 
     def __init__(self, inner, *, key: typing.Callable[[], str],
-                 upstream: typing.Callable[[str], tuple[str, str]], base: str = "", public: str = "", model: str = ""):
-        self._inner, self._key, self._upstream = inner, key, upstream
+                 upstream: typing.Callable[[str], tuple[str, str]], base: str = "", public: str = "", model: str = "",
+                 gemini=None):
+        self._inner, self._key, self._upstream, self._gemini = inner, key, upstream, gemini
         self.base = (base or HARNESS_URL).rstrip("/")
         self.public = (public or HARNESS_PUBLIC_URL).rstrip("/")
         self.model = model or MODEL
@@ -522,8 +663,12 @@ class HarnessRealtime:
                    "mcp_servers": [dict(s) for s in spec.servers]}
         if TRANSCRIBE:
             harness["transcription_model"] = TRANSCRIBE
+        model = spec.model or self.model
+        # a Gemini call is refused here, before the harness is asked, when no token could be minted for it
+        if is_gemini(model) and (self._gemini is None or not await self._gemini.configured()):
+            raise ProviderError(503, GEMINI_NOT_SET_UP)
         status, doc = await self._ask("POST", "/v1/realtime/sessions", {
-            "transport": "websocket", "model": self.model, "harness": harness, "upstream": {"url": url, "token": token}})
+            "transport": "websocket", "model": model, "harness": harness, "upstream": {"url": url, "token": token}})
         connect = doc.get("connect") if isinstance(doc.get("connect"), dict) else {}
         secret, rid = str(connect.get("token") or ""), str(doc.get("id") or "")
         if status != 201 or not secret or not rid:
@@ -536,12 +681,24 @@ class HarnessRealtime:
         except ValueError:
             expires = clock() + 60
         return Minted(client_secret=secret, expires_at=expires, webrtc_url=f"{self.public}/v1/realtime/connect",
-                      deployment=self.model, model=self.model, voice=spec.voice, transport="websocket",
-                      ref={"provider": self.name, "session": rid[:80]})
+                      deployment=model, model=model, voice=spec.voice, transport="websocket",
+                      # the call's model rides in the ref, so its usage is priced at that model's prices
+                      ref={"provider": self.name, "session": rid[:80], "model": model[:80]})
 
-    async def credential(self, voice: str) -> dict:
-        """A provider credential for one connection of a relayed call, in the mint answer's shape. The session it
-        is minted with says nothing: the harness sets the call's instructions and tools on the connection."""
+    async def credential(self, voice: str, model: str = "", minutes: float = 1) -> dict:
+        """A provider credential for one connection of a relayed call, in the mint answer's shape, for the call's
+        model (its record's, never the harness's word for it). The session it is minted with says nothing: the
+        harness sets the call's instructions and tools on the connection.
+
+        - Azure OpenAI: a client secret, the resource's realtime address and the deployment.
+        - Gemini Live: an ephemeral token (`provider: "gemini"`) for one session of the model, whose messages are
+          taken for `minutes` (what is left of the call) and a minute more, so a resumed connection keeps it."""
+        if is_gemini(model):
+            if self._gemini is None:
+                raise ProviderError(503, GEMINI_NOT_SET_UP)
+            m = await self._gemini.mint(CallSpec("", [], voice or DEFAULT_VOICE, max(minutes, 1), model=model))
+            return {"provider": "gemini", "client_secret": m.client_secret, "url": m.webrtc_url, "model": m.model,
+                    "deployment": m.deployment}
         m = await self._inner.mint(CallSpec("", [], voice or DEFAULT_VOICE, 1))
         return {"client_secret": m.client_secret, "webrtc_url": m.webrtc_url, "deployment": m.deployment}
 
@@ -575,7 +732,9 @@ class HarnessRealtime:
             return None
         turns = [r for r in doc.get("responses") or [] if isinstance(r, dict)]
         total = doc.get("usage") if isinstance(doc.get("usage"), dict) else None
-        priced = [x for x in (tokens_usd(turns), tokens_usd([{"usage": total}]) if total is not None else None)
+        # priced at the call's model's prices: the gateway's own word for the model (the ref it minted), else USD_PER_M
+        prices = PRICES.get(str((ref or {}).get("model") or ""), USD_PER_M)
+        priced = [x for x in (tokens_usd(turns, prices), tokens_usd([{"usage": total}], prices) if total is not None else None)
                   if x and any(x[1].values())]
         if priced:
             usd, counted = max(priced, key=lambda x: x[0])
@@ -1065,8 +1224,10 @@ class Service:
         first)."""
         org = str(p.get("org") or "")
         voice, minutes, cap = voice_of(body.voice), minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
+        model = call_model(hv)
+        rate = usd_per_min(model)
         # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
-        limit = limit_minutes(minutes, USD_PER_MIN, cap)
+        limit = limit_minutes(minutes, rate, cap)
         page = client_tools_of(body.client_tools)
         relayed = bool(getattr(self.provider, "runs_tools", False))
         if page and relayed:
@@ -1079,7 +1240,7 @@ class Service:
         member = str(p.get("member") or "")
         person = member if p.get("via") == "person" and member else ""
         prefix = self.ports.prefix(org, sid, created)
-        rec = {"tenant": org, "kind": KIND, "status": "minting", "backend": KIND, "model": MODEL,
+        rec = {"tenant": org, "kind": KIND, "status": "minting", "backend": KIND, "model": model,
                "member_id": member, "person": person, "acting_for": acting_for,
                "source": "person" if person else "api" if p.get("via") == "api_key" else "",
                "harness_id": hid, "harness_name": str(hv.get("name") or ""),
@@ -1089,7 +1250,7 @@ class Service:
                "billing_org": str(hv.get("org") or "") or org,
                "created_at": str(created), "created_at_inv": prefix.rsplit("/", 1)[-1].split("_", 1)[0],
                "trace_blob": prefix, "rt_max_minutes": str(minutes), "rt_deadline": str(created + limit * 60),
-               "rt_usd_per_min": repr(USD_PER_MIN), "rt_voice": voice, "spend_usd": "0.0",
+               "rt_usd_per_min": repr(rate), "rt_voice": voice, "spend_usd": "0.0",
                # "1" until the call is metered: what the sweep looks for, a deleted session's call included
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
                # the session (task) the call belongs to, and the response its first turn follows
@@ -1107,7 +1268,8 @@ class Service:
             servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
-                                                       harness_name=str(hv.get("name") or ""), servers=tuple(servers)))
+                                                       harness_name=str(hv.get("name") or ""), servers=tuple(servers),
+                                                       model=model))
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None
@@ -1133,7 +1295,7 @@ class Service:
             raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         rec.update(live)
         await self.ports.card(session_id, {**rec, "id": sid})
-        print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} tools={len(names)} "
+        print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} model={model} tools={len(names)} "
               f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
               + (f" continues={session_id}" if context else ""), flush=True)
         self._spawn_follower(sid)
@@ -1143,7 +1305,7 @@ class Service:
                 "client_secret": minted.client_secret, "expires_at": _iso(minted.expires_at),
                 "transport": minted.transport, "connect_url": minted.webrtc_url,
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
-                "deployment": minted.deployment, "model": MODEL, "voice": minted.voice,
+                "deployment": minted.deployment, "model": model, "voice": minted.voice,
                 "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes}
 
     # ── a session the caller may use ──
@@ -1261,7 +1423,9 @@ class Service:
             except Exception as e:  # noqa: BLE001 — the claim lapses on its own within UPSTREAM_CLAIM_S
                 print(f"[realtime] upstream claim not let go sid={sid}: {type(e).__name__}", flush=True)
         try:
-            return await credential(str(v.get("rt_voice") or ""))
+            # the call's model is its record's, never the harness's word for it; a token lasts what is left of it
+            return await credential(str(v.get("rt_voice") or ""), model=str(v.get("model") or MODEL),
+                                    minutes=max((_f(v.get("rt_deadline")) - clock()) / 60.0, 1.0))
         except ProviderError as e:
             raise _err(e.status, "provider_error", e.text) from None
 

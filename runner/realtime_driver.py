@@ -19,7 +19,10 @@ which mints a secret good for one session and bounded in time. The driver holds 
 that call and the relay holds the key, as for every backend; what comes back is the credential
 the provider makes for exactly this, a client that must not hold the key. The driver then opens
 the socket with it. Measured on Azure OpenAI gpt-realtime-2.1 (Realtime Harness design §1.7): a
-client secret opens the WebSocket as a bearer, not only WebRTC.
+client secret opens the WebSocket as a bearer, not only WebRTC. On Gemini Live (design §1.8) the mint
+is an ephemeral token (`POST /v1beta/auth_tokens`), good for one session of the turn's model, which
+opens the Live API's constrained method; the harness speaks that wire (its `gemini` module), and the
+turn's text is the provider's transcript of what the model said: these models answer in audio only.
 
 So the relay's taps see no model call, and the driver reports what they would have: the model the
 provider's own `session.created` names, and the usage its `response.done` events carry, summed
@@ -102,7 +105,7 @@ class MintError(RuntimeError):
     body: a body can quote the request, and the request carried the placeholder."""
 
 
-def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TTL_S) -> str:
+def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TTL_S, provider: str = "azure") -> str:
     """One session secret for `model`, minted by the provider through the relay.
 
     `token` is the relay's placeholder; the relay replaces it with the connection's key. The body
@@ -126,10 +129,24 @@ def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TT
                         + (f", {code}" if code else "") + ").") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         raise MintError(f"The model's provider could not be reached ({type(e).__name__}).") from None
-    secret = str((doc or {}).get("value") or "") if isinstance(doc, dict) else ""
-    if not secret:
+    # Azure answers the secret as `value`; Google, the ephemeral token as `name` (auth_tokens/…)
+    secret = str((doc or {}).get("name" if provider == "google" else "value") or "") if isinstance(doc, dict) else ""
+    if not secret or (provider == "google" and not secret.startswith("auth_tokens/")):
         raise MintError("The model's provider answered without a session secret.")
     return secret
+
+
+def connection_for(job: dict, secret: str, model: str, Connection):
+    """The connection a turn opens with its minted secret: the OpenAI realtime wire with the secret as a bearer,
+    or Gemini Live with the ephemeral token, as the Live API takes it (`Authorization: Token …`). None for a
+    Gemini turn on a Realtime Harness that predates Gemini Live (its Connection has no `provider`)."""
+    if str(job.get("provider") or "") == "google":
+        if "provider" not in getattr(Connection, "__dataclass_fields__", {}):
+            return None
+        return Connection(url=str(job.get("ws_url") or ""), headers={"Authorization": f"Token {secret}"},
+                          model=model, ref={}, provider="gemini")
+    return Connection(url=str(job.get("ws_url") or ""), headers={"Authorization": f"Bearer {secret}"},
+                      model=model, ref={})
 
 
 def server_entries(mcp_servers: list | None) -> tuple[list[dict], list[dict]]:
@@ -652,13 +669,18 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         if connect is not None:
             conn = connect(model)
         else:
+            if str(job.get("provider") or "") == "google" and "provider" not in getattr(Connection, "__dataclass_fields__", {}):
+                # refused before the mint: nothing is minted that this harness could not open
+                return TurnResult(status="failed", error={"code": "provider_unavailable", "message": (
+                    "The Realtime Harness installed on this instance does not run Gemini Live models; "
+                    "a release that does is needed.")}), "provider"
             try:
                 secret = await asyncio.to_thread(mint_secret, str(job.get("mint_url") or ""),
-                                                 str(job.get("api_key") or ""), model)
+                                                 str(job.get("api_key") or ""), model,
+                                                 provider=str(job.get("provider") or "azure"))
             except MintError as e:
                 return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
-            conn = Connection(url=str(job.get("ws_url") or ""), headers={"Authorization": f"Bearer {secret}"},
-                              model=model, ref={})
+            conn = connection_for(job, secret, model, Connection)
         instructions = realtime_skills.with_catalog(harness.instructions, executor.skills)
         with reading_along(textturn, events.see):
             return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),

@@ -7902,10 +7902,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
-        body = realtime_backend.mint_body(str(mint.get("model") or ""))
-        headers = {"authorization": f"Bearer {key}", "content-type": "application/json", "accept": "application/json"}
+        provider = str(mint.get("provider") or "azure")
+        body = realtime_backend.mint_body(str(mint.get("model") or ""), provider)
+        # the key as the provider takes it on its mint: a bearer for Azure, x-goog-api-key for Google
+        headers = {**realtime_backend.mint_headers(provider, key), "content-type": "application/json",
+                   "accept": "application/json"}
         _relay_trace_headers(headers, flags)
-        self._passthrough(base, key, realtime_backend.MINT_PATH, headers, body)
+        self._passthrough(base, key, realtime_backend.mint_path(provider), headers, body)
 
     def _passthrough(self, base: str, key: str, tail: str, headers: dict, body: bytes | None) -> None:
         """A route that is only the credential boundary: the request goes up as the client wrote it
@@ -8262,8 +8265,10 @@ def _qoder_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 
 
-def _realtime_relay_route(base_url: str, api_key: str, model: str) -> tuple[str, str]:
-    """Register one realtime turn's route; → (relay base, placeholder).
+def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str = "azure") -> tuple[str, str]:
+    """Register one realtime turn's route; → (relay base, placeholder). `provider` is the turn's
+    (realtime_backend.PROVIDERS): its mint is the call the route carries (Azure's client secret, or Gemini
+    Live's ephemeral token, under `base_url`, the mint's own base).
 
     A realtime model is reached over a WebSocket, which this relay does not forward, so the route
     carries the ONE call that needs the key: the provider's client-secret mint. The driver opens
@@ -8290,8 +8295,9 @@ def _realtime_relay_route(base_url: str, api_key: str, model: str) -> tuple[str,
             _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
         tok = "hr-relay-" + uuid.uuid4().hex
         _HERMES_RELAY["routes"][tok] = ((base_url or "").rstrip("/"), api_key,
-                                        _turn_route({"passthrough": True, "only": realtime_backend.ROUTE_ONLY,
-                                                     "realtime_mint": {"model": str(model or ""), "sent": False},
+                                        _turn_route({"passthrough": True, "only": realtime_backend.route_only(provider),
+                                                     "realtime_mint": {"model": str(model or ""), "sent": False,
+                                                                       "provider": provider},
                                                      **_route_trace_flag()}))
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 

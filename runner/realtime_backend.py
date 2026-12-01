@@ -9,41 +9,105 @@ driver opens the socket itself with the secret that call answers. The route is r
 forward that call and no other, and the relay makes it itself, once: the body is mint_body() for the
 turn's model, whatever the caller sent. A sandbox holding its placeholder can mint one session
 secret, for the model of its turn and for SECRET_TTL_S, and nothing else on the connection's key.
+
+Two providers, each with its own mint and its own socket:
+
+  azure    Azure OpenAI's client-secret mint (POST …/realtime/client_secrets, the key as a bearer), and the
+           OpenAI realtime wire on the resource (…/realtime?model=<deployment>).
+  google   Gemini Live: an ephemeral token (POST /v1beta/auth_tokens, the key in x-goog-api-key) for one
+           session of the turn's model, which opens the Live API's constrained method. The key's own base is the
+           OpenAI-compatible one (…/v1beta/openai); the mint and the socket are on the same host.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import pathlib
 import re
+import time
 import urllib.parse
 
-# Azure OpenAI is the one provider measured (Realtime Harness design §1.7, gpt-realtime-2.1). OpenAI
-# speaks the same wire and is added when it has a measured column.
-PROVIDERS = {"azure"}
-# The name the gateway sends on the turn: its wiring table's value for an Azure OpenAI connection, sent as it
-# is (app.py's turn body carries conn["provider"]; _RUNNER_VENDOR is used only to look up model tables), the
-# same name every other base's Azure turn carries. "azure-foundry" is the connection's own vendor name: a
-# caller that sends it means the same provider.
-PROVIDER_ALIASES = {"azure-foundry": "azure"}
+# The providers measured: Azure OpenAI (Realtime Harness design §1.7, gpt-realtime-2.1) and Gemini Live on a
+# Google AI Studio key (design §1.8, gemini-3.8-live). OpenAI speaks Azure's wire and is added when it has a
+# measured column.
+PROVIDERS = {"azure", "google"}
+# The name the gateway sends on the turn: its wiring table's value for the connection, sent as it is (app.py's
+# turn body carries conn["provider"]; _RUNNER_VENDOR is used only to look up model tables), the same name every
+# other base's turn carries. "azure-foundry" is an Azure connection's own vendor name and "gemini" the wire's: a
+# caller that sends either means the same provider.
+PROVIDER_ALIASES = {"azure-foundry": "azure", "gemini": "google"}
 DEFAULT_MODEL = "gpt-realtime-2.1"
 PYTHON = os.environ.get("HR_REALTIME_PYTHON", "/data/agent-tools/realtime-venv/bin/python")
 DRIVER = str(pathlib.Path(__file__).with_name("realtime_driver.py"))
 MINT_PATH = "/realtime/client_secrets"
 # what the turn's relay route forwards, and nothing else: (method, path under the connection's base)
 ROUTE_ONLY = (("POST", MINT_PATH),)
+# Gemini Live's mint, under the API's version root on the key's host (the route's base for a google turn)
+GEMINI_MINT_PATH = "/auth_tokens"
+GEMINI_ROUTE_ONLY = (("POST", GEMINI_MINT_PATH),)
+GEMINI_SOCKET_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
 # How long a minted secret may START a session. The driver opens it at once.
 SECRET_TTL_S = 120
+# How long a Gemini token's session takes messages: a turn's whole length, at most (Google's own default).
+GEMINI_SESSION_S = 1800
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 
 
-def mint_body(model: str) -> bytes:
-    """The client-secret request the relay sends for a turn: a secret for the turn's model (on
-    Azure, its deployment) that must start a session within SECRET_TTL_S. Built by the relay from
-    the turn, never taken from the caller: the placeholder is in a sandbox for the length of a turn,
-    and a body of the caller's could ask for any deployment on the resource, for any lifetime."""
+def mint_body(model: str, provider: str = "azure", now: float | None = None) -> bytes:
+    """The mint the relay sends for a turn, built by the relay from the turn, never taken from the caller: the
+    placeholder is in a sandbox for the length of a turn, and a body of the caller's could ask for any model on
+    the key, for any lifetime.
+
+    azure: a client secret for the turn's model (its deployment) that must start a session within SECRET_TTL_S.
+    google: an ephemeral token for ONE session (`uses: 1`) that must start within SECRET_TTL_S, takes messages for
+        GEMINI_SESSION_S, and runs the turn's model whatever the session's setup names (`fieldMask: model`)."""
+    if provider == "google":
+        t = time.time() if now is None else now
+
+        def at(x: float) -> str:
+            return datetime.datetime.fromtimestamp(x, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return json.dumps({"uses": 1, "expireTime": at(t + GEMINI_SESSION_S), "newSessionExpireTime": at(t + SECRET_TTL_S),
+                           "bidiGenerateContentSetup": {"model": f"models/{model}"}, "fieldMask": "model"}).encode()
     return json.dumps({"expires_after": {"anchor": "created_at", "seconds": SECRET_TTL_S},
                        "session": {"type": "realtime", "model": model}}).encode()
+
+
+def mint_path(provider: str = "azure") -> str:
+    return GEMINI_MINT_PATH if provider == "google" else MINT_PATH
+
+
+def route_only(provider: str = "azure") -> tuple:
+    return GEMINI_ROUTE_ONLY if provider == "google" else ROUTE_ONLY
+
+
+def mint_headers(provider: str, key: str) -> dict:
+    """The key, as the provider takes it on the mint: Azure as a bearer, Google in x-goog-api-key."""
+    return {"x-goog-api-key": key} if provider == "google" else {"authorization": f"Bearer {key}"}
+
+
+def _origin(base_url: str) -> tuple[str, str]:
+    """(scheme, host[:port]) of a connection's base; ("", "") when it is not a web address with a host."""
+    try:
+        u = urllib.parse.urlsplit((base_url or "").strip())
+    except ValueError:
+        return "", ""
+    if u.scheme.lower() not in ("https", "http") or not u.hostname:
+        return "", ""
+    return u.scheme.lower(), u.netloc
+
+
+def gemini_mint_base(base_url: str) -> str:
+    """The Live API's version root on the key's host, where its token mint is: the route's base for a google
+    turn. "" for a base that is not a web address."""
+    scheme, host = _origin(base_url)
+    return f"{scheme}://{host}/v1beta" if host else ""
+
+
+def gemini_socket_url(base_url: str) -> str:
+    """The Live API's constrained method on the key's host: what an ephemeral token opens."""
+    scheme, host = _origin(base_url)
+    return f"{'wss' if scheme == 'https' else 'ws'}://{host}{GEMINI_SOCKET_PATH}" if host else ""
 
 
 def socket_url(base_url: str, model: str) -> str:
@@ -77,13 +141,18 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
         raise HTTPException(400, f"unknown realtime provider '{pr}' (one of {sorted(PROVIDERS)})")
     if not auth.api_key or not auth.base_url:
         raise HTTPException(400, "realtime needs a base_url and an API key (none configured)")
-    ws = socket_url(auth.base_url, model)
+    if pr == "google":
+        ws, mint_base = gemini_socket_url(auth.base_url), gemini_mint_base(auth.base_url)
+    else:
+        ws, mint_base = socket_url(auth.base_url, model), auth.base_url
     if not ws:
         raise HTTPException(400, "realtime needs a base_url that is a web address")
-    relay_base, token = relay(auth.base_url, auth.api_key, model)
+    # Azure's route keeps the call it always made; a google route says its provider, so it mints a token
+    relay_base, token = (relay(mint_base, auth.api_key, model, provider=pr) if pr == "google"
+                         else relay(mint_base, auth.api_key, model))
     env["HR_REALTIME_KEY"] = token          # the placeholder; the route is found by it, and holds no tap
     job = {"cwd": cwd, "model": model, "prompt": prompt, "provider": pr,
-           "mint_url": relay_base.rstrip("/") + MINT_PATH, "api_key": token, "ws_url": ws,
+           "mint_url": relay_base.rstrip("/") + mint_path(pr), "api_key": token, "ws_url": ws,
            "resume_session_id": resume_session_id or "",
            "mcp_servers": [s for s in (mcp_servers or []) if isinstance(s, dict) and (s.get("url") or s.get("command"))],
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],

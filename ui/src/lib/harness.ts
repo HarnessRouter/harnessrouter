@@ -231,11 +231,11 @@ export const OOB: OobHarness[] = [
     systemPrompt: 'You are Qoder, an autonomous coding agent running in a cloud sandbox with shell and file access. Read, edit and run what the task needs, and deliver every file the user should receive with DeliverArtifacts.',
     tools: ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'ImageSearch', 'ImageGen', 'DeliverArtifacts'], skills: [] },
   { id: 'realtime', name: 'Realtime Harness', version: '0.1.0.dev0', backend: 'realtime', status: 'ready',
-    // Placeholder only: the gateway's catalog wins once fetched. One realtime speech model, the one
-    // the Realtime Harness is measured on. There is no chat model on this base: it opens the
-    // provider's realtime socket, which a chat model does not answer. Nothing is built in, so the
-    // tools are the harness's MCP servers'.
-    models: ['gpt-realtime-2.1'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
+    // Placeholder only: the gateway's catalog wins once fetched. The realtime speech models the Realtime
+    // Harness is measured on: gpt-realtime-2.1 (Azure OpenAI, the default) and gemini-3.8-live (Gemini
+    // Live). There is no chat model on this base: it opens the provider's realtime socket, which a chat
+    // model does not answer. Nothing is built in, so the tools are the harness's MCP servers'.
+    models: ['gpt-realtime-2.1', 'gemini-3.8-live'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
     systemPrompt: 'You are a realtime assistant. Answer briefly and plainly, in the language the person uses. Use a tool when the task needs one, and say what it returned.',
     tools: [], skills: [] },
   { id: 'mimo', name: 'MiMo Code', version: 'v0.1.15', backend: 'mimo', status: 'ready',
