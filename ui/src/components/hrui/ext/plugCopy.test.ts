@@ -5,7 +5,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { ABOUT, BLURB, FIELD, M365_MODES, MARK, REQUIRED, SHOWN } from './plugCopy';
 
-const SERVED = ['browser', 'github', 'vercel', 'insforge', 'microsoft365'];
+const SERVED = ['browser', 'github', 'vercel', 'insforge', 'microsoft365', 'telem'];
 
 test('every plugin the server serves has its words and a mark that exists', () => {
   for (const t of SERVED) {
