@@ -37,6 +37,7 @@ import { PreviewGrip, usePreviewWidth } from '@/components/hrui/setup/PreviewGri
 import { BrowserControl, BrowserSlot, browserStepsOf, stepOf, useTaskBrowser } from '@/components/hrui/setup/BrowserSlot';
 import { TurnSteps, type TurnStepsOf } from '@/components/hrui/setup/AgentTurns';
 import { getPaneState, setPaneState, useConvState } from '@/lib/conversation';
+import { isVoiceBase } from '@/lib/harness';
 import { takeFirstTest, type FirstTest } from '@/components/hrui/start/check';
 import { useBuildOf } from '@/components/hrui/start/build';
 import { seededSetup } from '@/components/hrui/start/seed';
@@ -129,7 +130,8 @@ export default function SetupPage() {
     setPreview(null); setPicked(true);
     setSlot({ key: `n${Date.now()}`, resume: null }); setTestSid(null);
     router.replace(pgHref(null), { scroll: false });
-    requestAnimationFrame(() => document.getElementById('input')?.focus());
+    // the box, or on a voice setup Start call in its place
+    requestAnimationFrame(() => (document.getElementById('input') || document.getElementById('call-start'))?.focus());
   };
   // a reply's Branch: a new conversation holding its task up to that reply. No task exists until its
   // first message, so the address is a new task's until then, as for New task
@@ -197,6 +199,9 @@ export default function SetupPage() {
   const [dirty, setDirty] = useState(() => hasSettingsDraft(id));
   // the bricks the open test's running turn is working through now (null when none runs)
   const [working, setWorking] = useState<string[] | null>(null);
+  // the open task's model, its latest turn's or call's ('' until it has run one): the bar and the Agent stack name it
+  // instead of the setup's own while the task is open, as its replies' lines do
+  const [taskModel, setTaskModel] = useState('');
   // a setup just made here is still being saved (start/build.ts): the Agent stack follows its answers,
   // and the record is read again as the save ends
   const build = useBuildOf(id);
@@ -257,11 +262,12 @@ export default function SetupPage() {
       </div>
     );
   }
-  const appSheet = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} />;
+  const sheets = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
+  const shownModel = tab === 'tasks' ? taskModel : '';
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} taskModel={shownModel} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
-      now={bstack.now} drops={bstack.drops} />
+      now={bstack.now} drops={bstack.drops} taskModel={shownModel} />
   );
 
   if (tab === 'settings') {
@@ -273,7 +279,7 @@ export default function SetupPage() {
             onNewTask={() => newTest()} />
           {stack(layerOf(layer))}
         </div>
-        {appSheet}
+        {sheets}
       </div>
     );
   }
@@ -283,7 +289,7 @@ export default function SetupPage() {
       <div className="tk-page">
         {head}
         <PublishPage key={id} r={row} ch={ch} onCh={onCh} />
-        {appSheet}
+        {sheets}
       </div>
     );
   }
@@ -345,7 +351,7 @@ export default function SetupPage() {
           ) : (
             <>
               {barCard ? (
-                <TaskHead card={barCard}
+                <TaskHead card={barCard} stoppable={!isVoiceBase(row.h.base)}
                   browser={hasBrowser ? <BrowserControl shown={browserShown} live={tb.live} onToggle={toggleBrowser} /> : undefined}
                   onBack={() => setPicked(false)}
                   onStopped={() => { setTimeout(() => { list.refresh(); reload(); }, 1500); }} />
@@ -359,7 +365,7 @@ export default function SetupPage() {
               <div className="convo" hidden={linkFailed}>
                 <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }}
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
-                  slot={slot} onBorn={bornTest} onLive={setWorking} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
+                  slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
                   taskTitle={barCard?.title?.trim() || undefined} />
               </div>
@@ -387,7 +393,7 @@ export default function SetupPage() {
         <FilesPanel files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay />
       ) : null}
       {browserShown && narrow ? <BrowserSlot harnessId={id} sid={testSid} tb={tb} overlay /> : null}
-      {appSheet}
+      {sheets}
     </div>
     </TurnSteps.Provider>
   );

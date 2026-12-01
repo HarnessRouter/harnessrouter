@@ -15,7 +15,9 @@ def test_google_serves_the_catalog_gemini_by_its_own_id():
     assert set(table) == {"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",   # 2026-11-29, not yet called
                           "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash",
                           "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
-                          "gemini-3-flash-preview"}
+                          "gemini-3-flash-preview",
+                          # Gemini Live: a realtime speech model, listed by the realtime base alone
+                          "gemini-3.8-live"}
     for answered_as_another in ("gemini-3.7-flash", "gemini-3.5-flash"):
         assert answered_as_another not in gw._integration_models({"provider": "google"})
     assert all(k == v for k, v in table.items())
@@ -113,8 +115,10 @@ def test_llmtr_and_the_aggregators_carry_fable_5_1_and_llmtr_the_gemini_family()
     # (not Gemini 4 Argon: LLMTR's /v1/models did not list it on 2026-10-14; nor the three Gemini 4 ids of
     # 2026-11-29, whose LLMTR listing was not read)
     gemini_4 = {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"}
+    # nor Gemini Live: Google's own Live API serves it, over a WebSocket no aggregator carries
+    live = {"gemini-3.8-live"}
     assert {m for m in gw._VENDOR_MODELS["llmtr"] if m.startswith("gemini")} == (set(gw._VENDOR_MODELS["google"])
-                                                                                 | gw._GOOGLE_ANSWERS_AS_ANOTHER) - gemini_4
+                                                                                 | gw._GOOGLE_ANSWERS_AS_ANOTHER) - gemini_4 - live
     for h, c in gw._MODEL_CATALOG.items():
         if "claude-fable-5" in c["models"]:
             assert "claude-fable-5-1" in c["models"], h
