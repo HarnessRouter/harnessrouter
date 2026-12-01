@@ -58,8 +58,6 @@ const SENTENCE = 'Write it as a sentence, e.g. Answer support emails in our tone
 // takes no skills (a decision model), nor one that runs on the organization's own token alone
 // (setup_check.NO_FREE_BASES on the server, which makes the same choice).
 const OWN_TOKEN_ONLY = ['qoder'];
-/** What the voice base is for, in the list's own small words. */
-const VOICE_HINT = 'talk to it by voice';
 
 /** Reads like a change to the person's own code: say once where that belongs, without blocking. */
 function codeAsk(t: string): boolean {
@@ -265,7 +263,6 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
             return (
               <button key={o.id} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseH(o.id)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="dd-hb"><span className="dd-hn">{logo(o.id)}{baseName(o.id, bases)}</span></b>
-                {isVoiceBase(o.id) ? <small>{VOICE_HINT}</small> : null}
               </button>
             );
           })}

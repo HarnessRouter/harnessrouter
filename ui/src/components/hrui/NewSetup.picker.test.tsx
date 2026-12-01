@@ -89,5 +89,5 @@ test('the voice base is offered only where this instance takes calls, saying wha
   act(() => root.unmount()); el.remove();
   mockVoice.doc = { transport: 'websocket' };
   await draw();
-  expect(await names()).toEqual([['Claude Code', ''], ['Qoder Cloud Agent', ''], ['Realtime Harness', 'talk to it by voice']]);
+  expect(await names()).toEqual([['Claude Code', ''], ['Qoder Cloud Agent', ''], ['Realtime Harness', '']]);
 });
