@@ -727,6 +727,8 @@ export interface Plug {
   version: number; tools: number; pricing?: PlugPricing;
   /** What the plugin waits for before it can serve (a Microsoft 365 plug waiting for a person's sign-in). */
   attention?: string;
+  /** Telem, on an instance set to make it every harness's web search (HR_TELEM_REPLACES_SEARCH). */
+  replaces_search?: boolean;
 }
 export const PLUGS_ENTRY_ID = 'mcp.plugs';
 /** The server entry that gives an agent its memories: the service's, not one of the setup's own servers. */
@@ -755,7 +757,11 @@ export function plugTools(type: string): Promise<{ type: string; label: string; 
 export function deletePlug(type: string): Promise<{ type: string; workspace: string; removed: boolean }> {
   return gw<{ type: string; workspace: string; removed: boolean }>('DELETE', `/v1/plugs/${encodeURIComponent(type)}`);
 }
-export interface HarnessPlugs { id: string; name: string; enabled: boolean; workspace: string; plugs: string[]; tools?: Record<string, string[]>; status: Record<string, string> }
+export interface HarnessPlugs {
+  id: string; name: string; enabled: boolean; workspace: string; plugs: string[]; tools?: Record<string, string[]>; status: Record<string, string>;
+  /** The base's built-in tools a task on this harness turns off because Telem stands in for them (HR_TELEM_REPLACES_SEARCH). */
+  tools_replaced?: string[];
+}
 /** The plugins one Harness includes, or null when it includes none. */
 export async function getHarnessPlugs(harnessId: string): Promise<HarnessPlugs | null> {
   const r = await harnessFetch(`/api/harness/v1/harnesses/${encodeURIComponent(harnessId)}/servers/${PLUGS_ENTRY_ID}`, { headers: gwHeaders(), cache: 'no-store' });

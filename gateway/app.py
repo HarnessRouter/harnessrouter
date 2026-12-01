@@ -11529,8 +11529,9 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # written into the workspace by the runner, NOT injected as a system prompt. The model keeps the
     # CLI's default system prompt; persistent project instructions live in the doc the agent reads.
     try:
-        agent_doc = _agent_doc_with_plugs(str((hv or {}).get("system_prompt") or ""),
-                                          await _harness_plug_types(harness_id, org, hv))
+        _plug_types, _plug_tools = await _harness_plugs_bound(harness_id, org, hv)
+        agent_doc = _agent_doc_with_plugs(str((hv or {}).get("system_prompt") or ""), _plug_types)
+        _telem_off = await _telem_search_off(org, hv, backend, _plug_types, _plug_tools)   # HR_TELEM_REPLACES_SEARCH
     except BaseException:
         _memories_turn_start_drop(_mem_start)
         raise
@@ -11633,7 +11634,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # Built-in tools this CONNECTION cannot use (its endpoint refuses them: a proxy that gates
         # codex's web_search per model, issue #150) join the harness's own list for this turn.
         conn_off = [t.strip() for t in str(conn.get("disabled_tools") or "").split(",") if t.strip()]
-        turn_tools_off = sorted(set(tools_disabled or []) | set(conn_off))
+        turn_tools_off = sorted(set(tools_disabled or []) | set(conn_off) | set(_telem_off))
         body = {"backend": conn.get("backend", backend), "provider": conn.get("provider"),
                 # The gemini backend takes the canonical id: gemini-cli's resolution tables and the runner's
                 # served-model check key by it, and the provider's own name for it (TokenRouter's
@@ -19743,17 +19744,24 @@ def _agent_doc_with_plugs(agent_doc: str, plug_types: list[str]) -> str:
 async def _harness_plug_types(hid: str, org: str, hv: dict | None) -> list[str]:
     """The plugins a harness includes, by type, from its plugs server's record: [] when it has
     no enabled plugs entry, or the record cannot be read (the turn runs without the section)."""
+    return (await _harness_plugs_bound(hid, org, hv))[0]
+
+
+async def _harness_plugs_bound(hid: str, org: str, hv: dict | None) -> tuple[list[str], dict]:
+    """_harness_plug_types and, from the same record, the tools it allows per plug
+    (tools_enabled; {} when it narrows nothing). ([], {}) when there is no record to read."""
     if not hid or not hv:
-        return []
+        return [], {}
     try:
         servers = _mcp_list(hv)
         entry = next((e for e in servers if str(e.get("id") or "") == _PLUGS_ENTRY["id"]), None)
         if not entry or str(entry.get("enabled", True)) in ("False", "false", "0"):
-            return []
+            return [], {}
         _, rec = await _hosted_resolve(_PLUGS_SERVER, hid, org, servers, entry_id=_PLUGS_ENTRY["id"])
     except Exception:  # noqa: BLE001
-        return []
-    return [str(x) for x in (rec.get("plugs") or []) if x]
+        return [], {}
+    tools = rec.get("tools_enabled") if isinstance(rec.get("tools_enabled"), dict) else {}
+    return [str(x) for x in (rec.get("plugs") or []) if x], tools
 _PLUG_CALL_LABEL = "PlugCall"
 # The registry that holds plug records: the engine's door on the platform edge (the engine's own
 # ingress admits no in-environment caller). Empty = no registry, so every plug reads as missing.
@@ -19946,7 +19954,8 @@ def _plug_public(org: str, workspace: str, plug_type: str, rec: dict | None, sta
             "tools": len(plugs_plane.tools_of(plug_type)),
             **({"attention": str((rec or {}).get("attention") or "")} if (rec or {}).get("attention") else {}),
             **({"inherited": True, "note": _memory_inherited_words(plug_type)} if (rec or {}).get("inherited") else {}),
-            **({"pricing": browser_plane.pricing()} if plug_type == plugs_plane.BROWSER else {})}
+            **({"pricing": browser_plane.pricing()} if plug_type == plugs_plane.BROWSER else {}),
+            **({"replaces_search": True} if plug_type == plugs_plane.TELEM and HR_TELEM_REPLACES_SEARCH else {})}
 
 
 def _memory_inherited_words(engine: str) -> str:
@@ -20595,7 +20604,7 @@ async def _plugs_server_out(org: str, entry: dict, rec: dict) -> dict:
             "enabled": str(entry.get("enabled", True)) not in ("False", "false", "0"),
             "workspace": str(rec.get("workspace") or ""), "plugs": plugs,
             **({"tools": rec["tools_enabled"]} if isinstance(rec.get("tools_enabled"), dict) else {}),
-            "status": status}
+            "status": status, **await _telem_tools_replaced(org, entry, rec, plugs)}
 
 
 @app.post("/v1/harnesses/{hid}/servers/plugs")
@@ -20629,14 +20638,17 @@ async def detach_plugs(hid: str, request: Request) -> dict:
     return {"id": _PLUGS_ENTRY["id"], "detached": True}
 
 
-async def _plugs_ensure_required(org: str, hid: str) -> bool:
+async def _plugs_ensure_required(org: str, hid: str, new: bool = False) -> bool:
     """A package that declares `requires.plugs` gets those plugs attached to the harness it is
     installed on, with the harness's workspace bound: the package never names a tenant. Runs after
-    every write that can install a package. True when the harness changed."""
+    every write that can install a package. True when the harness changed. `new`: the harness was
+    just created, so HR_TELEM_REPLACES_SEARCH gives it Telem too (a save never does)."""
     v = await _vertex_get(hid)
     want = sorted({t for e in _plugins_of(v) if e.get("enabled")
                    for t in (((e.get("manifest") or {}).get("requires") or {}).get("plugs") or [])
                    if isinstance(t, str) and t in plugs_plane.TYPES})
+    if new:
+        want = sorted(set(want) | set(await _telem_for_every_harness(org, v)))
     if not want:
         return False
     entry = next((e for e in _mcp_list(v) if str(e.get("id") or "") == _PLUGS_ENTRY["id"]), None)
@@ -20648,6 +20660,95 @@ async def _plugs_ensure_required(org: str, hid: str) -> bool:
     own = bool(rec) and rec.get("harness") == hid
     await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec.get("tools_enabled") or None) if own else None)
     return True
+
+
+# ── Telem in place of the built-in web search: an operator's choice, off unless set ──────────
+# HR_TELEM_REPLACES_SEARCH=1 makes Telem the web search of every harness in a workspace that has it
+# connected, the way the platform memory is every agent's memory: a harness created there includes
+# Telem (_plugs_ensure_required with new=True, where the create provisions its memory and where a
+# kit launch makes a fresh harness; New setup's own attach keeps it, a re-run of that setup too),
+# a save never adds it again, so a person who takes it off a harness keeps it
+# off, and a turn on a harness that includes it, with the plug connected, has its base's own web
+# search and page reading switched off through the list of tools the turn already turns off. The
+# console is told both: the catalog says Telem replaces search (replaces_search), and a harness's
+# plugs read names the built-in tools a turn there turns off (tools_replaced). An environment
+# setting and not a workspace one: which search the agents use is the operator's call here, the
+# way HR_BROWSER_CDP_URL decides which browser they use.
+HR_TELEM_REPLACES_SEARCH = os.environ.get("HR_TELEM_REPLACES_SEARCH", "").strip().lower() in ("1", "true", "yes", "on")
+# Each base's own web search and page-reading tools are read off _BASE_CATALOG, under the Telem
+# tool that stands in for them: the rows labelled "Web Search" go off only where telem_search is
+# offered, the rows labelled "Web Fetch" only where telem_fetch is. So a base whose catalog lists
+# them is covered the day it is added, by the names the runner's own switch for it takes, and that
+# switch does the rest (withheld on a "hard" base, asked on an "instruction" one). Two bases label
+# theirs otherwise and are named here: Claude Code's labels are the tool names themselves
+# (WebSearch, WebFetch), and Hermes reads pages with web_extract, labelled "Web Extract". Not
+# counted: zeroclaw's http_request, a general HTTP client rather than a page reader. Gemini CLI's
+# two are still doc-sourced in the catalog, not yet seen live. On Hermes, search can still come in
+# through its browser toolset, and web_extract alone is a toolset half off, so it is asked rather
+# than withheld.
+_TELEM_LABELS = {"search": "Web Search", "fetch": "Web Fetch"}
+_TELEM_LABELLED_OTHERWISE = {"claude-code": {"search": ("WebSearch",), "fetch": ("WebFetch",)},
+                             "hermes": {"fetch": ("web_extract",)}}
+
+
+def _telem_replaces(backend: str) -> dict[str, tuple[str, ...]]:
+    """{"search": names, "fetch": names}: the built-in tools of the base a turn runs (by its
+    backend, the runner's name, so Claude Code is "claude") that Telem's two tools stand in for."""
+    base, entry = next(((k, e) for k, e in _BASE_CATALOG.items() if str(e.get("backend") or k) == backend), ("", {}))
+    out = {}
+    for tool, label in _TELEM_LABELS.items():
+        names = [str(n) for n, lab in entry.get("tools") or [] if lab == label]
+        names += [n for n in _TELEM_LABELLED_OTHERWISE.get(base, {}).get(tool, ()) if n not in names]
+        out[tool] = tuple(names)
+    return out
+
+
+async def _telem_connected(org: str, v: dict | None) -> bool:
+    workspace = _harness_workspace_for_plugs(v)
+    if not workspace:
+        return False
+    try:
+        status, _ = await _plug_lookup(org, workspace, plugs_plane.TELEM)
+    except Exception:  # noqa: BLE001
+        return False
+    return status == "connected"
+
+
+async def _telem_for_every_harness(org: str, v: dict | None) -> list[str]:
+    """["telem"] for a harness the switch gives Telem to, else []. Never a refusal: a harness with
+    no workspace, or on an instance with no address an agent could reach, is saved without it."""
+    if not HR_TELEM_REPLACES_SEARCH or not _own_origins():
+        return []
+    return [plugs_plane.TELEM] if await _telem_connected(org, v) else []
+
+
+async def _telem_tools_replaced(org: str, entry: dict, rec: dict, plugs: list[str]) -> dict:
+    """{"tools_replaced": names} for a harness's plugs read: the built-in tools a turn on it turns
+    off because Telem stands in for them, by the rule the turn uses (_telem_search_off), so the
+    console shows them off without working the rule out itself. {} when there are none."""
+    if (not HR_TELEM_REPLACES_SEARCH or plugs_plane.TELEM not in plugs
+            or str(entry.get("enabled", True)) in ("False", "false", "0")):
+        return {}
+    hv = await _vertex_get(str(rec.get("harness") or ""))
+    tools = rec.get("tools_enabled") if isinstance(rec.get("tools_enabled"), dict) else {}
+    names = await _telem_search_off(org, hv, _backend_of_harness(hv), plugs, tools)
+    return {"tools_replaced": names} if names else {}
+
+
+async def _telem_search_off(org: str, hv: dict | None, backend: str, plug_types: list[str],
+                            tools_enabled: dict | None = None) -> list[str]:
+    """The built-in tools a turn turns off because Telem stands in for them: none unless the switch
+    is on, the harness includes Telem and the workspace's Telem is connected right now (a turned
+    off or unreadable plug leaves the base's own search where it was). Of those, only the ones whose
+    Telem tool the harness offers: its record's tools_enabled narrows Telem the way tool_list does
+    (no list for telem means both tools), so a harness allowed only telem_fetch keeps its search."""
+    if not HR_TELEM_REPLACES_SEARCH or plugs_plane.TELEM not in plug_types:
+        return []
+    allowed = (tools_enabled or {}).get(plugs_plane.TELEM)
+    names = [n for tool, ns in _telem_replaces(backend).items() if allowed is None or tool in allowed for n in ns]
+    if not names:
+        return []
+    return names if await _telem_connected(org, hv) else []
 
 
 _PLUG_REFUSALS = {
@@ -25187,7 +25288,7 @@ async def create_harness(org: str, body: HarnessBody, request: Request) -> dict:
     props = {"org": org, "member": member, "workspace": workspace, **_harness_props(body), **_harness_source_prop(body),
              "custom": "1", "created_at": now, "updated_at": now, "deleted": "0"}
     await _vg_upsert("Harness", hid, props)
-    await _plugs_ensure_required(org, hid)
+    await _plugs_ensure_required(org, hid, new=True)
     await _memory_provision_new(org, {**p, "member": member}, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
@@ -25668,7 +25769,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
         if idem_sha:
             await control_store.idem_release(org, idem_sha, hid)
         raise
-    await _plugs_ensure_required(org, hid)
+    await _plugs_ensure_required(org, hid, new=True)
     await _memory_provision_new(org, p, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
@@ -26060,7 +26161,14 @@ async def _setup_build_save(p: dict, cfg: dict, hid: str, ctx: dict) -> dict:
     types = list(dict.fromkeys(plugs + need_plugs))
     if types:
         try:
-            await _plugs_attach(org, hid, await _harness_in_reach(p, hid), _plugs_types_ok(types), None)
+            hv = await _harness_in_reach(p, hid)
+            # with HR_TELEM_REPLACES_SEARCH, the Telem a setup's harness was given stays among them:
+            # given now when this run made it, kept when a re-run finds it there, never added fresh
+            telem: list[str] = []
+            if HR_TELEM_REPLACES_SEARCH:
+                telem = (await _telem_for_every_harness(org, hv) if not v
+                         else [t for t in await _harness_plug_types(hid, org, hv) if t == plugs_plane.TELEM])
+            await _plugs_attach(org, hid, hv, _plugs_types_ok(types + telem), None)
             state = "on"
         except Exception as e:  # noqa: BLE001
             state = "off"
@@ -26509,7 +26617,7 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
     if media_decl:
         await _hosted_media_attach(org, hid, v, media_decl)
         v = await _vertex_get(hid) or v
-    if await _plugs_ensure_required(org, hid):
+    if await _plugs_ensure_required(org, hid, new=True):      # a kit's fresh harness is a create
         v = await _vertex_get(hid) or v
     print(f"[kits] launched {kit_id} -> {hid}", flush=True)
     return {"kit": kit_id, "harnessId": hid,

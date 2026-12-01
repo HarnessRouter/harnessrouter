@@ -105,14 +105,17 @@ export function setupSkills(h: CustomHarness, base: BaseInfo | null | undefined,
 // ── tools ────────────────────────────────────────────────────────────────────────────────────────
 
 export type SetupTool =
-  | { kind: 'builtin'; key: string; name: string; on: boolean; tool: BaseTool }
+  | { kind: 'builtin'; key: string; name: string; on: boolean; tool: BaseTool; replaced?: boolean }
   | { kind: 'mcp'; key: string; name: string; on: boolean; server: McpServer; index: number };
 
 /** This setup's tools (the rule above). `index` is the server's place among the setup's own MCP
- *  servers (Settings edits them by it). */
-export function setupTools(h: CustomHarness, base: BaseInfo | null | undefined, scope: Scope): SetupTool[] {
+ *  servers (Settings edits them by it). `replaced`: the built-in tools its tasks turn off because
+ *  Telem stands in for them, as the server names them (its plugs read's tools_replaced): off. */
+export function setupTools(h: CustomHarness, base: BaseInfo | null | undefined, scope: Scope, replaced: string[] = []): SetupTool[] {
   const off = h.disabledTools || [];
-  const out: SetupTool[] = (scope === 'added' ? [] : base?.tools || []).map((t) => ({ kind: 'builtin', key: `tool:${t.name}`, name: t.name, on: !off.includes(t.name), tool: t }));
+  const out: SetupTool[] = (scope === 'added' ? [] : base?.tools || []).map((t): SetupTool => (replaced.includes(t.name)
+    ? { kind: 'builtin', key: `tool:${t.name}`, name: t.name, on: false, tool: t, replaced: true }
+    : { kind: 'builtin', key: `tool:${t.name}`, name: t.name, on: !off.includes(t.name), tool: t }));
   (h.mcpServers || []).filter((m) => !isServiceEntry(m)).forEach((m, index) => {
     out.push({ kind: 'mcp', key: `mcp:${m.id || index}`, name: m.name || 'MCP server', on: m.enabled !== false, server: m, index });
   });

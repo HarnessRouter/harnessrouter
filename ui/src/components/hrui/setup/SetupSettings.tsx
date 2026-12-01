@@ -338,7 +338,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   // does (scope 'added'). The tools as this draft has them (a tool turned off, an MCP server added,
   // before Save).
   const draftRec = { ...rec, disabledTools: c.tools, mcpServers: [...(rec.mcpServers || []).filter(isServiceEntry), ...c.mcp] };
-  const toolList = setupTools(draftRec, srv, 'all');
+  const toolList = setupTools(draftRec, srv, 'all', included?.tools_replaced);
   const toolsOn = countOn(toolList);
   const skillList = setupSkills(rec, srv, 'all');
   const words = c.agentsMd.trim().split(/\s+/).filter(Boolean).length;
@@ -536,8 +536,8 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
                 return (
                 <div key={x.key} className={`cap-row${on ? '' : ' off'}`} hidden={!found(t.name)}>
                   <span className="cap-ic" dangerouslySetInnerHTML={brick(on)} />
-                  <span className="grow"><b className="mono">{t.name}</b>{t.enforcement === 'instruction' ? <small>This agent can’t switch it off. Off asks it not to use it, and it may still use it.</small> : null}</span>
-                  {tog(on, t.name, () => set('tools', on ? [...c.tools, t.name] : c.tools.filter((n) => n !== t.name)))}
+                  <span className="grow"><b className="mono">{t.name}</b>{x.replaced ? <small>Replaced by Telem on this harness.</small> : t.enforcement === 'instruction' ? <small>This agent can’t switch it off. Off asks it not to use it, and it may still use it.</small> : null}</span>
+                  {tog(on, t.name, () => set('tools', on ? [...c.tools, t.name] : c.tools.filter((n) => n !== t.name)), !!x.replaced)}
                 </div>
                 );
               }

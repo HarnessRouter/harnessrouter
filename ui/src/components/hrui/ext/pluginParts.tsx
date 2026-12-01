@@ -18,7 +18,7 @@ import { partIcon } from '../bricks';
 import { toast } from '../toast';
 import { Sheet, SheetTop } from '../Sheet';
 import { Skel, SkLine } from '../Skel';
-import { ABOUT, AGENT_TOOL_NAMES, BLURB, FIELD, HIDDEN_FIELDS, M365_MODES, MARK, REQUIRED, SHOWN } from './plugCopy';
+import { ABOUT, AGENT_TOOL_NAMES, BLURB, FIELD, HIDDEN_FIELDS, M365_MODES, MARK, REPLACES_SEARCH, REQUIRED, SHOWN } from './plugCopy';
 import '../mcp/mcp.css';
 import './plugins.css';
 import { Markup } from '../Markup';
@@ -309,6 +309,7 @@ export function PlugSheet({ p, onClose, onChanged, onDone }: {
   return (
     <Sheet onClose={onClose} labelledBy="pch" className="small-sheet mcp-sheet mcp-x pl-sheet" busy={!!busy}>
       <SheetTop id="pch" title={`${added ? 'Manage' : 'Connect'} ${label}`} sub={ABOUT[cur.type] || BLURB[cur.type] || undefined} onClose={onClose} />
+      {cur.replaces_search ? <p className="set-help pl-replaces">{REPLACES_SEARCH}.</p> : null}
 
       {/* Microsoft 365 as each person: who is signed in here, and this person's own sign-in */}
       {signIn && !replacing ? (
