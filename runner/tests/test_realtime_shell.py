@@ -62,13 +62,22 @@ def run(command: str, cwd, timeout_s: float = 10, **kw) -> dict:
 
 
 def _alive(pid: int) -> bool:
+    """Whether `pid` is still a running process. A zombie (exited, not yet reaped) is not: in a container whose
+    first process reaps nothing (the offline audit runs one with no init), a killed child stays a zombie that
+    os.kill(pid, 0) still finds, though nothing of it runs."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
+        pass
+    if not os.path.isdir("/proc/self"):          # no procfs (macOS): os.kill's answer is all there is
         return True
-    return True
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError, IndexError):
+        return False
 
 
 # ── one command ─────────────────────────────────────────────────────────────────────────────────
