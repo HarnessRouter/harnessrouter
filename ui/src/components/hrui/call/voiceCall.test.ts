@@ -368,6 +368,33 @@ test('a socket that drops mid-call comes back to the same call with its resume t
   expect(w.tracks[0].stopped).toBe(true);
 });
 
+test('a connection the call took back sends nothing, not even the mute, until its new resume token arrives', async () => {
+  jest.useFakeTimers();
+  const w = world();
+  await w.call.start();
+  let ws = FakeSocket.all[0];
+  ws.open();
+  ws.text({ type: 'realtime.session.resume_token', token: 'r1' });
+  ws.text({ type: 'realtime.session.live' });
+  w.call.setMuted(true);
+  ws.drop(1006);
+  jest.advanceTimersByTime(1000);
+  ws = FakeSocket.all.at(-1)!;
+  ws.open();
+  w.call.setMuted(false);
+  w.call.setMuted(true);
+  const frame = new ArrayBuffer(4800);
+  w.call.setMuted(false);
+  w.audio.onFrame?.(frame);
+  expect(ws.sent).toHaveLength(0);                  // the old token would be spent by any first message
+  w.call.setMuted(true);
+  ws.text({ type: 'realtime.session.resume_token', token: 'r2' });
+  expect(ws.events()).toEqual(['realtime.input.mute']);   // the held mute goes once the token is in
+  w.call.setMuted(false);
+  w.audio.onFrame?.(frame);
+  expect(ws.sent.filter((d) => d instanceof ArrayBuffer)).toHaveLength(1);
+});
+
 test('a socket that never opens, or opens and never goes live, fails the call in words and ends it', async () => {
   jest.useFakeTimers();
   const a = world();

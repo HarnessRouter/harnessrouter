@@ -256,14 +256,17 @@ export class VoiceCall {
   // ── inside ──
   private onLeave = () => { this.finish(); };
 
+  // A connection the call took back sends nothing until its new resume token has arrived on it: the call spends the
+  // token it was opened with at the device's first message, so a frame sent before would spend it with no way back.
   private say(event: { type: string }): void {
     const ws = this.ws;
+    if (this.back) return;
     if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(event)); } catch { /* closing */ } }
   }
 
   private send(frame: ArrayBuffer): void {
     const ws = this.ws;
-    if (this.muted || !ws || ws.readyState !== 1 || ws.bufferedAmount > MAX_BUFFERED) return;
+    if (this.muted || this.back || !ws || ws.readyState !== 1 || ws.bufferedAmount > MAX_BUFFERED) return;
     try { ws.send(frame); } catch { /* closing */ }
   }
 
@@ -359,7 +362,10 @@ export class VoiceCall {
     if (e.type === 'realtime.session.resume_token') {
       // the way back after a drop: kept here alone, never put in what the page draws
       if (typeof e.token === 'string') this.resume = e.token;
-      if (this.back) this.wentLive();        // only a connection the call took back is handed one
+      if (this.back) {                       // only a connection the call took back is handed one
+        this.wentLive();
+        if (this.muted) this.say({ type: 'realtime.input.mute' });   // held until now, like every frame
+      }
       return;
     }
     if (e.type === 'realtime.output_audio.cleared') { this.audio?.clear(); return; }
