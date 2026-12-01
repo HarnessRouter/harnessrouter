@@ -8,7 +8,8 @@ how one call maps onto the vendor's API. The credential arrives as `fields` reso
 every tool answers data, never the token that fetched it.
 
 Tool names are the vendor's own where a vendor MCP server exists (GitHub's, verbatim), so an agent
-package written against the vendor's server works unchanged under `github.<name>`. Vercel and
+package written against the vendor's server works unchanged under `github.<name>`. Telem's calls
+are forwarded to Telem's own server, which names its tools as the agent sees them. Vercel and
 InsForge have no vendor MCP server; their surfaces are the operations a company's agents need with
 a project-scoped credential, on routes verified against the live services. Nothing here creates or
 deletes the tenancy itself (a repository, a project): that is the provisioner's, and a plug's
@@ -31,6 +32,7 @@ import httpx
 
 GITHUB_API = "https://api.github.com"
 VERCEL_API = "https://api.vercel.com"
+TELEM_MCP = "https://mcp.telem.ai/mcp"   # Telem's own MCP server; its tools are forwarded there
 CALL_TIMEOUT_S = 60            # one vendor request
 DEPLOY_WAIT_S = 120            # how long deploy_from_repo watches a deployment before handing back
 DEPLOY_POLL_S = 5
@@ -57,7 +59,7 @@ class PlugToolError(RuntimeError):
 # One plug type answers under its own name; an alias shares another's tools (the OAuth-consent
 # GitHub plug carries the same `token` field as the provisioned one).
 TYPES: dict[str, str] = {"github": "GitHub", "github_app": "GitHub", "vercel": "Vercel", "insforge": "InsForge",
-                         "browser": "Browser", "microsoft365": "Microsoft 365"}
+                         "browser": "Browser", "microsoft365": "Microsoft 365", "telem": "Telem"}
 BROWSER = "browser"     # a platform plug: no customer credential; served by the gateway's browser plane
 _ALIAS = {"github_app": "github"}
 RISKS = ("read", "write", "destructive")
@@ -1240,6 +1242,142 @@ async def _(c, f, cfg, a):
 async def _(c, f, cfg, a):
     return await _inf(c, f, cfg, str(_need(a, "method")).upper(), str(_need(a, "path")), body=a.get("body"),
                       params=a.get("params") or None)
+
+
+# ── Telem: web search and page reading, through the workspace's own key ──────────────────────
+# Telem has an MCP server of its own, and unlike GitHub's it is not stood in for by a REST API
+# here: each tool is that server's tool of the same name (telem_search, telem_fetch), and a call
+# is forwarded to it as one JSON-RPC tools/call POST, the workspace's key as the bearer. The
+# server runs streamable HTTP stateless, so nothing is opened first: no initialize goes ahead of
+# the call. It answers as an event stream (data: lines, where a notification may come ahead of the
+# result) or as plain JSON, and both are read; what reaches the agent is the text of the result.
+#
+# The ids of the work a call belongs to go as headers and never as arguments, so an agent cannot
+# name another session's: the session always; the response the session is running and the session
+# it was branched from, when the gateway knows them (app.py puts them in config). Each is sent as
+# the gateway holds it. The key never comes back: a refusal or a result that quotes it has it cut
+# out before the agent or the audit row sees the words.
+TELEM = "telem"
+_TELEM_RPC_ID = 1
+TELEM_IDS = (("session_id", "X-Telem-Session-Id"), ("response_id", "X-Telem-Turn-Id"),
+             ("parent_session_id", "X-Telem-Parent-Session-Id"))
+
+
+def _telem_clean(text: str, key: str) -> str:
+    return text.replace(key, "[the workspace's key]") if key else text
+
+
+def _telem_answer(r: httpx.Response) -> dict | None:
+    """The JSON-RPC answer to our call, from an event stream or a plain JSON body: the message that
+    carries our id and a result or an error. A notification ahead of it is passed over."""
+    found: list = []
+    if "text/event-stream" in r.headers.get("content-type", ""):
+        for event in re.split(r"\r?\n\r?\n", r.text):
+            data = [ln[5:].removeprefix(" ") for ln in event.splitlines() if ln.startswith("data:")]
+            if not data:
+                continue
+            try:
+                found.append(json.loads("\n".join(data)))
+            except ValueError:
+                continue
+    else:
+        try:
+            d = r.json()
+        except ValueError:
+            return None
+        found = d if isinstance(d, list) else [d]
+    return next((d for d in found if isinstance(d, dict) and d.get("id") == _TELEM_RPC_ID
+                 and ("result" in d or "error" in d)), None)
+
+
+def _telem_headers(key: str, config: dict) -> dict:
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+               "Authorization": f"Bearer {key}"}
+    for field, header in TELEM_IDS:
+        if config.get(field):
+            headers[header] = str(config[field])
+    return headers
+
+
+async def telem_check(api_key: str) -> str:
+    """'' when Telem accepts the key, else why not, in a sentence for the person connecting it: one
+    tools/list to the same server, with the same headers as a call and no ids. A missing or wrong
+    key is a 401 to tools/list as to any call. A key that cannot be tried (Telem unreachable, or
+    answering an error of its own) is not kept either, as a memory engine's is not: a plug that
+    reads connected with a key nobody tried is one no agent can use."""
+    body = {"jsonrpc": "2.0", "id": _TELEM_RPC_ID, "method": "tools/list", "params": {}}
+    try:
+        async with client() as c:
+            r = await c.post(TELEM_MCP, content=json.dumps(body).encode(), headers=_telem_headers(api_key, {}))
+    except httpx.HTTPError as e:
+        return f"Telem could not be reached to try the key: {type(e).__name__}."
+    if r.status_code in (401, 403):
+        return f"Telem refused the key (HTTP {r.status_code})."
+    if r.status_code >= 400:
+        return f"Telem could not try the key just now (HTTP {r.status_code}). Try again in a moment."
+    msg = _telem_answer(r)
+    if msg is None:
+        return "Telem's answer to the key could not be read. Try again in a moment."
+    if "error" in msg:
+        err = msg.get("error")
+        said = err.get("message") if isinstance(err, dict) else err
+        return f"Telem refused the key: {_telem_clean(str(said or err), api_key)[:300]}"
+    return ""
+
+
+async def _telem(c: httpx.AsyncClient, fields: dict, config: dict, tool: str, arguments: dict) -> str:
+    key = str(fields.get("api_key") or "")
+    headers = _telem_headers(key, config)
+    body = {"jsonrpc": "2.0", "id": _TELEM_RPC_ID, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    r = await c.post(TELEM_MCP, content=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
+    if r.status_code in (401, 403):
+        raise PlugToolError(f"Telem refused the workspace's key ({r.status_code}). Ask the person to check the Telem "
+                            "plugin's key on the workspace's Plugins page; you cannot change it yourself.")
+    if r.status_code >= 400:
+        raise PlugToolError(f"Telem answered {r.status_code}: {_telem_clean(r.text, key)[:300]}")
+    msg = _telem_answer(r)
+    if msg is None:
+        raise PlugToolError("Telem's answer could not be read. Try again.")
+    if "error" in msg:
+        err = msg.get("error")
+        said = err.get("message") if isinstance(err, dict) else err
+        raise PlugToolError(f"Telem refused the call: {_telem_clean(str(said or err), key)[:300]}")
+    result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
+    text = _telem_clean("\n\n".join(str(x.get("text") or "") for x in result.get("content") or []
+                                    if isinstance(x, dict) and x.get("type") == "text" and x.get("text")), key)
+    if result.get("isError"):
+        raise PlugToolError(text[:2000] or "Telem could not complete the call and said nothing more.")
+    return text or "Telem answered with no text."
+
+
+def _telem_strings(a: dict, key: str) -> list[str]:
+    v = a.get(key)
+    if not isinstance(v, list) or not v or not all(isinstance(x, str) and x.strip() for x in v):
+        raise PlugToolError(f"{key} must be a non-empty array of strings")
+    return v
+
+
+@_tool("telem", "search", "read", "Search the web for one or more queries; answers the results with their sources.",
+       _obj({"queries": {"type": "array", "items": {"type": "string"}, "description": "Search queries"},
+             "goal": _s("What the search is for, in a sentence"),
+             "published_after": _s("Only pages published on or after this date (ISO date, e.g. 2026-01-31)"),
+             "published_before": _s("Only pages published on or before this date (ISO date, e.g. 2026-01-31)")},
+            ("queries",)))
+async def _(c, f, cfg, a):
+    arguments: dict = {"queries": _telem_strings(a, "queries")}
+    for k in ("goal", "published_after", "published_before"):
+        if a.get(k) in (None, ""):
+            continue
+        if not isinstance(a[k], str):
+            raise PlugToolError(f"{k} must be a string")
+        arguments[k] = a[k]
+    return await _telem(c, f, cfg, "telem_search", arguments)
+
+
+@_tool("telem", "fetch", "read", "Read the pages at one or more web addresses.",
+       _obj({"urls": {"type": "array", "items": {"type": "string"}, "description": "Page addresses"}}, ("urls",)))
+async def _(c, f, cfg, a):
+    return await _telem(c, f, cfg, "telem_fetch", {"urls": _telem_strings(a, "urls")})
 
 
 # The browser plug's tools come from its own plane; a page action is a write, a look is a read.
