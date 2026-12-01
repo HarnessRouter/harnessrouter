@@ -1886,6 +1886,22 @@ async def settle_files(org: str, parts: list[dict], provider: "Provider") -> lis
     return parts
 
 
+def record_shape(body: dict) -> None:
+    """Refuse a record field of the wrong shape, for a new record and a revision alike."""
+    # each field's shape is checked before it is read: a list taken as attributes, or a string as references,
+    # was read wrong or answered 500
+    if body.get("attributes") is not None and not isinstance(body["attributes"], dict):
+        raise MemoryError(422, "memory_invalid", "A record's `attributes` is an object.", "attributes")
+    if body.get("references") is not None and not isinstance(body["references"], list):
+        raise MemoryError(422, "memory_invalid", "A record's `references` is a list.", "references")
+    if body.get("time") is not None and not isinstance(body["time"], dict):
+        raise MemoryError(422, "memory_invalid", "A record's `time` is an object with valid_from and valid_to.", "time")
+    for k in ("valid_from", "valid_to"):
+        v = (body.get("time") or {}).get(k)
+        if v is not None and not isinstance(v, (str, int, float)) or isinstance(v, bool):
+            raise MemoryError(422, "memory_invalid", f"A record's `time.{k}` is a date or a time.", f"time.{k}")
+
+
 def _record_in(body: dict) -> dict:
     typ = str(body.get("type") or "fact")
     if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*", typ):
@@ -1893,6 +1909,7 @@ def _record_in(body: dict) -> dict:
     title = title_of(body.get("title"))
     content = parts_of(body.get("content") if body.get("content") is not None else [],
                        empty_ok=(bool(title) or typ == "link" or typ not in CORE_TYPES))
+    record_shape(body)
     refs = []
     for ref in body.get("references") or []:
         if not isinstance(ref, dict) or not ref.get("record_id"):

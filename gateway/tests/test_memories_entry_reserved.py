@@ -192,6 +192,19 @@ def test_the_turn_still_gets_it_after_a_save_that_didn_t_name_it(client, mid):
     assert not any(str(s.get("auth")).startswith("vault:") for s in servers)
 
 
+def test_the_turn_s_entry_says_it_is_the_platform_s_memory_and_a_server_of_yours_never_does(client, mid):
+    # the runner reads this, not the address, to leave the memory out of a System One turn: the relay has given every
+    # server a loopback address by the time the turn's builder reads them (runner/server.py _is_platform_memory, #783)
+    hid = harness(client, mcp_servers=[{"id": "mine", "name": "memories", "url": "https://mine.example/v1/mcp/memories"}])
+    r = client.post(f"/v1/memories/{mid}/grants", headers=ADA, json={"principal": f"member:{hid}", "privileges": ["read"]})
+    assert r.status_code == 200, r.text
+    servers = asyncio.run(gw._harness_plugins(hid, ORG, {}, hv=asyncio.run(gw._vertex_get(hid)), sid="sess_x"))[0]
+    ours = [s for s in servers if s["url"] == HOSTED]
+    assert len(ours) == 1 and ours[0]["platform"] == "memories" and ours[0]["auth"].startswith("hrs_")
+    yours = [s for s in servers if s["url"] == "https://mine.example/v1/mcp/memories"]
+    assert len(yours) == 1 and "platform" not in yours[0], "a server of yours at that path, called memories, is yours"
+
+
 def _count(client, hid):
     one = client.get(f"/v1/harnesses/{hid}", headers=ADA).json()["memories"]["count"]
     every = client.get("/v1/harnesses", headers=ADA).json()

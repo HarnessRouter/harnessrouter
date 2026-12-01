@@ -77,11 +77,78 @@ def _rows(hid: str, plug: str) -> list[dict]:
     return sorted(rows, key=lambda r: (int(r["finished"]), -int(r["started"])))
 
 
+def _plug_call(plug: str, name: str, args: dict) -> dict:
+    fields = {"token": "vercel-token"} if plug == "vercel" else {"api_key": "insforge-key"}
+    config = {"project": "site"} if plug == "vercel" else {"url": "https://backend.example"}
+    return json.loads(asyncio.run(plugs_plane.call(plug, name, args, fields, config)))
+
+
+_ABSENT = object()
+_DEFAULT = object()
+_REFUSED = object()
+_FLAG_CASES = [
+    pytest.param(read, value, default if expected is _DEFAULT else expected,
+                 id=f"{read}-{case}")
+    for read, default in (("production", False), ("sensitive", False),
+                          ("unique", False), ("nullable", True))
+    for case, value, expected in (
+        ("absent", _ABSENT, _DEFAULT), ("none", None, _DEFAULT),
+        ("true", True, True), ("false", False, False),
+        ("zero", 0, False), ("one", 1, True), ("empty", "", _DEFAULT),
+        ("true-string", " TRUE ", True), ("false-string", "False", False),
+        ("two", 2, _REFUSED), ("float", 1.0, _REFUSED), ("yes", "yes", _REFUSED),
+    )
+]
+
+
+@pytest.mark.parametrize("read,value,expected", _FLAG_CASES)
+def test_connector_boolean_arguments_are_parsed_before_vendor_calls(monkeypatch, read, value, expected):
+    calls = []
+
+    def vendor(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.method == "GET" and request.url.path == "/v9/projects/site":
+            return httpx.Response(200, json={"link": {"repoId": 42, "productionBranch": "main"}})
+        if request.method == "POST" and request.url.path == "/v13/deployments":
+            body = json.loads(request.content)
+            return httpx.Response(200, json={"id": "dep_1", "readyState": "READY",
+                                             "target": body.get("target", "preview")})
+        if request.method == "POST" and request.url.path == "/v10/projects/site/env":
+            return httpx.Response(200, json={"created": [{"id": "env_1"}]})
+        if request.method == "POST" and request.url.path == "/api/database/tables":
+            return httpx.Response(200, json={"created": True})
+        return httpx.Response(404, json={"message": "unexpected request"})
+
+    monkeypatch.setattr(plugs_plane, "transport", httpx.MockTransport(vendor))
+    args = {} if value is _ABSENT else {read: value}
+
+    def connector_read():
+        if read == "production":
+            _plug_call("vercel", "deploy_from_repo", args)
+            request = next(r for r in calls if r.url.path == "/v13/deployments")
+            return json.loads(request.content).get("target") == "production"
+        if read == "sensitive":
+            _plug_call("vercel", "set_env", {"key": "TOKEN", "value": "x", **args})
+            return json.loads(calls[-1].content)[0]["type"] == "sensitive"
+        _plug_call("insforge", "create_table", {"table": "items", "columns": [
+            {"name": "value", "type": "string", **args},
+        ]})
+        column = json.loads(calls[-1].content)["columns"][0]
+        return column["isUnique" if read == "unique" else "isNullable"]
+
+    if expected is _REFUSED:
+        with pytest.raises(plugs_plane.PlugToolError, match=f"{read} must be true or false"):
+            connector_read()
+        assert calls == []
+    else:
+        assert connector_read() is expected
+
+
 def test_the_catalog_and_the_browser_connected_here(client, world):
     ven, posted = world
     cat = _req(client, "GET", "/v1/plugs").json()
     assert cat["workspace"] == WS
-    assert [p["type"] for p in cat["plugs"]] == ["browser", "github", "vercel", "insforge", "microsoft365"]
+    assert [p["type"] for p in cat["plugs"]] == ["browser", "github", "vercel", "insforge", "microsoft365", "telem"]
     b = cat["plugs"][0]
     assert b["status"] == "missing" and b["source"] == "platform" and b["official"] is True and b["tools"] == 13
     assert b["pricing"]["usd_per_unit"] == 0.02 and b["pricing"]["markup"] == 0.0 and b["secrets_needed"] == []

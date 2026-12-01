@@ -111,6 +111,9 @@ _builds_lock = threading.Lock()
 _builds: dict[str, threading.Thread] = {}   # "<id>:<n>" -> the thread building it
 _source_locks: dict[str, threading.Lock] = {}
 _source_locks_guard = threading.Lock()
+# Exact (entries, bytes) totals by source path, guarded by that environment's _source_lock.
+# Recounted after restart, import, or a failed change.
+_source_totals: dict[str, tuple[int, int]] = {}
 
 
 def _source_lock(env_id: str) -> threading.Lock:
@@ -376,6 +379,13 @@ def _usage(root: pathlib.Path | str) -> tuple[int, int]:
     return n, b
 
 
+def _source_usage(src: pathlib.Path | str) -> tuple[int, int]:
+    key = str(src)
+    if key not in _source_totals:
+        _source_totals[key] = _usage(src)
+    return _source_totals[key]
+
+
 def _merged_usage(src: pathlib.Path, staged: str, replace: bool) -> tuple[int, int]:
     """What the source holds once `staged` is copied in: the staged tree alone on a replace, else
     the source plus every staged entry it does not have yet, with a file it does have counted at
@@ -434,42 +444,71 @@ def read_file(env_id: str, rel: str) -> tuple[bytes, str]:
 def write_file(env_id: str, rel: str, data: bytes) -> dict:
     with _source_lock(env_id):
         src = _source(env_id)
+        key = str(src)
         p = _safe_rel(src, rel)
         if p.is_dir():
             raise HTTPException(409, "a directory is at that path")
-        before = _usage(src)
+        before = _source_usage(src)
         try:
             ost = os.lstat(p)
             n, old = before[0], (ost.st_size if stat.S_ISREG(ost.st_mode) else 0)
         except OSError:
             n, old = before[0] + 1 + _missing_dirs(src, p.parent), 0
-        _check_quota(before, (n, before[1] - old + len(data)))
-        p.parent.mkdir(parents=True, exist_ok=True)
+        after = (n, before[1] - old + len(data))
+        _check_quota(before, after)
         tmp = p.with_name(p.name + ".hr-tmp")
+        tmp_existed = os.path.lexists(tmp)
+        # A failed write may have made parents or left its temporary file behind, so recount it.
+        _source_totals.pop(key, None)
+        p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(data)
         os.replace(tmp, p)
+        # Replacing a user's existing temporary-name file removes an entry the estimate includes.
+        if not tmp_existed:
+            _source_totals[key] = after
     return {"path": rel.strip("/"), "bytes": len(data)}
 
 
 def make_dir(env_id: str, rel: str) -> dict:
     with _source_lock(env_id):
         src = _source(env_id)
+        key = str(src)
         p = _safe_rel(src, rel)
-        before = _usage(src)
-        _check_quota(before, (before[0] + _missing_dirs(src, p), before[1]))
+        before = _source_usage(src)
+        after = (before[0] + _missing_dirs(src, p), before[1])
+        _check_quota(before, after)
+        # mkdir can fail after making some parents, so only keep a count after it succeeds.
+        _source_totals.pop(key, None)
         p.mkdir(parents=True, exist_ok=True)
+        _source_totals[key] = after
     return {"path": rel.strip("/"), "dir": True}
 
 
 def delete_path(env_id: str, rel: str) -> dict:
-    p = _safe_rel(source_dir(env_id), rel)
     with _source_lock(env_id):
-        if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
-        elif p.exists() or p.is_symlink():
-            p.unlink()
-        else:
+        src = source_dir(env_id)
+        key = str(src)
+        p = _safe_rel(src, rel)
+        directory = p.is_dir() and not p.is_symlink()
+        if not directory and not (p.exists() or p.is_symlink()):
             raise HTTPException(404, "nothing at that path")
+        below_source = p != src.resolve()
+
+        # A failed removal can leave part of a directory tree behind, so recount it next time.
+        kept = _source_totals.pop(key, None)
+        if kept is not None and below_source:
+            if directory:
+                inside = _usage(p)
+                removed = (inside[0] + 1, inside[1])
+            else:
+                st = os.lstat(p)
+                removed = (1, st.st_size if stat.S_ISREG(st.st_mode) else 0)
+        if directory:
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+        if kept is not None and below_source:
+            _source_totals[key] = (kept[0] - removed[0], kept[1] - removed[1])
     return {"path": rel.strip("/"), "deleted": True}
 
 
@@ -630,6 +669,7 @@ def import_archive(env_id: str, data_path: str, *, replace: bool = False) -> dic
             raise
         with _source_lock(env_id):
             src = source_dir(env_id)
+            _source_totals.pop(str(src), None)
             _check_quota(_usage(src), _merged_usage(src, str(stage), replace))
             if replace and src.exists():
                 shutil.rmtree(src)
@@ -904,6 +944,7 @@ def import_git(env_id: str, url: str, ref: str = "", *, replace: bool = False, p
         # holds up a build. Only swapping the source in needs ordering against a snapshot.
         with _source_lock(env_id):
             src = source_dir(env_id)
+            _source_totals.pop(str(src), None)
             _check_quota(_usage(src), _merged_usage(src, tmp + "/repo", replace))
             if replace and src.exists():
                 shutil.rmtree(src)
@@ -1561,9 +1602,11 @@ def drop_mount(slug: str, env_id: str = "") -> None:
 def delete_environment(env_id: str, slug: str = "") -> dict:
     if slug:
         drop_mount(slug, env_id)
-    d = env_dir(env_id)
-    if d.exists():
-        shutil.rmtree(d, ignore_errors=True)
+    with _source_lock(env_id):
+        d = env_dir(env_id)
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+        _source_totals.pop(str(source_dir(env_id)), None)
     return {"id": env_id, "deleted": True}
 
 
