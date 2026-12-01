@@ -45,9 +45,9 @@ def _bases_in_dimension() -> list:
 
 
 # The driver's own exclusion: a System One model chooses among offered actions and runs no shell, so
-# the fixture's script has nothing to run on it. The realtime base the same way: a realtime model
-# has no shell, no file tools and no skills, so the fixture's script, files and skill have nothing
-# to act through; its tools are its MCP servers' alone.
+# the fixture's script has nothing to run on it. The realtime base is left out too: a realtime model
+# has no file tools, and its one shell tool (run_command) runs a command with no network, which this
+# dimension's fixture is not written for; its other tools are its MCP servers'.
 EXCLUDED = {"systemone", "realtime"}
 
 

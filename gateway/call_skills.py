@@ -8,8 +8,10 @@ the MCP servers this gateway hands it and knows nothing of skills. So the gatewa
 as an MCP server of the call's (app.py, POST /v1/mcp/call-skills), and puts the list in the call's
 instructions. The rules are the typed turn's, so a skill is offered or left out alike on both:
 
-- a skill that carries scripts (a file under `scripts/`, or one with a script's extension) is not offered:
-  a call has no shell to run them;
+- a skill that carries scripts (a file under `scripts/`, or one with a script's extension) is offered when the call
+  has `run_command` (call_shell.py): its scripts are among the files read_skill_resource reads, load_skill names the
+  folder the runner writes it to in the task's workspace (the folder a typed turn's skills are in), and the scripts
+  run there; without the tool it is not offered, since nothing could run them;
 - nor is one whose SKILL.md is missing or holds no instructions, nor one the list has no room for;
 - disabling `load_skill` on the setup withdraws every skill.
 
@@ -47,6 +49,11 @@ NO_BODY = "its SKILL.md holds no instructions"
 HAS_SCRIPTS = "it runs scripts, and this base has no shell"
 NO_ROOM = "the list of skills this base can carry is full"
 SWITCHED_OFF = "the load_skill tool is disabled on this harness"
+# Where the runner writes a Realtime setup's skills in the task's workspace (runner/server.py _write_skills, the base's
+# root), each in a folder named by its rule (_skill_dir_name): what the author called it, less anything that could leave
+# the folder.
+SKILLS_ROOT = ".harness/skills"
+_DIR_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 INTRO = ("## Skills\n\n"
          "A skill is a set of instructions for one kind of task. Before you do a task that one of these "
@@ -60,6 +67,19 @@ class Skill:
     body: str
     resources: tuple[tuple[str, str], ...] = ()   # (path, text) of each reference file the model may read
     unreadable: tuple[str, ...] = ()              # files it holds that are not text, or are too large
+    folder: str = ""                              # where the runner writes it in the task's workspace
+    scripted: bool = False                        # it carries scripts, which run with run_command
+
+
+def folder_of(name: str) -> str:
+    """The folder a skill of this name is written to in the task's workspace (runner/server.py _skill_dir_name)."""
+    return f"{SKILLS_ROOT}/{_DIR_NAME_RE.sub('-', (name or '').strip()).strip('-_') or 'skill'}"
+
+
+def folder_line(folder: str) -> str:
+    """What load_skill says of where a skill is, on a call that runs commands (the typed turn's words)."""
+    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. Run its scripts with "
+            f"`run_command`, from that folder: `cd {folder} && ...`.")
 
 
 def _files_of(sk: dict) -> list[dict]:
@@ -129,10 +149,12 @@ def _line(name: str, description: str) -> str:
     return f"- {name}: {description}\n" if description else f"- {name}\n"
 
 
-def read(skills: list | None, disabled: list | None = None, frontmatter=None) -> tuple[list[Skill], list[dict]]:
+def read(skills: list | None, disabled: list | None = None, frontmatter=None,
+         scripts: bool = False) -> tuple[list[Skill], list[dict]]:
     """The skills a call can offer, and [{"name", "reason"}] for each it cannot, in the order given. `frontmatter`
     reads a SKILL.md's frontmatter into its fields (the gateway's own reader, which every SKILL.md it reads goes
-    through); without one, its plain `key: value` lines."""
+    through); without one, its plain `key: value` lines. `scripts`: the call has run_command, so a skill that carries
+    scripts is offered."""
     out: list[Skill] = []
     left_out: list[dict] = []
     room = CATALOG_CHARS - len(INTRO)
@@ -160,7 +182,8 @@ def read(skills: list | None, disabled: list | None = None, frontmatter=None) ->
             left_out.append({"name": name, "reason": NO_BODY})
             continue
         rels = sorted(r for r in files if r != entry)
-        if any(_is_script(r) for r in rels):
+        scripted = any(_is_script(r) for r in rels)
+        if scripted and not scripts:
             left_out.append({"name": name, "reason": HAS_SCRIPTS})
             continue
         resources, unreadable = [], []
@@ -177,7 +200,7 @@ def read(skills: list | None, disabled: list | None = None, frontmatter=None) ->
             continue
         room -= cost
         out.append(Skill(name=name, description=description, body=body, resources=tuple(resources),
-                         unreadable=tuple(unreadable)))
+                         unreadable=tuple(unreadable), folder=folder_of(name), scripted=scripted))
     if out and LOAD in {str(t) for t in disabled or []}:
         left_out += [{"name": s.name, "reason": SWITCHED_OFF} for s in out]
         out = []
@@ -250,8 +273,9 @@ def _part_of(text: str, arguments: dict, what: str) -> tuple[str, bool]:
     return out, False
 
 
-def run(skills: list[Skill], name: str, arguments) -> tuple[str, bool]:
-    """One call of a skill tool: (the text the model reads, whether it is an error)."""
+def run(skills: list[Skill], name: str, arguments, shell: bool = False) -> tuple[str, bool]:
+    """One call of a skill tool: (the text the model reads, whether it is an error). `shell`: the call has
+    run_command, and load_skill says where the skill's files are in the workspace."""
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments or "{}")
@@ -267,6 +291,8 @@ def run(skills: list[Skill], name: str, arguments) -> tuple[str, bool]:
         return "no skill of that name; the skills are " + ", ".join(sorted(by)), True
     if name == LOAD:
         text = f'<skill_content name="{skill.name}">\n{skill.body}\n</skill_content>'
+        if shell and skill.folder:
+            text += folder_line(skill.folder)
         if skill.resources:
             listed = [p for p, _ in skill.resources[:RESOURCES_LISTED]]
             text += f"\n\nReference files of this skill, read with `{READ}`:\n" + "".join(f"- {p}\n" for p in listed)

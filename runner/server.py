@@ -94,6 +94,7 @@ import tracecontext   # the caller's W3C trace context: its checks and a child f
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
 import roder_backend   # Roder's app-server base: its builder, tool table and stream (runner/roder_backend.py)
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
+import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 
 app = FastAPI(title="harness-runner")
 
@@ -18326,6 +18327,106 @@ async def put_file(request: Request, path: str, identifier: str = "") -> dict:
     return {"ok": True, "path": str(dest.relative_to(ws)), "bytes": len(data)}
 
 
+# ── run_command on the Realtime base (runner/realtime_shell.py) ──────────────────────────────────
+# A typed turn's driver runs its commands itself: it is the session's process already. A voice call's tools are run by
+# the Realtime Harness beside the gateway, outside every sandbox, so a call's command comes here, from the gateway's
+# shell server (gateway/app.py /v1/mcp/call-shell), and runs as the session in the session's workspace, the way a
+# turn's agent process is started. Behind the write-wall this route takes the internal key like every other
+# (_internal_callers_only).
+
+
+def _shell_policy() -> dict:
+    """Whether a command runs here: only in a sandbox, the per-session write-wall (HR_SESSION_UIDS) or a sandbox per
+    session (HR_SANDBOX_PER_SESSION), and only where it can be kept off the network (no_network.py proves its filter
+    on this kernel). Without a sandbox every session shares this process's own uid, and a command would run on the
+    host as it; without the filter it could send what it read anywhere. Either way the tool is not offered, and the
+    reason is said, never run some other way."""
+    if not (_SESSION_UIDS or _SANDBOX_PER_SESSION):
+        return {"on": False, "why": realtime_shell.NO_SANDBOX}
+    why = realtime_shell.confinement()
+    return {"on": not why, "why": why}
+
+
+class ExecReq(BaseModel):
+    command: str
+    timeout_seconds: float | None = None
+    # the setup's own variables, as a turn's (_caller_env), and the names whose values came through a reference:
+    # those are left out of the command's environment, and their values redacted from what it printed
+    env: dict | None = None
+    env_secret: list[str] | None = None
+    # the setup's skills, written into the workspace as a typed turn on the base writes them (_write_skills), before
+    # the command: a call's first command brings them, so a skill's scripts are where load_skill says they are
+    skills: list[dict] | None = None
+
+
+@app.get("/exec")
+def exec_policy(identifier: str = "") -> dict:
+    """Whether this runner runs a command for a session, and why not when it does not."""
+    del identifier
+    policy = _shell_policy()
+    return {"available": policy["on"], "reason": policy["why"], "max_timeout_seconds": realtime_shell.MAX_TIMEOUT_S}
+
+
+def _exec_env(cwd: str, uid: int | None, caller: dict | None) -> dict:
+    """A command's environment, made as a turn's is (_start_turn): the setup's own variables under the runner's, the
+    runner's own less anything secret-shaped (_child_env), the session's home and scratch in its own tree."""
+    env = {**_caller_env(caller), **_child_env()}
+    home = os.path.join(cwd, ".harness", "home")
+    with _fs_as(uid):
+        os.makedirs(home, exist_ok=True)
+    env["HOME"] = home
+    if _SESSION_UIDS:
+        scratch = os.path.join(cwd, "tmp")
+        with _fs_as(uid):
+            os.makedirs(scratch, exist_ok=True)
+        env["TMPDIR"] = env["TMP"] = env["TEMP"] = scratch
+    env["PWD"] = cwd
+    return env
+
+
+@app.post("/exec")
+def exec_command(req: ExecReq, identifier: str = "") -> dict:
+    """Run one command for a session, as the session, in its workspace (a voice call's run_command). The answer is
+    what the model reads (`text`) and how it went. Refused with no sandbox, with no session, and while a turn of the
+    session runs here: one thing works in a workspace at a time."""
+    policy = _shell_policy()
+    if not policy["on"]:
+        raise HTTPException(409, policy["why"])
+    ident = (identifier or "").strip()
+    if not ident:
+        raise HTTPException(400, "identifier required")
+    with _turns_lock:
+        busy = any(r.get("identifier") == ident and not r.get("done") for r in _turns.values())
+    if busy:
+        raise HTTPException(409, "a turn is running in this task")
+    got = realtime_shell.parse({"command": req.command, "timeout_seconds": req.timeout_seconds},
+                               ceiling=realtime_shell.MAX_TIMEOUT_S)
+    if isinstance(got, str):
+        raise HTTPException(400, got)
+    command, seconds = got
+    cwd = _ws(ident)
+    os.makedirs(cwd, exist_ok=True)
+    _isolate_session(cwd)
+    uid = _session_uid(cwd)
+    if req.skills is not None:
+        with _fs_as(uid):
+            _write_skills(cwd, [s for s in req.skills if isinstance(s, dict)], "realtime")
+        _isolate_session(cwd)
+    # none of the setup's secret variables: a command has no network to use one on, and the model could read one
+    env = realtime_shell.scrub(_exec_env(cwd, uid, req.env), withhold=req.env_secret or [])
+    try:
+        result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
+                                    wrap=lambda argv: _in_session(argv, cwd, env))
+    except (OSError, RuntimeError) as e:
+        raise HTTPException(500, f"the command could not be started ({type(e).__name__})") from None
+    secrets = _turn_secrets(req.env or {}, req.env_secret)
+    for k in ("stdout", "stderr"):
+        for sec in secrets:
+            result[k] = result[k].replace(sec, "[redacted]")
+    return {"text": realtime_shell.text(result, seconds), "exit_code": result["exit_code"],
+            "duration_ms": result["duration_ms"], "timed_out": result["timed_out"]}
+
+
 def _safe_leaf(root: str, rel: str) -> pathlib.Path | None:
     """_safe_join for a path that is about to be removed or renamed: the PARENT is resolved and
     checked, the last component is not. _safe_join resolves symlinks all the way, so a link inside
@@ -19028,7 +19129,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                                       for s in (req.mcp_servers or [])],
                                          tools_disabled=req.tools_disabled, max_turns=req.max_turns,
                                          timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
-                                         partial=bool(req.partial_messages), skills=installed_skills)
+                                         partial=bool(req.partial_messages), skills=installed_skills,
+                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])})
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,

@@ -299,6 +299,9 @@ class CallSpec:
     harness_name: str = ""
     servers: tuple = ()
     model: str = ""                  # the call's realtime model (call_model); "" is the provider's own
+    # how long the harness waits for one of the call's tools, when the call needs longer than the harness's own
+    # default: a call that offers run_command (Ports.shell). None leaves the harness's.
+    tool_timeout_seconds: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -700,6 +703,8 @@ class HarnessRealtime:
         harness = {"id": spec.harness_id, "name": spec.harness_name or spec.harness_id,
                    "instructions": spec.instructions, "voice": spec.voice, "max_call_minutes": spec.max_minutes,
                    "mcp_servers": [dict(s) for s in spec.servers]}
+        if spec.tool_timeout_seconds:
+            harness["tool_timeout_seconds"] = spec.tool_timeout_seconds
         if TRANSCRIBE:
             harness["transcription_model"] = TRANSCRIBE
         model = spec.model or self.model
@@ -1284,6 +1289,21 @@ class Ports:
     # instructions, "note": what the thread says of those left out, "server": the MCP server {name, url, transport,
     # headers} that serves load_skill to the call until `until`, or None when no skill is offered}. None: no skills.
     skills: typing.Callable[[str, str, float], typing.Awaitable[dict]] | None = None
+    # for a provider that carries the call (runs_tools). shell(harness, call, session, until): run_command as the call
+    # offers it (call_shell.py): {"server": the MCP server {name, url, transport, headers} that runs a command in the
+    # task's sandbox for this call until `until`, or None when the call does not offer it; "note": what the thread
+    # says when it is not offered for a reason (an instance with no sandbox), "" when the setup disabled it;
+    # "tool_timeout_seconds": the harness's tool timeout the call then needs}. A call that offers it is asked of its
+    # skills with shell=True (Ports.skills), so a skill that carries scripts is offered. None: no run_command.
+    shell: typing.Callable[[str, str, str, float], typing.Awaitable[dict]] | None = None
+    # workspace(call, record): once a call has ended, the task's workspace its commands changed is kept as the task's
+    # (a checkpoint, as a turn's end takes one). Not for a call whose session is being deleted. None: nothing kept.
+    workspace: typing.Callable[[str, dict], typing.Awaitable[None]] | None = None
+
+
+# The longest a call's end waits for its workspace to be kept: a command still running (at most call_shell's
+# MAX_TIMEOUT_S) and the checkpoint after it.
+WORKSPACE_WAIT_S = 90.0
 
 
 class Service:
@@ -1362,20 +1382,34 @@ class Service:
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
             servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
-            kit = await self._skills(hid, sid, created + limit * 60) if relayed else {}
-            if kit.get("server"):
-                # the skills' server first, under a name no other server of the call has: its load_skill is the one
-                # the instructions name (the harness gives a later server's tool of the same name its server's prefix)
-                srv, taken, n = dict(kit["server"]), {str(x.get("name") or "") for x in servers}, 2
-                base_name = str(srv.get("name") or "skills")
+            shell = await self._shell(hid, sid, session_id, created + limit * 60) if relayed else {}
+            if shell.get("server"):
+                # said on the record before the harness is handed the call: the skills server reads it for every
+                # request, the harness's first listing of its tools included, and offers scripts by it
+                if not await self.ports.put(sid, {"rt_shell": "1"}):
+                    raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
+            kit = await self._skills(hid, sid, created + limit * 60, shell=bool(shell.get("server"))) if relayed else {}
+            # the skills' server, then the shell's, first, each under a name no other server of the call has: their
+            # load_skill and run_command are the ones the instructions name (the harness gives a later server's tool of
+            # the same name its server's prefix)
+            ours = []
+            for own, default_name in ((kit.get("server"), "skills"), (shell.get("server"), "shell")):
+                if not own:
+                    continue
+                srv, n = dict(own), 2
+                taken = {str(x.get("name") or "") for x in [*ours, *servers]}
+                base_name = str(srv.get("name") or default_name)
                 while str(srv.get("name") or "") in taken:
                     srv["name"], n = f"{base_name}-{n}", n + 1
-                servers = [srv, *servers]
+                ours.append(srv)
+            servers = [*ours, *servers]
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
                                                                     str(kit.get("catalog") or "")), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers),
-                                                       model=model))
+                                                       model=model,
+                                                       tool_timeout_seconds=(shell.get("tool_timeout_seconds")
+                                                                             if shell.get("server") else None)))
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None
@@ -1385,7 +1419,7 @@ class Service:
         names = [t["name"] for t in tools]
         # rt_tools: the tools the tool calls route may run, the harness's alone; page tools are only listed.
         # None for a relayed call: the harness runs them, at the plugs server, and that route runs nothing.
-        note = str(kit.get("note") or "")[:NOTICE_MAX]
+        note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)[:NOTICE_MAX]
         live = {"status": LIVE, "rt_deployment": minted.deployment, "rt_voice": minted.voice,
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),
@@ -1408,6 +1442,7 @@ class Service:
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} model={model} tools={len(names)} "
               f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
               + (f" skills={len(offered)} skills_left_out={len(left)}" if offered or left else "")
+              + (" run_command=1" if shell.get("server") else "")
               + (f" continues={session_id}" if context else ""), flush=True)
         if note and self.ports.turns is not None:
             try:
@@ -1423,17 +1458,30 @@ class Service:
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
                 "deployment": minted.deployment, "model": model, "voice": minted.voice,
                 "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes,
-                "skills": offered, "skills_unavailable": left}
+                "skills": offered, "skills_unavailable": left, "run_command": bool(shell.get("server"))}
 
-    async def _skills(self, hid: str, call: str, until: float) -> dict:
+    async def _skills(self, hid: str, call: str, until: float, shell: bool = False) -> dict:
         """The setup's skills as this call offers them (ports.skills), or none: a call whose skills could not be read
-        is placed with its tools, and the log says so, as a call whose MCP servers could not be read is."""
+        is placed with its tools, and the log says so, as a call whose MCP servers could not be read is. `shell`: the
+        call offers run_command, so a skill that carries scripts is offered too."""
         if self.ports.skills is None:
             return {}
         try:
-            kit = await self.ports.skills(hid, call, until)
+            kit = await (self.ports.skills(hid, call, until, shell=True) if shell else self.ports.skills(hid, call, until))
         except Exception as e:  # noqa: BLE001
             print(f"[realtime] the skills of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            return {}
+        return kit if isinstance(kit, dict) else {}
+
+    async def _shell(self, hid: str, call: str, session_id: str, until: float) -> dict:
+        """run_command as this call offers it (ports.shell), or not at all: a call whose shell could not be set up is
+        placed without it, and the log says so."""
+        if self.ports.shell is None:
+            return {}
+        try:
+            kit = await self.ports.shell(hid, call, session_id, until)
+        except Exception as e:  # noqa: BLE001
+            print(f"[realtime] run_command could not be set up for a call of {hid}: {type(e).__name__}", flush=True)
             return {}
         return kit if isinstance(kit, dict) else {}
 
@@ -1636,6 +1684,15 @@ class Service:
             await self.ports.card(session_id, {**v, **ended})
         except Exception as e:  # noqa: BLE001 — the record is the truth; the list takes the next write
             print(f"[realtime] card not written sid={sid}: {type(e).__name__}", flush=True)
+        # the files its commands wrote, kept as the task's, as a turn's end keeps them: not for a session being deleted
+        if self.ports.workspace is not None and str(v.get("rt_shell") or "") == "1" \
+                and str(v.get("status")) == LIVE and reason != "deleted":
+            try:
+                # shielded: past the wait the checkpoint still finishes, rather than being cut between the runner's
+                # tarball and the record of it
+                await asyncio.wait_for(asyncio.shield(self.ports.workspace(sid, {**v, **ended})), WORKSPACE_WAIT_S)
+            except Exception as e:  # noqa: BLE001 — the call is ended and metered; the live workspace still holds them
+                print(f"[realtime] the workspace was not kept sid={sid}: {type(e).__name__}", flush=True)
         print(f"[realtime] ended sid={sid} reason={reason} minutes={minutes} usd={usd} billed_by={billed}"
               + (f" turns={len(turns)}" if turns is not None else ""), flush=True)
         return {"minutes": minutes, "spend_usd": usd}

@@ -12,10 +12,17 @@ The runner has already written the turn's skills into the workspace (server.py _
 here trusts a path from the model: a resource is read only when its path is one this module
 listed, and only from inside the skill's own folder.
 
-WHAT IS LEFT OUT, AND SAID. This base has no shell, so a skill that carries scripts cannot do what
-its instructions say. It is not offered, and neither is one whose SKILL.md is missing or empty or
-one the list has no room for. Each is named with its reason (`left_out`), which the driver emits
-as `system/skills_unavailable`: a person is told, the model is not offered half a skill.
+SCRIPTS RUN WITH `run_command` (realtime_shell.py), in the task's sandbox, where the turn has it. A
+skill that carries scripts is then offered like any other: its scripts are among the files
+`read_skill_resource` reads, and `load_skill` names the skill's folder in the workspace, where the
+runner wrote it, so the model runs them there. Where the turn has no `run_command` (the setup
+disabled it, or the instance runs tasks without a sandbox) such a skill cannot do what its
+instructions say, and is not offered.
+
+WHAT IS LEFT OUT, AND SAID. A skill that carries scripts on a turn with no `run_command`, one whose
+SKILL.md is missing or empty, and one the list has no room for. Each is named with its reason
+(`left_out`), which the driver emits as `system/skills_unavailable`: a person is told, the model is
+not offered half a skill.
 
 No dependency beyond the standard library: the driver imports this in the Realtime Harness's own
 environment, and the runner's tests import it in theirs.
@@ -62,6 +69,8 @@ class Skill:
     body: str
     resources: tuple[str, ...] = ()         # reference files the model may read, relative to the folder
     unreadable: tuple[str, ...] = ()        # files it holds that are not text, or are too large
+    folder: str = ""                        # the folder in the workspace, relative to it, where the runner wrote it
+    scripted: bool = False                  # it carries scripts, which run with run_command
 
 
 def _inside(root: pathlib.Path, path: pathlib.Path) -> bool:
@@ -91,11 +100,12 @@ def _read_text(path: pathlib.Path) -> str | None:
         return None
 
 
-def read(cwd: str | pathlib.Path, metas: list | None) -> tuple[list[Skill], list[dict]]:
+def read(cwd: str | pathlib.Path, metas: list | None, scripts: bool = False) -> tuple[list[Skill], list[dict]]:
     """The skills this base can offer, and [{"name", "reason"}] for each it cannot.
 
     `metas` is what the runner wrote: [{"name", "desc", "entry"}], `entry` the SKILL.md's path
-    relative to the workspace."""
+    relative to the workspace. `scripts`: the turn has run_command, so a skill that carries scripts
+    is offered, its scripts among the files it reads."""
     cwd = pathlib.Path(cwd)
     skills: list[Skill] = []
     left_out: list[dict] = []
@@ -125,12 +135,13 @@ def read(cwd: str | pathlib.Path, metas: list | None) -> tuple[list[Skill], list
                 continue
             if _is_script(rel):
                 scripted = True
-                break
+                if not scripts:
+                    break
             if _inside(root, path) and _read_text(path) is not None:
                 resources.append(str(rel))
             else:
                 unreadable.append(str(rel))
-        if scripted:
+        if scripted and not scripts:
             left_out.append({"name": name, "reason": HAS_SCRIPTS})
             continue
         description = " ".join(str(m.get("desc") or "").split())[:DESCRIPTION_MAX]
@@ -140,7 +151,8 @@ def read(cwd: str | pathlib.Path, metas: list | None) -> tuple[list[Skill], list
             continue
         room -= cost
         skills.append(Skill(name=name, description=description, root=root, body=body,
-                            resources=tuple(resources), unreadable=tuple(unreadable)))
+                            resources=tuple(resources), unreadable=tuple(unreadable),
+                            folder=str(pathlib.PurePosixPath(str(m.get("entry") or "")).parent), scripted=scripted))
     return skills, left_out
 
 
@@ -182,17 +194,24 @@ def _part_of(text: str, arguments: dict, what: str) -> dict:
     return {"status": "done", "output": out}
 
 
+def folder_line(folder: str) -> str:
+    """What load_skill says of where a skill is, on a turn that runs commands: the folder the runner wrote it to."""
+    return (f"\n\nThis skill's files are in the folder `{folder}` of the workspace. Run its scripts with "
+            f"`run_command`, from that folder: `cd {folder} && ...`.")
+
+
 class SkillTools:
     """The tool executor a turn runs on, with the skill tools beside the MCP servers' tools.
 
     Wraps the Realtime Harness's ToolExecutor: `functions()` and `call()` are what a turn uses,
     and everything else (open, close, tools, left_out) is the wrapped executor's own."""
 
-    def __init__(self, inner, skills: list[Skill], disabled: list[str] | None = None):
+    def __init__(self, inner, skills: list[Skill], disabled: list[str] | None = None, shell: bool = False):
         self._inner = inner
         self._skills = {s.name: s for s in skills}
         self._disabled = {str(t) for t in disabled or []}
         self.not_offered: list[dict] = []       # skills withdrawn here, with the reason
+        self.shell = shell                      # the turn has run_command: load_skill names a skill's folder
 
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
@@ -209,6 +228,14 @@ class SkillTools:
         if why and self._skills:
             self.not_offered = [{"name": n, "reason": why} for n in self._skills]
             self._skills = {}
+
+    def without_shell(self) -> None:
+        """The turn turned out to have no run_command after all (an MCP server's tool has the name): the skills that
+        carry scripts are withdrawn, for the reason a turn without a shell leaves them out."""
+        self.shell = False
+        for name in [n for n, s in self._skills.items() if s.scripted]:
+            del self._skills[name]
+            self.not_offered.append({"name": name, "reason": HAS_SCRIPTS})
 
     @property
     def skills(self) -> list[Skill]:
@@ -259,9 +286,10 @@ class SkillTools:
             return {"error": "refused", "detail": "no skill of that name; the skills are " + ", ".join(sorted(self._skills))}
         return self._load(skill, arguments) if name == LOAD else self._read(skill, arguments)
 
-    @staticmethod
-    def _load(skill: Skill, arguments: dict) -> dict:
+    def _load(self, skill: Skill, arguments: dict) -> dict:
         text = f'<skill_content name="{skill.name}">\n{skill.body}\n</skill_content>'
+        if self.shell and skill.folder:
+            text += folder_line(skill.folder)
         if skill.resources:
             listed = skill.resources[:RESOURCES_LISTED]
             text += (f"\n\nReference files of this skill, read with `{READ}`:\n"

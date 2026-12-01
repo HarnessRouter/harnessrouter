@@ -6,8 +6,10 @@ Pipecat). A realtime model is the kind a voice call talks to. This base lets the
 that takes calls also answer a typed task, with the same instructions and the same tools, and
 lets the verification suites drive it the way they drive every other base.
 
-It is not a coding agent. The model has no shell and no file tools. What it can do is answer,
-call the tools of the MCP servers the harness configures, and load the harness's skills.
+It is not a coding agent: the model has no file tools. What it can do is answer, call the tools of
+the MCP servers the harness configures, load the harness's skills, and run one shell command at a
+time in the task's sandbox with its one built-in tool, `run_command` (see [run_command](#run_command)),
+which has no network.
 
 A setup on this base also takes **voice calls**. In the console, a Realtime setup has a **Start
 call** button where other setups have the chat box: once the call is on, the person talks, and
@@ -156,8 +158,9 @@ so it holds none of them. The `gemini` extra adds `google-genai`, `google-auth`,
 - **Instructions.** The harness's instructions travel in the turn's job and become the
   session's instructions. This base reads no instruction file from the workspace, so the
   settings page calls the box "Instructions".
-- **Tools.** Nothing is built in. The tools are those of the harness's MCP servers, read from
-  the servers at the start of every turn and offered as `mcp__<server>__<tool>`.
+- **Tools.** One is built in, `run_command` ([below](#run_command)). The rest are those of the
+  harness's MCP servers, read from the servers at the start of every turn and offered as
+  `mcp__<server>__<tool>`.
 - **A disabled tool** is left out of the session's tool list, so the model is never offered
   it. This holds on every turn of a session, because the list is rebuilt each turn.
 - **MCP servers are reached by URL** (streamable HTTP or SSE). A server is reached over SSE
@@ -202,11 +205,17 @@ realtime model reads no files, so this base does what the
 - A second tool, `read_skill_resource`, returns a text reference file of a skill. It is offered
   only when a skill has one. A file is read only by a path the skill itself listed.
 
-Nothing is executed. This base has no shell, so **a skill that carries scripts is not
-offered**: any file under `scripts/`, or a file with a script's extension. That covers the
-built-in skills that work by running code. A skill is also left out when its `SKILL.md` is
-missing or empty, or when the list has no room for it. Each skill left out is named on the
-reply with the reason, and the turn runs with the rest.
+**A skill that carries scripts** (any file under `scripts/`, or a file with a script's
+extension) runs them with `run_command`. Where the turn has the tool, such a skill is offered like
+any other: its scripts are among the files `read_skill_resource` reads, and `load_skill` adds the
+folder the runner wrote the skill to in the workspace (`.harness/skills/<name>`, where every
+typed turn on this base finds its skills), so the model runs them there
+(`cd .harness/skills/<name> && python3 scripts/…`). A script has no network, like every command.
+Where the turn has no `run_command` (the setup disables it, or the instance cannot run commands),
+such a skill is not offered, with the reason "it runs scripts, and this base has no shell".
+
+A skill is also left out when its `SKILL.md` is missing or empty, or when the list has no room
+for it. Each skill left out is named on the reply with the reason, and the turn runs with the rest.
 
 Limits to know:
 
@@ -218,6 +227,8 @@ Limits to know:
   drops the oldest items, a loaded skill among them, and the model has to load it again.
 - **Disabling `load_skill`** on the harness withdraws every skill, and the reply says so. So
   does an MCP server that already has a tool of that name: the server's tool keeps the name.
+  An MCP server's own `run_command` keeps that name the same way: the built-in is not offered on
+  the turn, the reply says so, and the skills that carry scripts are left out.
 - No published implementation of skills on a realtime model was found to adopt (Pipecat,
   LiveKit Agents and OpenAI's realtime agents were checked on 2026-11-26), so this follows the
   format's guide directly.
@@ -227,6 +238,74 @@ A voice call offers the same skills by the same rules: see [Skills in a call](#s
 Measured once on `gpt-realtime-2.1` (2026-11-30): asked for a desk's code word, which one of its
 skills held, a typed turn called `load_skill` for that skill unprompted and answered from it. The
 tests below run against a scripted provider.
+
+## run_command
+
+One shell command in the task's sandbox, for a typed turn and for a call alike. The model sends
+`{"command": "…", "timeout_seconds": n}` and reads back JSON: `exit_code`, `duration_ms`, `stdout`,
+`stderr`, and `timed_out` with a note when the command passed its time.
+
+**Where it runs.** In the sandbox the runner gives every base's agent: the session's own uid behind
+the self-hosted write-wall (`HR_SESSION_UIDS`, what the image runs), or the session's own container
+(`HR_SANDBOX_PER_SESSION`), in the task's workspace, as `bash -c` with nothing on stdin.
+
+- On a **typed turn** the driver is that process already (the runner starts it as the session), so
+  the command is the driver's own child, as a CLI agent's shell is.
+- On a **call**, the Realtime Harness runs the call's tools beside the gateway, outside every
+  sandbox, so it never runs a command: the gateway hands the call one more MCP server, `shell`
+  (`POST /v1/mcp/call-shell`), with a credential that names the setup and the call. It lists the
+  tool while the call is placed and runs a command only while the call is live; it opens nothing
+  once the call has ended, and nothing of another setup. Each command goes to the runner
+  (`POST /exec`), which runs it as the task's session in the task's workspace, restored from its
+  checkpoint first as a turn's is. One command at a time per call; a command is refused while a
+  typed turn of the task runs.
+
+**Nothing falls back to a host.** The tool is offered only where the runner says commands can run:
+in a sandbox, and where its network filter proves itself on the kernel (below). Otherwise it is not
+offered, and the reason is said: on a typed reply as a note ("the run_command tool was not offered
+on this reply: …"), and on a call as the note its thread opens with. A setup that disables
+`run_command` (it is listed among the base's tools as **Shell**) is not offered it, and nothing is
+said.
+
+**No network.** What the model reads can be written by anyone (a calendar event, a page a tool
+fetched), so a command must not be a way to send anything anywhere. Every command starts through
+`runner/no_network.py`, which installs a seccomp filter on itself and then becomes the command; the
+filter cannot be removed and is inherited by everything the command starts:
+
+- `socket()` of any family but `AF_UNIX` fails (`EACCES`): no TCP or UDP to the internet or to this
+  box's own loopback, where the gateway, the runner and a turn's relays listen, and so no DNS. Local
+  `AF_UNIX` sockets stay, which programs use among their own processes (LibreOffice's pipe).
+- `io_uring`, `ptrace`, `process_vm_readv`/`writev`, `pidfd_open` and `pidfd_getfd` fail (`EPERM`),
+  so no other process's connection is borrowed; a system call of a 32-bit or x32 ABI kills the
+  command; `no_new_privs` is set, so no setuid program gains a privilege.
+- On a typed turn the command runs as the driver's own user, so the driver makes itself
+  non-dumpable while it offers the tool: its `/proc/<pid>/environ` and `/proc/<pid>/mem` are closed
+  to the command.
+
+The platform keeps no egress allowlist for a sandbox, so a command has no network at all; a skill
+script that needs the internet fails. Where the filter cannot be installed (not Linux, another
+architecture than x86_64 or aarch64, a kernel without seccomp) the tool is not offered ("this
+instance cannot keep a command off the network"), and a command that reached the launcher anyway is
+not run.
+
+**No credential.** A command's environment is the turn's (the runner's own, less every
+secret-shaped name), less every credential-shaped name again (the turn's relay placeholders, a
+platform token) and less every variable of the setup whose value came from a secret reference. A
+call is never sent those values. The setup's plain variables stay.
+
+**Limits.** At most 8,000 characters of command. A typed turn's command runs at most 300 seconds
+(60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
+none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
+and says so before the harness stops waiting. Each stream is kept as its head and its tail (stdout
+3,000 + 7,000 bytes, stderr 1,000 + 3,000), with how much was cut said between them. Whatever the
+command leaves running ends with it; one past its time gets SIGTERM, then SIGKILL two seconds later.
+At most 30 commands a minute and 200 a reply, or 200 a call.
+
+**Files.** A command writes into the task's workspace. A typed turn's files are the task's as every
+base's are, kept when the turn ends. A call's are kept when the call ends: the gateway checkpoints
+the task's workspace then, as a turn's end does, so they are listed by
+`GET /v1/sessions/{id}/files` and the next turn or call starts from them. Not for a call whose task
+is being deleted.
 
 ## Voice calls
 
@@ -306,21 +385,23 @@ The answer, 201:
   "connect": {"transport": "websocket", "url": "wss://<public>/v1/realtime/connect",
               "token": "<one connection, within a minute>", "expires_at": "2026-11-30T18:00:00Z"},
   "model": "gpt-realtime-2.1", "voice": "marin", "max_minutes": 10, "tools": [],
-  "skills": [], "skills_unavailable": [],
+  "skills": [], "skills_unavailable": [], "run_command": true,
   "client_secret": "<the same token>", "connect_url": "<the same url>", "transport": "websocket",
   "expires_at": "…", "deployment": "gpt-realtime-2.1", "client_tools": []
 }
 ```
 
 `tools` names the setup's plug tools the call was offered (the harness also reaches the setup's
-own MCP servers). `skills` names the skills the call offers, and `skills_unavailable` each one it
+own MCP servers). `run_command` says whether the call offers it ([run_command](#run_command)).
+`skills` names the skills the call offers, and `skills_unavailable` each one it
 leaves out, `{name, reason}` (see [Skills in a call](#skills-in-a-call)); both are `[]` for a setup
 without skills. The last six fields repeat `connect` in the shape the first version answered.
 
 ### Tools and skills in a call
 
 A call has the tools a typed turn on the setup has: the tools of its MCP servers (its own and its
-plugins'), and its plugs through the plugs server, under the same consent. The Realtime Harness
+plugins'), its plugs through the plugs server, under the same consent, and `run_command`, served by
+the gateway and run by the runner in the task's sandbox ([run_command](#run_command)). The Realtime Harness
 runs them, and offers each by the tool's own name (`uhp_echo`, not `mcp__fixture__uhp_echo`). The
 thread shows each call with its arguments and the tool's own answer, or `<kind>: <why>` for a
 refusal, as a typed turn's does.
@@ -342,12 +423,17 @@ skills and the image's built-ins.
   which offers `load_skill`, and `read_skill_resource` when a skill has a reference file. It comes
   first among the call's servers, so its `load_skill` is the one the instructions name. Its
   credential names the setup and the call, and opens nothing once the call has ended.
-- A skill that carries scripts, one whose `SKILL.md` is missing or empty, and one the list has no
-  room for are not offered; disabling `load_skill` withdraws them all. Each one is named, with the
-  reason, in the answer's `skills_unavailable`, and the call's thread opens with a note that says
-  so (`_Note: the skill was not offered on this call: "…" (it runs scripts, and this base has no
-  shell)._`): the first turn of the call, said before anything the model says, streamed and kept
-  like any turn. A built-in left out is not named, as on a typed turn.
+- A skill that carries scripts is offered when the call offers `run_command`: `load_skill` names
+  the folder it is written to in the task's workspace (the runner writes the setup's skills there
+  with the call's first command), and its scripts run with `run_command`. Without the tool it is
+  not offered.
+- A skill that carries scripts on a call without `run_command`, one whose `SKILL.md` is missing or
+  empty, and one the list has no room for are not offered; disabling `load_skill` withdraws them all.
+  Each one is named, with the reason, in the answer's `skills_unavailable`, and the call's thread
+  opens with a note that says so (`_Note: the skill was not offered on this call: "…" (it runs
+  scripts, and this base has no shell)._`): the first turn of the call, said before anything the
+  model says, streamed and kept like any turn. A built-in left out is not named, as on a typed turn.
+  When `run_command` is not offered for a reason, the same note says that too.
 
 ### The device
 
@@ -460,9 +546,16 @@ python -m pytest runner/tests/test_realtime_backend.py runner/tests/test_realtim
 python -m pytest runner/tests/test_realtime_skills.py
 python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instruction_file_label.py
 python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
-python -m pytest gateway/tests/test_call_skills.py
+python -m pytest gateway/tests/test_call_skills.py gateway/tests/test_call_shell.py
 python -m pytest gateway/tests/test_realtime_gemini.py runner/tests/test_realtime_gemini_route.py
+python -m pytest runner/tests/test_realtime_shell.py
 ```
+
+`runner/tests/test_realtime_shell.py` is `run_command`: how a command is run, timed, read and
+paced, the runner's word and its `/exec` route, and the environment. Its network tests (no
+connection out or to loopback, no DNS, `curl` and `getent` failing, `io_uring` and `ptrace` refused)
+need Linux's seccomp and run in CI; elsewhere they skip, the filter's program is checked by
+evaluating it, and the launcher's refusal to run unfiltered is checked.
 
 The last four are the calls: the routes, the event stream, the turns kept as they complete and
 the end, on a stand-in harness and provider, and a call's skills.
@@ -476,7 +569,9 @@ anywhere else), against a scripted provider on the OpenAI realtime wire:
 ```
 
 These tests check the event stream, that the key never reaches the turn, the one-request
-relay route, session replay, the session file read as a claim, tool policy, skills,
+relay route, session replay, the session file read as a claim, tool policy, skills, `run_command`
+(its files in the workspace, a script skill run with it, the note without it, and on Linux the
+driver's environment closed to a command),
 unavailable servers, the step budget, a response the provider ends incomplete, a refused mint, a
 turn that reaches its time, one stopped by SIGTERM and one killed after a tool call.
 `runner/tests/test_realtime_gemini_driver.py` runs a typed turn on a scripted Gemini Live provider,

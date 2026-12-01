@@ -56,6 +56,7 @@ import media_plane           # the media plane (capability catalog, provider ada
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
+import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -7845,10 +7846,10 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
             out.append(("text", f"\n\n_Note: the MCP {word} {quoted} could not be reached, so this "
                                 "reply ran without those tools._\n"))
     elif t == "system" and ev.get("subtype") == "skills_unavailable":
-        # A base that cannot use a skill it was given (the realtime base has no shell, so a skill
+        # A base that cannot use a skill it was given (on a realtime turn without run_command, a skill
         # that runs scripts is not offered to the model) says which, and why, in the driver's own
         # words: without this a person sees a skill enabled on the harness and never used.
-        # Not the image's own default skills: every harness carries them, and on a base with no shell the
+        # Not the image's own default skills: every harness carries them, and on a turn with no shell the
         # ones that run scripts are always left out (docs/realtime.md). Named on every reply, they were a
         # paragraph in front of each answer, read by every API client as part of it (sslip, 2026-11-29). A
         # skill the person gave the harness is still named when it is left out.
@@ -21889,19 +21890,20 @@ _BASE_CATALOG: dict[str, dict] = {
         "system_prompt": ("You are a realtime assistant. Answer briefly and plainly, in the language "
                           "the person uses. Use a tool when the task needs one, and say what it "
                           "returned."),
-        # Nothing is built into this base. A realtime model has no shell and no file tools: what it
-        # can call is the tools of the MCP servers the harness configures, read from those servers at
-        # the start of every turn. A tool disabled on the harness is withheld by OMISSION: it is left
-        # out of the session's tool list, so the model is never offered it (pinned by
-        # runner/tests/test_realtime_driver.py).
-        "tools": [],
+        # One tool is built into this base: run_command, one shell command in the task's sandbox
+        # (runner/realtime_shell.py), on a typed turn and on a call alike, offered where the instance
+        # runs tasks in a sandbox. It has no file tools: the rest it can call is the tools of the MCP
+        # servers the harness configures, read from those servers at the start of every turn. A tool
+        # disabled on the harness is withheld by OMISSION: it is left out of the session's tool list,
+        # so the model is never offered it (pinned by runner/tests/test_realtime_driver.py).
+        "tools": [("run_command", "Shell")],
         "tool_enforcement": "hard",
         # Skills are taken, the way the skill format gives for a model that reads no files: their
         # names and descriptions ride in the session's instructions and a `load_skill` tool returns
         # one's instructions when the model asks (runner/realtime_skills.py). A skill that carries
-        # scripts needs a shell, which this base does not have: the driver does not offer it and
-        # names it on the turn (system/skills_unavailable), so a built-in that runs scripts is sent
-        # like any other and left out there, in one place.
+        # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
+        # driver does not offer it and names it on the turn (system/skills_unavailable), so a
+        # built-in that runs scripts is sent like any other and decided there, in one place.
         # No environment layer: a layer is files and binaries mounted for a shell, and nothing on this
         # base reads them. A turn that names one is refused (_backend_takes_environments) rather than
         # run without it. MCP servers are reached by URL; a plugin's stdio server cannot be started
@@ -25726,8 +25728,8 @@ class SetupBuildBody(BaseModel):
 
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
-# no environment and reads none of this instance's keys; realtime is a speech model with no shell and
-# no workspace, where Auto builds an agent that writes files.
+# no environment and reads none of this instance's keys; realtime is a speech model with one shell
+# command at a time and no file tools, where Auto builds an agent that edits files.
 _SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
@@ -27709,16 +27711,17 @@ _CALL_SKILLS_SERVER = "call-skills"
 _CALL_SKILLS_KEY = "realtime-call-skills"
 
 
-async def _realtime_call_skills(hid: str, sid: str = "") -> tuple[list, list[dict]]:
+async def _realtime_call_skills(hid: str, sid: str = "", scripts: bool = False) -> tuple[list, list[dict]]:
     """(the skills a call on this setup offers, [{name, reason}] for each of the setup's own it leaves out), read as a
     typed turn reads them (_harness_plugins: the setup's skills, its enabled plugins' skills and the image's
     built-ins, by the switches the setup sets). The image's built-ins are not named when they are left out: every
-    setup carries them, and those that run scripts always are (the typed turn's rule, _blocks_from_canonical)."""
+    setup carries them, and those that run scripts always are on a call without run_command (the typed turn's rule,
+    _blocks_from_canonical). `scripts`: the call offers run_command, so a skill that carries scripts is offered."""
     v = await _harness_vertex(hid)
     if not v or str(v.get("deleted")) in ("1", "true", "True"):
         return [], []
     _mcp, skills, _off_skills, off_tools, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
-    offered, left = call_skills.read(skills, off_tools, frontmatter=_plugin_frontmatter)
+    offered, left = call_skills.read(skills, off_tools, frontmatter=_plugin_frontmatter, scripts=scripts)
     try:
         builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
     except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
@@ -27726,11 +27729,12 @@ async def _realtime_call_skills(hid: str, sid: str = "") -> tuple[list, list[dic
     return offered, [x for x in left if x["name"] not in builtin]
 
 
-async def _realtime_skills(hid: str, sid: str, until: float) -> dict:
+async def _realtime_skills(hid: str, sid: str, until: float, shell: bool = False) -> dict:
     """The setup's skills as call `sid` offers them (realtime_plane.Ports.skills): the list for its instructions, the
     note its thread opens with when a skill is left out, and the server that answers load_skill, with a credential
-    for this setup and this call that lasts until the call's own limit (`until`)."""
-    offered, left = await _realtime_call_skills(hid, sid)
+    for this setup and this call that lasts until the call's own limit (`until`). `shell`: the call offers
+    run_command, so a skill that carries scripts is offered too."""
+    offered, left = await _realtime_call_skills(hid, sid, scripts=shell)
     out = {"offered": [s.name for s in offered], "left_out": left, "catalog": call_skills.catalog(offered),
            "note": call_skills.note(left), "server": None}
     if offered:
@@ -27765,11 +27769,200 @@ async def call_skills_mcp(request: Request):
         return Response(status_code=202)
     if method not in ("tools/list", "tools/call"):
         return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
-    offered, _left = await _realtime_call_skills(hid, sid)
+    # a call that offers run_command offers the skills that carry scripts, and says where each one's files are
+    shell = str(rec.get("rt_shell") or "") == "1"
+    offered, _left = await _realtime_call_skills(hid, sid, scripts=shell)
     if method == "tools/list":
         return _jsonrpc_result(rid, {"tools": call_skills.tools(offered)})
-    text, failed = call_skills.run(offered, str(params.get("name") or ""), params.get("arguments") or {})
+    text, failed = call_skills.run(offered, str(params.get("name") or ""), params.get("arguments") or {}, shell=shell)
     return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+# run_command in a voice call (call_shell.py). The Realtime Harness runs a call's tools on the MCP servers it is handed,
+# beside this gateway and outside every sandbox, so it never runs a command: this gateway serves the tool as one more
+# server of the call's, and hands each command to the runner (POST /exec), which runs it as the task's session in the
+# task's workspace, the way it starts a turn's agent. A typed turn on the base runs its commands in its own driver
+# (runner/realtime_shell.py), in the same sandbox.
+_CALL_SHELL_SERVER = "call-shell"
+# The claim a call's shell credential carries where a hosted server's credential names its record: no record is named
+# this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SHELL_KEY = "realtime-call-shell"
+# What the runner said of itself at its GET /exec, kept a minute: {"at", "on", "why"}
+_RUNNER_SHELL: dict = {}
+# Each call's commands on this replica: {"lock" (one command at a time, and the end's checkpoint after the last),
+# "pace" (call_shell.Pace), "ready" (the task's workspace was restored for it), "marked" (the record says it changed)}
+_CALL_SHELL: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+_CALL_SHELL_MAX = 2000
+
+
+async def _runner_shell(session_id: str) -> tuple[bool, str]:
+    """Whether the runner runs a command for a task (its GET /exec), and its reason when it does not. A runner that
+    cannot be asked, or does not know the route, runs none."""
+    hit = _RUNNER_SHELL
+    if hit and time.monotonic() - hit["at"] < 60:
+        return hit["on"], hit["why"]
+    try:
+        r = await _sandbox("/exec", session_id, "GET")
+        doc = r.json() if r.status_code == 200 else None
+    except Exception:  # noqa: BLE001 — not asked is not on
+        doc = None
+    if not isinstance(doc, dict):
+        return False, call_shell.UNREACHABLE
+    on, why = bool(doc.get("available")), str(doc.get("reason") or "")[:300]
+    _RUNNER_SHELL.update(at=time.monotonic(), on=on, why=why or ("" if on else call_shell.NO_SANDBOX))
+    return on, _RUNNER_SHELL["why"]
+
+
+async def _realtime_shell(hid: str, call: str, session_id: str, until: float) -> dict:
+    """run_command as call `call` offers it (realtime_plane.Ports.shell): the server that runs a command in the sandbox
+    of the call's task, with a credential for this setup and this call that lasts until the call's own limit, when
+    the instance runs tasks in a sandbox and the setup does not disable the tool. Disabled, it is not offered and
+    nothing is said, as on a typed turn; with no sandbox, the call's thread says why."""
+    v = await _harness_vertex(hid)
+    if not v or call_shell.disabled(_realtime_disabled(v)):
+        return {"server": None, "note": ""}
+    on, why = await _runner_shell(session_id)
+    if not on:
+        return {"server": None, "note": call_shell.note(why)}
+    cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
+                       "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S}
+
+
+def _call_shell_state(call: str) -> dict:
+    st = _CALL_SHELL.get(call)
+    if st is None:
+        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False}
+        while len(_CALL_SHELL) > _CALL_SHELL_MAX:
+            _CALL_SHELL.popitem(last=False)
+    return st
+
+
+async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
+    """One run_command of a live call: (what the model reads, whether it is an error). Run only while the call is live
+    (never while it is being placed, never after it ended), one at a time for the call, at most call_shell.Pace's
+    count, in the task's own workspace, restored first as a turn's is when this replica has not yet."""
+    rec = await _vertex_get(call) or {}
+    if str(rec.get("status") or "") != realtime_plane.LIVE or realtime_plane.clock() >= realtime_plane._f(rec.get("rt_deadline")):
+        return call_shell.NOT_LIVE, True
+    hv = await _harness_vertex(hid)
+    if not hv or str(hv.get("deleted")) in ("1", "true", "True"):
+        return call_shell.NOT_LIVE, True
+    if call_shell.disabled(_realtime_disabled(hv)):
+        return f"The {call_shell.TOOL} tool is disabled on this setup.", True
+    got = call_shell.parse(arguments, ceiling=realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock() - 1)
+    if isinstance(got, str):
+        return got, True
+    command, seconds = got
+    session_id = str(rec.get("session_id") or "")
+    if not session_id:
+        return call_shell.NOT_LIVE, True
+    st = _call_shell_state(call)
+    why = st["pace"].take()
+    if why:
+        return why, True
+    org = str(hv.get("org") or "")
+    async with st["lock"]:
+        if not await _realtime_call_open(call) or str((await _vertex_get(call) or {}).get("status") or "") != realtime_plane.LIVE:
+            return call_shell.NOT_LIVE, True
+        first = not st["ready"]
+        if first:
+            # the task's workspace, as a turn finds it: restored from its checkpoint unless this runner holds it
+            restored: dict = {}
+            async with _ws_change_lock(session_id):
+                await _hydrate(session_id, restored)
+            if restored.get("hydrate_failed_with_checkpoint") or not restored.get("hydrated"):
+                print(f"[realtime] a call's command did not run sid={call}: the workspace was not restored "
+                      f"({_hydrate_reason(restored)})", flush=True)
+                return call_shell.RESTORE_FAILED, True
+            st["ready"] = True
+        # the setup's literal variables only: a value from a secret reference never reaches a command, which has no
+        # network to use it on, and whose output the model reads (the runner leaves out every credential-shaped name too)
+        env, secret = await _harness_env(hv, org, {})
+        body: dict = {"command": command, "timeout_seconds": seconds,
+                      "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if first:
+            # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
+            _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)
+            off = set(suppressed or [])
+            body["skills"] = [x for x in skills if isinstance(x, dict) and (x.get("name") or x.get("id")) not in off]
+        if not st["marked"]:
+            # said before the command runs: one that wrote and then could not answer still changed the workspace
+            st["marked"] = await _realtime_put(call, {"rt_workspace_changed": "1"})
+        try:
+            async with _ws_change_lock(session_id):
+                r = await _sandbox("/exec", session_id, "POST", body=body)
+        except Exception as e:  # noqa: BLE001 — said to the model; nothing else of the call stops
+            return f"The command could not be run just now ({type(e).__name__}).", True
+        try:
+            doc = r.json()
+        except ValueError:
+            doc = {}
+        if r.status_code != 200 or not isinstance(doc, dict):
+            detail = str((doc or {}).get("detail") or "") if isinstance(doc, dict) else ""
+            return f"The command was not run: {detail[:300] or f'HTTP {r.status_code}'}.", True
+        return str(doc.get("text") or ""), False
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER, include_in_schema=False)
+async def call_shell_mcp(request: Request):
+    """The MCP server a voice call's run_command is served from. Streamable HTTP, stateless, as the plugs server is.
+    The credential names the setup and the call: it lists the tool while the call is being placed or is live, runs a
+    command only while it is live, and opens nothing after the hang-up, nor anything of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SHELL_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if (not rec or str(rec.get("harness_id") or "") != hid or str(rec.get("rt_shell") or "") != "1"
+            or str(rec.get("rt_relayed") or "") != "1"):
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "shell", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": [call_shell.tool()]})
+    name = str(params.get("name") or "")
+    if name != call_shell.TOOL:
+        return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
+    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {})
+    return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+async def _realtime_workspace(call: str, rec: dict) -> None:
+    """Once a call has ended (realtime_plane.Ports.workspace): the task's workspace its commands changed is checkpointed,
+    as a turn's end checkpoints it, so the files they wrote are the task's files, listed and downloaded like a turn's,
+    and the next turn or call starts from them. After the command still running, if one is. Raises when it could not
+    be kept: the end logs it, and the live workspace still holds the files."""
+    st = _CALL_SHELL.get(call)
+    try:
+        v = await _vertex_get(call) or rec
+    except Exception:  # noqa: BLE001 — the record the end holds says as much
+        v = rec
+    session_id = str(v.get("session_id") or "")
+    try:
+        if str(v.get("rt_workspace_changed") or "") != "1" or not session_id:
+            return
+        out = {"tenant": str(v.get("tenant") or "")}
+        async with (st["lock"] if st else contextlib.nullcontext()):
+            await _checkpoint(session_id, out)
+        if out.get("checkpoint_error") or out.get("checkpoint_skipped_hydrate_failed"):
+            raise RuntimeError(str(out.get("checkpoint_error") or "the workspace was not restored"))
+        print(f"[realtime] the workspace of a call was kept sid={call} session={session_id} "
+              f"bytes={out.get('checkpoint_bytes') or 0}", flush=True)
+    finally:
+        _CALL_SHELL.pop(call, None)
 
 
 async def _realtime_call_open(sid: str) -> bool:
@@ -27930,7 +28123,8 @@ REALTIME = realtime_plane.Service(
         lock=lambda *a: _realtime_lock(*a), unlock=lambda *a: _realtime_unlock(*a),
         live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
         servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
-        spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a: _realtime_skills(*a)))
+        spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
+        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a)))
 _REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
 
 

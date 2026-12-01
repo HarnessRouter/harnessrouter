@@ -171,6 +171,33 @@ class World:
             self.followers.append(coro.cr_frame.f_locals.get("call", "") if coro.cr_frame else "")
             coro.close()                              # a test runs a follower itself, when it means to
 
+        # The runner, as the gateway reaches it for a call's run_command: whether it runs commands (GET /exec; the
+        # image's runner does, behind its write-wall), each command (POST /exec), a task's workspace restored
+        # (/hydrate: this runner holds it) and kept (the checkpoint).
+        self.sandboxed = True
+        self.runner: list[tuple] = []                 # (method, path, session, body)
+        self.exec_answer = lambda body: {"text": json.dumps({"exit_code": 0, "duration_ms": 5, "stdout": "ok\n",
+                                                             "stderr": ""}), "exit_code": 0, "duration_ms": 5,
+                                         "timed_out": False}
+        self.hydrate_answer = {"ok": True, "skipped": True, "restored": False}
+        self.checkpoints: list[str] = []
+
+        async def sandbox(path, sid, method="POST", body=None, params=None, content=None):
+            self.runner.append((method, path, sid, body))
+            if path == "/exec" and method == "GET":
+                return httpx.Response(200, json={"available": self.sandboxed, "reason": "" if self.sandboxed else
+                                                 "this instance runs tasks without a sandbox, so it runs no commands"})
+            if path == "/exec":
+                answer = self.exec_answer(body)
+                return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+            if path == "/hydrate":
+                return httpx.Response(200, json=self.hydrate_answer)
+            return httpx.Response(404, json={"detail": "not here"})
+
+        async def checkpoint_relay(sid, commit=True):
+            self.checkpoints.append(sid)
+            return True, 1024, "sha-after-call", "head", "commit"
+
         mp.setattr(gw, "_principal", principal)
         mp.setattr(gw, "_vertex_get", vertex_get)
         mp.setattr(gw, "_harness_vertex", vertex_get)
@@ -200,6 +227,10 @@ class World:
             upstream=lambda sid: gw._realtime_upstream_of(sid)))
         mp.setattr(gw.REALTIME.ports, "spawn", spawn)
         mp.setattr(gw.REALTIME, "_following", set())
+        mp.setattr(gw, "_sandbox", sandbox)
+        mp.setattr(gw, "_checkpoint_relay", checkpoint_relay)
+        mp.setattr(gw, "_RUNNER_SHELL", {})
+        mp.setattr(gw, "_CALL_SHELL", collections.OrderedDict())
 
     def off(self):
         self._mp.setattr(rp, "ENABLED", False)
@@ -496,7 +527,8 @@ def test_the_plugs_server_is_asked_with_a_credential_for_this_harness_this_call_
 
 def test_a_harness_with_no_plugs_starts_a_call_with_no_tools_and_the_server_is_not_asked(w):
     out = w.create("chrn_bare")
-    assert out["tools"] == [] and w.plugs == [] and w.rth.body()["harness"]["mcp_servers"] == []
+    # no plug tools and no server of its own: the call's run_command alone, the base's own tool
+    assert out["tools"] == [] and w.plugs == [] and [s["name"] for s in w.rth.body()["harness"]["mcp_servers"]] == ["shell"]
     assert asyncio.run(gw._realtime_plugs("chrn_bare", out["call_id"], "tools/call", {"name": "x"})) == (
         gw._tool_text("No plugins are included on this agent.", True), None)
 
@@ -1329,7 +1361,7 @@ def _skills_server(w, i=-1) -> dict:
 
 
 def test_a_calls_skills_are_listed_in_its_instructions_and_loaded_from_a_server_of_the_call(w):
-    _skills_on(w)
+    _skills_on(w, disabled=["run_command"])                 # no run_command: a skill that runs scripts is left out
     out = w.create()
     call = out["call_id"]
     assert out["skills"] == ["codeword"]
@@ -1358,7 +1390,7 @@ def test_a_calls_skills_are_listed_in_its_instructions_and_loaded_from_a_server_
 
 
 def test_a_call_that_leaves_a_skill_out_opens_its_thread_saying_which_and_why_and_keeps_it(w):
-    _skills_on(w)
+    _skills_on(w, disabled=["run_command"])
     out = w.create()
     sid, call = out["session_id"], out["call_id"]
     notice = rp.turn_id(call, rp.NOTICE_TURN)
@@ -1388,7 +1420,7 @@ def test_a_call_that_leaves_a_skill_out_opens_its_thread_saying_which_and_why_an
 def test_a_setup_whose_skills_are_all_offered_or_that_has_none_says_nothing_of_them(w):
     out = w.create()                                         # no skills: no server, no list, no note
     h = w.rth.body()["harness"]
-    assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "## Skills" not in h["instructions"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["shell", "plugs"] and "## Skills" not in h["instructions"]
     assert out["skills"] == [] and out["skills_unavailable"] == [] and w.turns(out["session_id"]) == []
     _skills_on(w, hid="chrn_b", skills=[{"name": "codeword", "content": CODE_SKILL}])
     w.who = dict(KEY_B)
@@ -1398,7 +1430,7 @@ def test_a_setup_whose_skills_are_all_offered_or_that_has_none_says_nothing_of_t
 
 
 def test_disabling_load_skill_on_the_setup_withdraws_its_skills_from_a_call_and_the_call_says_so(w):
-    _skills_on(w, disabled=["load_skill"])
+    _skills_on(w, disabled=["load_skill", "run_command"])
     out = w.create()
     h = w.rth.body()["harness"]
     assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "## Skills" not in h["instructions"]
@@ -1450,7 +1482,7 @@ def test_a_call_whose_skills_cannot_be_read_is_placed_with_its_tools(w, monkeypa
         raise RuntimeError("store down")
     monkeypatch.setattr(gw, "_realtime_call_skills", broken)
     out = w.create()
-    assert [s["name"] for s in w.rth.body()["harness"]["mcp_servers"]] == ["plugs"] and out["skills"] == []
+    assert [s["name"] for s in w.rth.body()["harness"]["mcp_servers"]] == ["shell", "plugs"] and out["skills"] == []
     assert "the skills of chrn_a could not be read for a call: RuntimeError" in capsys.readouterr().out
 
 
@@ -1461,8 +1493,8 @@ def test_the_skills_server_takes_a_name_no_server_of_the_setup_has(w, monkeypatc
     monkeypatch.setattr(gw, "_harness_plugins", plugins)
     w.create()
     servers = w.rth.body()["harness"]["mcp_servers"]
-    assert [s["name"] for s in servers] == ["skills-2", "plugs", "skills"]
-    assert servers[0]["url"].endswith("/v1/mcp/call-skills") and servers[2]["url"] == "https://desk.example/mcp"
+    assert [s["name"] for s in servers] == ["skills-2", "shell", "plugs", "skills"]
+    assert servers[0]["url"].endswith("/v1/mcp/call-skills") and servers[3]["url"] == "https://desk.example/mcp"
 
 
 def test_a_tools_answer_in_a_call_reads_as_the_tools_own_words_as_on_a_typed_turn(w):
@@ -1497,3 +1529,195 @@ def test_a_tools_answer_in_a_call_reads_as_the_tools_own_words_as_on_a_typed_tur
     assert [o["output"] for o in stored["output"] if o["type"] == "function_call_output"] == live
     (kept,) = w.turns(sid)
     assert kept["tools"][0]["name"] == "memory_recall" and json.loads(kept["tools"][0]["output"]) == {"results": [], "abstain": False}
+
+
+# ── run_command in a call ───────────────────────────────────────────────────────────────────────
+# The harness runs a call's tools beside this gateway, outside every sandbox, so a command never runs there: the call
+# is handed one more server of its own, which hands each command to the runner, to run in the sandbox of the call's task.
+def _shell_server(w, i=-1) -> dict:
+    return next(s for s in w.rth.body(i)["harness"]["mcp_servers"] if s["url"].endswith("/v1/mcp/call-shell"))
+
+
+def _shell_ask(cred: str, method: str = "initialize", params: dict | None = None) -> dict:
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
+    resp = asyncio.run(gw.call_shell_mcp(gw._realtime_request(cred, raw)))
+    return json.loads(bytes(resp.body))
+
+
+def _shell_cred(w) -> str:
+    return _shell_server(w)["headers"]["Authorization"].split(" ", 1)[1]
+
+
+def _run(cred: str, command: str, **extra) -> dict:
+    return _shell_ask(cred, "tools/call", {"name": "run_command", "arguments": {"command": command, **extra}})["result"]
+
+
+def _execs(w) -> list[tuple]:
+    return [r for r in w.runner if r[1] == "/exec" and r[0] == "POST"]
+
+
+def test_a_call_offers_run_command_from_a_server_of_its_own_that_runs_it_in_the_tasks_sandbox(w):
+    out = w.create()
+    call, sid = out["call_id"], out["session_id"]
+    assert out["run_command"] is True and w.graph[call]["rt_shell"] == "1"
+    h = w.rth.body()["harness"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["shell", "plugs"]
+    # the harness waits for a call's tool longer than a command may run, so a command says how it ended
+    assert h["tool_timeout_seconds"] == gw.call_shell.TOOL_TIMEOUT_S > gw.call_shell.MAX_TIMEOUT_S
+    server = _shell_server(w)
+    assert server["url"] == gw._own_origins()[0] + "/v1/mcp/call-shell" and server["transport"] == "http"
+    cred = _shell_cred(w)
+    assert gw._verify_hosted_cred(cred) == ("chrn_a", call, gw._CALL_SHELL_KEY)
+    assert _shell_ask(cred)["result"]["serverInfo"]["name"] == "shell"
+    assert _shell_ask(cred, "tools/list")["result"]["tools"] == [gw.call_shell.tool()]
+    got = _run(cred, "ls -la", timeout_seconds=300)
+    assert got["isError"] is False and json.loads(got["content"][0]["text"])["stdout"] == "ok\n"
+    # the task's workspace restored first, as a turn's is, then the command, for the call's TASK (not the call)
+    asked = [(r[0], r[1], r[2]) for r in w.runner]
+    assert asked.index(("POST", "/hydrate", sid)) < asked.index(("POST", "/exec", sid))
+    (first,) = _execs(w)
+    assert first[3]["command"] == "ls -la" and first[3]["timeout_seconds"] == gw.call_shell.MAX_TIMEOUT_S
+    assert first[3]["skills"] == [] and "env_secret" not in first[3]
+    assert w.graph[call]["rt_workspace_changed"] == "1"
+    # the next command: no second restore, and the skills are where the first one put them
+    assert _run(cred, "pwd")["isError"] is False
+    assert len([r for r in w.runner if r[1] == "/hydrate"]) == 1 and "skills" not in _execs(w)[1][3]
+
+
+def test_the_files_a_calls_commands_wrote_are_kept_as_the_tasks_when_it_ends(w):
+    out = w.create()
+    sid = out["session_id"]
+    _run(_shell_cred(w), "printf 42 > report.txt")
+    w.now[0] += 30
+    w.end(sid)
+    assert w.checkpoints == [sid] and w.graph[sid]["ws_sha"] == "sha-after-call"       # the task's, listed like a turn's
+    # a call that ran nothing keeps nothing; ending again keeps nothing more
+    w.end(sid)
+    w.who = dict(KEY_B)
+    quiet = w.create("chrn_b")
+    w.end(quiet["session_id"])
+    assert w.checkpoints == [sid]
+
+
+def test_a_call_whose_task_is_deleted_keeps_nothing_of_its_commands(w, monkeypatch):
+    out = w.create()
+    _run(_shell_cred(w), "touch x")
+    w.now[0] += 30
+    _delete(w, out["session_id"], monkeypatch)
+    assert w.checkpoints == []
+
+
+def test_with_no_sandbox_a_call_has_no_run_command_and_its_thread_says_why(w):
+    w.sandboxed = False
+    out = w.create()
+    assert out["run_command"] is False and "rt_shell" not in w.graph[out["call_id"]]
+    h = w.rth.body()["harness"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "tool_timeout_seconds" not in h
+    (first,) = w.turns(out["session_id"])
+    assert first["assistant"] == ("_Note: the run_command tool was not offered on this call: this instance runs tasks "
+                                  "without a sandbox, so it runs no commands._")
+    # and a runner that cannot be asked runs nothing either
+    w.runner.clear()
+    gw._RUNNER_SHELL.clear()
+    async def down(*a, **k):
+        raise httpx.ConnectError("refused")
+    w._mp.setattr(gw, "_sandbox", down)
+    w.who = dict(KEY_B)
+    out = w.create("chrn_b")
+    assert out["run_command"] is False
+    assert w.turns(out["session_id"])[0]["assistant"] == gw.call_shell.note(gw.call_shell.UNREACHABLE)
+
+
+def test_a_setup_that_disables_run_command_gets_none_in_a_call_and_nothing_is_said(w):
+    w.graph["chrn_a"]["disabled_tools"] = json.dumps(["run_command"])
+    out = w.create()
+    assert out["run_command"] is False and w.turns(out["session_id"]) == []
+    assert [s["name"] for s in w.rth.body()["harness"]["mcp_servers"]] == ["plugs"]
+    assert not [r for r in w.runner if r[1] == "/exec"]                       # the runner is not even asked
+
+
+def test_the_shell_server_opens_only_for_its_own_call_and_runs_only_while_it_is_live(w):
+    out = w.create(max_minutes=5)
+    call = out["call_id"]
+    cred = _shell_cred(w)
+    # another setup's, the skills', the plugs' credential for the same call: none opens it
+    for other in (gw._mint_hosted_cred("chrn_b", call, gw._CALL_SHELL_KEY), gw._mint_hosted_cred("chrn_a", call, gw._CALL_SKILLS_KEY),
+                  gw._mint_hosted_cred("chrn_a", call, PLUGS_RECORD), gw._mint_hosted_cred("chrn_a", "sess_text", gw._CALL_SHELL_KEY)):
+        assert _refused(lambda: _shell_ask(other)).status_code == 401
+    # and its credential opens nothing at the plugs server
+    assert _plugs_ask(cred, "tools/list")["result"] == {"tools": []}
+    # while the call is being placed, the harness may list the tool, and no command runs
+    w.graph[call]["status"] = "minting"
+    assert _shell_ask(cred, "tools/list")["result"]["tools"][0]["name"] == "run_command"
+    got = _run(cred, "touch early")
+    assert got["isError"] is True and got["content"][0]["text"] == gw.call_shell.NOT_LIVE and _execs(w) == []
+    w.graph[call]["status"] = rp.LIVE
+    # disabled on the setup mid-call: refused from then on
+    w.graph["chrn_a"]["disabled_tools"] = json.dumps(["run_command"])
+    assert _run(cred, "touch x")["content"][0]["text"] == "The run_command tool is disabled on this setup."
+    w.graph["chrn_a"]["disabled_tools"] = "[]"
+    # after the hang-up it opens nothing at all
+    w.now[0] += 60
+    w.end(out["session_id"])
+    for method in ("initialize", "tools/list", "tools/call"):
+        assert _refused(lambda: _shell_ask(cred, method)).status_code == 401
+    assert _execs(w) == []
+
+
+def test_a_command_whose_task_could_not_be_restored_does_not_run(w, monkeypatch):
+    async def failed(sid, rec, force=False):
+        rec.update(hydrated=False, hydrate_failed_with_checkpoint=True, hydrate_error="HTTP 500 untar failed")
+    monkeypatch.setattr(gw, "_hydrate", failed)
+    out = w.create()
+    got = _run(_shell_cred(w), "touch x")
+    assert got["isError"] is True and got["content"][0]["text"] == gw.call_shell.RESTORE_FAILED and _execs(w) == []
+    w.now[0] += 30
+    w.end(out["session_id"])
+    assert w.checkpoints == []                       # nothing ran, so nothing overwrites the task's last checkpoint
+
+
+def test_a_calls_commands_are_paced_and_refused_arguments_run_nothing(w, monkeypatch):
+    real = gw.call_shell.Pace
+    monkeypatch.setattr(gw.call_shell, "Pace", lambda: real(per_minute=2))
+    w.create()
+    cred = _shell_cred(w)
+    assert _shell_ask(cred, "tools/call", {"name": "run_command", "arguments": {"command": ""}})["result"]["isError"]
+    assert [_run(cred, "true")["isError"], _run(cred, "true")["isError"]] == [False, False]
+    got = _run(cred, "true")
+    assert got["isError"] is True and got["content"][0]["text"] == "at most 2 commands a minute; wait a moment"
+    assert len(_execs(w)) == 2
+    assert _shell_ask(cred, "tools/call", {"name": "rm_rf", "arguments": {}})["result"]["isError"] is True
+
+
+def test_a_calls_command_is_sent_none_of_the_setups_secret_variables(w, monkeypatch):
+    async def env(hv, org, hdr):
+        return {"REGION": "eu-west", "DESK_CODE": "vault-value-0123456789"}, ["DESK_CODE"]
+    monkeypatch.setattr(gw, "_harness_env", env)
+    w.create()
+    _run(_shell_cred(w), "env")
+    (sent,) = _execs(w)
+    assert sent[3]["env"] == {"REGION": "eu-west"} and "vault-value" not in json.dumps(sent[3])
+
+
+def test_a_command_the_runner_refuses_is_said_to_the_model(w):
+    w.exec_answer = lambda body: httpx.Response(409, json={"detail": "a turn is running in this task"})
+    w.create()
+    got = _run(_shell_cred(w), "true")
+    assert got["isError"] is True and got["content"][0]["text"] == "The command was not run: a turn is running in this task."
+
+
+def test_with_run_command_a_calls_skill_that_carries_scripts_is_offered_and_written_where_load_skill_says(w):
+    _skills_on(w)
+    out = w.create()
+    assert out["skills"] == ["codeword", "dice-roller"] and out["skills_unavailable"] == [] and out["run_command"]
+    h = w.rth.body()["harness"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["skills", "shell", "plugs"] and "- dice-roller: " in h["instructions"]
+    assert w.turns(out["session_id"]) == []                                  # nothing left out, nothing said
+    cred = _skills_server(w)["headers"]["Authorization"].split(" ", 1)[1]
+    got = _skills_ask(cred, "tools/call", {"name": "load_skill", "arguments": {"name": "dice-roller"}})["result"]
+    assert "This skill's files are in the folder `.harness/skills/dice-roller` of the workspace" in got["content"][0]["text"]
+    got = _skills_ask(cred, "tools/call", {"name": "read_skill_resource", "arguments": {"name": "dice-roller", "path": "scripts/roll.py"}})
+    assert got["result"]["content"][0]["text"] == "print(4)\n"
+    _run(_shell_cred(w), "cd .harness/skills/dice-roller && python3 scripts/roll.py")
+    (first,) = _execs(w)
+    assert [s.get("name") for s in first[3]["skills"]] == ["codeword", "dice-roller"]
