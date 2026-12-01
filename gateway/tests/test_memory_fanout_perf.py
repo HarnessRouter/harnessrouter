@@ -833,3 +833,22 @@ async def test_first_error_cancels_and_drains_unfinished_siblings_promptly(monke
     assert anyio_started.is_set()
     assert anyio_cancelled() is True
     assert set(asyncio.all_tasks()) == baseline
+
+
+async def test_prime_reads_at_most_prime_concurrency_memories_at_once(monkeypatch):
+    """A set of many memories is read in overlap, but never more than PRIME_CONCURRENCY at once: one turn does not
+    send an engine every read of a 200-memory set together."""
+    state = {"now": 0, "peak": 0}
+
+    async def hook(mid, budget):
+        state["now"] += 1
+        state["peak"] = max(state["peak"], state["now"])
+        await asyncio.sleep(0.01)
+        state["now"] -= 1
+
+    n = mp.PRIME_CONCURRENCY * 3
+    prov = _StubProvider("p_cap", prime_rows={f"m{i}": [] for i in range(n)}, prime_hook=hook)
+    monkeypatch.setitem(mp.PROVIDERS, "p_cap", prov)
+    await asyncio.wait_for(mp.prime("org", [_mem(f"m{i}", "p_cap") for i in range(n)], 4000), timeout=5.0)
+    assert len(prov.prime_calls) == n
+    assert state["peak"] == mp.PRIME_CONCURRENCY          # overlapped, and capped
