@@ -61,6 +61,12 @@ def _exceptions():
     return cex
 
 
+def sqlite_path() -> str:
+    """The self-hosted control store's file, beside the rest of the local data. Harness Tag keeps its own
+    tables in the same file (harness_tag/store.py)."""
+    return os.path.join(os.environ.get("HR_DATA_DIR", ".hr-data"), "control.db")
+
+
 def enabled() -> bool:
     """True when a control plane is available. Self-hosted always has one (SQLite), so
     idempotency and leases work there instead of failing closed with a 503."""
@@ -104,8 +110,7 @@ async def _container():
     if _local_mode():
         # Self-hosted: one SQLite file beside the rest of the local data.
         import control_sqlite
-        root = os.environ.get("HR_DATA_DIR", ".hr-data")
-        _cont = control_sqlite.SqliteContainer(os.path.join(root, "control.db"))
+        _cont = control_sqlite.SqliteContainer(sqlite_path())
         return _cont
     if not _ENDPOINT:
         raise RuntimeError("control store not configured (COSMOS_ENDPOINT unset)")
@@ -548,6 +553,16 @@ async def try_lock(name: str, ttl_s: int) -> bool:
         return True
     except cex.CosmosResourceExistsError:
         return False
+
+
+async def unlock(name: str) -> None:
+    """Let a try_lock go before its TTL: the holder is done (or failed), the next claimant may run."""
+    cex = _exceptions()
+    cont = await _container()
+    try:
+        await cont.delete_item(f"lock::{name}", partition_key="org::_system")
+    except cex.CosmosResourceNotFoundError:
+        pass
 
 
 # ── API-key hot-read cache (HR-INF-010) ────────────────────────────────────────────────

@@ -93,6 +93,8 @@ import reasoning      # how much a model thinks on a turn: levels and what sets 
 import tracecontext   # the caller's W3C trace context: its checks and a child for the relay (#473)
 import ask_user_mcp   # the `ask_user` tool a base asks the person through, and what its arguments mean (#476)
 import roder_backend   # Roder's app-server base: its builder, tool table and stream (runner/roder_backend.py)
+import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
+import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 
 app = FastAPI(title="harness-runner")
 
@@ -659,6 +661,9 @@ _SESSION_PRESENT = {
     # zeroclaw: the driver asks for `session/resume` on every turn that has an id and starts a new
     # session when the store says it is not there, so the store is asked here too.
     "zeroclaw": _zeroclaw_session_present,
+    # realtime: the session is one file in the workspace, which the driver replays to a new
+    # connection every turn; a turn that names a session whose file is gone starts from nothing.
+    "realtime": realtime_backend.session_present,
 }
 
 
@@ -1492,6 +1497,12 @@ def _write_input_files(cwd: str, files: list[dict] | None) -> list[str]:
             continue
         dest = _safe_join(cwd, name)
         if dest is None:
+            continue
+        # Never into the runner's own folder, however it is spelled (the path is resolved, so a link
+        # to it is caught too): the bases keep their sessions there, and the realtime base replays
+        # .harness/realtime/<session>/items.json as the conversation. An attachment is a workspace
+        # file, not the agent's machinery.
+        if dest.relative_to(pathlib.Path(cwd).resolve()).parts[:1] == (".harness",):
             continue
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -2494,7 +2505,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     instructions and its managed block (_write_agent_doc says what is in it); "" for a base that reads
     no workspace. Made from the turn's request alone, with nothing read from the workspace, so it is
     the owner's text whatever the agent has written there."""
-    if backend in ("systemone", "qoder"):
+    if backend in ("systemone", "qoder", "realtime"):
         return ""
     base = (agent_doc or "").strip()
     lines = [_AGENTS_BEGIN, "## Workspace", "",
@@ -4955,6 +4966,29 @@ def _has_platform_memory(servers: list[dict] | None) -> bool:
     return False
 
 
+def _is_platform_memory(s: dict | None) -> bool:
+    """Whether this one entry, as the gateway sent it (before the relay), is the platform's memory server: the
+    gateway says so on the entry (`platform: "memories"`, gateway/app.py _harness_plugins). A gateway from before that
+    said it by address only: the memories path, with a credential that gateway mints for the servers it hosts and for
+    no other (`hrs_`, _mint_hosted_cred), so a person's own server at that path on another host is still theirs."""
+    s = s or {}
+    if str(s.get("platform") or "") == "memories":
+        return True
+    try:
+        path = urllib.parse.urlsplit(str(s.get("url") or "")).path
+    except ValueError:
+        return False
+    return path.rstrip("/") == _PLATFORM_MEMORY_PATH and str(s.get("auth") or "").startswith("hrs_")
+
+
+def _without_platform_memory(servers: list[dict] | None) -> tuple[list[dict] | None, bool]:
+    """(the servers without the platform's memory, whether it was among them), read as the gateway sent them."""
+    if not servers:
+        return servers, False
+    kept = [s for s in servers if not _is_platform_memory(s)]
+    return kept, len(kept) < len(servers)
+
+
 # A base's own persistent memory tools, withheld when the platform's memory is attached: with two memories the model
 # also saved into the one only the base can read, which the console never shows (Hermes on sslip, 11-09; hermes is
 # switched off in its own config, _hermes_prepare_env). Only bases whose switch withholds the tool from the model are
@@ -7153,6 +7187,20 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if not realtime_backend.route_allows(flags, self.command, tail):
+            # A route registered for one call forwards that call and nothing else (the realtime
+            # route: the client-secret mint, _realtime_relay_route). Refused here, before the key is
+            # put on anything.
+            data = b'{"error": "this route does not forward that request"}'
+            self.send_response(403)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if flags.get("realtime_mint") is not None:
+            self._realtime_mint(base, key, flags)
+            return
         drop = {"host", "content-length", "authorization", "x-goog-api-key", "x-api-key", "connection",
                 "accept-encoding", "transfer-encoding", "baggage"}
         headers = {k: v for k, v in self.headers.items() if k.lower() not in drop}
@@ -7835,6 +7883,34 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
 
+    def _realtime_mint(self, base: str, key: str, flags: dict) -> None:
+        """The realtime route's one call (_realtime_relay_route), made by the relay for the turn.
+
+        The body is the relay's own (realtime_backend.mint_body: the turn's model, a secret that
+        must start a session within SECRET_TTL_S), and so is the path: the caller's body, its query
+        string and its headers go nowhere. The route mints ONCE: a second request with the same
+        placeholder is answered 403 here and never reaches the provider. The driver mints once per
+        turn, so a second request is not the driver's."""
+        mint = flags["realtime_mint"]
+        with _HERMES_RELAY["lock"]:
+            again = bool(mint.get("sent"))
+            mint["sent"] = True
+        if again:
+            data = b'{"error": "this route has already minted its one session secret"}'
+            self.send_response(403)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        provider = str(mint.get("provider") or "azure")
+        body = realtime_backend.mint_body(str(mint.get("model") or ""), provider)
+        # the key as the provider takes it on its mint: a bearer for Azure, x-goog-api-key for Google
+        headers = {**realtime_backend.mint_headers(provider, key), "content-type": "application/json",
+                   "accept": "application/json"}
+        _relay_trace_headers(headers, flags)
+        self._passthrough(base, key, realtime_backend.mint_path(provider), headers, body)
+
     def _passthrough(self, base: str, key: str, tail: str, headers: dict, body: bytes | None) -> None:
         """A route that is only the credential boundary: the request goes up as the client wrote it
         and the answer comes down as the provider wrote it. No body rewrite, no retry ladder, and
@@ -8187,6 +8263,43 @@ def _qoder_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
         tok = "hr-relay-" + uuid.uuid4().hex
         _HERMES_RELAY["routes"][tok] = ((base_url or "").rstrip("/"), api_key,
                                         _turn_route({"passthrough": True, **_route_trace_flag()}))
+    return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
+
+
+def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str = "azure") -> tuple[str, str]:
+    """Register one realtime turn's route; → (relay base, placeholder). `provider` is the turn's
+    (realtime_backend.PROVIDERS): its mint is the call the route carries (Azure's client secret, or Gemini
+    Live's ephemeral token, under `base_url`, the mint's own base).
+
+    A realtime model is reached over a WebSocket, which this relay does not forward, so the route
+    carries the ONE call that needs the key: the provider's client-secret mint. The driver opens
+    the socket itself with the secret that call answers (runner/realtime_driver.py).
+
+    Pass-through, because the mint's answer is a session object whose `"model"` is the model that
+    was ASKED for: through the model-call taps it would be recorded as a served model the turn
+    never ran (the qoder route's reason, _passthrough). The driver reports the served model and
+    the usage from the socket instead.
+
+    `only` holds the route to that call. Its placeholder is in a sandbox's environment for the
+    length of a turn, and without the limit it would open everything the connection's key does on
+    that base: every model deployed there, files, batches. With it, a placeholder mints a session
+    secret and nothing else (realtime_backend.route_allows, asked in _forward).
+
+    `realtime_mint` holds the call itself to the turn: the relay sends its own body for the turn's
+    model and none of the caller's, and sends it once (_HermesRelayHandler._realtime_mint). Without
+    that, whoever held the placeholder could mint secrets for any realtime deployment on the
+    resource, for any lifetime, as often as it liked."""
+    with _HERMES_RELAY["lock"]:
+        if _HERMES_RELAY["server"] is None:
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            _HERMES_RELAY["server"], _HERMES_RELAY["port"] = srv, srv.server_address[1]
+        tok = "hr-relay-" + uuid.uuid4().hex
+        _HERMES_RELAY["routes"][tok] = ((base_url or "").rstrip("/"), api_key,
+                                        _turn_route({"passthrough": True, "only": realtime_backend.route_only(provider),
+                                                     "realtime_mint": {"model": str(model or ""), "sent": False,
+                                                                       "provider": provider},
+                                                     **_route_trace_flag()}))
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 
 
@@ -10264,7 +10377,8 @@ GEMINI_HELPER_ALIASES = {
 # explicitly (a plain default alone left gemini-2.5-flash rewritten, measured 2026-09-06 on 0.58.0).
 # Every listed id is pinned, and the turn's own model with it, so no context can retarget any of
 # them; a served model that still differs fails the turn (see _gemini_to_claude).
-GEMINI_MODELS = ("gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+GEMINI_MODELS = ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon",
+                 "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
                  "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview",
                  "gemini-3-flash-preview")
 
@@ -12396,7 +12510,7 @@ def _build_systemone(provider: str, auth: Auth, model: str, prompt: str, cwd: st
                      resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                      tools_disabled: list[str] | None = None, max_turns: int | None = None,
                      timeout_seconds: int | None = None, agent_doc: str = "",
-                     metadata: dict | None = None) -> list[str]:
+                     metadata: dict | None = None, memory_withheld: bool = False) -> list[str]:
     """The System One Harness, one turn: the job rides argv as JSON, the driver emits claude-shaped
     stream-json. The harness's MCP servers ARE the environment (the first one; the driver says so
     in the trace when there are more); with none, the built-in order desk. `tools_disabled` are
@@ -12414,10 +12528,19 @@ def _build_systemone(provider: str, auth: Auth, model: str, prompt: str, cwd: st
         relay_base, relay_tok = _systemone_relay_route(pr, auth.base_url, auth.api_key)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["SYSTEMONE_API_KEY"] = auth.api_key or ""
+    # The platform's memory server is attached to every harness given a memory, and it is not an
+    # environment: its tools take free text (a memory's name, a query), which System One's compiler
+    # refuses, so as the first server it compiled to no action and failed every turn before the model
+    # was asked (#783). A turn takes it out before the relay (_start_turn, `memory_withheld`): the
+    # addresses this builder is handed there are the relay's own, and say nothing of what is behind
+    # them. The same check here is for a caller that hands the entries as the gateway sent them. The
+    # driver says so on the turn.
+    targets = [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")]
+    servers = [s for s in targets if not _is_platform_memory(s)]
     job = {"cwd": cwd, "model": model, "prompt": prompt, "provider": pr,
            "base_url": auth.base_url, "api_key": auth.api_key,
            "resume_session_id": resume_session_id,
-           "mcp_servers": [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")],
+           "mcp_servers": servers, "memory_withheld": memory_withheld or len(servers) < len(targets),
            "tools_disabled": list(tools_disabled or []),
            "max_turns": max_turns, "timeout_seconds": timeout_seconds,
            "agent_doc": agent_doc or "", "metadata": metadata or None}
@@ -16022,6 +16145,13 @@ BACKENDS = {
     # Roder runs its native app-server through a separate one-turn driver.
     "roder": {"providers": sorted(roder_backend.PROVIDERS), "default_model": roder_backend.DEFAULT_MODEL,
               "normalize": roder_backend.normalize},
+    # A text turn on a realtime speech model, run by the Realtime Harness in a one-turn driver that
+    # emits claude's stream-json itself, so its normaliser is the passthrough, as systemone's is.
+    # `stop_grace`: a stop (a cancel, the wall-clock cap) is a SIGTERM with a grace before the kill,
+    # as a remote backend's is (_stop_proc), so the driver saves the session and reports the usage
+    # the provider counted. The process is still this box's: it is not `remote`.
+    "realtime": {"providers": sorted(realtime_backend.PROVIDERS), "default_model": realtime_backend.DEFAULT_MODEL,
+                 "normalize": _claude_passthrough, "stop_grace": True},
     # jcode's NDJSON is its OWN schema (src/cli/commands.rs emit_ndjson_event), including a `tokens`
     # event the turn has to ACCUMULATE because its own `done.usage` holds only the last request's.
     "jcode": {"providers": sorted(JCODE_PROVIDERS), "default_model": JCODE_DEFAULT_MODEL,
@@ -16250,6 +16380,14 @@ def _descendant_pids(root: int) -> list[int]:
 _REMOTE_STOP_GRACE_S = float(os.environ.get("HR_REMOTE_STOP_GRACE_S", "5") or 5)
 
 
+def _stops_with_grace(backend: str) -> bool:
+    """Whether a backend's stop is a SIGTERM and a grace before the kill (_stop_proc): a remote one,
+    which cancels its runtime elsewhere, and one whose driver keeps state of its own to save and a
+    result to say on its way out (`stop_grace`: realtime)."""
+    spec = BACKENDS.get(backend) or {}
+    return bool(spec.get("remote") or spec.get("stop_grace"))
+
+
 def _stop_proc(proc: subprocess.Popen, rec: dict) -> None:
     """End a turn's process the way its backend needs.
 
@@ -16258,11 +16396,11 @@ def _stop_proc(proc: subprocess.Popen, rec: dict) -> None:
     the client leaves that runtime running and billing. So for a backend whose registry entry says
     `remote`, SIGTERM goes to the driver first and it has _REMOTE_STOP_GRACE_S to cancel the remote
     turn and say so on stdout — the reader loop is still draining, so the line reaches the record —
-    before the kill the local backends get at once. The same path serves a cancel and the wall-clock
-    cap. SIGTERM precedes the SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a
-    handler."""
-    spec = BACKENDS.get(str(rec.get("backend") or "")) or {}
-    if spec.get("remote") and proc.poll() is None:
+    before the kill the local backends get at once. A backend whose entry says `stop_grace` gets
+    the same order for its own reason: its driver saves its state and says its result on the way
+    out (realtime). The same path serves a cancel and the wall-clock cap. SIGTERM precedes the
+    SIGSTOP in _kill_proc_tree on purpose: a stopped process cannot run a handler."""
+    if _stops_with_grace(str(rec.get("backend") or "")) and proc.poll() is None:
         try:
             proc.send_signal(signal.SIGTERM)
         except Exception:  # noqa: BLE001
@@ -16401,6 +16539,13 @@ def _run_turn_bg(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, m
         _prompt_discard(prompt_io)
 
 
+def _turn_cap(timeout_seconds: int | None) -> int:
+    """A turn's wall-clock cap in seconds: the caller's timeout_seconds, bounded by MAX_TURN_SECONDS.
+    The clock starts at the spawn (_run_turn_proc). A driver that ends its own turn before the cap is
+    handed this, never the caller's figure (realtime_driver.py)."""
+    return min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
+
+
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
@@ -16475,7 +16620,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         _kill_proc_tree(proc, turn_id)   # Stop raced the spawn — kill immediately, not at pipe EOF
     # Hard wall-clock cap — the caller's timeout_seconds (harness config / request override),
     # bounded by the global MAX_TURN_SECONDS ceiling (resource abuse backstop).
-    cap = min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
+    cap = _turn_cap(timeout_seconds)
     killer = threading.Timer(cap, _kill_capped, args=(proc, rec))
     killer.daemon = True
     killer.start()
@@ -18217,6 +18362,106 @@ async def put_file(request: Request, path: str, identifier: str = "") -> dict:
     return {"ok": True, "path": str(dest.relative_to(ws)), "bytes": len(data)}
 
 
+# ── run_command on the Realtime base (runner/realtime_shell.py) ──────────────────────────────────
+# A typed turn's driver runs its commands itself: it is the session's process already. A voice call's tools are run by
+# the Realtime Harness beside the gateway, outside every sandbox, so a call's command comes here, from the gateway's
+# shell server (gateway/app.py /v1/mcp/call-shell), and runs as the session in the session's workspace, the way a
+# turn's agent process is started. Behind the write-wall this route takes the internal key like every other
+# (_internal_callers_only).
+
+
+def _shell_policy() -> dict:
+    """Whether a command runs here: only in a sandbox, the per-session write-wall (HR_SESSION_UIDS) or a sandbox per
+    session (HR_SANDBOX_PER_SESSION), and only where it can be kept off the network (no_network.py proves its filter
+    on this kernel). Without a sandbox every session shares this process's own uid, and a command would run on the
+    host as it; without the filter it could send what it read anywhere. Either way the tool is not offered, and the
+    reason is said, never run some other way."""
+    if not (_SESSION_UIDS or _SANDBOX_PER_SESSION):
+        return {"on": False, "why": realtime_shell.NO_SANDBOX}
+    why = realtime_shell.confinement()
+    return {"on": not why, "why": why}
+
+
+class ExecReq(BaseModel):
+    command: str
+    timeout_seconds: float | None = None
+    # the setup's own variables, as a turn's (_caller_env), and the names whose values came through a reference:
+    # those are left out of the command's environment, and their values redacted from what it printed
+    env: dict | None = None
+    env_secret: list[str] | None = None
+    # the setup's skills, written into the workspace as a typed turn on the base writes them (_write_skills), before
+    # the command: a call's first command brings them, so a skill's scripts are where load_skill says they are
+    skills: list[dict] | None = None
+
+
+@app.get("/exec")
+def exec_policy(identifier: str = "") -> dict:
+    """Whether this runner runs a command for a session, and why not when it does not."""
+    del identifier
+    policy = _shell_policy()
+    return {"available": policy["on"], "reason": policy["why"], "max_timeout_seconds": realtime_shell.MAX_TIMEOUT_S}
+
+
+def _exec_env(cwd: str, uid: int | None, caller: dict | None) -> dict:
+    """A command's environment, made as a turn's is (_start_turn): the setup's own variables under the runner's, the
+    runner's own less anything secret-shaped (_child_env), the session's home and scratch in its own tree."""
+    env = {**_caller_env(caller), **_child_env()}
+    home = os.path.join(cwd, ".harness", "home")
+    with _fs_as(uid):
+        os.makedirs(home, exist_ok=True)
+    env["HOME"] = home
+    if _SESSION_UIDS:
+        scratch = os.path.join(cwd, "tmp")
+        with _fs_as(uid):
+            os.makedirs(scratch, exist_ok=True)
+        env["TMPDIR"] = env["TMP"] = env["TEMP"] = scratch
+    env["PWD"] = cwd
+    return env
+
+
+@app.post("/exec")
+def exec_command(req: ExecReq, identifier: str = "") -> dict:
+    """Run one command for a session, as the session, in its workspace (a voice call's run_command). The answer is
+    what the model reads (`text`) and how it went. Refused with no sandbox, with no session, and while a turn of the
+    session runs here: one thing works in a workspace at a time."""
+    policy = _shell_policy()
+    if not policy["on"]:
+        raise HTTPException(409, policy["why"])
+    ident = (identifier or "").strip()
+    if not ident:
+        raise HTTPException(400, "identifier required")
+    with _turns_lock:
+        busy = any(r.get("identifier") == ident and not r.get("done") for r in _turns.values())
+    if busy:
+        raise HTTPException(409, "a turn is running in this task")
+    got = realtime_shell.parse({"command": req.command, "timeout_seconds": req.timeout_seconds},
+                               ceiling=realtime_shell.MAX_TIMEOUT_S)
+    if isinstance(got, str):
+        raise HTTPException(400, got)
+    command, seconds = got
+    cwd = _ws(ident)
+    os.makedirs(cwd, exist_ok=True)
+    _isolate_session(cwd)
+    uid = _session_uid(cwd)
+    if req.skills is not None:
+        with _fs_as(uid):
+            _write_skills(cwd, [s for s in req.skills if isinstance(s, dict)], "realtime")
+        _isolate_session(cwd)
+    # none of the setup's secret variables: a command has no network to use one on, and the model could read one
+    env = realtime_shell.scrub(_exec_env(cwd, uid, req.env), withhold=req.env_secret or [])
+    try:
+        result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
+                                    wrap=lambda argv: _in_session(argv, cwd, env))
+    except (OSError, RuntimeError) as e:
+        raise HTTPException(500, f"the command could not be started ({type(e).__name__})") from None
+    secrets = _turn_secrets(req.env or {}, req.env_secret)
+    for k in ("stdout", "stderr"):
+        for sec in secrets:
+            result[k] = result[k].replace(sec, "[redacted]")
+    return {"text": realtime_shell.text(result, seconds), "exit_code": result["exit_code"],
+            "duration_ms": result["duration_ms"], "timed_out": result["timed_out"]}
+
+
 def _safe_leaf(root: str, rel: str) -> pathlib.Path | None:
     """_safe_join for a path that is about to be removed or renamed: the PARENT is resolved and
     checked, the last component is not. _safe_join resolves symlinks all the way, so a link inside
@@ -18598,6 +18843,13 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         # Installed plugin packages, whole, at their roots; then every stdio server a plugin declares
         # becomes a launcher every backend writer below already knows how to hand to its CLI.
         plugin_roots = _write_plugins(cwd, req.plugins)
+        # System One takes its first server as its environment, and the platform's memory is not one: its tools take
+        # free text, none compiles to an action, and as the first server it failed every turn (#783). Taken out here,
+        # before the relay below gives every server a loopback address and the memory can no longer be told apart.
+        # The one read of the servers before the relay, and it writes nothing (test_mcp_through_relay).
+        memory_withheld = False
+        if backend == "systemone":
+            req.mcp_servers, memory_withheld = _without_platform_memory(req.mcp_servers)
         servers = (req.mcp_servers if req.backend in _MCP_AGENT_RUNS_ELSEWHERE else
                    _mcp_through_relay(req.mcp_servers,
                                       stable_for=((identifier or "", os.path.realpath(cwd))
@@ -18853,7 +19105,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                    resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                    tools_disabled=req.tools_disabled, max_turns=req.max_turns,
                                    timeout_seconds=req.timeout_seconds, agent_doc=agent_doc,
-                                   metadata=req.metadata)
+                                   metadata=req.metadata, memory_withheld=memory_withheld)
         elif backend == "gemini":
             model = model or GEMINI_DEFAULT_MODEL
             cmd = _build_gemini(req.provider, auth, model, req.prompt, cwd, env,
@@ -18901,6 +19153,19 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
                                                    for s in (req.mcp_servers or [])],
                                       tools_disabled=req.tools_disabled, thinking=_TURN_THINKING.get())
+        elif backend == "realtime":
+            model = model or realtime_backend.DEFAULT_MODEL
+            # The agent doc is the model's instructions and travels in the job: nothing on this box
+            # reads a workspace file for it (the systemone precedent).
+            cmd = realtime_backend.build(req.provider, auth, model, req.prompt, cwd, env,
+                                         relay=_realtime_relay_route, driver_cmd=_driver_cmd,
+                                         resume_session_id=req.resume_session_id,
+                                         mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
+                                                      for s in (req.mcp_servers or [])],
+                                         tools_disabled=req.tools_disabled, max_turns=req.max_turns,
+                                         timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
+                                         partial=bool(req.partial_messages), skills=installed_skills,
+                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])})
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
@@ -19155,7 +19420,7 @@ def cancel_turn(turn_id: str, identifier: str = "") -> dict:
     rec["cancelled"] = True
     proc = rec.get("proc")
     if proc is not None:
-        if (BACKENDS.get(str(rec.get("backend") or "")) or {}).get("remote"):
+        if _stops_with_grace(str(rec.get("backend") or "")):
             # the grace is waited on a thread of its own, so this answer is not held for it
             threading.Thread(target=_stop_proc, args=(proc, rec), daemon=True).start()
         else:

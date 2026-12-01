@@ -1,0 +1,657 @@
+{
+ "_about": "One call recorded on Realtime Harness 0.1.0 with its scripted provider and its fixture MCP server: two spoken questions, the first answered after a tool call, then the device hung up. `events` is what GET /v1/sessions/{id}/events streamed; `record_mid` and `record` are GET /v1/sessions/{id} after the first answer and after the hang-up.",
+ "events": [
+  {
+   "type": "realtime.session.live",
+   "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+   "model": "gpt-realtime-2.1",
+   "tools": [
+    "weather",
+    "order_status",
+    "broken",
+    "delete_account"
+   ],
+   "max_call_minutes": 30,
+   "sequence_number": 0
+  },
+  {
+   "type": "realtime.speech_started",
+   "sequence_number": 1
+  },
+  {
+   "type": "realtime.speech_started",
+   "sequence_number": 2
+  },
+  {
+   "type": "realtime.input_transcript.done",
+   "item_id": "msg_1e9b3b117b9614d38e7b3aa4",
+   "transcript": "What is the weather in Paris?",
+   "sequence_number": 3
+  },
+  {
+   "type": "response.created",
+   "response": {
+    "id": "resp_8e904d7183ce43363993b896",
+    "object": "response",
+    "created_at": 1796086855,
+    "status": "in_progress",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": null,
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_1e9b3b117b9614d38e7b3aa4",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "What is the weather in Paris?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "fc_5add4b5daed2f9597452df18",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "name": "weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     }
+    ],
+    "store": true,
+    "usage": null,
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   },
+   "sequence_number": 4
+  },
+  {
+   "type": "response.output_item.added",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 0,
+   "item": {
+    "id": "fc_5add4b5daed2f9597452df18",
+    "type": "function_call",
+    "status": "completed",
+    "call_id": "call_cc6ea8ec8b7b9951",
+    "name": "weather",
+    "arguments": "{\"city\": \"Paris\"}"
+   },
+   "sequence_number": 5
+  },
+  {
+   "type": "response.function_call_arguments.done",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 0,
+   "item_id": "fc_5add4b5daed2f9597452df18",
+   "arguments": "{\"city\": \"Paris\"}",
+   "sequence_number": 6
+  },
+  {
+   "type": "response.output_item.done",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 0,
+   "item": {
+    "id": "fc_5add4b5daed2f9597452df18",
+    "type": "function_call",
+    "status": "completed",
+    "call_id": "call_cc6ea8ec8b7b9951",
+    "name": "weather",
+    "arguments": "{\"city\": \"Paris\"}"
+   },
+   "sequence_number": 7
+  },
+  {
+   "type": "response.output_item.added",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 1,
+   "item": {
+    "id": "fco_b1b5c26121f0f68976723ca9",
+    "type": "function_call_output",
+    "call_id": "call_cc6ea8ec8b7b9951",
+    "output": "{\"status\": \"done\", \"output\": \"{\\n  \\\"city\\\": \\\"Paris\\\",\\n  \\\"sky\\\": \\\"clear\\\",\\n  \\\"celsius\\\": 18\\n}\"}"
+   },
+   "sequence_number": 8
+  },
+  {
+   "type": "response.output_item.done",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 1,
+   "item": {
+    "id": "fco_b1b5c26121f0f68976723ca9",
+    "type": "function_call_output",
+    "call_id": "call_cc6ea8ec8b7b9951",
+    "output": "{\"status\": \"done\", \"output\": \"{\\n  \\\"city\\\": \\\"Paris\\\",\\n  \\\"sky\\\": \\\"clear\\\",\\n  \\\"celsius\\\": 18\\n}\"}"
+   },
+   "sequence_number": 9
+  },
+  {
+   "type": "response.output_item.added",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 2,
+   "item": {
+    "id": "msg_0d58326a50013fcd0df6bb5a",
+    "type": "message",
+    "role": "assistant",
+    "status": "in_progress",
+    "content": []
+   },
+   "sequence_number": 10
+  },
+  {
+   "type": "realtime.output_transcript.delta",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "item_id": "msg_0d58326a50013fcd0df6bb5a",
+   "delta": "Paris is clear and 18 degrees.",
+   "sequence_number": 11
+  },
+  {
+   "type": "realtime.output_transcript.done",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "item_id": "msg_0d58326a50013fcd0df6bb5a",
+   "transcript": "Paris is clear and 18 degrees.",
+   "sequence_number": 12
+  },
+  {
+   "type": "response.output_item.done",
+   "response_id": "resp_8e904d7183ce43363993b896",
+   "output_index": 2,
+   "item": {
+    "id": "msg_0d58326a50013fcd0df6bb5a",
+    "type": "message",
+    "role": "assistant",
+    "status": "completed",
+    "content": [
+     {
+      "type": "output_text",
+      "text": "Paris is clear and 18 degrees.",
+      "annotations": []
+     }
+    ]
+   },
+   "sequence_number": 13
+  },
+  {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_8e904d7183ce43363993b896",
+    "object": "response",
+    "created_at": 1796086855,
+    "status": "completed",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": null,
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_1e9b3b117b9614d38e7b3aa4",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "What is the weather in Paris?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "fc_5add4b5daed2f9597452df18",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "name": "weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     },
+     {
+      "id": "fco_b1b5c26121f0f68976723ca9",
+      "type": "function_call_output",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "output": "{\"status\": \"done\", \"output\": \"{\\n  \\\"city\\\": \\\"Paris\\\",\\n  \\\"sky\\\": \\\"clear\\\",\\n  \\\"celsius\\\": 18\\n}\"}"
+     },
+     {
+      "id": "msg_0d58326a50013fcd0df6bb5a",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Paris is clear and 18 degrees.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": {
+     "input_tokens": 100,
+     "output_tokens": 30,
+     "total_tokens": 130,
+     "cache_read_tokens": 0,
+     "input_audio_tokens": 20,
+     "output_audio_tokens": 20
+    },
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   },
+   "sequence_number": 14
+  },
+  {
+   "type": "realtime.speech_started",
+   "sequence_number": 15
+  },
+  {
+   "type": "realtime.speech_started",
+   "sequence_number": 16
+  },
+  {
+   "type": "realtime.input_transcript.done",
+   "item_id": "msg_8e4d1f30cdd5b19b3e74944e",
+   "transcript": "Thanks, and is it warm there?",
+   "sequence_number": 17
+  },
+  {
+   "type": "response.created",
+   "response": {
+    "id": "resp_b0ea07398682b57911ac8715",
+    "object": "response",
+    "created_at": 1796086856,
+    "status": "in_progress",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": "resp_8e904d7183ce43363993b896",
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_8e4d1f30cdd5b19b3e74944e",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Thanks, and is it warm there?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "msg_7a06348ae890df6d58819278",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Hello.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": null,
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   },
+   "sequence_number": 18
+  },
+  {
+   "type": "response.output_item.added",
+   "response_id": "resp_b0ea07398682b57911ac8715",
+   "output_index": 0,
+   "item": {
+    "id": "msg_7a06348ae890df6d58819278",
+    "type": "message",
+    "role": "assistant",
+    "status": "in_progress",
+    "content": []
+   },
+   "sequence_number": 19
+  },
+  {
+   "type": "realtime.output_transcript.delta",
+   "response_id": "resp_b0ea07398682b57911ac8715",
+   "item_id": "msg_7a06348ae890df6d58819278",
+   "delta": "Hello.",
+   "sequence_number": 20
+  },
+  {
+   "type": "realtime.output_transcript.done",
+   "response_id": "resp_b0ea07398682b57911ac8715",
+   "item_id": "msg_7a06348ae890df6d58819278",
+   "transcript": "Hello.",
+   "sequence_number": 21
+  },
+  {
+   "type": "response.output_item.done",
+   "response_id": "resp_b0ea07398682b57911ac8715",
+   "output_index": 0,
+   "item": {
+    "id": "msg_7a06348ae890df6d58819278",
+    "type": "message",
+    "role": "assistant",
+    "status": "completed",
+    "content": [
+     {
+      "type": "output_text",
+      "text": "Hello.",
+      "annotations": []
+     }
+    ]
+   },
+   "sequence_number": 22
+  },
+  {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_b0ea07398682b57911ac8715",
+    "object": "response",
+    "created_at": 1796086856,
+    "status": "completed",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": "resp_8e904d7183ce43363993b896",
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_8e4d1f30cdd5b19b3e74944e",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Thanks, and is it warm there?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "msg_7a06348ae890df6d58819278",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Hello.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": {
+     "input_tokens": 100,
+     "output_tokens": 30,
+     "total_tokens": 130,
+     "cache_read_tokens": 0,
+     "input_audio_tokens": 20,
+     "output_audio_tokens": 20
+    },
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   },
+   "sequence_number": 23
+  },
+  {
+   "type": "realtime.session.ended",
+   "reason": "hangup",
+   "ignored_device_events": 0,
+   "sequence_number": 24
+  }
+ ],
+ "record_mid": {
+  "id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+  "object": "session",
+  "created_at": 1796086850,
+  "harness_id": "chrn_desk",
+  "kind": "realtime",
+  "status": "live",
+  "last_response_id": "resp_8e904d7183ce43363993b896",
+  "model": "gpt-realtime-2.1",
+  "responses": [
+   {
+    "id": "resp_8e904d7183ce43363993b896",
+    "object": "response",
+    "created_at": 1796086855,
+    "status": "completed",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": null,
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_1e9b3b117b9614d38e7b3aa4",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "What is the weather in Paris?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "fc_5add4b5daed2f9597452df18",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "name": "weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     },
+     {
+      "id": "fco_b1b5c26121f0f68976723ca9",
+      "type": "function_call_output",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "output": "{\"status\": \"done\", \"output\": \"{\\n  \\\"city\\\": \\\"Paris\\\",\\n  \\\"sky\\\": \\\"clear\\\",\\n  \\\"celsius\\\": 18\\n}\"}"
+     },
+     {
+      "id": "msg_0d58326a50013fcd0df6bb5a",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Paris is clear and 18 degrees.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": {
+     "input_tokens": 100,
+     "output_tokens": 30,
+     "total_tokens": 130,
+     "cache_read_tokens": 0,
+     "input_audio_tokens": 20,
+     "output_audio_tokens": 20
+    },
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   }
+  ],
+  "usage": {
+   "input_tokens": 200,
+   "output_tokens": 40,
+   "total_tokens": 240,
+   "cache_read_tokens": 0,
+   "input_audio_tokens": 20,
+   "output_audio_tokens": 20
+  },
+  "unanswered_input": []
+ },
+ "record": {
+  "id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+  "object": "session",
+  "created_at": 1796086850,
+  "harness_id": "chrn_desk",
+  "kind": "realtime",
+  "status": "ended",
+  "last_response_id": "resp_b0ea07398682b57911ac8715",
+  "model": "gpt-realtime-2.1",
+  "responses": [
+   {
+    "id": "resp_8e904d7183ce43363993b896",
+    "object": "response",
+    "created_at": 1796086855,
+    "status": "completed",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": null,
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_1e9b3b117b9614d38e7b3aa4",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "What is the weather in Paris?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "fc_5add4b5daed2f9597452df18",
+      "type": "function_call",
+      "status": "completed",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "name": "weather",
+      "arguments": "{\"city\": \"Paris\"}"
+     },
+     {
+      "id": "fco_b1b5c26121f0f68976723ca9",
+      "type": "function_call_output",
+      "call_id": "call_cc6ea8ec8b7b9951",
+      "output": "{\"status\": \"done\", \"output\": \"{\\n  \\\"city\\\": \\\"Paris\\\",\\n  \\\"sky\\\": \\\"clear\\\",\\n  \\\"celsius\\\": 18\\n}\"}"
+     },
+     {
+      "id": "msg_0d58326a50013fcd0df6bb5a",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Paris is clear and 18 degrees.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": {
+     "input_tokens": 100,
+     "output_tokens": 30,
+     "total_tokens": 130,
+     "cache_read_tokens": 0,
+     "input_audio_tokens": 20,
+     "output_audio_tokens": 20
+    },
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   },
+   {
+    "id": "resp_b0ea07398682b57911ac8715",
+    "object": "response",
+    "created_at": 1796086856,
+    "status": "completed",
+    "error": null,
+    "incomplete_details": null,
+    "previous_response_id": "resp_8e904d7183ce43363993b896",
+    "model": "gpt-realtime-2.1",
+    "input": [
+     {
+      "id": "msg_8e4d1f30cdd5b19b3e74944e",
+      "type": "message",
+      "role": "user",
+      "status": "completed",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Thanks, and is it warm there?"
+       }
+      ]
+     }
+    ],
+    "output": [
+     {
+      "id": "msg_7a06348ae890df6d58819278",
+      "type": "message",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Hello.",
+        "annotations": []
+       }
+      ]
+     }
+    ],
+    "store": true,
+    "usage": {
+     "input_tokens": 100,
+     "output_tokens": 30,
+     "total_tokens": 130,
+     "cache_read_tokens": 0,
+     "input_audio_tokens": 20,
+     "output_audio_tokens": 20
+    },
+    "metadata": {
+     "session_id": "hsess_ae2f0380281c87da3c00043b8d149be4",
+     "harness_id": "chrn_desk",
+     "realtime": true
+    }
+   }
+  ],
+  "usage": {
+   "input_tokens": 300,
+   "output_tokens": 70,
+   "total_tokens": 370,
+   "cache_read_tokens": 0,
+   "input_audio_tokens": 40,
+   "output_audio_tokens": 40
+  },
+  "unanswered_input": [],
+  "ended_reason": "hangup"
+ }
+}

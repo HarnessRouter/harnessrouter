@@ -36,6 +36,16 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
     ];
+    // The console's own pages may ask for the microphone, for a voice call on a Realtime setup (its Start call,
+    // components/hrui/call): `self` only, so no frame on them gets it (a kit's app in the Shop's try
+    // page, framed from /kits/*, keeps the baseline's none), and nothing served from the relays or a
+    // task's files does. The browser still asks the person before any page hears anything.
+    //
+    // A call's audio goes over a WebSocket to the voice server's own address, on another origin than
+    // the console's (the gateway's HR_REALTIME_HARNESS_PUBLIC_URL). That needs nothing here because the
+    // CSP below sets no connect-src (nor default-src): if one is ever added, it must allow that origin.
+    const pages = baseline.map((h) =>
+      h.key === "Permissions-Policy" ? { ...h, value: "camera=(), microphone=(self), geolocation=()" } : h);
     return [
       {
         // Public artifact proxies set their own stricter CSP and referrer policy, and the relays of
@@ -45,7 +55,7 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-          ...baseline,
+          ...pages,
         ],
       },
       ...["/api/share/:path*", "/:harness/:sid/workspace/:path*"].map((source) => ({

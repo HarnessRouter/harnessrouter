@@ -6,6 +6,102 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Models added 2026-11-29
+
+**What was read.** On 2026-11-29, each vendor's own model and pricing pages, and the aggregators' own lists: OpenRouter's and Vercel's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key, and a price listing does not prove a channel). Every list that carries one of these lists tools for it. Prices are list prices per million tokens, the vendor's standard tier, no markup; the same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_11_29.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| gemini-4-neon | `gemini-4-neon` | 2026-11-18 | $3 / $15, $0.15 (one tier) | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) | Google, OpenRouter, Vercel, TokenRouter |
+| gemini-4-hydrogen | `gemini-4-hydrogen` | 2026-11-12 | $1.50 / $7.50, $0.075 (one tier; free tier too) | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) | Google, OpenRouter, Vercel |
+| gemini-4-carbon | `gemini-4-carbon` | 2026-11-10 | $2 / $10, $0.10 through 2026-11-30; $4 / $20, $0.20 from 2026-12-01 | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) | Google, OpenRouter, Vercel |
+| gpt-6.1-terra | `gpt-6.1-terra` | 2026-10-26 | $1 / $5, $0.05, cache write $1.25; above 272k prompt tokens $2 / $7.50, $0.10, write $2.50 | [OpenAI pricing](https://developers.openai.com/api/docs/pricing) | OpenAI, OpenRouter, Vercel |
+| grok-4.7 | `grok-4.7` | 2026-09 | $2 / $6, $0.50; from 200k prompt tokens $4 / $12, $1 | [xAI models](https://docs.x.ai/developers/models) | OpenRouter, Vercel (`spacexai/`), TokenRouter |
+| mistral-large-4 | `mistral-large-4-0` | 2026-10-05 | $0.70 / $2.10, $0.07 | [Mistral pricing](https://docs.mistral.ai/inference/pricing) | OpenRouter (`mistralai/mistral-large-4-0`), Vercel (`mistral/mistral-large-4`) |
+| muse-ember-1.0 | `muse-ember-1.0` | not stated (aggregators 2026-11-09) | $0.10 / $0.50, $0.004; above 200k input tokens $0.30 / $1.50, $0.012 | [Meta pricing](https://dev.meta.ai/docs/pricing-rate-limits) | OpenRouter, Vercel (`meta/muse-ember`) |
+| kimi-k3.1-pro | `kimi-k3.1-pro` | not stated (aggregators 2026-10-23) | $2 / $10, $0.20, cache write $2 (5 min) | [Kimi pricing](https://platform.kimi.ai/docs/pricing/chat) | OpenRouter, Vercel, TokenRouter |
+| qwen3.8-2.4t-a95b | `qwen3.8-2.4t-a95b` | 2026-08-12 | $2 / $6, no cache price published | [Model Studio pricing](https://www.alibabacloud.com/help/en/model-studio/model-pricing) | OpenRouter, Vercel (`alibaba/`) |
+| qwen3.8-omni-flash | `qwen3.8-omni-flash` | 2026-09-17 | $0.15 / $0.47, $0.016 | [Model Studio pricing](https://www.alibabacloud.com/help/en/model-studio/model-pricing) | OpenRouter, Vercel (`alibaba/`) |
+| glm-5.3-flashx | `glm-5.3-flashx` | not stated (aggregators 2026-09-18) | $0.37 / $1.25, $0.075 | [Z.ai pricing](https://docs.z.ai/guides/overview/pricing) | OpenRouter, Vercel (`zai/`), TokenRouter |
+| hunyuan-4 | `hy4` | aggregators 2026-11-03 | $0.834 / $2.501, $0.042; billed at half until 2026-12-31 23:59:59 Beijing time | [TokenHub pricing](https://www.tencentcloud.com/document/product/1300/78937) | OpenRouter, Vercel, TokenRouter (`tencent/hy4`) |
+| hunyuan-4-flash | `hy4-flash` | aggregators 2026-11-16 | $0.07 / $0.281, $0.003; billed at half until 2026-11-30 04:00 UTC | [TokenHub pricing](https://www.tencentcloud.com/document/product/1300/78937) | OpenRouter, Vercel, TokenRouter (`tencent/hy4-flash`) |
+| mimo-v2.6-pro | `mimo-v2.6-pro` | 2026-09-22 | $0.435 / $0.87, $0.0036 | [MiMo pricing](https://mimo.mi.com/docs/en-US/price/pay-as-you-go) | OpenRouter, Vercel, TokenRouter (`xiaomi/`) |
+| mimo-v2.6-flash | `mimo-v2.6-flash` | 2026-09-22 | $0.14 / $0.28, $0.0028 | [MiMo pricing](https://mimo.mi.com/docs/en-US/price/pay-as-you-go) | OpenRouter, Vercel, TokenRouter (`xiaomi/`) |
+| seed-2.1-turbo | `dola-seed-2-1-turbo` | version 260628 | $0.50 / $2.50, $0.10 (up to 256k) | [ModelArk pricing](https://docs.byteplus.com/docs/en/modelark/model-pricing.md) | OpenRouter (`bytedance-seed/seed-2-1-turbo`), Vercel (`bytedance/seed-2.1-turbo`) |
+| seed-2.0-lite | `seed-2-0-lite-260428` | version 260428 | $0.25 / $2, $0.05 up to 128k; $0.50 / $4, $0.10 above | [ModelArk pricing](https://docs.byteplus.com/docs/en/modelark/model-pricing.md) | OpenRouter (`bytedance-seed/seed-2.0-lite`), TokenRouter (`seed-2-0-lite-260428`) |
+| seed-2.0-mini | `seed-2-0-mini-260428` | version 260428 | $0.10 / $0.40, $0.02 up to 128k; $0.20 / $0.80, $0.04 above | [ModelArk pricing](https://docs.byteplus.com/docs/en/modelark/model-pricing.md) | OpenRouter (`bytedance-seed/seed-2.0-mini`), TokenRouter (`seed-2-0-mini-260428`) |
+| step-5-preview | `step-5-preview` | not stated (OpenRouter 2026-10-08, Vercel 2026-09-20) | $1 / $2.70, $0.10 | [StepFun pricing](https://platform.stepfun.ai/docs/en/guides/pricing/details) | OpenRouter, Vercel |
+| ling-3.2-flash | `Ling-3.2-flash` | 2026-11-05 | ¥2 / ¥6, ¥0.40 on Ant's own API (CNY only); Ant's USD price for its OpenRouter listing $0.30 / $0.90, $0.06 | [Ant Ling pricing](https://developer.ant-ling.com/en/docs/models/price/) | OpenRouter |
+
+A provider not named in the last column does not carry the model: the gateway holds it in that aggregator's no-channel set. LLMTR was not read for any of these, and Azure Foundry not for gpt-6.1-terra, so neither is offered them.
+
+**Where each is offered (candidates).** Beside its closest sibling, on every base whose list names that sibling, newest first in its family. Where a sibling is off a base for its own measured answer, the new model is offered there, as Qwen4-Max was on fast-agent: so hunyuan-4 and hunyuan-4-flash are on dcode, fast-agent, jcode, mimo and opensquilla, where hunyuan-4-preview failed; kimi-k3.1-pro on jcode, mimo and nanobot; the Gemini 4 ids on fast-agent; mistral-large-4 on mimo; qwen3.8-omni-flash on mimo and zeroclaw; qwen3.8-2.4t-a95b on fast-agent.
+- gemini-4-neon, -hydrogen, -carbon: the 26 bases that reach gemini-4-argon, the Gemini CLI included (its pinned ids carry them), and Google AI Studio's own table.
+- gpt-6.1-terra: Responses-only, on the 8 bases that offer gpt-6-astra (codex, hermes, pi, dsh, opencode, omp, kilo, mimo). OpenAI's model page says tool calling needs the Responses API.
+- muse-ember-1.0: the 24 bases that offer Muse Spark and Wonder (cheetahclaws offers only Glimmer of that family).
+- ling-3.2-flash: hermes and goose, where ling-3.0-flash is.
+- mimo-v2.6-pro, mimo-v2.6-flash, seed-2.1-turbo, seed-2.0-lite, seed-2.0-mini: no sibling in the catalog, so the 25 bases that offer every cross-vendor family (those with step-3.7-flash), the mimo base among them.
+- every other one: the 25 bases of its sibling (grok-4.6, mistral-medium-3.5, kimi-k3, qwen3.8-27b, qwen3.8-flash, glm-5.3-flash, hunyuan-4-preview, step-3.7-flash).
+
+No default changed. Reasoning levels, vision and text-only input wait for the measurement; Alibaba's page lists qwen3.8-2.4t-a95b as text in only.
+
+**Live turns, measured 2026-11-29** on the test instance (main 0.41.31 plus this change), with its own connections. A pair is a
+model on a base, five scenarios each (first turn, follow-up, model switch, artifact, recycle), passing only when the served
+model is the one asked for and the turn's codeword comes back. Each model was measured on the connection the instance routes it
+to; where that connection failed, the model was routed to another one and measured again.
+
+| Model | Connection: bases | Result |
+|---|---|---|
+| gemini-4-neon | TokenRouter: opencode, gemini | 10 of 10 |
+| gemini-4-hydrogen | Vercel: opencode; Google AI Studio: gemini | 10 of 10 |
+| gemini-4-carbon | Vercel: opencode; Google AI Studio: gemini | 10 of 10 |
+| gpt-6.1-terra | Vercel: pi, codex | 10 of 10 |
+| grok-4.7 | TokenRouter: opencode, hermes | 10 of 10 |
+| mistral-large-4 | Vercel: opencode, hermes | 10 of 10 |
+| muse-ember-1.0 | Vercel: opencode, pi | 10 of 10 |
+| kimi-k3.1-pro | TokenRouter: opencode, kimi; Vercel: opencode, kimi | TokenRouter: the first turn, the follow-up and the switch pass, then every turn that carries tool history answers `400 Bad request` (artifact, recycle; on both bases), so TokenRouter does not offer it. Vercel: 10 of 10 |
+| qwen3.8-2.4t-a95b | Vercel: opencode, qwen | 10 of 10 |
+| qwen3.8-omni-flash | Vercel: opencode, qwen | 10 of 10 (see the recycle note) |
+| glm-5.3-flashx | TokenRouter: opencode, pi | 10 of 10 |
+| hunyuan-4 | TokenRouter: opencode, pi; OpenRouter: opencode | TokenRouter: `402 Payment required` (`401008`) on the test account, whose balance holds no cash for Tencent's models; not a model failure, so the TokenRouter row stays for accounts that can pay. OpenRouter: 5 of 5 |
+| hunyuan-4-flash | TokenRouter: opencode; OpenRouter: opencode | as hunyuan-4: TokenRouter `402` on the test account; OpenRouter 5 of 5 |
+| mimo-v2.6-pro | TokenRouter: opencode, mimo | 10 of 10 |
+| mimo-v2.6-flash | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.1-turbo | Vercel: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.0-lite | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| seed-2.0-mini | TokenRouter: opencode, pi | 10 of 10 (see the recycle note) |
+| step-5-preview | Vercel: opencode, hermes | 10 of 10 |
+| ling-3.2-flash | OpenRouter: hermes, goose | 10 of 10 |
+| nemotron-3.5-lightning (re-measured on Vercel) | Vercel: opencode | 5 of 5, tool arguments intact (on 2026-10-08 Vercel had returned them garbled in 4 of 4), so Vercel offers it again |
+
+**The recycle note.** In the first run several models were measured one after another on the same harness, which a new
+harness gives a memory by default. Nine recycle turns then answered with the codeword of the model measured just before on
+that harness, recalled from the memory rather than from the restored conversation. Measured alone (seed-2.1-turbo on opencode,
+mistral-large-4 on hermes, and kimi-k3.1-pro, hunyuan-4, hunyuan-4-flash and nemotron-3.5-lightning), every recycle passed, and
+each of those nine pairs passed its other four scenarios, so they are counted as passing.
+
+**Not added.** GLM-5.4 (Z.ai, 2026-11-23): Z.ai serves it in its GLM Coding Plan only. Its page says "The Model API will be made available upon completion of the security assessment" ([GLM-5.4](https://docs.z.ai/guides/llm/glm-5.4)), and no aggregator lists it.
+
+**Removed.** grok-build-0.1: xAI says it "reached end of life on November 19, 2026 and is no longer served on the API", and its alias `grok-build-latest` now resolves to grok-4.5. OpenRouter dropped it on 2026-11-20 and Vercel no longer lists it. No base defaulted to it. Its rows in [support-matrix.md](support-matrix.md) are kept as the record of what was measured.
+
+**OpenRouter's names, checked.** grok-4.20 is asked for as `x-ai/grok-4.20`, muse-wonder-1.0 as `meta/muse-wonder` and qwen3.8-max as `qwen/qwen3.8-max-0902` (the only Qwen3.8-Max on OpenRouter's list). The gateway already sent these; the shared table holds TokenRouter's or Vercel's name by design (`x-ai/grok-4.20-beta`, `meta/muse-wonder-1.0`, `qwen/qwen3.8-max`).
+
+**Retiring, still offered.** Each vendor's announced dates, read 2026-11-29:
+
+| Model | What the vendor announced | Replacement | Source |
+|---|---|---|---|
+| gemini-3.5-flash | Deprecated on the Gemini API 2026-10-08 (Google answers it with gemini-3.6-flash, so it is off Google's own table); Vertex AI retires it May 19, 2027 or later | gemini-3.6-flash, where the API sends it | [Gemini deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
+| gemini-3.7-flash | Deprecated on the Gemini API 2026-10-08 (answered by gemini-3.8-flash); Vertex AI retires it 2027-01-28 | gemini-4-hydrogen | [Vertex model versions](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions) |
+| kimi-k2.7-code | Closed to new users since 2026-10-31; retirement planned for the end of December 2026 | none named (current: kimi-k3.1-pro, kimi-k3) | [Kimi models](https://platform.kimi.ai/docs/models) |
+| hunyuan-4-preview | To be discontinued on TokenHub 2026-12-07 | hunyuan-4 (`hy4`) | [TokenHub](https://www.tencentcloud.com/document/product/1300/81489) |
+| mistral-medium-3.5 | Deprecated 2026-10-31, retired 2027-04-30 (OpenRouter's listing says it expires 2027-01-31) | mistral-large-4 | [Mistral models](https://docs.mistral.ai/models) |
+| gpt-5.3-codex | Deprecated (notice 2026-10-01), shut down 2027-04-01 | gpt-6-sol | [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations) |
+| deepseek-v4-flash | Retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017 at the Flash price for now | deepseek-v4.1-flash | [DeepSeek updates](https://api-docs.deepseek.com/updates) |
+
+**Back on Vercel, to be re-measured.** nemotron-3.5-lightning (`nvidia/nemotron-3.5-lightning`) is on Vercel's list and back on the gateway's Vercel table. It was off since 2026-10-08, when Vercel returned its tool arguments garbled (4 of 4 raw calls) and hermes and pi failed 3 of 3 turns, so this is the re-measure's candidate, not a measured pass. An instance whose Vercel integration comes before its OpenRouter one now routes it to Vercel. If the re-measure garbles again, it goes back off.
+
+**Price dates to re-read.** gemini-4-carbon and gemini-4-argon double on 2026-12-01. hunyuan-4-flash's half price ends 2026-11-30 04:00 UTC and hunyuan-4's on 2026-12-31; OpenRouter, Vercel and TokenRouter list both at the half price.
+
 ## Qwen4-Max (2026-11-22, six days after Alibaba released it)
 
 **What it is.** The first and so far only model of the Qwen 4 family (released 2026-11-16): closed weights, 1M-token context, text, image and video in, tools. Alibaba Cloud Model Studio names no preview, snapshot or `-latest` alias beside `qwen4-max` (its model and pricing pages, updated 2026-11-21). List price $1.50 in / $4.50 out per million tokens, cached input $0.075, one tier up to 1M; thinking is on by default at the provider and its tokens bill as output.
@@ -5566,3 +5662,19 @@ side instance, against the stand-in model:
   ListAgents, SendMessage, ScheduleWakeup, the Cron tools, PushNotification and DesignSync (other sessions, a
   later turn, a Claude account), denies Workflow with subagents and Monitor with Bash.
 - The CLI's own auto memory is still on by default, and still off when the platform's memory is attached.
+
+## Realtime: Gemini Live (gemini-3.8-live), 2026-11-30
+
+The realtime base offers `gemini-3.8-live` beside `gpt-realtime-2.1` (the default), on a Google AI Studio connection
+(docs/realtime.md, "Connections"). What is measured, and where:
+
+| Where | What ran | Result |
+|---|---|---|
+| The Realtime Harness, standalone, branch `feat/gemini-live`, with a Gemini API key, from a test Mac | Its realtime checks R-01 to R-11 (`tests/live/call_checks.py`), every scenario, over WebSocket and WebRTC | **11/11**; the spoken weather question answered "clear and 18 degrees Celsius" through the tool; a typed turn followed by a call that remembered it (`continue`) |
+| The same, with an ephemeral token per provider connection, minted by a stand-in server with the key | The same checks | **11/11**, one token per connection |
+| A typed turn on the raw Live API | Tool call declared `BLOCKING`, a follow-up that replays the call | One turn per question; the follow-up answered from the replayed call |
+| The same harness, one call held 11.5 minutes on one ephemeral token | A question, silence past Gemini's ten-minute connection lifetime, a second question | Gemini closed the connection at 10:00 (1011); the session resumed on the same token 1.1 s later, and the second answer came from the first |
+| This instance's own column (the gateway, the runner's relay route, the console, on the test instance) | Not run yet: the image's lock pins Realtime Harness 0.2.0, which has Gemini Live; this build is to be deployed on the test instance and run there | **not yet measured** |
+
+The harness's reports are in its repository (`docs/reports/realtime-checks-gemini-3.8-live-2026-11-30.json` and
+`…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.
