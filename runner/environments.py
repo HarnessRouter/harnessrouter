@@ -679,6 +679,11 @@ def import_archive(env_id: str, data_path: str, *, replace: bool = False) -> dic
     return {"written": written, "skipped": skipped, **stat_out}
 
 
+def _import_conflict_detail(name: str) -> str:
+    safe_name = name.encode("utf-8", "backslashreplace").decode("utf-8")
+    return f"the import conflicts with existing path {safe_name}"
+
+
 def _copy_without_links(src_root: str, dst: pathlib.Path) -> tuple[int, int]:
     """Copy a tree's regular files and directories into dst; a link, a device or a fifo is counted
     and left behind, never followed. Returns (written, skipped)."""
@@ -688,10 +693,16 @@ def _copy_without_links(src_root: str, dst: pathlib.Path) -> tuple[int, int]:
         dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
         rel = os.path.relpath(dirpath, src_root)
         if rel != ".":
-            _safe_rel(dst, rel)
+            target = _safe_rel(dst, rel)
+            # The copy replaces a link at a file path, but follows one at a directory path.
+            if os.path.lexists(target) and not target.is_dir():
+                raise HTTPException(400, _import_conflict_detail(rel))
         for f in filenames:
             if stat.S_ISREG(os.lstat(os.path.join(dirpath, f)).st_mode):
-                _safe_rel(dst, f if rel == "." else os.path.join(rel, f))
+                file_rel = f if rel == "." else os.path.join(rel, f)
+                path = (dst if rel == "." else _safe_rel(dst, rel)) / f
+                if path.is_dir() and not path.is_symlink():
+                    raise HTTPException(400, _import_conflict_detail(file_rel))
     written = skipped = 0
     for dirpath, dirnames, filenames in os.walk(src_root):   # os.walk does not descend a linked directory
         keep = []
