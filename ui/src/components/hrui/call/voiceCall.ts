@@ -1,20 +1,28 @@
-// One voice call from the console, start to end (CallSheet.tsx draws it; callState.ts says what it shows).
+// One voice call from the console, start to end (the call bar draws it: CallBar.tsx, useVoiceCall; callState.ts says
+// where it stands). A call is held in a task of a Realtime setup, the way a text task's turns are:
 //
 //   1. the microphone, first: a call nobody can speak on is never placed (and so never metered)
-//   2. POST /v1/harnesses/{id}/realtime/sessions: the call, with this instance's defaults (voice, length). The answer
-//      names where the device connects (`connect_url`, ws:// or wss://) and a one-time token good for about a minute
-//   3. a WebSocket at connect_url?token=…: PCM16 mono 24 kHz both ways as binary messages (callAudio.ts), the call's
-//      events as JSON text. The first text message is a resume token, kept here and never shown or stored
-//   4. hanging up: realtime.session.end, the socket closed with 1000 (any other close pauses the call), and
-//      POST /v1/realtime/sessions/{sid}/end, which meters it. Closing the sheet, leaving the page and a call that
-//      fails once placed all end it the same way, and the microphone is always let go.
+//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?}: the call, in a new task, or in the open task when
+//      it names one. The answer names the task (`session_id`) and where the device connects
+//      (`connect: {transport: "websocket", url, token, expires_at}`), with a token good for a short time
+//   3. GET /v1/sessions/{sid}/events, the task's live events: the call from its first event (each numbered,
+//      `sequence_number`), the caller's words as each is transcribed, and each of the model's turns as the same events
+//      a text turn streams (lib/conversation callFeed draws them as the conversation)
+//   4. a WebSocket at connect.url?token=…: PCM16 mono 24 kHz both ways as binary messages (callAudio.ts), mute and
+//      unmute as JSON text. A first text message may be a resume token, kept here and never shown or stored
+//   5. hanging up: realtime.session.end, the socket closed with 1000 (any other close pauses the call), and
+//      POST /v1/realtime/sessions/{sid}/end, which meters it. Leaving the task or the page and a call that fails
+//      once placed all end it the same way, and the microphone is always let go.
 //
 // A socket that drops mid-call (anything but 1000) comes back to the same call with its resume token: the call
 // waits 20 s for it. Three tries in a row that do not get back (1 s, 2 s, 3 s apart), then the call is over and
-// said to be lost.
+// said to be lost. The events feed that drops is read again (1 s, doubling to 8 s) while the call is on: it sends the
+// call from its first event again, and what was already drawn (its number is below the next one due) is left out.
 import { useEffect, useState } from 'react';
 import { harnessFetch } from '@/lib/hfetch';
 import { basesDoc, gwHeaders } from '@/lib/harness';
+import { readSSEStream } from 'reifyui';
+import { readUntilIdle, STREAM_IDLE_MS } from '@/lib/chat';
 import { startAudio, type CallAudio } from './callAudio';
 import {
   AUDIO_FAILED, MIC_INSECURE, NETWORK, NO_CONNECT, NO_LIVE, NOT_FROM_HERE, micError, placeError,
@@ -23,19 +31,20 @@ import {
 
 const enc = encodeURIComponent;
 
-/** Whether the bases document says a harness here takes a call this console can carry: one a Realtime Harness
- *  relays, whose device protocol this file speaks (GET /v1/bases `voiceCalls.transport`). */
+/** Whether the bases document says this instance carries a call from the console: over the device protocol this file
+ *  speaks (GET /v1/bases `voiceCalls.transport`). */
 export function voiceCallsOffered(doc: Record<string, unknown> | null | undefined): boolean {
   const v = doc?.voiceCalls;
   return !!v && typeof v === 'object' && (v as { transport?: unknown }).transport === 'websocket';
 }
 
-/** Whether to offer Call on a harness (false until the bases document is read, and when it cannot be). */
-export function useVoiceCalls(): boolean {
-  const [on, setOn] = useState(false);
+/** Whether this instance takes calls: null until the bases document is read, false when it says not (or cannot be
+ *  read), so a page draws nothing it would take back. */
+export function useVoiceCalls(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
-    basesDoc().then((d) => { if (alive) setOn(voiceCallsOffered(d)); }).catch(() => {});
+    basesDoc().then((d) => { if (alive) setOn(voiceCallsOffered(d)); }).catch(() => { if (alive) setOn(false); });
     return () => { alive = false; };
   }, []);
   return on;
@@ -55,23 +64,27 @@ export function connectAddress(connectUrl: string, token: string): string | null
   } catch { return null; }
 }
 
-/** Places a call on a harness, with this instance's defaults. */
-export async function placeCall(harnessId: string): Promise<Placed> {
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const obj = (v: unknown) => (v && typeof v === 'object' ? v as Record<string, unknown> : null);
+
+/** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s. */
+export async function placeCall(harnessId: string, sessionId?: string | null): Promise<Placed> {
   let r: Response;
   try {
     r = await harnessFetch(`/api/harness/v1/harnesses/${enc(harnessId)}/realtime/sessions`,
-      { method: 'POST', headers: gwHeaders(), body: '{}' });
+      { method: 'POST', headers: gwHeaders(), body: JSON.stringify(sessionId ? { session_id: sessionId } : {}) });
   } catch { return { ok: false, error: NETWORK, retry: true }; }
   let d: Record<string, unknown> | null = null;
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }
   if (!r.ok) {
-    const err = d && typeof d.error === 'object' && d.error ? d.error as { code?: unknown } : null;
-    return { ok: false, ...placeError(r.status, String(err?.code || '')) };
+    const err = obj(d?.error);
+    return { ok: false, ...placeError(r.status, str(err?.code)) };
   }
-  const sid = typeof d?.session_id === 'string' ? d.session_id : '';
-  const connectUrl = typeof d?.connect_url === 'string' ? d.connect_url : '';
-  const token = typeof d?.client_secret === 'string' ? d.client_secret : '';
-  if (d?.transport !== 'websocket' || !sid || !token || !connectAddress(connectUrl, token)) {
+  const sid = str(d?.session_id);
+  const c = obj(d?.connect);
+  const connectUrl = str(c?.url);
+  const token = str(c?.token);
+  if (c?.transport !== 'websocket' || !sid || !token || !connectAddress(connectUrl, token)) {
     // a call this console cannot carry: it is ended at once, so nothing is left open
     if (sid) endCall(sid);
     return { ok: false, error: NOT_FROM_HERE, retry: false };
@@ -86,11 +99,34 @@ export function endCall(sid: string): void {
     { method: 'POST', headers: gwHeaders(), body: '{}', keepalive: true }).catch(() => {});
 }
 
+/** One read of a call's task's live events, each to `onEvent` as it arrives, until the feed ends, goes quiet past
+ *  STREAM_IDLE_MS, or `signal` ends it. Each frame is one event; a frame wrapped as the setup's own feed wraps them
+ *  ({event}) is unwrapped, and one that feed marks as history (`replay`) left out. Throws when the feed cannot be
+ *  opened. */
+export async function readCallEvents(sid: string, onEvent: (ev: ServerEvent) => void, signal: AbortSignal): Promise<void> {
+  const res = await harnessFetch(`/api/harness/v1/sessions/${enc(sid)}/events`, { headers: gwHeaders(), cache: 'no-store', signal });
+  if (!res.ok || !res.body) {
+    res.body?.cancel().catch(() => { /* nothing to read */ });
+    throw new Error(String(res.status));
+  }
+  await readSSEStream(readUntilIdle(res.body, STREAM_IDLE_MS).body as unknown as ReadableStream<Uint8Array>, (data: string) => {
+    let v: unknown;
+    try { v = JSON.parse(data); } catch { return; }
+    const f = obj(v);
+    if (!f) return;
+    if (f.replay === true) return;
+    const e = typeof f.type === 'string' ? f : obj(f.event);
+    if (e && typeof e.type === 'string') onEvent(e as ServerEvent);
+  });
+}
+
 /** How long a connected socket may wait for the call to go live. */
 export const LIVE_WAIT_MS = 20_000;
 /** How many times a dropped socket comes back to the call, and the wait before each try. */
 export const RETRIES = 3;
 const RETRY_WAIT_MS = 1000;
+/** The longest wait before the events feed is read again. */
+export const FEED_WAIT_MAX_MS = 8000;
 // what may wait in the socket's own buffer before the microphone's frames are dropped (about 10 s of audio): a
 // link too slow for the call loses audio, not the page's memory
 const MAX_BUFFERED = 240_000;
@@ -100,8 +136,16 @@ export interface CallDeps {
   startAudio?: typeof startAudio;
   placeCall?: typeof placeCall;
   endCall?: typeof endCall;
+  events?: typeof readCallEvents;
   socket?: (url: string) => WebSocket;
   now?: () => number;
+}
+
+export interface CallOpts {
+  /** the task the call goes on in (a new task when absent) */
+  sessionId?: string | null;
+  /** each of the task's live events that is a turn's (the caller's words, an answer's), for the conversation */
+  onTurn?: (ev: ServerEvent) => void;
 }
 
 export class VoiceCall {
@@ -118,22 +162,30 @@ export class VoiceCall {
   private tries = 0;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private feed: AbortController | null = null;
+  private feedTimer: ReturnType<typeof setTimeout> | null = null;
+  private feedWake: (() => void) | null = null;
   private readonly d: Required<CallDeps>;
   private readonly ownMic: boolean;
 
-  constructor(private readonly harnessId: string, private readonly dispatch: (a: CallAction) => void, deps: CallDeps = {}) {
+  constructor(private readonly harnessId: string, private readonly dispatch: (a: CallAction) => void, deps: CallDeps = {},
+    private readonly opts: CallOpts = {}) {
     this.ownMic = !deps.getUserMedia;
     this.d = {
       getUserMedia: deps.getUserMedia || ((c) => navigator.mediaDevices.getUserMedia(c)),
       startAudio: deps.startAudio || startAudio,
       placeCall: deps.placeCall || placeCall,
       endCall: deps.endCall || endCall,
+      events: deps.events || readCallEvents,
       socket: deps.socket || ((url) => new WebSocket(url)),
       now: deps.now || (() => Date.now()),
     };
   }
 
-  /** The microphone, the call, the connection: each step stops when the call was let go meanwhile. */
+  /** Whether the call is over (hung up, ended, failed, or let go). */
+  get over(): boolean { return this.done; }
+
+  /** The microphone, the call, its events, the connection: each step stops when the call was let go meanwhile. */
   async start(): Promise<void> {
     if (this.done) return;
     // no microphone API at all: the page is not on a secure address (or the browser is too old to call)
@@ -159,23 +211,25 @@ export class VoiceCall {
     if (this.done) { this.audio.close(); this.audio = null; return; }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onLeave);
     this.dispatch({ type: 'local.placing' });
-    const placed = await this.d.placeCall(this.harnessId);
+    const placed = await this.d.placeCall(this.harnessId, this.opts.sessionId || null);
     if (this.done) { if (placed.ok) this.d.endCall(placed.sid); return; }
     if (!placed.ok) { this.fail(placed.error, placed.retry); return; }
     this.sid = placed.sid;
     this.connectUrl = placed.connectUrl;
-    this.dispatch({ type: 'local.placed', maxMinutes: placed.maxMinutes });
+    this.dispatch({ type: 'local.placed', sid: placed.sid, maxMinutes: placed.maxMinutes });
+    // the task's events first, so nothing said once the call connects is missed
+    void this.listen();
     this.connect(placed.token);
   }
 
-  /** The caller hung up (Hang up, or the sheet closed). */
+  /** The caller hung up. */
   hangUp(): void {
     if (this.done) return;
     this.dispatch({ type: 'local.hungup', at: this.d.now() });
     this.finish();
   }
 
-  /** The sheet is gone: the call ends with it, and says nothing more. */
+  /** The bar is gone (the task was left): the call ends with it, and says nothing more. */
   dispose(): void {
     if (!this.done) this.finish();
   }
@@ -186,6 +240,11 @@ export class VoiceCall {
     this.audio?.setMuted(muted);
     this.say({ type: muted ? 'realtime.input.mute' : 'realtime.input.unmute' });
     this.dispatch({ type: 'local.muted', muted });
+  }
+
+  /** How loud the microphone is now, 0 to 1 (nothing while muted or before the audio runs). */
+  level(): number {
+    return this.done || this.muted || !this.audio ? 0 : this.audio.level();
   }
 
   // ── inside ──
@@ -200,6 +259,46 @@ export class VoiceCall {
     const ws = this.ws;
     if (this.muted || !ws || ws.readyState !== 1 || ws.bufferedAmount > MAX_BUFFERED) return;
     try { ws.send(frame); } catch { /* closing */ }
+  }
+
+  /** The task's live events, read again after a drop while the call is on. Each read sends the call from its first
+   *  event, numbered from 0: an event already handed on (below `next`) is not handed on again. */
+  private async listen(): Promise<void> {
+    let tries = 0, next = 0;
+    while (!this.done) {
+      const c = new AbortController();
+      this.feed = c;
+      let heard = false;
+      try {
+        await this.d.events(this.sid, (ev) => {
+          // "no call live" is the feed answering before this call was taken in, never this call's end: read it again
+          if (ev.type === 'realtime.session.ended' && ev.reason === 'no_call') { c.abort(); return; }
+          heard = true;
+          const n = ev.sequence_number;
+          if (typeof n === 'number') { if (n < next) return; next = n + 1; }
+          this.fromFeed(ev);
+        }, c.signal);
+      } catch { /* not opened, or dropped: read again below */ }
+      if (this.done) return;
+      tries = heard ? 1 : tries + 1;
+      const wait = Math.min(FEED_WAIT_MAX_MS, 1000 * 2 ** (tries - 1));
+      await new Promise<void>((r) => {
+        this.feedWake = () => { this.feedWake = null; r(); };
+        this.feedTimer = setTimeout(() => { this.feedTimer = null; this.feedWake?.(); }, wait);
+      });
+    }
+  }
+
+  private fromFeed(ev: ServerEvent): void {
+    if (this.done) return;
+    if (ev.type.startsWith('realtime.session.')) {
+      this.dispatch({ type: 'event', event: ev, at: this.d.now() });
+      if (ev.type === 'realtime.session.ended') this.finish();
+      return;
+    }
+    // an error is the call's (the bar says it failed if it ends now) and the turn's being said, if one is
+    if (ev.type === 'error') this.dispatch({ type: 'event', event: ev, at: this.d.now() });
+    try { this.opts.onTurn?.(ev); } catch { /* a drawing never ends the call */ }
   }
 
   private connect(token: string): void {
@@ -260,6 +359,7 @@ export class VoiceCall {
     if (e.type === 'realtime.output_audio.cleared') { this.audio?.clear(); return; }
     // anything the call says once it runs shows it is live; a failure or an end before that does not
     if (e.type !== 'error' && e.type !== 'realtime.session.ended' && e.type !== 'realtime.session.paused') this.wentLive();
+    // what was said is drawn from the task's events, not from here: only where the call stands is
     this.dispatch({ type: 'event', event: e, at: this.d.now() });
     if (e.type === 'realtime.session.ended') this.finish();
   }
@@ -299,14 +399,18 @@ export class VoiceCall {
     this.finish();
   }
 
-  /** Over, whoever ended it: the call is told, the socket closed as a hang-up, the microphone let go, and the call
-   *  metered. Once. */
+  /** Over, whoever ended it: the call is told, the socket closed as a hang-up, the events feed closed, the
+   *  microphone let go, and the call metered. Once. */
   private finish(): void {
     if (this.done) return;
     this.done = true;
     if (this.liveTimer) clearTimeout(this.liveTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
-    this.liveTimer = this.retryTimer = null;
+    if (this.feedTimer) clearTimeout(this.feedTimer);
+    this.liveTimer = this.retryTimer = this.feedTimer = null;
+    this.feed?.abort();
+    this.feed = null;
+    this.feedWake?.();
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.onLeave);
     const ws = this.ws;
     this.ws = null;

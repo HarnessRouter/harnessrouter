@@ -29,8 +29,6 @@ import { SetupSettings } from '@/components/hrui/setup/SetupSettings';
 import { channelOf, PublishPage, type Channel } from '@/components/hrui/setup/Publish';
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
 import { SetUpApp } from '@/components/hrui/SetUpApp';
-import { CallSheet } from '@/components/hrui/call/CallSheet';
-import { useVoiceCalls } from '@/components/hrui/call/voiceCall';
 import { Skel, SkLine, SkRows, SkThread } from '@/components/hrui/Skel';
 import { filterTasks, NO_FILTER, TaskList, useLinkedTask, useTaskList, type TaskFilter } from '@/components/hrui/setup/TaskRail';
 import { NewTaskHead, RecordedHead, TaskHead } from '@/components/hrui/setup/TaskDetail';
@@ -39,6 +37,7 @@ import { PreviewGrip, usePreviewWidth } from '@/components/hrui/setup/PreviewGri
 import { BrowserControl, BrowserSlot, browserStepsOf, stepOf, useTaskBrowser } from '@/components/hrui/setup/BrowserSlot';
 import { TurnSteps, type TurnStepsOf } from '@/components/hrui/setup/AgentTurns';
 import { getPaneState, setPaneState, useConvState } from '@/lib/conversation';
+import { isVoiceBase } from '@/lib/harness';
 import { takeFirstTest, type FirstTest } from '@/components/hrui/start/check';
 import { useBuildOf } from '@/components/hrui/start/build';
 import { seededSetup } from '@/components/hrui/start/seed';
@@ -131,7 +130,8 @@ export default function SetupPage() {
     setPreview(null); setPicked(true);
     setSlot({ key: `n${Date.now()}`, resume: null }); setTestSid(null);
     router.replace(pgHref(null), { scroll: false });
-    requestAnimationFrame(() => document.getElementById('input')?.focus());
+    // the box, or on a voice setup Start call in its place
+    requestAnimationFrame(() => (document.getElementById('input') || document.getElementById('call-start'))?.focus());
   };
   // a reply's Branch: a new conversation holding its task up to that reply. No task exists until its
   // first message, so the address is a new task's until then, as for New task
@@ -191,9 +191,6 @@ export default function SetupPage() {
   // Connect your app: the design's sheet, over whichever tab is open
   const [app, setApp] = useState(false);
   const onSetUpApp = () => setApp(true);
-  // Call: only where this instance serves voice calls the console can carry (the bases document says)
-  const voice = useVoiceCalls();
-  const [calling, setCalling] = useState(false);
   // Settings' open layer is in the address too (?layer=), so a brick of the Agent stack opens it
   const layer = params.get('layer');
   const cap = params.get('cap');
@@ -262,14 +259,8 @@ export default function SetupPage() {
       </div>
     );
   }
-  // a call ended here is one of the setup's tasks: the list reads again when the sheet closes
-  const sheets = (
-    <>
-      {app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null}
-      {calling ? <CallSheet harnessId={row.h.id} name={row.h.name} onClose={() => { setCalling(false); setNudge((n) => n + 1); }} /> : null}
-    </>
-  );
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} onCall={voice ? () => setCalling(true) : undefined} dirty={dirty} />;
+  const sheets = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
       now={bstack.now} drops={bstack.drops} />
@@ -356,7 +347,7 @@ export default function SetupPage() {
           ) : (
             <>
               {barCard ? (
-                <TaskHead card={barCard}
+                <TaskHead card={barCard} stoppable={!isVoiceBase(row.h.base)}
                   browser={hasBrowser ? <BrowserControl shown={browserShown} live={tb.live} onToggle={toggleBrowser} /> : undefined}
                   onBack={() => setPicked(false)}
                   onStopped={() => { setTimeout(() => { list.refresh(); reload(); }, 1500); }} />

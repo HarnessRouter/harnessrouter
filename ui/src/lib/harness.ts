@@ -303,6 +303,10 @@ export function offeredOob(bases: Record<string, BaseInfo> | null): OobHarness[]
  *  API can carry `claude` where the console names the base `claude-code` (its setups read "claude", with no mark). */
 export const oobById = (id: string) => OOB.find((o) => o.id === id) || OOB.find((o) => o.backend === id) || null;
 
+/** Whether a base is talked to by voice (the Realtime base): its tasks are calls, started with Start call where a
+ *  text base has its message box (call/CallBar.tsx). */
+export const isVoiceBase = (base: string | null | undefined) => !!base && oobById(base)?.backend === 'realtime';
+
 
 // ── model catalog: the GATEWAY owns it, this file does not ────────────────────────────
 // The `models` / `defaultModel` fields above are the pre-fetch placeholder only (so first paint

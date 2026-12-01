@@ -1,6 +1,8 @@
 // The call's audio framing: the microphone goes out as PCM16 mono at 24 kHz in 100 ms frames (4,800 bytes), from
 // whatever rate the browser gives, and the harness's PCM16 comes back as floats, played back to back.
-import { FRAME_BYTES, FRAME_SAMPLES, MicFramer, PcmPlayer, RATE, floatToPcm16, pcm16ToFloat, toInt16, type PlayContext } from './callAudio';
+import {
+  FRAME_BYTES, FRAME_SAMPLES, LEVEL_DECAY, MicFramer, PcmPlayer, RATE, floatToPcm16, micLevel, pcm16ToFloat, rms, toInt16, type PlayContext,
+} from './callAudio';
 
 const samples = (buf: ArrayBuffer) => {
   const v = new DataView(buf);
@@ -159,4 +161,22 @@ test('an empty chunk plays nothing', () => {
   const { ctx, sources } = fakeCtx();
   new PcmPlayer(ctx).play(new ArrayBuffer(1));
   expect(sources).toHaveLength(0);
+});
+
+test('the microphone’s level: silence is nothing, a full-scale tone is the whole meter, a voice somewhere between', () => {
+  expect(rms(new Float32Array(0))).toBe(0);
+  expect(rms(new Float32Array(480))).toBe(0);
+  expect(rms(new Float32Array([0.5, -0.5, 0.5, -0.5]))).toBeCloseTo(0.5);
+  expect(rms(new Float32Array([NaN, 1]))).toBeCloseTo(Math.SQRT1_2);
+  expect(micLevel(0)).toBe(0);
+  expect(micLevel(NaN)).toBe(0);
+  expect(micLevel(0.0005)).toBe(0);                // about -66 dB: a quiet room
+  expect(micLevel(1)).toBe(1);
+  expect(micLevel(0.5)).toBe(1);                   // about -6 dB: past the ceiling
+  const voice = micLevel(0.03);                    // about -30 dB
+  expect(voice).toBeGreaterThan(0.5);
+  expect(voice).toBeLessThan(0.75);
+  expect(micLevel(0.01)).toBeLessThan(voice);
+  expect(LEVEL_DECAY).toBeGreaterThan(0);
+  expect(LEVEL_DECAY).toBeLessThan(1);
 });

@@ -36,7 +36,7 @@ const nextConfig: NextConfig = {
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
     ];
-    // The console's own pages may ask for the microphone, for a voice call on a harness (its Call,
+    // The console's own pages may ask for the microphone, for a voice call on a Realtime setup (its Start call,
     // components/hrui/call): `self` only, so no frame on them gets it (a kit's app in the Shop's try
     // page, framed from /kits/*, keeps the baseline's none), and nothing served from the relays or a
     // task's files does. The browser still asks the person before any page hears anything.
