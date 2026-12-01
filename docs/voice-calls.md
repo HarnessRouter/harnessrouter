@@ -188,7 +188,9 @@ A direct call's tools are the plugs alone: the harness's other MCP servers, its 
 part of it. A **relayed** call is also given the harness's own MCP servers, the ones its text turns are
 given, resolved the same way (the address checked, a stored secret read for the harness's workspace), so
 a call and a typed turn have the same tools. A server started as a process is left out; a tool the harness
-disables (`mcp__<server>__<tool>`) is not offered. Skills and files are not part of a call.
+disables is not offered, on any server, the plugs server included. A relayed call also has the harness's
+skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.md#skills-in-a-call)). Files
+are not part of a call.
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
