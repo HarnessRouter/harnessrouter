@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 jest.mock('@/lib/auth', () => ({ getSession: jest.fn() }));
 
 import { getSession } from '@/lib/auth';
-import { getCurrentWorkspaceRef, useWorkspace, WorkspaceProvider } from './workspace';
+import { getCurrentWorkspaceRef, useWorkspace, workspaceElsewhere, WorkspaceProvider } from './workspace';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fetchMock = jest.fn();
@@ -152,4 +152,19 @@ test('the list and a create go to this instance\'s own gateway, through the API 
   const urls = fetchMock.mock.calls.map((c) => String(c[0]));
   expect(urls.length).toBeGreaterThan(1);
   for (const u of urls) expect(u).toBe('/api/harness/v1/hr/workspaces');
+});
+
+test('a harness stamped with another workspace than the current one is elsewhere, named from the list', () => {
+  const ws = { known: true, defaultId: 'ws.def', current: { id: 'ws.pm', name: 'PhotoMagic', description: '', site: '' },
+    workspaces: [{ id: 'ws.def', name: 'Default Workspace', description: '', site: '' }, { id: 'ws.pm', name: 'PhotoMagic', description: '', site: '' }] };
+  expect(workspaceElsewhere('ws.def', ws)).toEqual({ id: 'ws.def', name: 'Default Workspace' });
+  // made before workspaces, or under the Default Workspace's other spelling: the Default Workspace
+  expect(workspaceElsewhere('', ws)).toEqual({ id: 'ws.def', name: 'Default Workspace' });
+  expect(workspaceElsewhere('org_1__hr_default', ws)).toEqual({ id: 'ws.def', name: 'Default Workspace' });
+  expect(workspaceElsewhere('ws.pm', ws)).toBeNull();
+  expect(workspaceElsewhere('ws.gone', ws)).toEqual({ id: 'ws.gone', name: '' });
+  // not known: nothing is said
+  expect(workspaceElsewhere(undefined, ws)).toBeNull();
+  expect(workspaceElsewhere('ws.def', { ...ws, known: false })).toBeNull();
+  expect(workspaceElsewhere('', { ...ws, current: ws.workspaces[0] })).toBeNull();
 });

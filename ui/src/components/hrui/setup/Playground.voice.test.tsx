@@ -54,7 +54,7 @@ jest.mock('../call/CallBar', () => {
 });
 
 import { rowOf } from '../setups';
-import { Playground, type Slot } from './Playground';
+import { Playground, type Away, type Slot } from './Playground';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const H = (o: Partial<CustomHarness> = {}) => ({ id: 'chrn_v', name: 'Front desk', base: 'realtime', defaultModel: '', systemPrompt: '', mcpServers: [], skills: [], createdAt: 1, ...o }) as unknown as CustomHarness;
@@ -63,10 +63,10 @@ const born = jest.fn();
 const ran = jest.fn();
 const said = jest.fn();          // the open task's model, as the page hears it (its bar and Agent stack name it)
 const flush = async () => { for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); }); };
-async function open(h: CustomHarness, slot: Partial<Slot> = {}) {
+async function open(h: CustomHarness, slot: Partial<Slot> = {}, away: Away | null = null) {
   await act(async () => {
     root.render(<Playground r={rowOf(h, h.base === 'realtime' ? 'Realtime Harness' : 'Hermes', [], false)} onRan={ran} onBorn={born} onPreview={() => {}}
-      slot={{ key: 'k1', resume: null, ...slot }} onModel={said} />);
+      slot={{ key: 'k1', resume: null, ...slot }} onModel={said} away={away} />);
   });
   await flush();
 }
@@ -215,4 +215,25 @@ test('a text setup keeps its composer, and has no Start call', async () => {
   await open(H({ base: 'hermes' }));
   expect(el.querySelector('.composer textarea')).not.toBeNull();
   expect(el.querySelector('[data-testid="call-start"]')).toBeNull();
+});
+
+// A setup opened by its link from another workspace than the console's (12-01: its page and tasks read, and Start call
+// answered "This task or harness is no longer in this workspace.", as if it were deleted): a run goes only to its own
+// workspace, so the composer's place says which one, with Switch, and nothing can be placed or sent from here.
+test('a setup in another workspace says where it is in the composer’s place, with Switch, for a call and for a message', async () => {
+  const switchTo = jest.fn();
+  mockConv.msgs = [{ role: 'user', text: 'What time is it?' }, { role: 'assistant', blocks: [{ kind: 'text', text: 'It is noon.' }], files: [], status: 'done' }];
+  await open(H(), { key: 'sess_1', resume: 'sess_1' }, { name: 'Default Workspace', switchTo });
+  const bar = el.querySelector('[data-testid="ws-away"]');
+  expect(bar?.querySelector('span')?.textContent).toBe('This harness is in the Default Workspace. Switch to it to call.');
+  expect(el.querySelector('[data-testid="call-start"]')).toBeNull();
+  await act(async () => { (bar!.querySelector('button') as HTMLButtonElement).click(); });
+  expect(switchTo).toHaveBeenCalledTimes(1);
+  await open(H({ base: 'hermes' }), {}, { name: 'Marketing', switchTo });
+  expect(el.querySelector('[data-testid="ws-away"] span')?.textContent).toBe('This harness is in the Marketing workspace. Switch to it to run tasks.');
+  expect(el.querySelector('.composer textarea')).toBeNull();
+  // one the person cannot open is said so, with nothing to switch to
+  await open(H(), {}, { name: '' });
+  expect(el.querySelector('[data-testid="ws-away"]')?.textContent).toBe('This harness is in a workspace you can’t open.');
+  expect(el.querySelector('[data-testid="ws-away"] button')).toBeNull();
 });

@@ -147,6 +147,20 @@ interface WorkspaceCtx {
   refresh: () => Promise<void>;
 }
 
+/** The workspace something stamped with `itemWs` is in, when it is not the current one; null when it is
+ *  here, or while that is not known (the list has not answered, or the record does not say). A person
+ *  opens another workspace's harness by its link, but runs it only in its own workspace (the gateway
+ *  answers a run elsewhere as not found), so the page says where it is. Unstamped (made before
+ *  workspaces) and the Default Workspace's other spelling are the Default Workspace. `name` is ''
+ *  for a workspace the person's list does not have (one they cannot open). */
+export function workspaceElsewhere(itemWs: string | null | undefined,
+  ws: Pick<WorkspaceCtx, 'known' | 'current' | 'defaultId' | 'workspaces'>): { id: string; name: string } | null {
+  if (itemWs == null || !ws.known || !ws.defaultId) return null;
+  const id = !itemWs || itemWs === ws.defaultId || itemWs.endsWith('__hr_default') ? ws.defaultId : itemWs;
+  if (id === ws.current.id) return null;
+  return { id, name: ws.workspaces.find((w) => w.id === id)?.name || '' };
+}
+
 /** The current workspace while it is not known: nothing to show, nothing to scope by. */
 const UNKNOWN: Workspace = Object.freeze({ id: '', name: '', description: '', site: '' });
 
