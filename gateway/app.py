@@ -55,6 +55,7 @@ import backing               # pluggable graph/blob/secret stores (vg | local)
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
+import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -27447,10 +27448,14 @@ async def _realtime_plugs(hid: str, sid: str, method: str, params: dict) -> tupl
     harness, this call's session and its plugs record, through plugs_mcp itself. So a call's tools are listed,
     refused, recorded and run exactly as a text turn's are. The second value is always None here: this
     gateway's plugs server holds no call for a person's approval."""
-    key = _realtime_plugs_key(await _harness_vertex(hid))
+    v = await _harness_vertex(hid)
+    key = _realtime_plugs_key(v)
     if not key:
         return ({"tools": []} if method == "tools/list"
                 else _tool_text("No plugins are included on this agent.", True)), None
+    off = set(_realtime_off(_realtime_disabled(v), _realtime_plugs_name(v)))
+    if method == "tools/call" and str((params or {}).get("name") or "") in off:
+        return _tool_text(f"The tool {params.get('name')!r} is disabled on this agent.", True), None
     raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     try:
         resp = await plugs_mcp(_realtime_request(_mint_hosted_cred(hid, sid, key), raw))
@@ -27464,6 +27469,10 @@ async def _realtime_plugs(hid: str, sid: str, method: str, params: dict) -> tupl
                   f"(code {err.get('code') if isinstance(err.get('code'), int) else 'none'}): it starts with none", flush=True)
             return {"tools": []}, None
         return _tool_text(str(err.get("message") or "The tool could not be called."), True), None
+    if method == "tools/list" and off and isinstance(doc["result"], dict):
+        # a plug tool the setup disables is not offered to a call, as a typed turn is not offered it
+        return {**doc["result"], "tools": [t for t in doc["result"].get("tools") or []
+                                           if not (isinstance(t, dict) and str(t.get("name") or "") in off)]}, None
     return doc["result"], None
 
 
@@ -27602,6 +27611,41 @@ def _realtime_upstream_of(sid: str) -> tuple[str, str]:
     return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
 
 
+def _realtime_disabled(v: dict | None) -> list[str]:
+    """The tools a setup disables, as a typed turn reads them (_harness_plugins' last list): read off its record, so a
+    call knows them even when its servers could not be read."""
+    try:
+        names = json.loads((v or {}).get("disabled_tools") or "[]")
+    except (TypeError, ValueError):
+        names = []
+    return [t for t in _stored_tools_current(_backend_of_harness(v or {}), names if isinstance(names, list) else [])
+            if isinstance(t, str) and t.strip()]
+
+
+def _realtime_off(off: list[str] | None, server: str) -> list[str]:
+    """One server's disabled tools in a call, by the server's own tool names, as a typed turn on the Realtime base
+    makes them (runner/realtime_driver.py split_disabled): each `mcp__<server>__<tool>` the setup disables (the
+    name a person sees and disables a tool by), and each bare name it disables, which no server's tool may go by.
+    The Realtime Harness neither offers nor runs a tool on its server's list."""
+    prefix, out = f"mcp__{server}__", []
+    for t in off or []:
+        t = str(t).strip()
+        if t.startswith("mcp__") and "__" in t[5:]:
+            if t.startswith(prefix) and t[len(prefix):]:
+                out.append(t[len(prefix):])
+        elif t:
+            out.append(t)
+    return list(dict.fromkeys(out))
+
+
+def _realtime_plugs_name(v: dict | None) -> str:
+    """The name the setup's plugs entry goes by, the one its tools are disabled under (mcp__<name>__<tool>)."""
+    for s in _mcp_list(v):
+        if isinstance(s, dict) and _hosted_server_name(s) == _PLUGS_SERVER:
+            return str(s.get("name") or _PLUGS_SERVER)
+    return _PLUGS_SERVER
+
+
 async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
     """The MCP servers a relayed call's tools are reached at.
 
@@ -27611,38 +27655,114 @@ async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
     - The harness's own MCP servers, the ones its text turns are given: each server the person configured on the
       harness, resolved here exactly as for a text turn (_harness_plugins: the address checked, a stored secret
       read for this harness's workspace), so the call and a typed turn have the same tools. A server started as a
-      process cannot be reached by the harness and is left out, as the realtime base leaves it out. A tool the
-      harness disables by the name a person sees (mcp__<server>__<tool>) is that server's own disabled tool.
+      process cannot be reached by the harness and is left out, as the realtime base leaves it out.
       Without these a call on a harness whose tools are its own servers had none.
+    Each server, the plugs server too, carries the tools the setup disables (_realtime_off): by the name a person
+    sees (mcp__<server>__<tool>), and by a bare name, as a typed turn reads them. A plug tool disabled on the setup
+    was offered to a call (a live instance, 2026-11-30), because only the setup's own servers were given their list.
     Empty for a harness with neither."""
     v = await _harness_vertex(hid)
-    out: list[dict] = []
-    key = _realtime_plugs_key(v)
-    if key:
-        cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
-        out.append({"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER,
-                    "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}})
+    mcp, off = [], _realtime_disabled(v)
     if v:
         try:
             mcp, _sk, _sko, off, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
         except Exception as e:  # noqa: BLE001 — the call still has its plugs; the read failing is said in the log
             print(f"[realtime] the MCP servers of {hid} could not be read for a call: {type(e).__name__}", flush=True)
-            mcp, off = [], []
-        taken = {x["name"] for x in out}
-        for m in mcp:
-            url = str(m.get("url") or "")
-            name = str(m.get("name") or "")
-            if not url or not name or name in taken or str(m.get("transport") or "http") == "stdio":
-                continue
-            headers = {str(k): str(val) for k, val in (m.get("headers") or {}).items() if k and val is not None}
-            if m.get("auth"):
-                a = str(m["auth"])
-                headers.setdefault("Authorization", a if a.lower().startswith("bearer ") else f"Bearer {a}")
-            prefix = f"mcp__{name}__"
-            out.append({"name": name, "url": url, "transport": str(m.get("transport") or "http"), "headers": headers,
-                        "disabled_tools": [t[len(prefix):] for t in off or [] if isinstance(t, str) and t.startswith(prefix)]})
-            taken.add(name)
+            mcp = []
+    out: list[dict] = []
+    key = _realtime_plugs_key(v)
+    if key:
+        cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
+        out.append({"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER,
+                    "transport": "http", "headers": {"Authorization": f"Bearer {cred}"},
+                    "disabled_tools": _realtime_off(off, _realtime_plugs_name(v))})
+    taken = {x["name"] for x in out}
+    for m in mcp:
+        url = str(m.get("url") or "")
+        name = str(m.get("name") or "")
+        if not url or not name or name in taken or str(m.get("transport") or "http") == "stdio":
+            continue
+        headers = {str(k): str(val) for k, val in (m.get("headers") or {}).items() if k and val is not None}
+        if m.get("auth"):
+            a = str(m["auth"])
+            headers.setdefault("Authorization", a if a.lower().startswith("bearer ") else f"Bearer {a}")
+        out.append({"name": name, "url": url, "transport": str(m.get("transport") or "http"), "headers": headers,
+                    "disabled_tools": _realtime_off(off, name)})
+        taken.add(name)
     return out
+
+
+# A setup's skills in a voice call (call_skills.py). The Realtime Harness that carries a call runs its tools on the MCP
+# servers it is handed and knows nothing of skills, so this gateway serves the two skill tools to the call itself,
+# as one more server of the call's, and puts the list of skills in the call's instructions: what a typed turn on the
+# Realtime base does in its driver (runner/realtime_skills.py), by the same rules.
+_CALL_SKILLS_SERVER = "call-skills"
+# The claim a call's skills credential carries where a hosted server's credential names its record: no record is
+# named this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SKILLS_KEY = "realtime-call-skills"
+
+
+async def _realtime_call_skills(hid: str, sid: str = "") -> tuple[list, list[dict]]:
+    """(the skills a call on this setup offers, [{name, reason}] for each of the setup's own it leaves out), read as a
+    typed turn reads them (_harness_plugins: the setup's skills, its enabled plugins' skills and the image's
+    built-ins, by the switches the setup sets). The image's built-ins are not named when they are left out: every
+    setup carries them, and those that run scripts always are (the typed turn's rule, _blocks_from_canonical)."""
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        return [], []
+    _mcp, skills, _off_skills, off_tools, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+    offered, left = call_skills.read(skills, off_tools, frontmatter=_plugin_frontmatter)
+    try:
+        builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+    except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+        builtin = set()
+    return offered, [x for x in left if x["name"] not in builtin]
+
+
+async def _realtime_skills(hid: str, sid: str, until: float) -> dict:
+    """The setup's skills as call `sid` offers them (realtime_plane.Ports.skills): the list for its instructions, the
+    note its thread opens with when a skill is left out, and the server that answers load_skill, with a credential
+    for this setup and this call that lasts until the call's own limit (`until`)."""
+    offered, left = await _realtime_call_skills(hid, sid)
+    out = {"offered": [s.name for s in offered], "left_out": left, "catalog": call_skills.catalog(offered),
+           "note": call_skills.note(left), "server": None}
+    if offered:
+        cred = _mint_hosted_cred(hid, sid, _CALL_SKILLS_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+        out["server"] = {"name": "skills", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER,
+                         "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}}
+    return out
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER, include_in_schema=False)
+async def call_skills_mcp(request: Request):
+    """The MCP server a voice call's skills are loaded from: load_skill, and read_skill_resource for a skill with a
+    reference file. Streamable HTTP, stateless, as the plugs server is. The credential names the setup and the call
+    and is good while the call is: it opens nothing after the hang-up, and nothing of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SKILLS_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if not rec or str(rec.get("harness_id") or "") != hid:
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "skills", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    offered, _left = await _realtime_call_skills(hid, sid)
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": call_skills.tools(offered)})
+    text, failed = call_skills.run(offered, str(params.get("name") or ""), params.get("arguments") or {})
+    return _jsonrpc_result(rid, _tool_text(text, failed))
 
 
 async def _realtime_call_open(sid: str) -> bool:
@@ -27692,9 +27812,9 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
             out.append({"type": "function_call", "call_id": str(i.get("call_id") or "")[:200], "name": str(i.get("name") or "")[:200],
                         "arguments": (args if isinstance(args, str) else json.dumps(args, default=str))[:_REALTIME_TEXT_MAX]})
         elif kind == "function_call_output":
-            ans = i.get("output")
+            # the tool's own answer, as the call's stream shows it (realtime_plane.answer_of)
             out.append({"type": "function_call_output", "call_id": str(i.get("call_id") or "")[:200],
-                        "output": (ans if isinstance(ans, str) else json.dumps(ans, default=str))[:_REALTIME_TEXT_MAX]})
+                        "output": realtime_plane.answer_of(i.get("output"))[:_REALTIME_TEXT_MAX]})
     return inp, out
 
 
@@ -27719,9 +27839,16 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
     session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
     at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
-    for turn in (responses or [])[:_REALTIME_TURNS_MAX]:
-        if not isinstance(turn, dict):
-            continue
+    turns = [t for t in (responses or [])[:_REALTIME_TURNS_MAX] if isinstance(t, dict)]
+    notice = str(rec.get("rt_notice") or "")
+    if notice:
+        # the call's note (the skills it left out, and why) opens its thread, as the call's stream opens with it
+        # (realtime_plane.CallStream.opening): one message under the call's own id for it, said before any turn
+        turns.insert(0, {"id": realtime_plane.NOTICE_TURN, "status": "completed", "created_at": at, "input": [],
+                         "output": [{"type": "message", "role": "assistant",
+                                     "content": [{"type": "output_text", "text": notice}]}], "usage": None,
+                         "model": model, "_notice": True})
+    for turn in turns:
         rid = realtime_plane.turn_id(sid, str(turn.get("id") or ""))
         inp, out = _realtime_turn_items(turn, rid)
         if not inp and not out:
@@ -27741,7 +27868,8 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
                   "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}
                             if usage else None),
                   "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
-                               "realtime_turn": str(turn.get("id") or "")[:80]},
+                               "realtime_turn": str(turn.get("id") or "")[:80],
+                               **({"notice": True} if turn.get("_notice") else {})},
                   "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
         sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
@@ -27787,7 +27915,7 @@ REALTIME = realtime_plane.Service(
         lock=lambda *a: _realtime_lock(*a), unlock=lambda *a: _realtime_unlock(*a),
         live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
         servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
-        spawn=lambda coro: _realtime_spawn(coro)))
+        spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a: _realtime_skills(*a)))
 _REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
 
 
