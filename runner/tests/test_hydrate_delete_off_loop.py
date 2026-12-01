@@ -298,3 +298,40 @@ async def test_concurrent_healthz_latency_during_slow_hydrate_and_delete(runner_
         del_res, h2, del_lag = await measure_health_during(client.delete("/workspace?identifier=s_slow"))
         assert del_res.status_code == 200 and h2.status_code == 200
         assert del_lag < delay_s * 0.5, f"/healthz waited {del_lag:.3f}s behind {delay_s:.2f}s DELETE /workspace"
+
+
+async def test_one_change_to_a_sessions_folder_at_a_time(runner_env, monkeypatch):
+    """Two hydrates of one session, or a hydrate and its delete, never unpack and wipe its folder at once
+    (the disk work now runs off the event loop); another session's hydrate does not wait for them."""
+    body, _ = _checkpoint()
+    inside: dict[str, int] = {}
+    overlap: list[str] = []
+    together: list[tuple] = []
+    real_restore = server._hydrate_restore
+    real_remove = server._remove_workspace
+
+    def held(key, fn, *args):
+        inside[key] = inside.get(key, 0) + 1
+        if inside[key] > 1:
+            overlap.append(key)
+        together.append(tuple(sorted(k for k, v in inside.items() if v)))
+        try:
+            time.sleep(0.15)
+            return fn(*args)
+        finally:
+            inside[key] -= 1
+
+    monkeypatch.setattr(server, "_hydrate_restore", lambda ident, *a: held(ident, real_restore, ident, *a))
+    monkeypatch.setattr(server, "_remove_workspace", lambda ws: held(pathlib.Path(ws).name, real_remove, ws))
+
+    async with _client() as client:
+        a, b, c = await asyncio.gather(client.post("/hydrate?identifier=same", content=body),
+                                       client.post("/hydrate?identifier=same", content=body),
+                                       client.post("/hydrate?identifier=other", content=body))
+        assert {a.status_code, b.status_code, c.status_code} == {200}
+        assert overlap == []                                  # the two of `same` took turns
+        assert ("other", "same") in together                  # `other` unpacked beside one of them, not after
+        h, d = await asyncio.gather(client.post("/hydrate?identifier=same", content=body),
+                                    client.delete("/workspace?identifier=same"))
+        assert h.status_code == 200 and d.status_code == 200
+        assert overlap == []
