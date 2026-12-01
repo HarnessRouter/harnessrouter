@@ -3,8 +3,8 @@
 A realtime speech model is reached over a WebSocket and answers no chat call, so its id lives in
 the one vendor table whose provider serves it (gpt-realtime-2.1 on Azure OpenAI, gemini-3.8-live on
 Google AI Studio), and only the realtime base lists it.
-The base has nothing built in: no tools of its own and no environment layer. Skills reach it as
-a list and a tool that loads one. Its
+The base has one tool built in, run_command (a shell command in the task's sandbox), and no environment
+layer. Skills reach it as a list and a tool that loads one. Its
 connection's key stays on the runner's relay, which the broker cannot stand in for, so a brokered
 connection is refused in words.
 """
@@ -72,10 +72,12 @@ def test_an_azure_or_a_google_connection_drives_the_base_and_no_other_provider_c
         assert not gw._integration_serves_backend({"provider": "custom", "config": {"api_format": fmt}}, "realtime")
 
 
-def test_the_base_is_in_the_catalog_with_nothing_built_in():
+def test_the_base_is_in_the_catalog_with_one_tool_built_in_its_shell():
     b = gw._BASE_CATALOG["realtime"]
     assert b["backend"] == "realtime" and b["status"] == "ready" and b["label"] == "Realtime Harness"
-    assert b["tools"] == []                     # its tools are its MCP servers'; nothing is built in
+    # run_command, one command in the task's sandbox (runner/realtime_shell.py), which a setup can disable; the rest
+    # of its tools are its MCP servers'
+    assert b["tools"] == [("run_command", "Shell")]
     assert b["tool_enforcement"] == "hard"      # a disabled tool is left out of the session's tool list
     assert b["system_prompt"].strip()
     assert gw._backend_of_builtin("realtime") == "realtime"
@@ -136,7 +138,8 @@ def test_the_base_mounts_no_environment_layer(monkeypatch):
     monkeypatch.setattr(gw, "_servable_models", servable)
     base = {b["id"]: b for b in asyncio.run(gw.list_bases(None))["bases"]}["realtime"]
     assert base["takesEnvironments"] is False and base["takesSkills"] is True
-    assert base["tools"] == [] and base["builtinSkills"] == []
+    assert base["tools"] == [{"name": "run_command", "label": "Shell", "enforcement": "hard"}]
+    assert base["builtinSkills"] == []
 
 
 def test_a_brokered_connection_is_refused_rather_than_dialled_at_the_broker(monkeypatch):
@@ -227,3 +230,13 @@ def test_setup_never_picks_it_automatically(monkeypatch):
         assert bases["realtime"]["auto"] is False and bases["realtime"]["skills"] is True
         assert bases["realtime"]["default"] == MODEL
     assert "realtime" in gw._SETUP_NOT_AUTO      # it takes skills, and Auto still never picks it
+
+
+def test_a_reply_without_run_command_for_a_reason_says_why():
+    """The driver says it as a notice (runner/realtime_driver.py), which the reply renders as its own note."""
+    import realtime_shell
+    text = f"the run_command tool was not offered on this reply: {realtime_shell.NO_CONFINEMENT}."
+    out = gw._blocks_from_canonical({"type": "system", "subtype": "notice", "text": text,
+                                     "tools_unavailable": [{"name": "run_command", "reason": realtime_shell.NO_CONFINEMENT}]})
+    assert out == [("text", "\n\n_Note: the run_command tool was not offered on this reply: this instance cannot keep "
+                            "a command off the network, so it runs no commands._\n")]

@@ -253,3 +253,28 @@ def test_disabling_only_the_resource_tool_keeps_the_skills(tmp_path):
     t, left = tools(tmp_path, [put(tmp_path, "style", {"SKILL.md": REVIEW, "tone.md": "Warm."})],
                     disabled=["read_skill_resource"])
     assert [f["name"] for f in t.functions()] == ["search", "load_skill"] and left == []
+
+
+# ── on a turn with run_command (realtime_shell.py) ──────────────────────────────────────────────
+def test_with_run_command_a_skill_that_carries_scripts_is_offered_its_scripts_readable_and_its_folder_named(tmp_path):
+    meta = put(tmp_path, "pdf", {"SKILL.md": REVIEW, "scripts/fill.py": "print(1)", "logo.bin": b"\x00\x01"})
+    skills, left = rs.read(tmp_path, [meta], scripts=True)
+    assert left == [] and [(s.name, s.scripted, s.folder) for s in skills] == [("pdf", True, ".harness/skills/pdf")]
+    assert skills[0].resources == ("scripts/fill.py",) and skills[0].unreadable == ("logo.bin",)
+    t = rs.SkillTools(Inner(), skills, shell=True)
+    t.settle()
+    loaded = call(t, "load_skill", {"name": "pdf"})["output"]
+    assert "This skill's files are in the folder `.harness/skills/pdf` of the workspace" in loaded
+    assert "`run_command`" in loaded and "- scripts/fill.py" in loaded
+    assert call(t, "read_skill_resource", {"name": "pdf", "path": "scripts/fill.py"}) == {"status": "done", "output": "print(1)"}
+
+
+def test_a_turn_whose_shell_steps_aside_withdraws_the_skills_that_needed_it(tmp_path):
+    metas = [put(tmp_path, "pdf", {"SKILL.md": REVIEW, "scripts/fill.py": "print(1)"}),
+             put(tmp_path, "review", {"SKILL.md": REVIEW})]
+    skills, _ = rs.read(tmp_path, metas, scripts=True)
+    t = rs.SkillTools(Inner(), skills, shell=True)
+    t.settle()
+    t.without_shell()
+    assert [s.name for s in t.skills] == ["review"] and t.not_offered == [{"name": "pdf", "reason": rs.HAS_SCRIPTS}]
+    assert "folder" not in call(t, "load_skill", {"name": "review"})["output"]       # no shell: no folder to run from

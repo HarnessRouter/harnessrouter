@@ -59,7 +59,16 @@ stdio server is a process on this box that it has no way to start, so it is name
 SKILLS ARE A LIST IN THE INSTRUCTIONS AND A TOOL THAT LOADS ONE (realtime_skills.py). The model
 reads no files, so the harness's skills are named in the session's instructions and `load_skill`
 returns one's instructions when the model asks. A skill this base cannot use (it runs scripts, and
-there is no shell here) is not offered and is named in `system/skills_unavailable`.
+the turn has no `run_command`) is not offered and is named in `system/skills_unavailable`.
+
+`run_command` RUNS ONE SHELL COMMAND IN THE TASK'S SANDBOX (realtime_shell.py). This process is the
+session's, started by the runner as a CLI agent is (its uid, its workspace, its environment), so the
+command is its own child, as a CLI agent's shell is. It is offered only on the runner's word that the
+turn runs in a sandbox and that a command there can be kept off the network (the job's `shell`); with
+the runner's reason when it cannot, the turn says why in a `system/notice`. A setup that disables it is
+not offered it, and says nothing. A command has no network (no_network.py) and no credential in its
+environment; and while it can run, this process is not dumpable, so a command, which runs as the same
+user, can neither read this process's environment nor act through its connections (/proc/<pid>/mem).
 """
 from __future__ import annotations
 
@@ -83,6 +92,7 @@ _STARTED = time.monotonic()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import realtime_skills  # noqa: E402
+import realtime_shell  # noqa: E402
 
 SECRET_TTL_S = 120          # how long the minted secret may START a session; the turn opens it at once
 MINT_TIMEOUT_S = 20
@@ -536,6 +546,19 @@ def _tool_output(item: dict) -> tuple[str, bool]:
     return str(doc.get("output") if doc.get("output") is not None else raw), False
 
 
+def undumpable() -> None:
+    """This process, not dumpable (Linux): a command runs as the same user, and a dumpable process of that user can be
+    read and written through /proc/<pid>/mem and /proc/<pid>/environ, which would hand a command this process's
+    environment and its open connections, the network among them. Best effort elsewhere."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)          # PR_SET_DUMPABLE, 0
+    except (OSError, AttributeError):
+        pass
+
+
 def _cap(job: dict) -> float | None:
     """The runner's cap on this turn in seconds (the job carries the one the runner enforces), or None."""
     try:
@@ -592,8 +615,23 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         **({"tool_timeout_seconds": float(job["tool_timeout_seconds"])} if job.get("tool_timeout_seconds") else {}))
     stored, unreplayable = load_items(cwd, sid) if resume and sid == resume else ([], 0)
     text = str(job.get("prompt") or "")
-    skills, skills_out = realtime_skills.read(cwd, job.get("skills"))
-    executor = realtime_skills.SkillTools(ToolExecutor(harness), skills, harness.disabled_tools)
+    # run_command, on the runner's word that this turn runs in a sandbox. A job without the word offers no shell and
+    # says nothing; one with the runner's reason for none says it.
+    shell = job.get("shell") if isinstance(job.get("shell"), dict) else None
+    shell_on = bool(shell and shell.get("on"))
+    can_run = shell_on and realtime_shell.TOOL not in harness.disabled_tools
+    skills, skills_out = realtime_skills.read(cwd, job.get("skills"), scripts=can_run)
+    skill_tools = realtime_skills.SkillTools(ToolExecutor(harness), skills, harness.disabled_tools, shell=can_run)
+
+    def time_left() -> float | None:
+        """What is left of the turn before it ends itself, less a second to say how a command went."""
+        return (started + cap - margin - time.monotonic() - 1.0) if cap else None
+    executor = realtime_shell.ShellTools(skill_tools, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
+                                         why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
+                                         disabled=harness.disabled_tools, left=time_left,
+                                         withhold=[str(n) for n in (shell or {}).get("withhold") or []])
+    if executor.offered:
+        undumpable()
     max_step = int(job["max_turns"]) if job.get("max_turns") else None
     server_of: dict[str, str] = {}          # the name the model sees -> its server, for the trace
     events = ProviderEvents()
@@ -652,8 +690,14 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         """The turn up to its result: the tools, the mint, the connection. -> (TurnResult, reason)."""
         nonlocal skills_out
         await executor.open()
+        skill_tools.settle()
         executor.settle()
-        skills_out += executor.not_offered
+        if can_run and not executor.offered:
+            skill_tools.without_shell()      # an MCP server's run_command has the name: no scripts run on this turn
+        skills_out += skill_tools.not_offered
+        for gone in executor.unavailable:
+            emit({"type": "system", "subtype": "notice", "tools_unavailable": [gone],
+                  "text": f"the {gone['name']} tool was not offered on this reply: {gone['reason']}."})
         if skills_out:         # the same rule as a server that cannot be reached: the turn runs, and it is said
             emit({"type": "system", "subtype": "skills_unavailable", "skills": skills_out})
         server_of.update({name: tool.server for name, tool in executor.tools.items()})
@@ -681,7 +725,7 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
             except MintError as e:
                 return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
             conn = connection_for(job, secret, model, Connection)
-        instructions = realtime_skills.with_catalog(harness.instructions, executor.skills)
+        instructions = realtime_skills.with_catalog(harness.instructions, skill_tools.skills)
         with reading_along(textturn, events.see):
             return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),
                                        history=history, text=text, listener=Trace(), cancelled=stop,

@@ -189,8 +189,10 @@ part of it. A **relayed** call is also given the harness's own MCP servers, the 
 given, resolved the same way (the address checked, a stored secret read for the harness's workspace), so
 a call and a typed turn have the same tools. A server started as a process is left out; a tool the harness
 disables is not offered, on any server, the plugs server included. A relayed call also has the harness's
-skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.md#skills-in-a-call)). Files
-are not part of a call.
+skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.md#skills-in-a-call)), and
+`run_command`: one shell command in the sandbox of the call's task, with no network and no credential, served
+by the gateway and run by the runner, never by the harness ([docs/realtime.md, "run_command"](realtime.md#run_command)).
+The files a command writes are the task's, kept when the call ends.
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route

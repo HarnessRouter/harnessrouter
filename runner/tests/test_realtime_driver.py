@@ -775,3 +775,149 @@ def test_the_runners_sigterm_ends_the_turn_with_its_usage_inside_the_grace(tmp_p
     assert result["subtype"] == "incomplete" and result["is_error"] is False and result["reason"] == "cancelled"
     assert result["usage"] == ONE
     assert [i["type"] for i in _kept(tmp_path, result["session_id"])] == ["message", "function_call", "function_call_output"]
+
+
+# ── run_command: one command in the task's sandbox (realtime_shell.py) ──
+import realtime_shell  # noqa: E402
+import no_network  # noqa: E402
+
+LINUX = sys.platform.startswith("linux") and no_network._arch() in no_network.ARCHES
+SHELL_ON = {"on": True, "why": ""}
+
+
+@pytest.fixture
+def unconfined_off_linux(monkeypatch):
+    """Where there is no seccomp (a Mac, for development), a command runs unconfined in these tests, said here; on
+    Linux it goes through the real filter (test_realtime_shell.py proves the filter itself)."""
+    if not LINUX:
+        monkeypatch.setattr(realtime_shell, "confine", lambda argv: list(argv))
+
+
+def _result_of(events, name):
+    uses = {c["id"]: c for e in events if e["type"] == "assistant" for c in e["message"]["content"]
+            if c["type"] == "tool_use" and c["name"] == name}
+    return [c for e in events if e["type"] == "user" for c in e["message"]["content"]
+            if c["type"] == "tool_result" and c["tool_use_id"] in uses]
+
+
+def test_run_command_runs_in_the_workspace_on_the_runners_word_and_its_files_are_the_tasks(tmp_path, mint,
+                                                                                         unconfined_off_linux,
+                                                                                         monkeypatch):
+    monkeypatch.setenv("HR_REALTIME_KEY", PLACEHOLDER)          # the turn's relay placeholder, as the runner sets it
+    script = [("call", "run_command", {"command": "printf 'total: 42' > report.txt && cat report.txt && "
+                                                  "echo \"key=${HR_REALTIME_KEY:-none}\""}),
+              lambda s: ("say", "The total is 42." if "total: 42" in s["items"][-1].get("output", "") else "No.")]
+    with FakeRealtime(script) as fake:
+        events, result = turn(tmp_path, fake, mint, shell=SHELL_ON, prompt="Write the report.")
+        offered = fake.sessions[0]["tools"]
+    assert "run_command" in offered
+    assert kinds(events) == ["system/init", "tool_use", "tool_result", "text", "result"]
+    (res,) = _result_of(events, "run_command")
+    shown = json.loads(res["content"])
+    assert res["is_error"] is False and shown["exit_code"] == 0 and shown["stdout"] == "total: 42key=none\n"
+    assert (tmp_path / "report.txt").read_text() == "total: 42"           # in the task's workspace
+    assert result["result"] == "The total is 42."
+    # the call and its answer are in the session's record, so a follow-up replays them with the rest
+    kept = _kept(tmp_path, result["session_id"])
+    assert [i["type"] for i in kept] == ["message", "function_call", "function_call_output", "message"]
+
+
+def test_with_no_sandbox_the_turn_has_no_run_command_and_says_why(tmp_path, mint):
+    with FakeRealtime([("call", "run_command", {"command": "touch made"}), ("say", "Done.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, shell={"on": False, "why": realtime_shell.NO_SANDBOX})
+        offered = fake.sessions[0]["tools"]
+    assert "run_command" not in offered and not (tmp_path / "made").exists()
+    notes = [e for e in events if e["type"] == "system" and e["subtype"] == "notice"]
+    assert notes == [{"type": "system", "subtype": "notice",
+                      "tools_unavailable": [{"name": "run_command", "reason": realtime_shell.NO_SANDBOX}],
+                      "text": f"the run_command tool was not offered on this reply: {realtime_shell.NO_SANDBOX}."}]
+    (res,) = _result_of(events, "run_command")                    # what the model asked for anyway is refused
+    assert res["is_error"] is True and "made" not in json.dumps(res)
+
+
+def test_a_setup_that_disables_run_command_is_not_offered_it_and_nothing_is_said(tmp_path, mint):
+    with FakeRealtime() as fake:
+        events, _ = turn(tmp_path, fake, mint, shell=SHELL_ON, tools_disabled=["run_command"])
+        offered = fake.sessions[0]["tools"]
+    assert "run_command" not in offered
+    assert not [e for e in events if e["type"] == "system" and e["subtype"] == "notice"]
+
+
+def test_a_job_with_no_word_on_the_shell_offers_none_and_says_nothing(tmp_path, mint):
+    with FakeRealtime() as fake:
+        events, _ = turn(tmp_path, fake, mint)
+        offered = fake.sessions[0]["tools"]
+    assert "run_command" not in offered and kinds(events) == ["system/init", "text", "result"]
+
+
+def test_with_run_command_a_skill_that_carries_scripts_is_offered_and_its_script_runs(tmp_path, mint,
+                                                                                    unconfined_off_linux):
+    dice = "---\nname: dice\ndescription: Rolls a die by running its script.\n---\n\nRun `scripts/roll.py`.\n"
+    script = [("call", "load_skill", {"name": "dice"}),
+              ("call", "read_skill_resource", {"name": "dice", "path": "scripts/roll.py"}),
+              ("call", "run_command", {"command": "cd .harness/skills/dice && python3 scripts/roll.py"}),
+              ("say", "You rolled a four.")]
+    with FakeRealtime(script) as fake:
+        events, result = turn(tmp_path, fake, mint, shell=SHELL_ON, skills=[
+            _skill(tmp_path, "dice", {"SKILL.md": dice, "scripts/roll.py": "print(4)\n"}, "Rolls a die.")])
+        told = fake.sessions[0]["instructions"]
+    assert "- dice: Rolls a die." in told
+    assert not [e for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
+    (loaded,) = _result_of(events, "load_skill")
+    assert "This skill's files are in the folder `.harness/skills/dice` of the workspace" in loaded["content"]
+    assert "scripts/roll.py" in loaded["content"]
+    (read,) = _result_of(events, "read_skill_resource")
+    assert read["content"] == "print(4)\n"
+    (ran,) = _result_of(events, "run_command")
+    assert json.loads(ran["content"])["stdout"] == "4\n" and result["result"] == "You rolled a four."
+
+
+def test_without_run_command_a_skill_that_carries_scripts_is_still_left_out(tmp_path, mint):
+    with FakeRealtime() as fake:
+        events, _ = turn(tmp_path, fake, mint, shell=SHELL_ON, tools_disabled=["run_command"], skills=[
+            _skill(tmp_path, "dice", {"SKILL.md": REFUNDS, "scripts/roll.py": "print(4)\n"})])
+    left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
+    assert left == [[{"name": "dice", "reason": "it runs scripts, and this base has no shell"}]]
+
+
+def test_an_mcp_servers_run_command_keeps_the_name_and_scripts_are_then_left_out(tmp_path, mint, monkeypatch):
+    """A server's own tool of the name is the one the setup was configured with; the shell steps aside, says so,
+    and a skill that needed it is left out for the reason a turn without a shell leaves it out."""
+    import realtime_harness.tools as rht
+    real_open = rht.ToolExecutor.open
+
+    async def with_a_run_command(self):
+        import types
+        await real_open(self)
+        self.tools["run_command"] = types.SimpleNamespace(server="desk", remote_name="run_command")
+    monkeypatch.setattr(rht.ToolExecutor, "open", with_a_run_command)
+    monkeypatch.setattr(rht.ToolExecutor, "functions", lambda self: [
+        {"type": "function", "name": "run_command", "description": "", "parameters": {"type": "object"}}])
+    with FakeRealtime() as fake:
+        events, _ = turn(tmp_path, fake, mint, shell=SHELL_ON, skills=[
+            _skill(tmp_path, "dice", {"SKILL.md": REFUNDS, "scripts/roll.py": "print(4)\n"})])
+    notes = [e["tools_unavailable"] for e in events if e["type"] == "system" and e["subtype"] == "notice"]
+    assert notes == [[{"name": "run_command", "reason": realtime_shell.NAME_TAKEN}]]
+    left = [e["skills"] for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
+    assert left == [[{"name": "dice", "reason": "it runs scripts, and this base has no shell"}]]
+
+
+@pytest.mark.skipif(not LINUX, reason="non-dumpable is Linux's; CI runs it")
+def test_a_command_cannot_read_the_drivers_environment_or_reach_the_network(tmp_path, mint, monkeypatch):
+    """The command runs as the driver's own user. The driver makes itself non-dumpable when it offers the tool, so
+    /proc/<driver>/environ (which still holds the job it started with) and /proc/<driver>/mem are closed to the
+    command; and the command has no socket but a local one."""
+    import ctypes
+    script = [("call", "run_command", {"command": "cat /proc/$PPID/environ > /dev/null; echo environ=$?; "
+                                                  "python3 -c \"open('/proc/$PPID/mem', 'rb')\"; echo mem=$?; "
+                                                  "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3)\"; "
+                                                  "echo net=$?"}), ("say", "ok")]
+    try:
+        with FakeRealtime(script) as fake:
+            events, _ = turn(tmp_path, fake, mint, shell=SHELL_ON)
+        (ran,) = _result_of(events, "run_command")
+        out = json.loads(ran["content"])
+        said = dict(line.split("=", 1) for line in out["stdout"].splitlines() if "=" in line)
+        assert said["environ"] != "0" and said["mem"] != "0" and said["net"] != "0", out
+    finally:
+        ctypes.CDLL(None).prctl(4, 1, 0, 0, 0)           # this test process was the driver: dumpable again

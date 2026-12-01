@@ -127,14 +127,18 @@ def socket_url(base_url: str, model: str) -> str:
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, max_turns=None, timeout_seconds=None, agent_doc="",
-          partial=False, skills=None):
+          partial=False, skills=None, shell=None):
     """One realtime turn's command line, its job in the environment (driver_cmd).
 
     `relay(base_url, api_key, model) -> (relay base, placeholder)` registers the turn's route, which
     mints for that model and no other. The driver
     is handed the placeholder and the relay's address for the mint, and the provider's own address
     for the socket, which carries no credential. The harness's instructions travel in the job: this
-    base reads no workspace file (the systemone precedent)."""
+    base reads no workspace file (the systemone precedent).
+
+    `shell` is the runner's word on run_command (realtime_shell.py): {"on": the turn runs in a sandbox and a command
+    can be kept off the network, "why": the reason when not, "withhold": the setup's variables whose values came from a
+    secret reference, which a command's environment leaves out}. Without it the driver offers no shell."""
     from fastapi import HTTPException
     pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
@@ -163,6 +167,9 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            # skill's name, its description and its SKILL.md's path. The files stay in the workspace.
            "skills": [{"name": str(s.get("name") or ""), "desc": str(s.get("desc") or ""),
                        "entry": str(s.get("entry") or "")} for s in (skills or []) if isinstance(s, dict)]}
+    if shell is not None:
+        job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
+                        "withhold": [str(n) for n in shell.get("withhold") or [] if n]}
     return driver_cmd(PYTHON, DRIVER, job, env)
 
 
