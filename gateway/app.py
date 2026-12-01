@@ -54,6 +54,9 @@ from pydantic_core import PydanticCustomError
 import backing               # pluggable graph/blob/secret stores (vg | local)
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
+import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
+import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
+import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -1223,7 +1226,13 @@ _NATIVE_ONLY_BACKENDS = {"gemini",
                          # qoder: the driver speaks Qoder's own control API (sessions, events, files),
                          # which the broker's model doors do not carry; the runner's loopback relay is
                          # its credential boundary, and that needs the connection's key on the box
-                         "qoder"}
+                         "qoder",
+                         # realtime: the model is reached over a WebSocket on the provider's own host,
+                         # opened with a client secret the provider mints for the connection's key
+                         # (runner/realtime_backend.py). The broker carries neither the mint nor a
+                         # socket, so a brokered connection (Microsoft Entra sign-in included) is
+                         # refused in words rather than dialled at the broker's address
+                         "realtime"}
 
 
 # ── A harness that drives another harness ─────────────────────────────────────────────────────
@@ -1712,6 +1721,12 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # qoder runs on Qoder's own hosted runtime and bills through Qoder's model access: a connection
     # carries a Qoder PAT or SAT and nothing else drives it, so the one pair is its own provider.
     ("qoder", "qoder"): "qoder",
+    # realtime speaks a provider's realtime WebSocket: the OpenAI realtime wire on Azure OpenAI (Realtime
+    # Harness design §1.7, gpt-realtime-2.1) and Gemini Live on a Google AI Studio key (design §1.8,
+    # gemini-3.8-live, its realtime checks run live 2026-11-30). No aggregator carries either socket and no
+    # custom format names one, so these are its rows until another provider has a column.
+    ("azure-foundry", "realtime"): "azure",
+    ("google", "realtime"): "google",
     ("tokenrouter", "openhands"): "tokenrouter", ("vercel", "openhands"): "tokenrouter",
     ("llmtr", "openhands"): "tokenrouter",
     ("custom", "openhands"): "openai-api",
@@ -6421,6 +6436,10 @@ async def cancel_session(sid: str, request: Request) -> dict:
     runner_turn_id, so any replica can do it), mark the session cancelled in the
     vertex + manifest, and broadcast a terminal event so open Workbenches settle."""
     org, v = await _owned_session(request, sid)
+    if str(v.get("rt_call") or "") and await REALTIME.live_call(v):
+        # a call live on the task: Stop hangs it up, as its end route does (metered, its last turns kept)
+        figures = await REALTIME.end(await _principal(request), sid)
+        return {"session_id": sid, "status": "done", "cancelled": True, "call_ended": True, **figures}
     # A follow-up turn leaves the PREVIOUS turn's terminal turn_status on the vertex until the
     # new turn's first upsert — so check BOTH fields for a live turn, else Stop during warmup
     # of turn N+1 reads turn N's "done" and refuses ("no running turn") while the CLI spins up.
@@ -6636,6 +6655,9 @@ async def delete_trace(sid: str, request: Request) -> dict:
     # follow-up that reached the tombstone rewrote the card as "?", 2026-09-07), and this button
     # is the only way a person has to remove it; refusing the second delete with 404 left the
     # ghost in the list for good. Every step below is idempotent.
+    # A voice call still open is metered now: the delete keeps only a marker of the session, and the
+    # marker no longer says the call was open, so the sweep would never find it.
+    await REALTIME.settle(sid, v, "deleted")
     # The tombstone goes down FIRST. Stopping a live turn below triggers its finalize, and a
     # reconcile can land at any moment; both write session cards, and the indexer drops a write
     # whose session is tombstoned. Written last, the tombstone missed exactly those writes and
@@ -7823,6 +7845,25 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
             word = "server" if len(names) == 1 else "servers"
             out.append(("text", f"\n\n_Note: the MCP {word} {quoted} could not be reached, so this "
                                 "reply ran without those tools._\n"))
+    elif t == "system" and ev.get("subtype") == "skills_unavailable":
+        # A base that cannot use a skill it was given (on a realtime turn without run_command, a skill
+        # that runs scripts is not offered to the model) says which, and why, in the driver's own
+        # words: without this a person sees a skill enabled on the harness and never used.
+        # Not the image's own default skills: every harness carries them, and on a turn with no shell the
+        # ones that run scripts are always left out (docs/realtime.md). Named on every reply, they were a
+        # paragraph in front of each answer, read by every API client as part of it (sslip, 2026-11-29). A
+        # skill the person gave the harness is still named when it is left out.
+        try:
+            builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+        except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+            builtin = set()
+        left = [(str(s.get("name") or ""), str(s.get("reason") or "")) for s in ev.get("skills") or []
+                if isinstance(s, dict) and s.get("name") and str(s.get("name")) not in builtin]
+        if left:
+            said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
+            more = f", and {len(left) - 12} more" if len(left) > 12 else ""
+            word = "skill was" if len(left) == 1 else "skills were"
+            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}{more}._\n"))
     return out
 
 
@@ -9169,6 +9210,10 @@ _VENDOR_MODELS["openrouter"].update({"jev-1.13": "typesafe/jev-1.13", "jev-lates
 # the pinned id stays OpenRouter's alone and the preview stays TypeSafe's: a harness resolves the id
 # it names through the table of the connection that serves it, and nothing is guessed across them.
 _VENDOR_MODELS["typesafe"] = {"jev-latest": "jev-latest", "jev-preview": "jev-preview"}
+# A realtime speech model: it is reached over a WebSocket and answers no chat or Responses call, so
+# it is added to the one table whose provider the realtime base is wired to, after the tables above
+# were built, and only that base lists it in its catalog. On Azure the id is the deployment's name.
+_VENDOR_MODELS["azure-foundry"]["gpt-realtime-2.1"] = "gpt-realtime-2.1"
 # Qoder's own catalogue, as GET /api/v1/cloud/models lists it for the tenant: the ids are Qoder's
 # names and reach the Agent verbatim. `ultimate` is the one the public reference documents; the
 # column measures the tenant's list and this table grows from what ran.
@@ -9269,6 +9314,10 @@ _GOOGLE_ANSWERS_AS_ANOTHER = {"gemini-3.7-flash", "gemini-3.5-flash"}
 # pricing pages give them; not yet called here, see the catalog's note.
 _VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
                             if m not in _GOOGLE_ANSWERS_AS_ANOTHER}
+# Gemini Live, added to Google AI Studio's table once it is built, as gpt-realtime-2.1 is to Azure's: Google's newest
+# Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
+# Live API's WebSocket (runner/realtime_backend.py). It answers no chat call, so only the realtime base lists it.
+_VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
 
 
 # ── one order for every model list ────────────────────────────────────────────────────────────
@@ -10043,7 +10092,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -10077,6 +10126,12 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
                            # the five console scenarios. Qoder also lists cmodel (Cantus), not measured
                            # and not offered: one turn there costs about 16 credits
                            "models": list(_VENDOR_MODELS["qoder"])}
+# realtime: the realtime speech models the Realtime Harness is measured on, each through its eleven realtime
+# checks: gpt-realtime-2.1 on Azure OpenAI (the default), and gemini-3.8-live on Gemini Live
+# (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
+# provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
+# (_STILL_QUALIFYING): this instance's own provider column has not run.
+_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1", "gemini-3.8-live"]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
 # harness (2026-09-13, five scenarios each): llama-4-maverick on OpenRouter under qwen writes the
 # tool call as prose; llama-3.3-70b on OpenRouter fails the recall under goose, the artifact under
@@ -11547,6 +11602,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # response's metadata.memory
             translator.memory_note = {**(translator.memory_note or {}), "recalled_at_start": _mem_recalled}
             await _turn_memory_recalled(translator.resp_id, _mem_recalled)
+    if backend == realtime_plane.KIND:
+        # A realtime model is told no date by its provider: the session's instructions say when the turn starts,
+        # in UTC, since a typed turn names no time zone (a call says its caller's: realtime_plane.now_line).
+        agent_doc = (agent_doc + "\n\n" + realtime_plane.now_line()).strip()
     status = "failed"
     # A follow-up on a no-resume backend gets the conversation handed back in its prompt. Read
     # from the durable turn records; a read failure degrades to a fresh turn rather than failing
@@ -13070,6 +13129,8 @@ async def create_response(body: CreateResponseBody, request: Request):
         elif isinstance(_pend, dict) and _pend.get("state") == "pending":
             await _input_request_settle(org, _chained, _prev, "voided")
             voided = [str(_pend.get("id") or "")]
+    if backend == realtime_plane.KIND and not branching:
+        prompt = await _realtime_typed_turn(sid, prompt)
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -13785,6 +13846,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       # a turn the task was started with (Tasks §2.1): nothing ran, nothing was spent
                       "imported": bool(rec.get("_imported")),
                       **({"cost_usd": 0.0} if rec.get("_imported") else {}),
+                      # a spoken exchange of a call (what the caller said, and the model's spoken answer)
+                      **({"realtime": True} if rec.get("_realtime") else {}),
                       # a branch can be made from it (Sessions §1.1): the branch route's own test, on this record
                       **({"branchable": can_branch.get(rid, False)} if branchable else {}),
                       "_model": rec.get("model") or "",
@@ -16688,15 +16751,18 @@ _DB_MCP_TOOLS = [
 ]
 
 
-def _mint_hosted_cred(hid: str, sid: str, key: str) -> str:
+def _mint_hosted_cred(hid: str, sid: str, key: str, ttl_s: int | None = None) -> str:
     """Per-turn credential for a server this gateway hosts: harness.session.record.exp.hmac.
 
     The same HMAC construction as the model broker's turn credential (_mint_turn_cred) and
     deliberately a different prefix and a different claim set: this one authorises reading one
     record on one harness and nothing else, so a token lifted out of a sandbox cannot be replayed
     at the broker, and one lifted from the broker cannot read a database.
+
+    It lives _BROKER_TTL_S (longer than a turn), or `ttl_s` for a session that ends sooner: a voice
+    call's credential ends with the call's own limit.
     """
-    exp = str(int(time.time()) + _BROKER_TTL_S)
+    exp = str(int(time.time()) + (_BROKER_TTL_S if ttl_s is None else max(1, int(ttl_s))))
     body = f"{hid}|{sid}|{key}|{exp}"
     sig = hmac.new(_signing_key(), body.encode(), hashlib.sha256).hexdigest()
     return f"hrs_{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
@@ -20747,6 +20813,10 @@ async def plugs_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
+    if sid.startswith(realtime_plane.SID_PREFIX) and not await _realtime_call_open(sid):
+        # a voice call's credential is good while its call is: a harness, or whoever holds what it was handed,
+        # runs no plug tool after the hang-up (a text turn's session is not read here)
+        raise HTTPException(401, "invalid or expired turn credential")
     method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
@@ -21870,6 +21940,33 @@ _BASE_CATALOG: dict[str, dict] = {
         # public API: the turn carries a `charge` in Qoder credits instead.
         "environments": False,
         "remote": True,
+    },
+    "realtime": {
+        "label": "Realtime Harness", "backend": "realtime", "status": "ready",
+        # Delivered as the realtime session's instructions on every turn, before the harness's own
+        # (runner/realtime_driver.py): this base reads no instruction file from the workspace.
+        "system_prompt": ("You are a realtime assistant. Answer briefly and plainly, in the language "
+                          "the person uses. Use a tool when the task needs one, and say what it "
+                          "returned."),
+        # One tool is built into this base: run_command, one shell command in the task's sandbox
+        # (runner/realtime_shell.py), on a typed turn and on a call alike, offered where the instance
+        # runs tasks in a sandbox. It has no file tools: the rest it can call is the tools of the MCP
+        # servers the harness configures, read from those servers at the start of every turn. A tool
+        # disabled on the harness is withheld by OMISSION: it is left out of the session's tool list,
+        # so the model is never offered it (pinned by runner/tests/test_realtime_driver.py).
+        "tools": [("run_command", "Shell")],
+        "tool_enforcement": "hard",
+        # Skills are taken, the way the skill format gives for a model that reads no files: their
+        # names and descriptions ride in the session's instructions and a `load_skill` tool returns
+        # one's instructions when the model asks (runner/realtime_skills.py). A skill that carries
+        # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
+        # driver does not offer it and names it on the turn (system/skills_unavailable), so a
+        # built-in that runs scripts is sent like any other and decided there, in one place.
+        # No environment layer: a layer is files and binaries mounted for a shell, and nothing on this
+        # base reads them. A turn that names one is refused (_backend_takes_environments) rather than
+        # run without it. MCP servers are reached by URL; a plugin's stdio server cannot be started
+        # by this base and is named as unavailable on the turn.
+        "environments": False,
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
@@ -25689,8 +25786,9 @@ class SetupBuildBody(BaseModel):
 
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
-# no environment and reads none of this instance's keys.
-_SETUP_NOT_AUTO = frozenset({"qoder"})
+# no environment and reads none of this instance's keys; realtime is a speech model with one shell
+# command at a time and no file tools, where Auto builds an agent that edits files.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 
@@ -27211,7 +27309,11 @@ async def list_bases(request: Request) -> dict:
             "runtimeDefaults": {"maxStep": DEFAULT_MAX_STEP, "timeoutSeconds": DEFAULT_TIMEOUT_S},
             # what every base here takes, from the protocol's own list (GET /v1/uhp), so the two agree
             "capabilities": {"input_history": bool(UHP_CAPABILITIES.get("input_history")),
-                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))}}
+                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))},
+            # whether a harness here takes voice calls, and how a device carries one (realtime_plane
+            # Service.offered): null while they are off. Not a protocol capability (the call routes are not
+            # in the published protocol), so it is not under `capabilities`, which repeats GET /v1/uhp's
+            "voiceCalls": REALTIME.offered()}
 
 
 @app.get("/v1/models")
@@ -27360,3 +27462,928 @@ async def delete_harness_public(hid: str, request: Request) -> dict:
     org = _caller["org"]
     v = await _harness_in_reach(_caller, hid, deleted_ok=True)
     return {"id": hid, "deleted": True, **await _harness_delete(org, hid, v, _caller)}
+
+
+# ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────
+# The gateway's half of a call is realtime_plane.py: the provider (a Realtime Harness that relays the call,
+# with Azure OpenAI's realtime API behind it on one of this instance's Azure connections), the contract and
+# the meter. This block only wires it to what this gateway has: the checks a turn makes on its caller and
+# harness, the plugs server, the session (task) a call belongs to and its card, the turns kept in that
+# session's conversation, the usage meter and a one-holder lock. Every port looks its function up when
+# called, so a test's stand-in is the one used. A call is placed only on a setup whose base is `realtime`
+# (docs/realtime.md, "Voice calls").
+#
+# OFF BY DEFAULT. Placing a call and running its tools answer 403 until the operator sets HR_REALTIME=1.
+# Ending a call is what the switch does not close: a call that started is ended and metered whatever the
+# switch says now, by its caller or by the sweep, which runs on every instance: it reads the open calls once
+# a minute, and while there are none it does nothing more.
+#
+# What a call can use is the harness's plugs, through the plugs server and its own checks, exactly as a
+# text turn's CLI reaches them. This gateway's plugs server has no step where a call waits for a person's
+# approval, so a call's tool never does: the plane keeps that answer in its contract and it is not given.
+realtime_plane.error = lambda *a, **k: uhp_error(*a, **k)
+_REALTIME_LOCKS: dict[str, float] = {}          # the lock where no control store is configured (one process)
+
+
+def _realtime_request(tok: str, raw: bytes) -> Request:
+    """The request an agent's CLI sends the plugs server, made in process: the same route, credential and checks."""
+    sent = [False]
+
+    async def receive() -> dict:
+        if sent[0]:
+            return {"type": "http.disconnect"}
+        sent[0] = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+    return Request({"type": "http", "method": "POST", "path": "/v1/mcp/plugs", "raw_path": b"/v1/mcp/plugs",
+                    "query_string": b"", "headers": [(b"authorization", f"Bearer {tok}".encode()),
+                                                     (b"content-type", b"application/json")]}, receive)
+
+
+def _realtime_plugs_key(hv: dict | None) -> str:
+    """The record the harness's plugs entry names, as a turn reads it (_harness_plugins): "" when the harness
+    has no plugs entry, or one that names no record this server holds."""
+    for s in _mcp_list(hv):
+        if isinstance(s, dict) and _hosted_server_name(s) == _PLUGS_SERVER:
+            key = _vault_key(s.get("auth"))
+            if key.startswith(_HOSTED_SECRET_PREFIX):
+                return key
+    return ""
+
+
+async def _realtime_plugs(hid: str, sid: str, method: str, params: dict) -> tuple[dict, dict | None]:
+    """One call on the harness's plugs server, made as the agent's CLI makes it: a hosted credential for this
+    harness, this call's session and its plugs record, through plugs_mcp itself. So a call's tools are listed,
+    refused, recorded and run exactly as a text turn's are. The second value is always None here: this
+    gateway's plugs server holds no call for a person's approval."""
+    v = await _harness_vertex(hid)
+    key = _realtime_plugs_key(v)
+    if not key:
+        return ({"tools": []} if method == "tools/list"
+                else _tool_text("No plugins are included on this agent.", True)), None
+    off = set(_realtime_off(_realtime_disabled(v), _realtime_plugs_name(v)))
+    if method == "tools/call" and str((params or {}).get("name") or "") in off:
+        return _tool_text(f"The tool {params.get('name')!r} is disabled on this agent.", True), None
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    try:
+        resp = await plugs_mcp(_realtime_request(_mint_hosted_cred(hid, sid, key), raw))
+        doc = json.loads(bytes(getattr(resp, "body", b"") or b"{}"))
+    except (HTTPException, ValueError):
+        doc = {}
+    if not isinstance(doc, dict) or "result" not in doc:
+        err = doc.get("error") if isinstance(doc, dict) and isinstance(doc.get("error"), dict) else {}
+        if method == "tools/list":
+            print(f"[realtime] the plugs of {hid} could not be listed for a call "
+                  f"(code {err.get('code') if isinstance(err.get('code'), int) else 'none'}): it starts with none", flush=True)
+            return {"tools": []}, None
+        return _tool_text(str(err.get("message") or "The tool could not be called."), True), None
+    if method == "tools/list" and off and isinstance(doc["result"], dict):
+        # a plug tool the setup disables is not offered to a call, as a typed turn is not offered it
+        return {**doc["result"], "tools": [t for t in doc["result"].get("tools") or []
+                                           if not (isinstance(t, dict) and str(t.get("name") or "") in off)]}, None
+    return doc["result"], None
+
+
+async def _realtime_put(sid: str, props: dict) -> bool:
+    """A call's record fields, and whether they were written (a turn's _vertex_upsert, which does not say)."""
+    if not await _session_write_allowed(sid, props):
+        return False
+    try:
+        await BACKING.graph.upsert("HarnessSession", sid, props)
+    except Exception as e:  # noqa: BLE001 — unwritten is answered, not raised: the plane refuses the call
+        print(f"[realtime] the record of {sid} could not be written: {type(e).__name__}", flush=True)
+        return False
+    return True
+
+
+async def _realtime_reach(p: dict, v: dict) -> bool:
+    """Whether a call's session is this caller's to use: _owned_session's rule, on a record already read."""
+    inner = _calibration_inner(p)
+    return _scope_keeps(p, v.get("workspace")) and (not inner or str(v.get("harness_id") or "") == inner)
+
+
+async def _realtime_lock(name: str, ttl_s: int) -> bool:
+    if control_store.enabled():
+        return await control_store.try_lock(name, ttl_s)
+    now = time.time()
+    if _REALTIME_LOCKS.get(name, 0.0) > now:
+        return False
+    _REALTIME_LOCKS[name] = now + ttl_s
+    return True
+
+
+async def _realtime_unlock(name: str) -> None:
+    _REALTIME_LOCKS.pop(name, None)
+    if control_store.enabled():
+        await control_store.unlock(name)
+
+
+async def _realtime_card(sid: str, rec: dict) -> None:
+    """A call's place in the lists. For a call of a session (a task), that session's card and record: running while
+    the call is live, done after, under the session's own title (a new task is a "Voice call"), with what the call
+    cost added to what the session had spent once it ends. A call that is a session of its own has its own card."""
+    call = str(rec.get("id") or "")
+    if sid == call or not sid or not str(rec.get("session_id") or ""):
+        await _index_manifest(str(rec.get("trace_blob") or ""), realtime_plane.card_of(sid, rec))
+        return
+    v = await _vertex_get(sid)
+    if not v or str(v.get("status") or "") == "deleted":
+        return
+    live = str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+    if not live and call and str(v.get("rt_call") or "") not in ("", call):
+        return                                   # a later call holds the session now: its card is that call's
+    await _vertex_upsert(sid, {"status": "live" if live else "done", "rt_call": call or str(v.get("rt_call") or ""),
+                               "model": str(rec.get("model") or realtime_plane.MODEL), "updated_at": str(time.time())})
+    base = _prefix_from_vertex(sid, v) or ""
+    if not base:
+        return
+    pm = await _prior_manifest(base)
+    credits, usage = await _prior_session_totals(base, pm)
+    spent = realtime_plane._f(pm.get("spend_usd"))
+    if not live:
+        spent = round(spent + realtime_plane._f(rec.get("spend_usd")), 6)
+    chosen = str(pm.get("title_custom") or "") == "1"
+    await _index_manifest(base, {
+        "session_id": sid, "org_id": v.get("tenant"), "tenant": v.get("tenant"),
+        "billing_org": rec.get("billing_org") or v.get("tenant"),
+        "member_id": v.get("member_id") or rec.get("member_id") or "",
+        "harness_id": v.get("harness_id") or rec.get("harness_id") or "",
+        "workspace": v.get("workspace") or "", "harness_name": v.get("harness_name") or rec.get("harness_name") or "",
+        "backend": realtime_plane.KIND, "model": str(rec.get("model") or realtime_plane.MODEL),
+        "title": str(pm.get("title") or "") or "Voice call", **({"title_custom": "1"} if chosen else {}),
+        "user_prompt": str(pm.get("user_prompt") or ""), "status": "running" if live else "completed",
+        "result": str(pm.get("result") or "") if live else f"Voice call, {realtime_plane._f(rec.get('rt_minutes')):.1f} min",
+        "trace_blob": base, "chunks": pm.get("chunks") or [], "finished_at": time.time(), "schema_version": 1,
+        "credits": credits, "usage": usage, "spend_usd": spent,
+        **({"last_response_id": pm["last_response_id"]} if pm.get("last_response_id") else {}),
+        # the call this card was last written for: live while it is, and how it ended once it has
+        "call": {"id": call, "live": live, **({} if live else {"reason": str(rec.get("rt_end_reason") or "")})},
+    }, prior=pm, known_live=True)
+
+
+# ── a call relayed by a Realtime Harness (HR_REALTIME_PROVIDER=harness) ──
+# The harness is a server beside this one. It holds no provider key and no harness of its own: for each
+# call this gateway hands it the call's configuration and two credentials, each good for that call alone.
+# One opens the plugs server, the credential a text turn's agent is given. The other is the upstream token
+# below, which the harness presents to POST /v1/realtime/upstream for a short-lived provider credential
+# each time it opens a connection to the provider.
+_REALTIME_UPSTREAM_PREFIX = "hru_"
+_REALTIME_UPSTREAM_TTL_S = (realtime_plane.MAX_MINUTES + 5) * 60      # a call's longest life, and a margin
+
+
+# What an upstream token's signature covers before its body. The turn credential (_mint_turn_cred) is signed with
+# the same key over the same a|b|exp shape, so without it an upstream token given the turn credential's prefix
+# verified as a turn credential for a session named "upstream".
+_REALTIME_UPSTREAM_DOMAIN = b"realtime-upstream|"
+
+
+def _realtime_upstream_sig(body: str) -> str:
+    return hmac.new(_signing_key(), _REALTIME_UPSTREAM_DOMAIN + body.encode(), hashlib.sha256).hexdigest()
+
+
+def _mint_realtime_upstream(sid: str) -> str:
+    """session.exp.hmac, the hosted credential's construction under its own prefix, its own claim and its own
+    signed domain: it names one call and opens one route, so it is worth nothing at the model broker or the
+    plugs server, whatever prefix it is given."""
+    body = f"upstream|{sid}|{int(time.time()) + _REALTIME_UPSTREAM_TTL_S}"
+    sig = _realtime_upstream_sig(body)
+    return f"{_REALTIME_UPSTREAM_PREFIX}{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
+
+
+def _verify_realtime_upstream(tok: str) -> str:
+    """The call a valid unexpired upstream token names, else ""."""
+    if not tok or not tok.startswith(_REALTIME_UPSTREAM_PREFIX):
+        return ""
+    try:
+        b64, sig = tok[len(_REALTIME_UPSTREAM_PREFIX):].rsplit(".", 1)
+        body = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode()
+        what, sid, exp = body.split("|")
+    except Exception:  # noqa: BLE001 — a malformed token is simply invalid
+        return ""
+    want = _realtime_upstream_sig(body)
+    if what != "upstream" or not hmac.compare_digest(sig, want) or int(exp) < time.time():
+        return ""
+    return sid
+
+
+def _realtime_origin() -> str:
+    """Where a harness beside this gateway reaches it: the address a runner beside it does."""
+    origins = _own_origins()
+    if not origins:
+        raise realtime_plane.ProviderError(503, "This instance does not know its own address, so a harness cannot "
+                                                "call it back for a call.")
+    return origins[0]
+
+
+def _realtime_upstream_of(sid: str) -> tuple[str, str]:
+    return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
+
+
+def _realtime_disabled(v: dict | None) -> list[str]:
+    """The tools a setup disables, as a typed turn reads them (_harness_plugins' last list): read off its record, so a
+    call knows them even when its servers could not be read."""
+    try:
+        names = json.loads((v or {}).get("disabled_tools") or "[]")
+    except (TypeError, ValueError):
+        names = []
+    return [t for t in _stored_tools_current(_backend_of_harness(v or {}), names if isinstance(names, list) else [])
+            if isinstance(t, str) and t.strip()]
+
+
+def _realtime_off(off: list[str] | None, server: str) -> list[str]:
+    """One server's disabled tools in a call, by the server's own tool names, as a typed turn on the Realtime base
+    makes them (runner/realtime_driver.py split_disabled): each `mcp__<server>__<tool>` the setup disables (the
+    name a person sees and disables a tool by), and each bare name it disables, which no server's tool may go by.
+    The Realtime Harness neither offers nor runs a tool on its server's list."""
+    prefix, out = f"mcp__{server}__", []
+    for t in off or []:
+        t = str(t).strip()
+        if t.startswith("mcp__") and "__" in t[5:]:
+            if t.startswith(prefix) and t[len(prefix):]:
+                out.append(t[len(prefix):])
+        elif t:
+            out.append(t)
+    return list(dict.fromkeys(out))
+
+
+def _realtime_plugs_name(v: dict | None) -> str:
+    """The name the setup's plugs entry goes by, the one its tools are disabled under (mcp__<name>__<tool>)."""
+    for s in _mcp_list(v):
+        if isinstance(s, dict) and _hosted_server_name(s) == _PLUGS_SERVER:
+            return str(s.get("name") or _PLUGS_SERVER)
+    return _PLUGS_SERVER
+
+
+async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
+    """The MCP servers a relayed call's tools are reached at.
+
+    - The harness's plugs, at the plugs server, with the credential a text turn's agent is given for it (this
+      harness, this call, its plugs record), lasting until the call's own limit (`until`, epoch seconds) and not
+      a turn's hours.
+    - The harness's own MCP servers, the ones its text turns are given: each server the person configured on the
+      harness, resolved here exactly as for a text turn (_harness_plugins: the address checked, a stored secret
+      read for this harness's workspace), so the call and a typed turn have the same tools. A server started as a
+      process cannot be reached by the harness and is left out, as the realtime base leaves it out.
+      Without these a call on a harness whose tools are its own servers had none.
+    Each server, the plugs server too, carries the tools the setup disables (_realtime_off): by the name a person
+    sees (mcp__<server>__<tool>), and by a bare name, as a typed turn reads them. A plug tool disabled on the setup
+    was offered to a call (a live instance, 2026-11-30), because only the setup's own servers were given their list.
+    Empty for a harness with neither."""
+    v = await _harness_vertex(hid)
+    mcp, off = [], _realtime_disabled(v)
+    if v:
+        try:
+            mcp, _sk, _sko, off, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+        except Exception as e:  # noqa: BLE001 — the call still has its plugs; the read failing is said in the log
+            print(f"[realtime] the MCP servers of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            mcp = []
+    out: list[dict] = []
+    key = _realtime_plugs_key(v)
+    if key:
+        cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
+        out.append({"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER,
+                    "transport": "http", "headers": {"Authorization": f"Bearer {cred}"},
+                    "disabled_tools": _realtime_off(off, _realtime_plugs_name(v))})
+    taken = {x["name"] for x in out}
+    for m in mcp:
+        url = str(m.get("url") or "")
+        name = str(m.get("name") or "")
+        if not url or not name or name in taken or str(m.get("transport") or "http") == "stdio":
+            continue
+        headers = {str(k): str(val) for k, val in (m.get("headers") or {}).items() if k and val is not None}
+        if m.get("auth"):
+            a = str(m["auth"])
+            headers.setdefault("Authorization", a if a.lower().startswith("bearer ") else f"Bearer {a}")
+        out.append({"name": name, "url": url, "transport": str(m.get("transport") or "http"), "headers": headers,
+                    "disabled_tools": _realtime_off(off, name)})
+        taken.add(name)
+    return out
+
+
+# A setup's skills in a voice call (call_skills.py). The Realtime Harness that carries a call runs its tools on the MCP
+# servers it is handed and knows nothing of skills, so this gateway serves the two skill tools to the call itself,
+# as one more server of the call's, and puts the list of skills in the call's instructions: what a typed turn on the
+# Realtime base does in its driver (runner/realtime_skills.py), by the same rules.
+_CALL_SKILLS_SERVER = "call-skills"
+# The claim a call's skills credential carries where a hosted server's credential names its record: no record is
+# named this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SKILLS_KEY = "realtime-call-skills"
+
+
+async def _realtime_call_skills(hid: str, sid: str = "", scripts: bool = False) -> tuple[list, list[dict]]:
+    """(the skills a call on this setup offers, [{name, reason}] for each of the setup's own it leaves out), read as a
+    typed turn reads them (_harness_plugins: the setup's skills, its enabled plugins' skills and the image's
+    built-ins, by the switches the setup sets). The image's built-ins are not named when they are left out: every
+    setup carries them, and those that run scripts always are on a call without run_command (the typed turn's rule,
+    _blocks_from_canonical). `scripts`: the call offers run_command, so a skill that carries scripts is offered."""
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        return [], []
+    _mcp, skills, _off_skills, off_tools, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+    offered, left = call_skills.read(skills, off_tools, frontmatter=_plugin_frontmatter, scripts=scripts)
+    try:
+        builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+    except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+        builtin = set()
+    return offered, [x for x in left if x["name"] not in builtin]
+
+
+async def _realtime_skills(hid: str, sid: str, until: float, shell: bool = False) -> dict:
+    """The setup's skills as call `sid` offers them (realtime_plane.Ports.skills): the list for its instructions, the
+    note its thread opens with when a skill is left out, and the server that answers load_skill, with a credential
+    for this setup and this call that lasts until the call's own limit (`until`). `shell`: the call offers
+    run_command, so a skill that carries scripts is offered too."""
+    offered, left = await _realtime_call_skills(hid, sid, scripts=shell)
+    out = {"offered": [s.name for s in offered], "left_out": left, "catalog": call_skills.catalog(offered),
+           "note": call_skills.note(left), "server": None}
+    if offered:
+        cred = _mint_hosted_cred(hid, sid, _CALL_SKILLS_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+        out["server"] = {"name": "skills", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER,
+                         "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}}
+    return out
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER, include_in_schema=False)
+async def call_skills_mcp(request: Request):
+    """The MCP server a voice call's skills are loaded from: load_skill, and read_skill_resource for a skill with a
+    reference file. Streamable HTTP, stateless, as the plugs server is. The credential names the setup and the call
+    and is good while the call is: it opens nothing after the hang-up, and nothing of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SKILLS_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if not rec or str(rec.get("harness_id") or "") != hid:
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "skills", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    # a call that offers run_command offers the skills that carry scripts, and says where each one's files are
+    shell = str(rec.get("rt_shell") or "") == "1"
+    offered, _left = await _realtime_call_skills(hid, sid, scripts=shell)
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": call_skills.tools(offered)})
+    text, failed = call_skills.run(offered, str(params.get("name") or ""), params.get("arguments") or {}, shell=shell)
+    return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+# run_command in a voice call (call_shell.py). The Realtime Harness runs a call's tools on the MCP servers it is handed,
+# beside this gateway and outside every sandbox, so it never runs a command: this gateway serves the tool as one more
+# server of the call's, and hands each command to the runner (POST /exec), which runs it as the task's session in the
+# task's workspace, the way it starts a turn's agent. A typed turn on the base runs its commands in its own driver
+# (runner/realtime_shell.py), in the same sandbox.
+_CALL_SHELL_SERVER = "call-shell"
+# The claim a call's shell credential carries where a hosted server's credential names its record: no record is named
+# this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SHELL_KEY = "realtime-call-shell"
+# What the runner said of itself at its GET /exec, kept a minute: {"at", "on", "why"}
+_RUNNER_SHELL: dict = {}
+# Each call's commands on this replica: {"lock" (one command at a time, and the end's checkpoint after the last),
+# "pace" (call_shell.Pace), "ready" (the task's workspace was restored for it), "marked" (the record says it changed)}
+_CALL_SHELL: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+_CALL_SHELL_MAX = 2000
+
+
+async def _runner_shell(session_id: str) -> tuple[bool, str]:
+    """Whether the runner runs a command for a task (its GET /exec), and its reason when it does not. A runner that
+    cannot be asked, or does not know the route, runs none."""
+    hit = _RUNNER_SHELL
+    if hit and time.monotonic() - hit["at"] < 60:
+        return hit["on"], hit["why"]
+    try:
+        r = await _sandbox("/exec", session_id, "GET")
+        doc = r.json() if r.status_code == 200 else None
+    except Exception:  # noqa: BLE001 — not asked is not on
+        doc = None
+    if not isinstance(doc, dict):
+        return False, call_shell.UNREACHABLE
+    on, why = bool(doc.get("available")), str(doc.get("reason") or "")[:300]
+    _RUNNER_SHELL.update(at=time.monotonic(), on=on, why=why or ("" if on else call_shell.NO_SANDBOX))
+    return on, _RUNNER_SHELL["why"]
+
+
+async def _realtime_shell(hid: str, call: str, session_id: str, until: float) -> dict:
+    """run_command as call `call` offers it (realtime_plane.Ports.shell): the server that runs a command in the sandbox
+    of the call's task, with a credential for this setup and this call that lasts until the call's own limit, when
+    the instance runs tasks in a sandbox and the setup does not disable the tool. Disabled, it is not offered and
+    nothing is said, as on a typed turn; with no sandbox, the call's thread says why."""
+    v = await _harness_vertex(hid)
+    if not v or call_shell.disabled(_realtime_disabled(v)):
+        return {"server": None, "note": ""}
+    on, why = await _runner_shell(session_id)
+    if not on:
+        return {"server": None, "note": call_shell.note(why)}
+    cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
+                       "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S}
+
+
+def _call_shell_state(call: str) -> dict:
+    st = _CALL_SHELL.get(call)
+    if st is None:
+        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False}
+        while len(_CALL_SHELL) > _CALL_SHELL_MAX:
+            _CALL_SHELL.popitem(last=False)
+    return st
+
+
+async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
+    """One run_command of a live call: (what the model reads, whether it is an error). Run only while the call is live
+    (never while it is being placed, never after it ended), one at a time for the call, at most call_shell.Pace's
+    count, in the task's own workspace, restored first as a turn's is when this replica has not yet."""
+    rec = await _vertex_get(call) or {}
+    if str(rec.get("status") or "") != realtime_plane.LIVE or realtime_plane.clock() >= realtime_plane._f(rec.get("rt_deadline")):
+        return call_shell.NOT_LIVE, True
+    hv = await _harness_vertex(hid)
+    if not hv or str(hv.get("deleted")) in ("1", "true", "True"):
+        return call_shell.NOT_LIVE, True
+    if call_shell.disabled(_realtime_disabled(hv)):
+        return f"The {call_shell.TOOL} tool is disabled on this setup.", True
+    got = call_shell.parse(arguments, ceiling=realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock() - 1)
+    if isinstance(got, str):
+        return got, True
+    command, seconds = got
+    session_id = str(rec.get("session_id") or "")
+    if not session_id:
+        return call_shell.NOT_LIVE, True
+    st = _call_shell_state(call)
+    why = st["pace"].take()
+    if why:
+        return why, True
+    org = str(hv.get("org") or "")
+    async with st["lock"]:
+        if not await _realtime_call_open(call) or str((await _vertex_get(call) or {}).get("status") or "") != realtime_plane.LIVE:
+            return call_shell.NOT_LIVE, True
+        first = not st["ready"]
+        if first:
+            # the task's workspace, as a turn finds it: restored from its checkpoint unless this runner holds it
+            restored: dict = {}
+            async with _ws_change_lock(session_id):
+                await _hydrate(session_id, restored)
+            if restored.get("hydrate_failed_with_checkpoint") or not restored.get("hydrated"):
+                print(f"[realtime] a call's command did not run sid={call}: the workspace was not restored "
+                      f"({_hydrate_reason(restored)})", flush=True)
+                return call_shell.RESTORE_FAILED, True
+            st["ready"] = True
+        # the setup's literal variables only: a value from a secret reference never reaches a command, which has no
+        # network to use it on, and whose output the model reads (the runner leaves out every credential-shaped name too)
+        env, secret = await _harness_env(hv, org, {})
+        body: dict = {"command": command, "timeout_seconds": seconds,
+                      "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if first:
+            # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
+            _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)
+            off = set(suppressed or [])
+            body["skills"] = [x for x in skills if isinstance(x, dict) and (x.get("name") or x.get("id")) not in off]
+        if not st["marked"]:
+            # said before the command runs: one that wrote and then could not answer still changed the workspace
+            st["marked"] = await _realtime_put(call, {"rt_workspace_changed": "1"})
+        try:
+            async with _ws_change_lock(session_id):
+                r = await _sandbox("/exec", session_id, "POST", body=body)
+        except Exception as e:  # noqa: BLE001 — said to the model; nothing else of the call stops
+            return f"The command could not be run just now ({type(e).__name__}).", True
+        try:
+            doc = r.json()
+        except ValueError:
+            doc = {}
+        if r.status_code != 200 or not isinstance(doc, dict):
+            detail = str((doc or {}).get("detail") or "") if isinstance(doc, dict) else ""
+            return f"The command was not run: {detail[:300] or f'HTTP {r.status_code}'}.", True
+        return str(doc.get("text") or ""), False
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER, include_in_schema=False)
+async def call_shell_mcp(request: Request):
+    """The MCP server a voice call's run_command is served from. Streamable HTTP, stateless, as the plugs server is.
+    The credential names the setup and the call: it lists the tool while the call is being placed or is live, runs a
+    command only while it is live, and opens nothing after the hang-up, nor anything of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SHELL_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if (not rec or str(rec.get("harness_id") or "") != hid or str(rec.get("rt_shell") or "") != "1"
+            or str(rec.get("rt_relayed") or "") != "1"):
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "shell", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": [call_shell.tool()]})
+    name = str(params.get("name") or "")
+    if name != call_shell.TOOL:
+        return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
+    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {})
+    return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+async def _realtime_workspace(call: str, rec: dict) -> None:
+    """Once a call has ended (realtime_plane.Ports.workspace): the task's workspace its commands changed is checkpointed,
+    as a turn's end checkpoints it, so the files they wrote are the task's files, listed and downloaded like a turn's,
+    and the next turn or call starts from them. After the command still running, if one is. Raises when it could not
+    be kept: the end logs it, and the live workspace still holds the files."""
+    st = _CALL_SHELL.get(call)
+    try:
+        v = await _vertex_get(call) or rec
+    except Exception:  # noqa: BLE001 — the record the end holds says as much
+        v = rec
+    session_id = str(v.get("session_id") or "")
+    try:
+        if str(v.get("rt_workspace_changed") or "") != "1" or not session_id:
+            return
+        out = {"tenant": str(v.get("tenant") or "")}
+        async with (st["lock"] if st else contextlib.nullcontext()):
+            await _checkpoint(session_id, out)
+        if out.get("checkpoint_error") or out.get("checkpoint_skipped_hydrate_failed"):
+            raise RuntimeError(str(out.get("checkpoint_error") or "the workspace was not restored"))
+        print(f"[realtime] the workspace of a call was kept sid={call} session={session_id} "
+              f"bytes={out.get('checkpoint_bytes') or 0}", flush=True)
+    finally:
+        _CALL_SHELL.pop(call, None)
+
+
+async def _realtime_call_open(sid: str) -> bool:
+    """Whether a voice call's plugs credential still opens the plugs server: the call is being placed or is
+    live, and within its limit. One read of the call's record; an unread record opens nothing."""
+    try:
+        v = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not open
+        return False
+    return bool(v) and str(v.get("kind") or "") == realtime_plane.KIND and str(v.get("rt_open")) == "1" \
+        and str(v.get("status") or "") in (realtime_plane.LIVE, "minting") \
+        and realtime_plane.clock() < realtime_plane._f(v.get("rt_deadline"))
+
+
+# What a relayed call's turn keeps of each item the harness recorded. A turn is what was SAID and which tools
+# were called, so it is read in the session's conversation as a text turn is; audio is never kept.
+_REALTIME_TURNS_MAX = 400               # turns of one call (a 30 minute call has far fewer)
+_REALTIME_TEXT_MAX = 20000              # characters of one thing said, one tool's arguments or one tool's answer
+_REALTIME_TURN_STATUS = {"completed": "completed", "incomplete": "incomplete", "failed": "failed"}
+
+
+def _realtime_said(content, kinds: tuple[str, ...]) -> str:
+    if isinstance(content, str):
+        return content[:_REALTIME_TEXT_MAX]
+    return "".join(str(c.get("text") or "") for c in content or []
+                   if isinstance(c, dict) and c.get("type") in kinds)[:_REALTIME_TEXT_MAX]
+
+
+def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
+    """(input, output) of one turn as this gateway's response records hold them: the person's words as input
+    text, the model's as output text, each tool call and its answer. Anything else an item carries is dropped."""
+    said = "".join(_realtime_said(i.get("content"), ("input_text", "text")) for i in turn.get("input") or []
+                   if isinstance(i, dict) and i.get("type", "message") == "message")[:_REALTIME_TEXT_MAX]
+    inp = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": said}]}] if said else []
+    out: list[dict] = []
+    for n, i in enumerate(turn.get("output") or []):
+        if not isinstance(i, dict):
+            continue
+        kind = i.get("type")
+        if kind == "message":
+            text = _realtime_said(i.get("content"), ("output_text", "text"))
+            if text:
+                out.append({"id": f"msg_{rid.removeprefix('resp_')}_{n}", "type": "message", "status": "completed",
+                            "role": "assistant", "content": [{"type": "output_text", "text": text, "annotations": []}]})
+        elif kind == "function_call":
+            args = i.get("arguments")
+            out.append({"type": "function_call", "call_id": str(i.get("call_id") or "")[:200], "name": str(i.get("name") or "")[:200],
+                        "arguments": (args if isinstance(args, str) else json.dumps(args, default=str))[:_REALTIME_TEXT_MAX]})
+        elif kind == "function_call_output":
+            # the tool's own answer, as the call's stream shows it (realtime_plane.answer_of)
+            out.append({"type": "function_call_output", "call_id": str(i.get("call_id") or "")[:200],
+                        "output": realtime_plane.answer_of(i.get("output"))[:_REALTIME_TEXT_MAX]})
+    return inp, out
+
+
+# What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
+# of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
+_REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
+_REALTIME_KEPT: dict[str, str] = {}
+_REALTIME_KEPT_MAX = 5000
+
+
+async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
+    """A relayed call's turns as response records of the session the call belongs to (its record's session_id; a
+    call that is a session of its own, its own), oldest first, so the call reads in the session's conversation as a
+    typed task does: who said what, which tools ran and what they answered, the model and the status.
+
+    Called as each turn completes (the call's follower) and once more when the call ends, with every final turn
+    the harness has recorded so far. A turn's id is derived from the call and the harness's id for it
+    (realtime_plane.turn_id), so a turn written again is the same response, and one whose record already says the
+    same is not written at all. The first turn follows the session's last response before the call, and each the
+    one before it. A turn with nothing said and nothing called is not a turn of the conversation. Raises when a
+    record cannot be written: the caller logs it, and the call stays ended and metered."""
+    session_id = str(rec.get("session_id") or sid)
+    org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
+    at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
+    turns = [t for t in (responses or [])[:_REALTIME_TURNS_MAX] if isinstance(t, dict)]
+    notice = str(rec.get("rt_notice") or "")
+    if notice:
+        # the call's note (the skills it left out, and why) opens its thread, as the call's stream opens with it
+        # (realtime_plane.CallStream.opening): one message under the call's own id for it, said before any turn
+        turns.insert(0, {"id": realtime_plane.NOTICE_TURN, "status": "completed", "created_at": at, "input": [],
+                         "output": [{"type": "message", "role": "assistant",
+                                     "content": [{"type": "output_text", "text": notice}]}], "usage": None,
+                         "model": model, "_notice": True})
+    for turn in turns:
+        rid = realtime_plane.turn_id(sid, str(turn.get("id") or ""))
+        inp, out = _realtime_turn_items(turn, rid)
+        if not inp and not out:
+            continue
+        try:
+            born = float(turn.get("created_at") or 0)
+        except (TypeError, ValueError):
+            born = 0.0
+        at = max(born, at + 0.001)                      # in the order they were said, whatever the harness's clock says
+        usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else None
+        # a turn cut off by the caller or by the hang-up is cancelled, as the harness says; one it never closed too
+        status = _REALTIME_TURN_STATUS.get(str(turn.get("status") or ""), "cancelled")
+        stored = {"id": rid, "object": "response", "created_at": int(at), "status": status, "error": None,
+                  "served_model": str(turn.get("model") or "") or model or None, "reasoning": None,
+                  "incomplete_details": None, "previous_response_id": prev, "model": model, "store": True, "output": out,
+                  # the provider's own count for the turn, or none: never a zero it did not report
+                  "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}
+                            if usage else None),
+                  "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
+                               "realtime_turn": str(turn.get("id") or "")[:80],
+                               **({"notice": True} if turn.get("_notice") else {})},
+                  "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
+                  "_realtime": True, "_created_ms": int(at * 1000)}
+        sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
+        if _REALTIME_KEPT.get(rid) == sig:
+            prev = rid                                  # kept by this process as it is now: nothing to read or write
+            continue
+        try:
+            had = await _resp_get(rid)
+        except Exception:  # noqa: BLE001 — unread: written again, which changes nothing
+            had = None
+        if isinstance(had, dict) and all(had.get(k) == stored[k] for k in _REALTIME_TURN_SAME):
+            _REALTIME_KEPT[rid] = sig
+            prev = rid
+            continue
+        # when it ended: the first time it was kept final, which a later write of the same turn keeps
+        stored["_completed_at"] = (had.get("_completed_at") if isinstance(had, dict) and had.get("status") == status
+                                   and had.get("_completed_at") else time.time())
+        _resp_cache_forget(rid)
+        if not await _blob_put(f"responses/{rid}.json", json.dumps(stored, default=str).encode(), kb=RESP_BLOB_KB):
+            raise RuntimeError("a turn's record was refused")
+        await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
+                                                  "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
+        _REALTIME_KEPT[rid] = sig
+        while len(_REALTIME_KEPT) > _REALTIME_KEPT_MAX:
+            _REALTIME_KEPT.pop(next(iter(_REALTIME_KEPT)))
+        prev = rid
+
+
+_REALTIME_AZURE = realtime_plane.AzureRealtime(lambda: _integrations_doc(), sign_in=lambda conn: _entra_token(conn))
+# A call on a Gemini Live model is minted on the instance's Google AI Studio connection (an ephemeral token per
+# connection of the call); the harness relays it like any other. The connection is the one the model map routes the
+# model to, as for a typed turn on the same setup.
+async def _realtime_route_of(model: str) -> str:
+    return str((await _effective_model_map()).get(model) or "")
+
+
+_REALTIME_GEMINI = realtime_plane.GeminiRealtime(lambda: _integrations_doc(), routed=lambda m: _realtime_route_of(m))
+if realtime_plane.PROVIDER not in ("azure", "harness"):
+    print(f"[realtime] HR_REALTIME_PROVIDER is {realtime_plane.PROVIDER!r}, which is neither azure nor harness: "
+          "calls are relayed by the harness", flush=True)
+# The harness relays every call; AzureRealtime is what it asks for a provider credential per connection. Set to
+# "azure", the instance keeps the direct provider, which places no call of a realtime setup (NEEDS_HARNESS).
+REALTIME = realtime_plane.Service(
+    _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
+    realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
+                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI),
+    realtime_plane.Ports(
+        plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
+        card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",
+        reach=lambda *a: _realtime_reach(*a), usage=lambda *a, **k: _report_usage(*a, **k),
+        lock=lambda *a: _realtime_lock(*a), unlock=lambda *a: _realtime_unlock(*a),
+        live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
+        servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
+        spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
+        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a)))
+_REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
+
+
+def _realtime_spawn(coro) -> None:
+    """Run a call's follower beside the request that placed it (realtime_plane.Service.follow)."""
+    t = asyncio.get_running_loop().create_task(coro)
+    _REALTIME_TASKS.add(t)
+    t.add_done_callback(_REALTIME_TASKS.discard)
+
+
+async def _realtime_caller(request: Request) -> dict:
+    """The caller of a voice call (_principal, as a turn's), on an instance that serves them."""
+    p = await _principal(request)
+    if not p.get("org"):
+        raise HTTPException(400, "no org resolved for this principal")
+    if not realtime_plane.enabled():
+        raise uhp_error(403, "realtime_not_enabled", realtime_plane.NOT_OPEN)
+    return p
+
+
+_TURN_RUNNING = ("running", "starting", "queued")
+
+
+async def _realtime_typed_turn(sid: str, prompt: str) -> str:
+    """A typed turn on a Realtime setup's session, which calls may share: refused while a call is live on it (one
+    thing talks to the model at a time), and given what was said in its calls since its last typed turn. The base
+    replays a session from its own record (runner/realtime_driver.py), which holds typed turns only, so without
+    this a question typed after a call would be asked of a model that never heard the call."""
+    v = await _vertex_get(sid) or {}
+    if not str(v.get("rt_call") or ""):
+        return prompt
+    if await REALTIME.live_call(v):
+        raise uhp_error(409, "session_busy", "A call is live on this task. Type once it has ended.",
+                        "metadata.session_id")
+    turns = (await _session_turns_data(sid)).get("turns") or []
+    spoken: list[dict] = []
+    for t in reversed(turns):
+        if not t.get("realtime"):
+            break
+        spoken.append(t)
+    return _history_prompt(list(reversed(spoken)), prompt) if spoken else prompt
+
+
+async def _realtime_context(sid: str) -> tuple[str, str | None]:
+    """What was said in a session before a call that continues it, as the block a follow-up on a base that cannot
+    resume reads (_history_prompt), and its last response: the call's first turn follows it."""
+    data = await _session_turns_data(sid, strict=True)
+    block = _history_prompt(data.get("turns") or [], "", max_bytes=realtime_plane.CONTEXT_MAX)
+    return block.strip(), (str(data.get("last_response_id") or "") or None)
+
+
+async def _realtime_call_model(asked: str | None, org: str) -> str:
+    """The model a call asked for, checked before anything is made for it: one a call can be placed on
+    (realtime_plane.PRICES) and one the realtime base offers here as available, in the view every model picker reads
+    (GET /v1/models, _harness_models_view): a connection this instance has serves it. Anything else is 422
+    `model_unavailable` naming `model`, as a typed turn's model nothing serves is. "" when the call asked for none:
+    the setup's own model then (realtime_plane.call_model)."""
+    m = str(asked or "").strip()
+    if not m:
+        return ""
+    kind = realtime_plane.KIND
+    offered = m in realtime_plane.PRICES and any(
+        x.get("id") == m and x.get("available")
+        for x in (await _harness_models_view({}, kind, await _servable_models(org, kind))).get("models") or [])
+    if not offered:
+        raise uhp_error(422, "model_unavailable", realtime_plane.model_unavailable(m), "model")
+    return m
+
+
+@app.post("/v1/harnesses/{harness_id}/realtime/sessions", status_code=201, include_in_schema=False)
+async def realtime_session_create(harness_id: str, request: Request,
+                                  body: realtime_plane.SessionBody | None = None) -> dict:
+    """A voice call on a Realtime setup, checked as a turn on it is: the harness the caller's organization's, not
+    deleted, and in a workspace the caller reaches (_harness_in_reach, _turn_harness_owned). A built-in base has
+    no record, so no call; a setup on another base takes none (409 realtime_base_only).
+
+    The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
+    the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
+    with a call already live, or a typed turn running, is busy (409 session_busy).
+
+    `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
+    each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
+    a task on another model than the task's last call starts from what was said in it all the same: the
+    conversation reaches the model as the call's instructions, whatever model said it."""
+    body = body or realtime_plane.SessionBody()
+    p = await _realtime_caller(request)
+    hv = await _harness_in_reach(p, harness_id)
+    _turn_harness_owned(p, hv)
+    if _backend_of_harness(hv) != realtime_plane.KIND:
+        raise uhp_error(409, "realtime_base_only", realtime_plane.BASE_ONLY, "harness_id")
+    if not REALTIME.relays():
+        raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
+    org, member = str(p.get("org") or ""), str(p.get("member") or "")
+    # the model first: a call refused for its model makes no task and takes no lock
+    body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
+    asked = str(body.session_id or "").strip()
+    context, prev, fresh = "", None, not asked
+    if asked:
+        _org, v = await _owned_session(request, asked)
+        if str(v.get("harness_id") or "") != harness_id:
+            raise uhp_error(404, "session_not_found", "No session of this setup with that id.", "session_id")
+        sid = asked
+    else:
+        sid, _ = await _resp_resolve_session(org, member, None, realtime_plane.KIND, harness_id=harness_id,
+                                             harness_name=str(hv.get("name") or ""),
+                                             workspace=str(p.get("workspace") or ""), caller=p)
+        v = await _vertex_get(sid) or {}
+    claim = f"realtime-session::{sid}"
+    if not await _realtime_lock(claim, 60):
+        raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+    try:
+        if not fresh:
+            v = await _vertex_get(sid) or v
+            if await REALTIME.live_call(v):
+                raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+            if {str(v.get("status") or ""), str(v.get("turn_status") or "")} & set(_TURN_RUNNING):
+                raise uhp_error(409, "session_busy", realtime_plane.TURN_BUSY, "session_id")
+            context, prev = await _realtime_context(sid)
+        out = await REALTIME.create(p, harness_id, hv, body, acting_for=member[:200], session_id=sid,
+                                    context=context, prev=prev, workspace=str(v.get("workspace") or ""))
+    except BaseException:
+        if fresh:
+            # a new task the call never started in holds nothing: it is not left in the lists as an empty one
+            await _vertex_upsert(sid, {"status": "failed", "end_reason": "call not started"})
+        raise
+    finally:
+        await _realtime_unlock(claim)
+    return {**out, "continued": not fresh}
+
+
+@app.get("/v1/sessions/{sid}/events", include_in_schema=False)
+async def session_events(sid: str, request: Request):
+    """A session's call as it happens (SSE), read as the session's other reads are (_owned_session). While a call
+    is live on the session: the call from its first event, as the same Responses events a streamed text turn
+    sends, one turn after another, with what the caller said as realtime.input_transcript.done, ending with
+    realtime.session.ended (realtime_plane.CallStream). With no call live: realtime.session.ended at once.
+    A comment line every 15 s keeps a quiet call's stream open."""
+    p = await _principal(request)
+    _org, v = await _owned_session(request, sid)
+    gen = REALTIME.stream(p, sid, v)
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for ev in gen:
+                await q.put(ev)
+        except Exception as e:  # noqa: BLE001 — the stream ends; a client opens it again
+            print(f"[realtime] a session's events stopped sid={sid}: {type(e).__name__}", flush=True)
+        finally:
+            await q.put(None)
+
+    async def body():
+        task = asyncio.create_task(pump())
+        try:
+            yield ": connected\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if ev is None:
+                    return
+                yield f"data: {json.dumps(ev, default=str)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(body(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+@app.post("/v1/realtime/sessions/{sid}/tool-calls", include_in_schema=False)
+async def realtime_tool_call(sid: str, body: realtime_plane.ToolCallBody, request: Request) -> dict:
+    p = await _realtime_caller(request)
+    await _owned_session(request, sid)                     # the gateway's own rule for a session named by id
+    return await REALTIME.tool_call(p, sid, body)          # and the call's own checks: realtime_plane.Service._own
+
+
+@app.post("/v1/realtime/sessions/{sid}/end", include_in_schema=False)
+async def realtime_session_end(sid: str, request: Request) -> dict:
+    p = await _principal(request)        # no switch check: a call that started is always ended and metered
+    if not p.get("org"):
+        raise HTTPException(400, "no org resolved for this principal")
+    await _owned_session(request, sid)
+    return await REALTIME.end(p, sid)
+
+
+@app.post("/v1/realtime/upstream", include_in_schema=False)
+async def realtime_upstream(request: Request) -> dict:
+    """A provider credential for one connection of a relayed call, asked by the harness that carries it. The
+    caller is nobody's sign-in or API key: it is the holder of the token this gateway made for that one call
+    when it placed it (_mint_realtime_upstream), and the token names the call, so the path does not. No switch
+    check, as on the end: a call that started goes on."""
+    sid = _verify_realtime_upstream(_broker_token(request))
+    if not sid:
+        raise uhp_error(401, "invalid_credential", "The credential is not valid for a call.")
+    return await REALTIME.upstream(sid)
+
+
+@app.on_event("startup")
+async def _start_realtime_sweep() -> None:
+    """The sweep runs whatever the switch says: a call placed before the switch went off is still ended and
+    metered. With no call open it reads the open calls, takes no lock and asks no provider or harness anything."""
+    _spawn_forever("realtime-sweep", REALTIME.sweep_forever)

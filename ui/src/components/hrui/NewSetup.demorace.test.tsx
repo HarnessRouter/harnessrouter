@@ -9,6 +9,7 @@ const mockBases: { value: Record<string, unknown> | null } = { value: null };
 const mockRuns: { models: string[] } = { models: ['claude-sonnet'] };
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 jest.mock('@/lib/harness', () => ({
+  isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: null }),
   gw: jest.fn(),
   offeredOob: (b: Record<string, unknown> | null) => (b ? [{ id: 'claude-code', name: 'Claude Code' }] : []),
   oobById: (id: string) => ({ id }),

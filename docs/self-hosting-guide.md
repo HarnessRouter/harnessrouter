@@ -1175,6 +1175,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 | `HR_WORKSPACE_TTL_HOURS` | `72` | Idle session workspaces are removed after this. They rehydrate from their checkpoint, so this costs time, not work. `0` keeps them forever. |
 | `HR_RELAY_UPSTREAM_TIMEOUT_S` | `600` | How long one model call may go without sending anything before the task is told the provider did not answer. Several model APIs send nothing while a model thinks (OpenAI's Chat Completions sends nothing at all), so a shorter wait cuts long thinking off. Lower it only if you would rather end a stuck call sooner than wait out a long think. It was `180` in 0.31.0 only. |
 | `HR_ENTRA_AUTHORITY` | `https://login.microsoftonline.com` | Where an Azure connection that signs in with Microsoft Entra asks for its token. A sovereign cloud names its own. |
+| `HR_REALTIME` | off | `1` serves voice calls on Realtime setups: a call is a task of the setup, relayed by the Realtime Harness beside the gateway (needs `realtime` in `HR_BACKENDS` and `HR_REALTIME_HARNESS_PUBLIC_URL`), streamed while it happens and kept turn by turn. Off, placing one answers `403`. See [Voice calls](realtime.md#voice-calls). |
 | `HARNESS_RESP_HOLD_S` | `3` | How long the gateway lets the runner hold a request for a turn's events. `0` asks every 1.2 s as before 0.30.1. |
 | `HARNESS_INTERNAL_KEY` | generated | Per-container; never leaves the process tree. |
 
@@ -1547,3 +1548,12 @@ Set `HR_BACKENDS=roder` for a Roder-only installation. Roder uses its native app
 and a Responses connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, or a custom
 endpoint with `api_format=responses`). See [Roder setup and verification](roder.md) for
 installation, session state, tool policy, MCP, and qualification limits.
+
+### Realtime Harness
+
+Add `realtime` to `HR_BACKENDS` to install the Realtime Harness, which runs a text turn on a
+realtime speech model. It is opt-in, and needs an Azure OpenAI connection with an API key. It is
+not a coding agent: its tools are the harness's MCP servers' and `run_command`, one shell command in
+the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
+[Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
+and what is not measured yet.
