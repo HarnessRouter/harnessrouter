@@ -295,6 +295,22 @@ async def test_an_upgraded_group_keeps_its_approval_settings_harness_and_last_me
     assert await core.group_migrated(acct["id"], OLD, NEW, "Ops", keep=3) == ""      # a redelivery does nothing
 
 
+async def test_an_upgrade_moves_the_last_messages_with_their_files(g, clock):
+    """A moved message keeps its attachments (SaaS #408, HAR-158): a file's ref is the bot's own, so a turn on the new
+    id still fetches it. A message without any gets none."""
+    acct = await _account()
+    await core.decide_peer(acct["id"], "group", OLD, "allowed", OWNER)
+    photo = {"kind": "photo", "ref": "AgAD-ref", "uid": "u1", "name": "shot.jpg", "mime": "image/jpeg", "size": 1200}
+    await core.store_message(acct["id"], chat_id=OLD, message_id="10", thread_key="msg:10",
+                             sender={"platform_id": "501", "label": "Ana"}, text="see this", files=[photo])
+    clock["now"] += 1
+    await core.store_message(acct["id"], chat_id=OLD, message_id="11", thread_key="msg:11",
+                             sender={"platform_id": "501", "label": "Ana"}, text="no file")
+    assert await core.group_migrated(acct["id"], OLD, NEW, "Ops", keep=50) == "allowed"
+    moved = await core.recent_messages(acct["id"], NEW, 50)
+    assert [(m["text"], m["files"]) for m in moved] == [("see this", [photo]), ("no file", [])]
+
+
 async def test_an_upgrade_never_lets_a_blocked_group_in_and_never_overrides_a_decision_on_the_new_id(g, clock):
     acct = await _account()
     await core.decide_peer(acct["id"], "group", OLD, "blocked", OWNER)
