@@ -12,6 +12,11 @@ the turn (_child_env: none of the runner's own secrets). A command here runs the
                  with a credential for that one call, and the gateway asks the runner (server.py, POST /exec), which
                  runs the command as the session, in the session's workspace, as it starts a turn
 
+Either way a command runs with the setup's environment when it names one, as every base's shell does: on a typed turn
+the runner put the layer's variables in the driver's environment (environments.apply_env), which a command inherits;
+on a call the gateway names the environment on each command and /exec applies the same layer. The layer is files and
+packages, never a way out: the filter and the scrub below hold for it as for everything else.
+
 Never anywhere else. On an instance with no sandbox (neither HR_SESSION_UIDS nor HR_SANDBOX_PER_SESSION) the tool is not
 offered and the reason is said; nothing falls back to the runner's or the gateway's own host.
 

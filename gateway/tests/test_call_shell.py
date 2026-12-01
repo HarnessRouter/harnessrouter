@@ -88,3 +88,22 @@ def test_the_folder_is_the_runners_own_rule_for_a_skills_name():
     for name in ("dice roller!", "a/b", "../up", "kebab-case_ok", "", "  "):
         assert call_skills.folder_of(name) == ".harness/skills/" + rs._skill_dir_name(name), name
     assert call_skills.folder_line(".harness/skills/x") == __import__("realtime_skills").folder_line(".harness/skills/x")
+
+
+# ── the setup's environment ─────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("entry", ["", "python3 render.py --episode <id>"])
+def test_a_calls_instructions_say_the_environment_in_a_typed_turns_words(entry):
+    """A typed turn's instructions on the base carry the section every base's instruction file does
+    (runner/environments.py doc_section); a call's say it in the same words, from the gateway."""
+    import environments
+    applied = {"id": "henv_x", "slug": "content-studio", "path": "/env/content-studio", "version": 2, "entry": entry}
+    assert cs.environment_section(applied) == "\n".join(environments.doc_section(applied)).strip()
+    assert ("How the project is run" in cs.environment_section(applied)) is bool(entry)
+    assert cs.environment_section(None) == "" == "\n".join(environments.doc_section(None))
+
+
+def test_a_command_refused_for_its_environment_says_why_by_the_code_a_typed_turn_is_refused_with():
+    assert cs.environment_refusal("environment_not_ready") == f"The command was not run: {cs.ENV_NOT_READY}."
+    assert cs.environment_refusal("environment_not_found") == f"The command was not run: {cs.ENV_GONE}."
+    assert cs.environment_refusal("") == cs.environment_refusal("environment_unavailable") == \
+        f"The command was not run: {cs.ENV_UNREAD}."
