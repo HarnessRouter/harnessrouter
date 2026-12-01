@@ -154,14 +154,55 @@ def refuse_media(adapters) -> None:
         setattr(adapters, name, refused)
 
 
-def load_vimax(src: str):
-    """ViMax's modules, from its source tree. Its modules are top-level names there, as its own entry
-    points import them."""
-    if src and src not in sys.path:
+def source_dir() -> str:
+    """Where the installed ViMax keeps its code: `vimax_package/app` beside its `vimax_cli` module, the
+    folder its own command runs its entry points from. "" when ViMax is not installed in this interpreter."""
+    import importlib.util
+    spec = importlib.util.find_spec("vimax_cli")
+    if spec is None or not spec.origin:
+        return ""
+    app = pathlib.Path(spec.origin).resolve().parent / "vimax_package" / "app"
+    return str(app) if (app / "agent_runtime").is_dir() else ""
+
+
+def load_vimax(src: str = ""):
+    """ViMax's modules. They are top-level names in its code folder (agent_runtime, pipelines, tools), as
+    its own entry points import them, so that folder goes first on the path: `src` when the job names
+    one (a source tree, for a test or an operator's override), the installed package's otherwise."""
+    src = src or source_dir()
+    if not src:
+        raise RuntimeError("ViMax is not installed in this interpreter")
+    if src not in sys.path:
         sys.path.insert(0, src)
     import agent_runtime
     from agent_runtime import prompts, vimax_adapters
     return agent_runtime, prompts, vimax_adapters
+
+
+def check(src: str = "") -> str:
+    """Everything this driver takes from ViMax, looked for by name: what an install runs before it calls
+    the base installed, so a ViMax this driver was not written for fails there and not on a turn.
+    -> the folder ViMax was loaded from."""
+    import tempfile
+    agent_runtime, prompts, adapters = load_vimax(src)
+    refuse_media(adapters)
+    with tempfile.TemporaryDirectory() as tmp:
+        loop = agent_runtime.build_runtime(tmp, llm=object())
+        missing = [what for what, there in (
+            ("AgentLoop.history", isinstance(getattr(loop, "history", None), list)),
+            ("AgentLoop.stream_events", callable(getattr(loop, "stream_events", None))),
+            ("PromptBuilder.prompt_dir", hasattr(loop.prompt_builder, "prompt_dir")),
+            ("PromptBuilder.build_parts", callable(getattr(loop.prompt_builder, "build_parts", None))),
+            ("PromptPart", callable(getattr(prompts, "PromptPart", None))),
+            ("ToolRegistry._specs", isinstance(getattr(loop.tool_registry, "_specs", None), dict)),
+            ("ToolRegistry._aliases", isinstance(getattr(loop.tool_registry, "_aliases", None), dict)),
+            ("ToolRegistry.resolve_name", callable(getattr(loop.tool_registry, "resolve_name", None))),
+            ("the vimax_render_video tool", "vimax_render_video" in getattr(loop.tool_registry, "_specs", {})),
+            ("its prompts", (pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts" / "agent.md").is_file()),
+        ) if not there]
+    if missing:
+        raise RuntimeError("this driver was written for another ViMax: no " + ", ".join(missing))
+    return str(pathlib.Path(agent_runtime.__file__).resolve().parents[1])
 
 
 def runtime_for(job: dict, cwd: pathlib.Path, llm=None):
@@ -312,9 +353,16 @@ def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None) -> d
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--check"]:
+        try:
+            print(check(argv[1] if len(argv) > 1 else ""))
+        except Exception as exc:  # noqa: BLE001 - the install reads the sentence
+            print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
     raw = argv[0] if len(argv) == 1 else os.environ.pop("HR_DRIVER_JOB", "") if not argv else ""
     if not raw:
-        print("usage: vimax_driver.py '<job json>' (or the job in HR_DRIVER_JOB)", file=sys.stderr)
+        print("usage: vimax_driver.py '<job json>' (or the job in HR_DRIVER_JOB), or --check", file=sys.stderr)
         return 2
     job = json.loads(raw)
     try:

@@ -29,13 +29,16 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-SRC = os.environ.get("HR_VIMAX_SRC", "")
+import vimax_driver as drv  # noqa: E402
+
+# ViMax's code: a tree named in HR_VIMAX_SRC, else the package installed in this interpreter
+SRC = os.environ.get("HR_VIMAX_SRC", "") or drv.source_dir()
 if not SRC or not (pathlib.Path(SRC) / "agent_runtime" / "loop.py").is_file():
-    pytest.skip("ViMax's source is not here (HR_VIMAX_SRC): it is installed in a venv of its own", allow_module_level=True)
+    pytest.skip("ViMax is not here: it is installed in a venv of its own (or name a tree in HR_VIMAX_SRC)",
+                allow_module_level=True)
 sys.path.insert(0, SRC)
 pytest.importorskip("agent_runtime", reason="ViMax's dependencies are installed in a venv of its own, not here")
 
-import vimax_driver as drv  # noqa: E402
 from agent_runtime.llm import AssistantMessage  # noqa: E402
 from agent_runtime.models import ToolCall  # noqa: E402
 
@@ -342,3 +345,15 @@ def test_a_sigterm_ends_the_turn_as_incomplete_with_its_request_kept(tmp_path):
     assert events[-1]["subtype"] == "incomplete" and events[-1]["reason"] == "cancelled"
     saved = json.loads(drv.history_path(tmp_path, events[-1]["session_id"]).read_text(encoding="utf-8"))
     assert saved == [{"role": "user", "content": "a film about a fox"}, {"role": "assistant", "content": drv.STOPPED_NOTE}]
+
+
+def test_the_install_check_finds_everything_the_driver_takes_from_vimax():
+    assert pathlib.Path(drv.check(SRC)) == pathlib.Path(SRC).resolve()
+
+
+def test_the_install_check_says_what_another_vimax_lacks(monkeypatch):
+    agent_runtime, prompts, adapters = drv.load_vimax(SRC)
+    monkeypatch.delattr(prompts, "PromptPart")
+    with pytest.raises(RuntimeError) as e:
+        drv.check(SRC)
+    assert "PromptPart" in str(e.value)

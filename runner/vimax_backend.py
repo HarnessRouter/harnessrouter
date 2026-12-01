@@ -30,9 +30,10 @@ import re
 PROVIDERS = {"openai", "openai-api", "tokenrouter"}
 DEFAULT_MODEL = os.environ.get("VIMAX_DEFAULT_MODEL", "gpt-6.1-sol")
 PYTHON = os.environ.get("HR_VIMAX_PYTHON", "/data/agent-tools/vimax-venv/bin/python")
-# ViMax's source tree at the pinned commit: its modules are top-level names in it (agent_runtime,
-# pipelines, tools), which is how its own entry points import them.
-SRC = os.environ.get("HR_VIMAX_SRC", "/data/agent-tools/vimax-src")
+# Where ViMax's code is, when it is not the package installed in that venv: "" by default, and the
+# driver finds the installed one itself (vimax_driver.source_dir). An operator who runs a source tree
+# names it here.
+SRC = os.environ.get("HR_VIMAX_SRC", "")
 DRIVER = str(pathlib.Path(__file__).with_name("vimax_driver.py"))
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 # ViMax's own switches a harness's environment must not carry into the turn: its shell tool is off on
