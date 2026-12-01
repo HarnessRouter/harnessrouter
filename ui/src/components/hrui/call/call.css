@@ -1,27 +1,57 @@
-/* The call sheet (CallSheet.tsx), on the console's sheet (.sheet, .sheet-top, .sheet-actions) and its tokens, so
-   dark mode follows. What the sheets before it have no drawing for: the line that says where the call stands, why it
-   ended or failed, and the transcript, a list like the MCP sheet's tools (a hairline box on the surface tone). The
-   foot is the confirm sheets' (.del-act): the actions at its right end. On a phone the shared rules make it the
-   bottom sheet; the transcript keeps its own scroll there, so Hang up never leaves the screen. */
-#hrui .call-sheet .sheet-top .sub{margin-bottom:16px}
-#hrui .call-state{display:flex;align-items:center;gap:9px;margin:0;font-size:15px;font-weight:600;color:var(--fg);
-  font-variant-numeric:tabular-nums;min-height:22px}
-#hrui .call-state .dot{width:8px;height:8px}
-#hrui .call-note{margin:6px 0 0;font-size:14px;line-height:1.5;color:var(--muted);text-wrap:pretty}
-#hrui .call-note.bad{color:var(--bad)}
-#hrui .call-log{list-style:none;margin:14px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:12px;
-  background:var(--surface);height:clamp(168px,34vh,300px);overflow:auto;display:flex;flex-direction:column;gap:12px}
-#hrui .call-log:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#hrui .call-said{display:grid;gap:2px;min-width:0}
-#hrui .call-who{font-size:12px;font-weight:600;color:var(--muted)}
-#hrui .call-said.you .call-who{color:var(--accent)}
-#hrui .call-text{font-size:14px;line-height:1.5;color:var(--fg);overflow-wrap:anywhere;white-space:pre-wrap}
-#hrui .call-tool{display:flex;align-items:baseline;gap:8px;font-size:13px;color:var(--muted);min-width:0;overflow-wrap:anywhere}
-#hrui .call-tool .dot{position:relative;top:-1px}
-#hrui .call-tool b{font-weight:500;color:var(--fg)}
-#hrui .call-where{color:var(--faint)}
-#hrui .call-empty{margin:auto;padding:0 8px;font-size:14px;color:var(--muted);text-align:center;text-wrap:pretty}
-#hrui .call-sheet .sheet-actions.call-act{justify-content:flex-end;gap:10px;margin-top:20px}
+/* The call bar (CallBar.tsx): a Realtime setup's task has it in the composer's place. While a call is on, and when one
+   failed, it IS the composer's box (reifyui's .uac-composer, in the console's tokens: setup/agent-turns.css) with one
+   row (.uac-composer-row) of the console's own buttons; between calls it is one primary button, Start call, at the
+   composer's width and as tall as the bar it turns into, with the composer's corners, so nothing moves as it turns.
+   Its notice line is the conversation dock's (.uac-notice). Colours are the hrui tokens, so dark mode follows. */
+#hrui .call-bar,
+#hrui .call-start{
+  /* one row of the composer: its 34 px controls with a little air, inside the box's own padding (10 + 9) and border */
+  --call-row: 36px;
+  --call-h: calc(var(--call-row) + 10px + 9px + 2px);
+}
+#hrui .call-bar{gap:0;min-height:var(--call-h);justify-content:center}
+#hrui .call-bar .uac-composer-row{min-height:var(--call-row);gap:10px}
+#hrui .call-start{display:flex;width:100%;min-height:var(--call-h);border-radius:20px;font-size:15px;gap:8px;
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 12px 32px -22px rgba(0,0,0,.35)}
+#hrui .call-start:focus-visible,
+#hrui .call-bar .btn:focus-visible,
+#hrui .call-bar .icon-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#hrui .call-st{font-size:15px;font-weight:600;color:var(--fg);white-space:nowrap}
+#hrui .call-clock{font-size:15px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#hrui .call-bar .dot{flex:none}
+#hrui .call-b{flex:none}
+#hrui .call-b svg{flex:none}
+#hrui .call-bar .btn.call-b:not(.del-go):not(.primary){background:var(--surface-2)}
+#hrui .call-bar .btn.call-b:not(.del-go):not(.primary):hover:not(:disabled){background:var(--line)}
+#hrui .call-bar .btn.call-b:disabled{opacity:.5;cursor:not-allowed}
+/* muted: the microphone struck through, in the colour that says it is off */
+#hrui .call-bar .btn[aria-pressed="true"] svg{color:var(--bad)}
+/* the microphone's level: four bars that rise with --lv (0 to 1), each a little differently, like a voice */
+#hrui .call-lv{flex:none;display:inline-flex;align-items:center;gap:2px;height:16px;--lv:0}
+#hrui .call-lv i{display:block;width:3px;height:16px;border-radius:2px;background:var(--accent);transform-origin:center;
+  transform:scaleY(max(.2,calc(var(--lv) * var(--k))));transition:transform 80ms linear}
+#hrui .call-lv i:nth-child(1){--k:.6}
+#hrui .call-lv i:nth-child(2){--k:1}
+#hrui .call-lv i:nth-child(3){--k:.8}
+#hrui .call-lv i:nth-child(4){--k:.45}
+/* a failure, said where the call would be */
+#hrui .call-bar.is-error .uac-composer-row{align-items:center}
+#hrui .call-err{flex:1 1 auto;min-width:0;font-size:14px;line-height:1.45;color:var(--bad);text-wrap:pretty}
+#hrui .call-bar.is-error .uac-composer-sp{display:none}
+#hrui .call-x{flex:none;border-radius:50%}
+/* no calls on this instance: said in the composer's place, as a recorded task's bar is (.readonly) */
+#hrui .call-off{color:var(--muted)}
+#hrui .tk-newp .ac-hero .uac-notice{margin:0 0 8px}
 @media (max-width:600px){
-  #hrui .call-log{height:clamp(160px,38dvh,320px)}
+  /* a phone: Mute and Hang up are icons, their words their names and tooltips (aria-label, title) */
+  #hrui .call-bar .call-l{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  #hrui .call-bar .btn.call-b:not(.primary){width:34px;height:34px;padding:0;border-radius:50%}
+  #hrui .call-bar .uac-composer-row{gap:8px}
+}
+@media (max-width:560px){
+  /* the composer's own corners on a phone */
+  #hrui .call-start{border-radius:18px}
+}
+@media (prefers-reduced-motion:reduce){
+  #hrui .call-lv i{transition:none}
 }

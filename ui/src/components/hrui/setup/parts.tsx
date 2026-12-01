@@ -30,8 +30,7 @@ export function tabOf(raw: string | null): SetupTab {
 const TAB_SVG = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 export const TASKS_IC = <svg {...TAB_SVG}><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></svg>;
 export const SETTINGS_IC = <svg {...TAB_SVG}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
-// the bar's actions as icons, on a phone: Call (a phone), Connect your app (a plug)
-const PHONE_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" /></svg>;
+// the bar's action as an icon, on a phone: Connect your app (a plug)
 const PLUG_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" /></svg>;
 export const PUBLISH_IC = <svg {...TAB_SVG}><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" /><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" /><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" /><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /></svg>;
 /** The design's BACK_IC: a chevron pointing left (the bar's back, a task's back on a phone). */
@@ -50,8 +49,8 @@ export function HealthPill({ r }: { r: SetupRow }) {
 
 /** The setup page's one bar (agentHead, as the hosted console's setup page redesign draws it): back to
  *  Harness Studio; the name on the first line, its agent harness and model on the second (the Harness ID
- *  is the first row of Settings › Agent harness); the setup's actions, Call (call/CallSheet.tsx, only
- *  where this instance serves voice calls), Deploy to Cloud (DeployCloud.tsx) and Connect your app; and
+ *  is the first row of Settings › Agent harness); the setup's actions, Deploy to Cloud (DeployCloud.tsx) and
+ *  Connect your app (a voice setup is called from its task, where the composer would be: call/CallBar.tsx); and
  *  Tasks · Settings · Publish at the bar's right end, each with its icon, where the building page's bar
  *  draws them too. Publish is where a chat app reaches it (setup/Publish.tsx). */
 // A tab chosen with the keyboard keeps the keyboard on it. The page changes its address for the new tab and
@@ -59,10 +58,8 @@ export function HealthPill({ r }: { r: SetupRow }) {
 // (audit, 10-21): the bar that draws next puts it back on the selected tab.
 let refocusTab = false;
 
-export function AgentHead({ r, tab, onTab, onSetUpApp, onCall, dirty }: {
+export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
   r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void; onSetUpApp: () => void;
-  /** Call (call/CallSheet), where this instance serves voice calls; absent: no Call */
-  onCall?: () => void;
   dirty?: boolean;
 }) {
   const logo = harnessLogoSrc(r.h.base);
@@ -95,11 +92,9 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, onCall, dirty }: {
         </div>
       </div>
       <div className="ag-right">
-        {/* the setup's actions: talking to it (Call, where this instance serves voice calls), where it
-            runs (Deploy to Cloud), and connecting your app to it (Connect your app, the primary one). They
-            sit before the tabs, so the tabs keep the bar's right end. On a phone each folds to its
-            icon (its words stay its name and tooltip), so the setup's name keeps the row */}
-        {onCall ? act('Call', PHONE_IC, onCall, false, 'voice-call-button') : null}
+        {/* the setup's actions: where it runs (Deploy to Cloud), and connecting your app to it (Connect
+            your app, the primary one). They sit before the tabs, so the tabs keep the bar's right end. On a
+            phone each folds to its icon (its words stay its name and tooltip), so the setup's name keeps the row */}
         <DeployCloud id={r.h.id} name={r.h.name} />
         {act('Connect your app', PLUG_IC, onSetUpApp, true)}
       </div>

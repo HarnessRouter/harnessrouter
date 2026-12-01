@@ -1,6 +1,6 @@
-// A voice call's audio, both ways (CallSheet.tsx). The call speaks PCM16 mono at 24 kHz in both directions, as
-// binary messages: the microphone goes out in 100 ms frames, and the harness's answer comes back in whatever
-// lengths it sends and is played gaplessly.
+// A voice call's audio, both ways (voiceCall.ts; the call bar, CallBar.tsx, shows its microphone's level). The call
+// speaks PCM16 mono at 24 kHz in both directions, as binary messages: the microphone goes out in 100 ms frames, and
+// the harness's answer comes back in whatever lengths it sends and is played gaplessly.
 //
 // The microphone is read by an AudioWorklet on an AudioContext at 24 kHz, so the browser resamples it. A browser
 // that cannot run a 24 kHz context, or cannot feed it the microphone (Firefox refused a stream at another rate),
@@ -40,6 +40,27 @@ export function pcm16ToFloat(buf: ArrayBuffer): Float32Array<ArrayBuffer> {
   for (let i = 0; i < n; i++) out[i] = v.getInt16(i * 2, true) / 0x8000;
   return out;
 }
+
+/** How loud a chunk of samples is: its root mean square (0 for an empty chunk). */
+export function rms(f: Float32Array): number {
+  if (!f.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < f.length; i++) { const x = f[i]; if (x === x) sum += x * x; }
+  return Math.sqrt(sum / f.length);
+}
+
+// the level's floor and ceiling, in dB below full scale: a quiet room reads as nothing, a voice close to the
+// microphone as most of the meter
+const LEVEL_FLOOR_DB = -60;
+const LEVEL_CEIL_DB = -12;
+/** A loudness (rms) as the meter shows it, 0 to 1 on a decibel scale. */
+export function micLevel(r: number): number {
+  if (!(r > 0)) return 0;
+  const db = 20 * Math.log10(r);
+  return Math.min(1, Math.max(0, (db - LEVEL_FLOOR_DB) / (LEVEL_CEIL_DB - LEVEL_FLOOR_DB)));
+}
+/** How much of the last level a meter keeps per 50 ms chunk: it falls back smoothly rather than flickering. */
+export const LEVEL_DECAY = 0.8;
 
 /** The microphone's samples, at whatever rate they come, as 100 ms PCM16 frames at 24 kHz. Resampling (only when
  *  the rate is not 24 kHz) is linear and carries across chunks, so a chunk's edge makes no seam. */
@@ -155,6 +176,8 @@ export interface CallAudio {
   clear(): void;
   /** a muted microphone sends nothing: its track is turned off as well */
   setMuted(muted: boolean): void;
+  /** how loud the microphone is now, 0 to 1 (micLevel), falling back smoothly when it goes quiet */
+  level(): number;
   /** stops the microphone and everything playing, and lets go of the audio device */
   close(): void;
 }
@@ -185,7 +208,12 @@ export async function startAudio(stream: MediaStream, onFrame: (frame: ArrayBuff
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit',
     });
     const framer = new MicFramer(ctx.sampleRate, onFrame);
-    node.port.onmessage = (e: MessageEvent) => { if (e.data instanceof Float32Array) framer.push(e.data); };
+    let lv = 0;
+    node.port.onmessage = (e: MessageEvent) => {
+      if (!(e.data instanceof Float32Array)) return;
+      lv = Math.max(micLevel(rms(e.data)), lv * LEVEL_DECAY);
+      framer.push(e.data);
+    };
     // the worklet is drawn through a silent gain to the speakers, so every browser keeps running it
     const sink = ctx.createGain();
     sink.gain.value = 0;
@@ -199,7 +227,8 @@ export async function startAudio(stream: MediaStream, onFrame: (frame: ArrayBuff
     return {
       play: (pcm) => { if (!closed) player.play(pcm); },
       clear: () => player.clear(),
-      setMuted: (muted) => { for (const t of stream.getAudioTracks()) t.enabled = !muted; },
+      setMuted: (muted) => { for (const t of stream.getAudioTracks()) t.enabled = !muted; if (muted) lv = 0; },
+      level: () => (closed ? 0 : lv),
       close: () => {
         if (closed) return;
         closed = true;

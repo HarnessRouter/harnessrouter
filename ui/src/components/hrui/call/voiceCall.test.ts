@@ -1,14 +1,15 @@
-// One call from the console, against stand-ins for the microphone, the audio, the service and the socket: the
-// microphone first (a call nobody can speak on is never placed), the call's events to the sheet (never its resume
-// token), its audio both ways, and every way it ends closing the socket as a hang-up, metering the call and letting
-// go of the microphone.
+// One call from the console, against stand-ins for the microphone, the audio, the service, the task's events and the
+// socket: the microphone first (a call nobody can speak on is never placed), the call placed in a new task or the
+// open one, the task's turn events to the conversation and the call's own to the bar (never its resume token), its
+// audio both ways, and every way it ends closing the socket as a hang-up, closing the events, metering the call and
+// letting go of the microphone.
 const harnessFetch = jest.fn();
 jest.mock('@/lib/hfetch', () => ({ harnessFetch: (...a: unknown[]) => harnessFetch(...a) }));
 jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'application/json' }), basesDoc: jest.fn() }));
 
 import type { CallAudio } from './callAudio';
-import type { CallAction } from './callState';
-import { LIVE_WAIT_MS, VoiceCall, connectAddress, placeCall, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
+import type { CallAction, ServerEvent } from './callState';
+import { LIVE_WAIT_MS, VoiceCall, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -34,14 +35,19 @@ class FakeSocket {
 function track() { return { enabled: true, stopped: false, stop() { this.stopped = true; } }; }
 type Track = ReturnType<typeof track>;
 
-function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown> }> = {}) {
+/** The task's events feed, as the call reads it: each read is one open feed, ended by the test or by the call. */
+interface Feed { sid: string; on: (ev: ServerEvent) => void; signal: AbortSignal; end: (fail?: boolean) => void }
+
+function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sessionId: string }> = {}) {
   FakeSocket.all = [];
   const tracks: Track[] = [track()];
   const stream = { getTracks: () => tracks, getAudioTracks: () => tracks } as unknown as MediaStream;
-  const audio = { played: 0, cleared: 0, closed: 0, muted: false, onFrame: null as null | ((f: ArrayBuffer) => void) };
+  const audio = { played: 0, cleared: 0, closed: 0, muted: false, level: 0.5, onFrame: null as null | ((f: ArrayBuffer) => void) };
   const actions: CallAction[] = [];
   const ended: string[] = [];
-  const placed: string[] = [];
+  const placed: [string, string | null | undefined][] = [];
+  const feeds: Feed[] = [];
+  const turns: ServerEvent[] = [];
   const deps: CallDeps = {
     getUserMedia: jest.fn(() => (over.mic ? over.mic() : Promise.resolve(stream))) as unknown as CallDeps['getUserMedia'],
     startAudio: async (_s, onFrame) => {
@@ -49,19 +55,25 @@ function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown> }> = 
       return {
         play: () => { audio.played += 1; }, clear: () => { audio.cleared += 1; },
         setMuted: (m: boolean) => { audio.muted = m; }, close: () => { audio.closed += 1; for (const t of tracks) t.stop(); },
+        level: () => audio.level,
       } as CallAudio;
     },
-    placeCall: async (hid) => {
-      placed.push(hid);
-      return over.placed || { ok: true, sid: 'hrrt_1', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'tok-1', maxMinutes: 10 };
+    placeCall: async (hid, sid) => {
+      placed.push([hid, sid]);
+      return over.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'tok-1', maxMinutes: 10 };
     },
     endCall: (sid) => { ended.push(sid); },
+    events: (sid, on, signal) => new Promise<void>((ok, no) => {
+      const f: Feed = { sid, on, signal, end: (fail) => (fail ? no(new Error('dropped')) : ok()) };
+      signal.addEventListener('abort', () => ok());
+      feeds.push(f);
+    }),
     socket: (url) => new FakeSocket(url) as unknown as WebSocket,
     now: () => 1000,
   };
-  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps);
+  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps, { sessionId: over.sessionId, onTurn: (ev) => turns.push(ev) });
   calls.push(call);
-  return { call, deps, tracks, audio, actions, ended, placed, types: () => actions.map((a) => (a.type === 'event' ? a.event.type : a.type)) };
+  return { call, deps, tracks, audio, actions, ended, placed, feeds, turns, types: () => actions.map((a) => (a.type === 'event' ? a.event.type : a.type)) };
 }
 
 const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
@@ -69,14 +81,125 @@ const calls: VoiceCall[] = [];
 
 afterEach(() => { for (const c of calls.splice(0)) c.dispose(); jest.useRealTimers(); harnessFetch.mockReset(); });
 
-test('the call is placed once the microphone is granted, and connects with its token at the address it named', async () => {
+test('the call is placed once the microphone is granted, its task’s events are read, and it connects with its token', async () => {
   const w = world();
   await w.call.start();
   expect(w.deps.getUserMedia).toHaveBeenCalledWith({ audio: expect.objectContaining({ channelCount: 1, echoCancellation: true }) });
-  expect(w.placed).toEqual(['chrn_a']);
+  expect(w.placed).toEqual([['chrn_a', null]]);                 // a new task
+  expect(w.feeds.map((f) => f.sid)).toEqual(['sess_1']);
   expect(FakeSocket.all.map((s) => s.url)).toEqual(['wss://voice.example/v1/realtime/connect?token=tok-1']);
   expect(FakeSocket.all[0].binaryType).toBe('arraybuffer');
   expect(w.types()).toEqual(['local.placing', 'local.placed']);
+  expect(w.actions[1]).toEqual({ type: 'local.placed', sid: 'sess_1', maxMinutes: 10 });
+});
+
+test('a call in an open task goes on in it', async () => {
+  const w = world({ sessionId: 'sess_open' });
+  await w.call.start();
+  expect(w.placed).toEqual([['chrn_a', 'sess_open']]);
+});
+
+test('the task’s turn events go to the conversation, the call’s own to the bar, and its end ends the call', async () => {
+  const w = world();
+  await w.call.start();
+  const ws = FakeSocket.all[0];
+  ws.open();
+  ws.bytes(4800);
+  const feed = w.feeds[0];
+  feed.on({ type: 'realtime.input_transcript.done', transcript: 'What is on today?' });
+  feed.on({ type: 'response.created', response: { id: 'r1' } });
+  feed.on({ type: 'response.output_text.delta', delta: 'Two meetings.' });
+  feed.on({ type: 'response.completed', response: { id: 'r1' } });
+  expect(w.turns.map((e) => e.type)).toEqual(['realtime.input_transcript.done', 'response.created', 'response.output_text.delta', 'response.completed']);
+  expect(w.types()).toEqual(['local.placing', 'local.placed', 'local.heard']);
+  feed.on({ type: 'realtime.session.ended', reason: 'budget' });
+  expect(w.types().at(-1)).toBe('realtime.session.ended');
+  expect(ws.closedWith).toBe(1000);
+  expect(w.ended).toEqual(['sess_1']);
+  expect(feed.signal.aborted).toBe(true);
+  // nothing after the end reaches anyone
+  feed.on({ type: 'response.created', response: { id: 'r2' } });
+  expect(w.turns).toHaveLength(4);
+});
+
+test('a feed that drops is read again while the call is on, and not once it is over', async () => {
+  jest.useFakeTimers();
+  const w = world();
+  await w.call.start();
+  FakeSocket.all[0].open();
+  w.feeds[0].end(true);
+  await settle();
+  expect(w.feeds).toHaveLength(1);
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(w.feeds).toHaveLength(2);
+  w.feeds[1].end();                               // ended with nothing said: the next wait is longer
+  await settle();
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(w.feeds).toHaveLength(2);
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(w.feeds).toHaveLength(3);
+  w.call.hangUp();
+  expect(w.feeds[2].signal.aborted).toBe(true);
+  jest.advanceTimersByTime(60_000);
+  await settle();
+  expect(w.feeds).toHaveLength(3);
+});
+
+test('a feed read again sends the call from its first event: what was handed on already is not handed on twice', async () => {
+  jest.useFakeTimers();
+  const w = world();
+  await w.call.start();
+  FakeSocket.all[0].open();
+  const all = [
+    { type: 'realtime.session.live', sequence_number: 0 },
+    { type: 'realtime.input_transcript.done', transcript: 'Hi', response_id: null, sequence_number: 1 },
+    { type: 'response.created', response_id: 'r1', response: { id: 'r1' }, sequence_number: 2 },
+    { type: 'response.output_text.delta', response_id: 'r1', delta: 'Hello', sequence_number: 3 },
+  ];
+  for (const e of all.slice(0, 3)) w.feeds[0].on(e);
+  w.feeds[0].end(true);
+  await settle();
+  jest.advanceTimersByTime(1000);
+  await settle();
+  for (const e of all) w.feeds[1].on(e);
+  expect(w.turns.map((e) => `${e.type}#${e.sequence_number}`)).toEqual([
+    'realtime.input_transcript.done#1', 'response.created#2', 'response.output_text.delta#3']);
+  expect(w.types().filter((t) => t === 'realtime.session.live')).toHaveLength(1);
+});
+
+test('the feed saying no call is live is not this call’s end: it is read again; an error is the call’s and the turn’s', async () => {
+  jest.useFakeTimers();
+  const w = world();
+  await w.call.start();
+  FakeSocket.all[0].open();
+  w.feeds[0].on({ type: 'realtime.session.ended', reason: 'no_call' });
+  expect(w.ended).toEqual([]);
+  expect(w.feeds[0].signal.aborted).toBe(true);
+  await settle();
+  jest.advanceTimersByTime(1000);
+  await settle();
+  expect(w.feeds).toHaveLength(2);
+  w.feeds[1].on({ type: 'error', code: 'provider_error', message: 'x' });
+  expect(w.types().at(-1)).toBe('error');
+  expect(w.turns.at(-1)?.type).toBe('error');
+  w.feeds[1].on({ type: 'realtime.session.ended', reason: 'hangup' });
+  expect(w.ended).toEqual(['sess_1']);
+});
+
+test('the microphone’s level is the audio’s, and nothing while muted or once over', async () => {
+  const w = world();
+  expect(w.call.level()).toBe(0);
+  await w.call.start();
+  FakeSocket.all[0].open();
+  expect(w.call.level()).toBe(0.5);
+  w.call.setMuted(true);
+  expect(w.call.level()).toBe(0);
+  w.call.setMuted(false);
+  w.call.hangUp();
+  expect(w.call.level()).toBe(0);
 });
 
 test('a microphone that is refused places no call, and says so', async () => {
@@ -88,7 +211,7 @@ test('a microphone that is refused places no call, and says so', async () => {
   expect(f).toMatchObject({ error: expect.stringMatching(/Microphone access is blocked/), retry: true });
 });
 
-test('the sheet closed while the browser asked for the microphone: it is let go the moment it is given, and no call is placed', async () => {
+test('the task left while the browser asked for the microphone: it is let go the moment it is given, and no call is placed', async () => {
   let give: (s: unknown) => void = () => {};
   const w = world({ mic: () => new Promise((ok) => { give = ok; }) });
   const started = w.call.start();
@@ -109,7 +232,7 @@ test('a call the service refused frees the microphone and says why', async () =>
   expect(w.ended).toEqual([]);                      // nothing was started, so nothing to end
 });
 
-test('the call’s events reach the sheet, its audio plays and is dropped when cut off, and its resume token stays here', async () => {
+test('the call’s events reach the bar, its audio plays and is dropped when cut off, and its resume token stays here', async () => {
   const w = world();
   await w.call.start();
   const ws = FakeSocket.all[0];
@@ -164,25 +287,25 @@ test('hanging up tells the call, closes the socket with 1000, meters the call an
   w.call.dispose();
   expect(ws.events()).toEqual(['realtime.session.end']);
   expect(ws.closedWith).toBe(1000);
-  expect(w.ended).toEqual(['hrrt_1']);
+  expect(w.ended).toEqual(['sess_1']);
   expect(w.audio.closed).toBe(1);
   expect(w.tracks[0].stopped).toBe(true);
   expect(w.types().filter((t) => t === 'local.hungup')).toHaveLength(1);
 });
 
-test('the sheet going away ends a call in progress the same way, saying nothing more to the sheet', async () => {
+test('the bar going away ends a call in progress the same way, saying nothing more to it', async () => {
   const w = world();
   await w.call.start();
   FakeSocket.all[0].open();
   const n = w.actions.length;
   w.call.dispose();
   expect(FakeSocket.all[0].closedWith).toBe(1000);
-  expect(w.ended).toEqual(['hrrt_1']);
+  expect(w.ended).toEqual(['sess_1']);
   expect(w.tracks[0].stopped).toBe(true);
   expect(w.actions).toHaveLength(n);
 });
 
-test('the other side ending the call (1000) is an end the sheet is told of, and the call is metered', async () => {
+test('the other side ending the call (1000) is an end the bar is told of, and the call is metered', async () => {
   const w = world();
   await w.call.start();
   const ws = FakeSocket.all[0];
@@ -190,7 +313,7 @@ test('the other side ending the call (1000) is an end the sheet is told of, and 
   ws.text({ type: 'realtime.session.live' });
   ws.drop(1000);
   expect(w.types().at(-1)).toBe('local.closed');
-  expect(w.ended).toEqual(['hrrt_1']);
+  expect(w.ended).toEqual(['sess_1']);
   expect(w.audio.closed).toBe(1);
 });
 
@@ -203,7 +326,7 @@ test('the call’s own end event ends it here too', async () => {
   ws.text({ type: 'realtime.session.ended', reason: 'budget' });
   expect(w.types().at(-1)).toBe('realtime.session.ended');
   expect(ws.closedWith).toBe(1000);
-  expect(w.ended).toEqual(['hrrt_1']);
+  expect(w.ended).toEqual(['sess_1']);
 });
 
 test('a socket that drops mid-call comes back to the same call with its resume token; three tries that fail and the call is lost', async () => {
@@ -233,7 +356,7 @@ test('a socket that drops mid-call comes back to the same call with its resume t
   }
   expect(FakeSocket.all).toHaveLength(5);
   expect(w.types().at(-1)).toBe('local.lost');
-  expect(w.ended).toEqual(['hrrt_1']);
+  expect(w.ended).toEqual(['sess_1']);
   expect(w.tracks[0].stopped).toBe(true);
 });
 
@@ -243,7 +366,7 @@ test('a socket that never opens, or opens and never goes live, fails the call in
   await a.call.start();
   FakeSocket.all[0].drop(1006);
   expect(a.actions.at(-1)).toMatchObject({ type: 'local.failed', error: 'The call could not connect. Try again.', retry: true });
-  expect(a.ended).toEqual(['hrrt_1']);
+  expect(a.ended).toEqual(['sess_1']);
 
   const b = world();
   await b.call.start();
@@ -251,10 +374,10 @@ test('a socket that never opens, or opens and never goes live, fails the call in
   jest.advanceTimersByTime(LIVE_WAIT_MS);
   expect(b.actions.at(-1)).toMatchObject({ type: 'local.failed', error: 'The call did not connect. Try again.' });
   expect(FakeSocket.all[0].closedWith).toBe(1000);
-  expect(b.ended).toEqual(['hrrt_1']);
+  expect(b.ended).toEqual(['sess_1']);
 });
 
-test('a call placed after the sheet closed is ended at once', async () => {
+test('a call placed after the task was left is ended at once', async () => {
   let answer: (p: Placed) => void = () => {};
   const w = world();
   w.deps.placeCall = () => new Promise((ok) => { answer = ok; });
@@ -262,9 +385,9 @@ test('a call placed after the sheet closed is ended at once', async () => {
   const started = call.start();
   await settle();
   call.dispose();
-  answer({ ok: true, sid: 'hrrt_late', connectUrl: 'wss://v/x', token: 't', maxMinutes: 10 });
+  answer({ ok: true, sid: 'sess_late', connectUrl: 'wss://v/x', token: 't', maxMinutes: 10 });
   await started;
-  expect(w.ended).toEqual(['hrrt_late']);
+  expect(w.ended).toEqual(['sess_late']);
   expect(FakeSocket.all).toHaveLength(0);
 });
 
@@ -272,11 +395,20 @@ test('a call placed after the sheet closed is ended at once', async () => {
 
 const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body }) as unknown as Response;
 
-test('placing a call posts to the harness’s call route and reads where to connect', async () => {
-  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'hrrt_9', client_secret: 'c', transport: 'websocket',
-    connect_url: 'wss://voice.example/v1/realtime/connect', max_minutes: 10 }));
-  await expect(placeCall('chrn_a b')).resolves.toEqual({ ok: true, sid: 'hrrt_9', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'c', maxMinutes: 10 });
+const CONNECT = { transport: 'websocket', url: 'wss://voice.example/v1/realtime/connect', token: 'c', expires_at: '2026-11-30T10:02:00Z' };
+
+test('placing a call posts to the harness’s call route, in a new task or the open one, and reads where to connect', async () => {
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT, max_minutes: 10 }));
+  await expect(placeCall('chrn_a b')).resolves.toEqual({ ok: true, sid: 'sess_9', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'c', maxMinutes: 10 });
   expect(harnessFetch).toHaveBeenCalledWith('/api/harness/v1/harnesses/chrn_a%20b/realtime/sessions', expect.objectContaining({ method: 'POST', body: '{}' }));
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await expect(placeCall('h', 'sess_9')).resolves.toMatchObject({ ok: true, sid: 'sess_9', maxMinutes: 0 });
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9"}' }));
+});
+
+test('a setup that is not a voice one is refused in words', async () => {
+  harnessFetch.mockResolvedValueOnce(answer(409, { error: { code: 'realtime_base_only', message: 'x' } }));
+  await expect(placeCall('h')).resolves.toEqual({ ok: false, error: 'Only a harness set up for voice takes calls.', retry: false });
 });
 
 test('a refusal is said in words by its status and code; a call this console cannot carry is ended at once', async () => {
@@ -286,10 +418,14 @@ test('a refusal is said in words by its status and code; a call this console can
   await expect(placeCall('h')).resolves.toMatchObject({ ok: false, error: expect.not.stringMatching(/azure/i), retry: true });
   harnessFetch.mockRejectedValueOnce(new TypeError('fetch failed'));
   await expect(placeCall('h')).resolves.toMatchObject({ ok: false, retry: true });
-  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'hrrt_w', client_secret: 'c', transport: 'webrtc', connect_url: 'https://x' }));
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_w', connect: { ...CONNECT, transport: 'webrtc', url: 'https://x' } }));
   harnessFetch.mockResolvedValueOnce(answer(200, { minutes: 0, spend_usd: 0 }));
   await expect(placeCall('h')).resolves.toMatchObject({ ok: false, retry: false });
-  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/realtime/sessions/hrrt_w/end', expect.objectContaining({ method: 'POST', keepalive: true }));
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/realtime/sessions/sess_w/end', expect.objectContaining({ method: 'POST', keepalive: true }));
+  // an answer with no address to connect to is not a call either
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_n' }));
+  harnessFetch.mockResolvedValueOnce(answer(200, {}));
+  await expect(placeCall('h')).resolves.toMatchObject({ ok: false, retry: false });
 });
 
 test('the device connects only to a ws:// or wss:// address, with its token in the query', () => {
@@ -306,4 +442,28 @@ test('Call is offered only where the bases document says a call is carried over 
   expect(voiceCallsOffered({ voiceCalls: null })).toBe(false);
   expect(voiceCallsOffered({})).toBe(false);
   expect(voiceCallsOffered(null)).toBe(false);
+});
+
+test('the task’s events are read as they arrive: a wrapped frame unwrapped, a replayed one and a malformed one left out', async () => {
+  const frames = [
+    { type: 'realtime.input_transcript.done', transcript: 'Hi' },
+    { session_id: 'sess_1', event: { type: 'response.created', response: { id: 'r1' } } },
+    { session_id: 'sess_1', replay: true, event: { type: 'response.output_text.delta', delta: 'old' } },
+    [1, 2],
+  ];
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      const enc = new TextEncoder();
+      for (const f of frames) c.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
+      c.enqueue(enc.encode('data: not json\n\n'));
+      c.close();
+    },
+  });
+  harnessFetch.mockResolvedValueOnce({ ok: true, status: 200, body } as unknown as Response);
+  const got: string[] = [];
+  await readCallEvents('sess 1', (e) => got.push(e.type), new AbortController().signal);
+  expect(got).toEqual(['realtime.input_transcript.done', 'response.created']);
+  expect(harnessFetch).toHaveBeenCalledWith('/api/harness/v1/sessions/sess%201/events', expect.objectContaining({ cache: 'no-store' }));
+  harnessFetch.mockResolvedValueOnce({ ok: false, status: 404, body: null } as unknown as Response);
+  await expect(readCallEvents('x', () => {}, new AbortController().signal)).rejects.toThrow('404');
 });
