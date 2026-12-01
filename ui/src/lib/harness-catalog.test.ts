@@ -122,3 +122,39 @@ test('a harness list answer without the list is a failed read, never "no harness
   hf.mockResolvedValueOnce(json({ harnesses: [] }));
   await expect(h.listCustom()).resolves.toEqual([]);
 });
+
+// A call's voice (Richard 12-01): a model that speaks lists its voices in the catalog, each model its own vendor's,
+// and a call's voice cascades from its model: the one chosen where the model has it, else the setup's, else the
+// model's default. Nothing is offered before the server lists them.
+test('a realtime model’s voices are the server’s, by model, and none before the catalog lands', async () => {
+  const h = fresh();
+  expect(h.modelVoices('realtime', 'gemini-3.8-live')).toEqual([]);
+  hf.mockResolvedValueOnce(json({ backends: { realtime: { default: 'gpt-realtime-2.1', models: [
+    { id: 'gpt-realtime-2.1', voices: [{ id: 'marin', label: 'Marin', default: true }, { id: 'cedar', label: 'Cedar' }] },
+    { id: 'gemini-3.8-live', voices: [{ id: 'Puck', label: 'Puck', default: true }, { id: 'Kore' }, { label: 'no id' }] },
+  ] }, hermes: MODELS.backends.hermes } }));
+  await h.fetchModelCatalog();
+  expect(h.modelVoices('realtime', 'gpt-realtime-2.1').map((v) => v.id)).toEqual(['marin', 'cedar']);
+  expect(h.modelVoices('realtime', 'gemini-3.8-live')).toEqual([
+    { id: 'Puck', label: 'Puck', default: true }, { id: 'Kore', label: 'Kore', default: false }]);
+  expect(h.modelVoices('hermes', 'gpt-5.4')).toEqual([]);                 // a model that does not speak has none
+});
+
+test('a call’s voice: the one chosen where the model has it, else the setup’s, else the model’s default', () => {
+  const h = fresh();
+  const vs = [{ id: 'marin', label: 'Marin', default: true }, { id: 'cedar', label: 'Cedar', default: false }];
+  expect(h.voiceFor(vs, 'Cedar')?.id).toBe('cedar');
+  expect(h.voiceFor(vs, '', 'cedar')?.id).toBe('cedar');
+  expect(h.voiceFor(vs, 'Kore', 'Puck')?.id).toBe('marin');              // another model's voices: this one's default
+  expect(h.voiceFor([], 'cedar')).toBeNull();
+  expect(h.voiceLabel('marin')).toBe('Marin');
+});
+
+test('a setup’s voice is sent when it has one, and left out when the model’s default is meant', async () => {
+  const h = fresh();
+  hf.mockResolvedValue(json({ id: 'chrn_v' }));
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', voice: 'Kore' } as never);
+  expect(JSON.parse(String((hf.mock.calls[0][1] as RequestInit).body)).voice).toBe('Kore');
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', voice: '' } as never);
+  expect(JSON.parse(String((hf.mock.calls[1][1] as RequestInit).body))).not.toHaveProperty('voice');
+});
