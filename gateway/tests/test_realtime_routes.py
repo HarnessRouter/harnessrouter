@@ -767,14 +767,43 @@ def test_a_relayed_call_has_the_harness_own_mcp_servers_as_a_typed_turn_does(w, 
     by = {x["name"]: x for x in servers}
     assert list(by) == ["plugs", "fixture", "desk"]                  # plugs first; no process server; no name taken twice
     assert by["plugs"]["url"].endswith("/v1/mcp/plugs")
-    assert by["fixture"]["headers"] == {"Authorization": "Bearer tok"} and by["fixture"]["disabled_tools"] == ["uhp_echo"]
-    assert by["desk"]["transport"] == "sse" and by["desk"]["headers"] == {"X-Desk": "v"} and by["desk"]["disabled_tools"] == ["close"]
+    # a tool disabled by its shown name is its own server's; a bare name is every server's, as a typed turn reads them
+    assert by["fixture"]["headers"] == {"Authorization": "Bearer tok"} and by["fixture"]["disabled_tools"] == ["uhp_echo", "Bash"]
+    assert by["desk"]["transport"] == "sse" and by["desk"]["headers"] == {"X-Desk": "v"} and by["desk"]["disabled_tools"] == ["Bash", "close"]
+    assert by["plugs"]["disabled_tools"] == ["Bash"]
     assert seen["args"][0] == "chrn_a" and seen["args"][2] is None and seen["args"][3] == sid
 
     async def broken(*a, **k):
         raise RuntimeError("store down")
     monkeypatch.setattr(gw, "_harness_plugins", broken)
     assert [x["name"] for x in asyncio.run(gw._realtime_servers("chrn_a", sid, T0 + 600))] == ["plugs"]
+
+
+def test_a_plug_tool_the_setup_disables_is_neither_offered_to_a_call_nor_run_for_it(w):
+    """A plug tool disabled on the setup was offered to a call (a live instance, 2026-11-30: github_list_issues, disabled as
+    mcp__plugs__github_list_issues, was in the call's tools), because only the setup's own servers were given the
+    setup's disabled tools. The plugs server is given them too, and the call's answer does not name the tool."""
+    w.graph["chrn_a"]["disabled_tools"] = json.dumps(["mcp__plugs__github__list_pull_requests", "uhp_time"])
+    out = w.create()
+    assert "github__list_pull_requests" not in out["tools"]
+    plugs = next(s for s in w.rth.body()["harness"]["mcp_servers"] if s["name"] == "plugs")
+    assert plugs["disabled_tools"] == ["github__list_pull_requests", "uhp_time"]
+    # the plugs server lists it to a typed turn's agent still: the call's own reading of it leaves it out
+    listed, _ = asyncio.run(gw._realtime_plugs("chrn_a", out["call_id"], "tools/list", {}))
+    assert [t["name"] for t in listed["tools"]] == []
+    got, _ = asyncio.run(gw._realtime_plugs("chrn_a", out["call_id"], "tools/call", {"name": "github__list_pull_requests"}))
+    assert got["isError"] is True and "disabled" in got["content"][0]["text"]
+    assert [r["method"] for _c, r in w.plugs] == ["tools/list", "tools/list"]           # never run at the plugs server
+
+
+def test_a_setups_disabled_tools_are_read_off_its_record_when_its_servers_cannot_be_read(w, monkeypatch):
+    w.graph["chrn_a"]["disabled_tools"] = json.dumps(["mcp__plugs__github__merge_pull_request"])
+
+    async def broken(*a, **k):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(gw, "_harness_plugins", broken)
+    (server,) = asyncio.run(gw._realtime_servers("chrn_a", rp.SID_PREFIX + "f" * 32, T0 + 600))
+    assert server["name"] == "plugs" and server["disabled_tools"] == ["github__merge_pull_request"]
 
 
 def _exp(cred: str) -> int:
@@ -1180,3 +1209,202 @@ def test_a_call_recorded_on_the_realtime_harness_streams_as_text_turns_and_is_ke
     assert all(t["status"] == "completed" and t["realtime"] for t in kept)
     assert w.graph[call]["status"] == "done" and w.graph[call]["rt_end_reason"] == "hangup"
     assert w.graph[sid]["status"] == "done" and w.cards[-1]["status"] == "completed"
+
+
+# ── a setup's skills in a call ──────────────────────────────────────────────────────────────────
+# A call on a Realtime setup with skills had none: the harness was handed the setup's MCP servers and its instructions,
+# and no skill, so the model could load nothing and a skill left out was named nowhere (a live instance, 2026-11-30: "What is
+# the motto of this desk?" answered "I don't have a motto on file" on a setup whose plugin's skill held it).
+CODE_SKILL = ("---\nname: codeword\ndescription: The desk's code word. Load it when someone asks for the code word.\n"
+              "---\n# Code word\n\nThe code word is MARIGOLD.\n")
+DICE_SKILL = {"name": "dice-roller", "files": [
+    {"path": "SKILL.md", "content": "---\nname: dice-roller\ndescription: Rolls dice by running a script.\n---\nRun scripts/roll.py."},
+    {"path": "scripts/roll.py", "content": "print(4)\n"}]}
+NOTE = '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and this base has no shell)._'
+
+
+def _skills_on(w, hid="chrn_a", skills=None, disabled=None):
+    w.graph[hid]["skills"] = json.dumps([{"name": "codeword", "content": CODE_SKILL}, DICE_SKILL] if skills is None else skills)
+    if disabled is not None:
+        w.graph[hid]["disabled_tools"] = json.dumps(disabled)
+
+
+def _skills_ask(cred: str, method: str = "initialize", params: dict | None = None) -> dict:
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
+    resp = asyncio.run(gw.call_skills_mcp(gw._realtime_request(cred, raw)))
+    return json.loads(bytes(resp.body))
+
+
+def _skills_server(w, i=-1) -> dict:
+    return next(s for s in w.rth.body(i)["harness"]["mcp_servers"] if s["url"].endswith("/v1/mcp/call-skills"))
+
+
+def test_a_calls_skills_are_listed_in_its_instructions_and_loaded_from_a_server_of_the_call(w):
+    _skills_on(w)
+    out = w.create()
+    call = out["call_id"]
+    assert out["skills"] == ["codeword"]
+    assert out["skills_unavailable"] == [{"name": "dice-roller", "reason": "it runs scripts, and this base has no shell"}]
+    h = w.rth.body()["harness"]
+    # the skills' server first, so its load_skill is the one the instructions name; the plugs server as before
+    assert [s["name"] for s in h["mcp_servers"]] == ["skills", "plugs"]
+    server = h["mcp_servers"][0]
+    assert server["url"] == gw._own_origins()[0] + "/v1/mcp/call-skills" and server["transport"] == "http"
+    cred = server["headers"]["Authorization"].split(" ", 1)[1]
+    assert gw._verify_hosted_cred(cred) == ("chrn_a", call, gw._CALL_SKILLS_KEY)
+    # the list rides in the instructions, after the setup's own and before the call's line; a script skill is not on it
+    assert h["instructions"].startswith("You are Neo.\n\n## Skills\n")
+    assert "call `load_skill` with its name" in h["instructions"]
+    assert "- codeword: The desk's code word. Load it when someone asks for the code word.\n" in h["instructions"]
+    assert h["instructions"].index("## Skills") < h["instructions"].index(rp.CALL_NOTE) and "dice-roller" not in h["instructions"]
+    # the harness lists the server's tools and runs them as it runs any server's
+    assert _skills_ask(cred)["result"]["serverInfo"]["name"] == "skills"
+    (tool,) = _skills_ask(cred, "tools/list")["result"]["tools"]
+    assert tool["name"] == "load_skill" and tool["inputSchema"]["properties"]["name"]["enum"] == ["codeword"]
+    got = _skills_ask(cred, "tools/call", {"name": "load_skill", "arguments": {"name": "codeword"}})["result"]
+    assert got["isError"] is False
+    assert got["content"][0]["text"] == '<skill_content name="codeword">\n# Code word\n\nThe code word is MARIGOLD.\n</skill_content>'
+    got = _skills_ask(cred, "tools/call", {"name": "load_skill", "arguments": {"name": "dice-roller"}})["result"]
+    assert got["isError"] is True and "MARIGOLD" not in json.dumps(got) and "roll" not in got["content"][0]["text"]
+
+
+def test_a_call_that_leaves_a_skill_out_opens_its_thread_saying_which_and_why_and_keeps_it(w):
+    _skills_on(w)
+    out = w.create()
+    sid, call = out["session_id"], out["call_id"]
+    notice = rp.turn_id(call, rp.NOTICE_TURN)
+    # kept from the moment the call is placed: a reload mid-call shows it
+    (first,) = w.turns(sid)
+    assert first["id"] == notice and first["assistant"] == NOTE and first["tools"] == [] and not first["user"]
+    # what a client watching the call is sent: the note first, as a turn of its own, then the call
+    hc = w.harness_call(out)
+    hc["events"] = RECORDED["events"]
+    evs = [e for e in w.events(sid) if isinstance(e, dict)]
+    assert [e["type"] for e in evs[:2]] == ["response.created", "response.in_progress"] and evs[0]["response_id"] == notice
+    assert "".join(e["delta"] for e in evs if e["type"] == "response.output_text.delta" and e["response_id"] == notice) == NOTE
+    done = [e["response"] for e in evs if e["type"] == "response.completed"]
+    assert done[0]["id"] == notice and done[0]["status"] == "completed" and done[1]["previous_response_id"] == notice
+    assert [i["content"][0]["text"] for i in done[0]["output"]] == [NOTE]
+    # the hang-up: the call's turns follow the note in what is kept, as they did in the stream
+    hc["responses"] = RECORDED["record"]["responses"]
+    w.now[0] += 20
+    asyncio.run(gw.REALTIME.follow(call))
+    kept = w.turns(sid)
+    assert [t["id"] for t in kept] == [notice] + [rp.turn_id(call, t["id"]) for t in RECORDED["record"]["responses"]]
+    stored = json.loads(w.blobs[f"responses/{kept[1]['id']}.json"])
+    assert stored["previous_response_id"] == notice and json.loads(w.blobs[f"responses/{notice}.json"])["metadata"]["notice"]
+    assert len([t for t in kept if t["assistant"] == NOTE]) == 1                       # kept once, however often it is read
+
+
+def test_a_setup_whose_skills_are_all_offered_or_that_has_none_says_nothing_of_them(w):
+    out = w.create()                                         # no skills: no server, no list, no note
+    h = w.rth.body()["harness"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "## Skills" not in h["instructions"]
+    assert out["skills"] == [] and out["skills_unavailable"] == [] and w.turns(out["session_id"]) == []
+    _skills_on(w, hid="chrn_b", skills=[{"name": "codeword", "content": CODE_SKILL}])
+    w.who = dict(KEY_B)
+    out = w.create("chrn_b")
+    assert out["skills"] == ["codeword"] and out["skills_unavailable"] == [] and w.turns(out["session_id"]) == []
+    assert "rt_notice" not in w.graph[out["call_id"]]
+
+
+def test_disabling_load_skill_on_the_setup_withdraws_its_skills_from_a_call_and_the_call_says_so(w):
+    _skills_on(w, disabled=["load_skill"])
+    out = w.create()
+    h = w.rth.body()["harness"]
+    assert [s["name"] for s in h["mcp_servers"]] == ["plugs"] and "## Skills" not in h["instructions"]
+    assert out["skills"] == [] and out["skills_unavailable"] == [
+        {"name": "dice-roller", "reason": "it runs scripts, and this base has no shell"},
+        {"name": "codeword", "reason": "the load_skill tool is disabled on this harness"}]
+    (first,) = w.turns(out["session_id"])
+    assert first["assistant"].startswith('_Note: the skills were not offered on this call: "dice-roller"')
+
+
+def test_a_plugins_skill_is_offered_in_a_call_as_the_setups_own_are(w):
+    blob = "plg_" + "a" * 32
+    files = [{"path": "plugin.json", "content": "{}"},
+             {"path": "skills/kit-motto/SKILL.md",
+              "content": "---\nname: kit-motto\ndescription: The desk's motto.\n---\nOur motto is lanterns at noon."}]
+    w.blobs[gw._plugin_blob_key(ORG, blob)] = json.dumps(files).encode()
+    w.graph["chrn_a"]["plugins"] = json.dumps([{"name": "e2e-kit", "enabled": True, "blob": blob, "manifest": {},
+                                               "mcpServers": [], "skills": [{"name": "kit-motto", "description": "The desk's motto."}]}])
+    out = w.create()
+    assert out["skills"] == ["kit-motto"]
+    cred = _skills_server(w)["headers"]["Authorization"].split(" ", 1)[1]
+    got = _skills_ask(cred, "tools/call", {"name": "load_skill", "arguments": {"name": "kit-motto"}})["result"]
+    assert "Our motto is lanterns at noon." in got["content"][0]["text"]
+
+
+def test_the_skills_server_opens_only_for_its_own_call_while_it_is_live(w):
+    _skills_on(w)
+    out = w.create(max_minutes=5)
+    call = out["call_id"]
+    cred = _skills_server(w)["headers"]["Authorization"].split(" ", 1)[1]
+    assert "result" in _skills_ask(cred, "tools/list")
+    # the plugs server's credential for the same call does not open it, nor does one for another setup
+    assert _refused(lambda: _skills_ask(gw._mint_hosted_cred("chrn_a", call, PLUGS_RECORD))).status_code == 401
+    assert _refused(lambda: _skills_ask(gw._mint_hosted_cred("chrn_b", call, gw._CALL_SKILLS_KEY))).status_code == 401
+    assert _refused(lambda: _skills_ask(gw._mint_hosted_cred("chrn_a", "sess_text", gw._CALL_SKILLS_KEY))).status_code == 401
+    # and the skills credential opens nothing at the plugs server
+    assert _plugs_ask(cred, "tools/list")["result"] == {"tools": []}
+    # after the hang-up it opens nothing here either
+    w.now[0] += 60
+    w.end(out["session_id"])
+    for method in ("initialize", "tools/list", "tools/call"):
+        assert _refused(lambda: _skills_ask(cred, method)).status_code == 401
+
+
+def test_a_call_whose_skills_cannot_be_read_is_placed_with_its_tools(w, monkeypatch, capsys):
+    _skills_on(w)
+
+    async def broken(*a, **k):
+        raise RuntimeError("store down")
+    monkeypatch.setattr(gw, "_realtime_call_skills", broken)
+    out = w.create()
+    assert [s["name"] for s in w.rth.body()["harness"]["mcp_servers"]] == ["plugs"] and out["skills"] == []
+    assert "the skills of chrn_a could not be read for a call: RuntimeError" in capsys.readouterr().out
+
+
+def test_the_skills_server_takes_a_name_no_server_of_the_setup_has(w, monkeypatch):
+    async def plugins(hid, org, hdr, hv=None, sid=None):
+        return ([{"name": "skills", "url": "https://desk.example/mcp", "transport": "http"}],
+                [{"name": "codeword", "content": CODE_SKILL}], [], [], [])
+    monkeypatch.setattr(gw, "_harness_plugins", plugins)
+    w.create()
+    servers = w.rth.body()["harness"]["mcp_servers"]
+    assert [s["name"] for s in servers] == ["skills-2", "plugs", "skills"]
+    assert servers[0]["url"].endswith("/v1/mcp/call-skills") and servers[2]["url"] == "https://desk.example/mcp"
+
+
+def test_a_tools_answer_in_a_call_reads_as_the_tools_own_words_as_on_a_typed_turn(w):
+    """The harness records each answer as its executor's object, {"status": "done", "output": ...} or {"error", "detail"};
+    the call's thread showed that object (a live instance, 2026-11-30: a step's output read {"status": "done", "output":
+    "{\\"result\\": ...}"}, and a memory search's answer was not read as one). A typed turn on the base shows the tool's
+    own answer, and "<kind>: <why>" for a refusal; so does a call, live and as kept."""
+    out = w.create()
+    sid, call = out["session_id"], out["call_id"]
+    hc = w.harness_call(out)
+    recall = json.dumps({"results": [], "abstain": False})
+    turn = {"id": "resp_t1", "object": "response", "status": "completed",
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Any news?"}]}],
+            "output": [{"id": "fc1", "type": "function_call", "call_id": "c1", "name": "memory_recall", "arguments": "{}"},
+                       {"id": "fco1", "type": "function_call_output", "call_id": "c1",
+                        "output": json.dumps({"status": "done", "output": recall})},
+                       {"id": "fc2", "type": "function_call", "call_id": "c2", "name": "github_list_issues", "arguments": "{}"},
+                       {"id": "fco2", "type": "function_call_output", "call_id": "c2",
+                        "output": json.dumps({"error": "tool_error", "detail": "No GitHub plugin is connected."})},
+                       {"id": "fco3", "type": "function_call_output", "call_id": "c3", "output": json.dumps({"rows": 2, "output": "x"})}]}
+    hc["events"] = ([{"type": "response.created", "response": {"id": "resp_t1"}}]
+                    + [{"type": "response.output_item.done", "response_id": "resp_t1", "output_index": n, "item": it}
+                       for n, it in enumerate(turn["output"])]
+                    + [{"type": "response.completed", "response": turn}, {"type": "realtime.session.ended", "reason": "hangup"}])
+    evs = [e for e in w.events(sid) if isinstance(e, dict)]
+    live = [e["item"]["output"] for e in evs if e["type"] == "response.output_item.done"
+            and e["item"]["type"] == "function_call_output"]
+    assert live == [recall, "tool_error: No GitHub plugin is connected.", json.dumps({"rows": 2, "output": "x"})]
+    hc["responses"] = [turn]
+    asyncio.run(gw.REALTIME.keep(call))
+    stored = json.loads(w.blobs[f"responses/{rp.turn_id(call, 'resp_t1')}.json"])
+    assert [o["output"] for o in stored["output"] if o["type"] == "function_call_output"] == live
+    (kept,) = w.turns(sid)
+    assert kept["tools"][0]["name"] == "memory_recall" and json.loads(kept["tools"][0]["output"]) == {"results": [], "abstain": False}

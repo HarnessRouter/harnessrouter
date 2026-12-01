@@ -215,8 +215,11 @@ Limits to know:
   LiveKit Agents and OpenAI's realtime agents were checked on 2026-11-26), so this follows the
   format's guide directly.
 
-Not measured yet: whether a live model loads the right skill unprompted. The tests below run
-against a scripted provider.
+A voice call offers the same skills by the same rules: see [Skills in a call](#skills-in-a-call).
+
+Measured once on `gpt-realtime-2.1` (2026-11-30): asked for a desk's code word, which one of its
+skills held, a typed turn called `load_skill` for that skill unprompted and answered from it. The
+tests below run against a scripted provider.
 
 ## Voice calls
 
@@ -290,13 +293,48 @@ The answer, 201:
   "connect": {"transport": "websocket", "url": "wss://<public>/v1/realtime/connect",
               "token": "<one connection, within a minute>", "expires_at": "2026-11-30T18:00:00Z"},
   "model": "gpt-realtime-2.1", "voice": "marin", "max_minutes": 10, "tools": [],
+  "skills": [], "skills_unavailable": [],
   "client_secret": "<the same token>", "connect_url": "<the same url>", "transport": "websocket",
   "expires_at": "…", "deployment": "gpt-realtime-2.1", "client_tools": []
 }
 ```
 
 `tools` names the setup's plug tools the call was offered (the harness also reaches the setup's
-own MCP servers). The last six fields repeat `connect` in the shape the first version answered.
+own MCP servers). `skills` names the skills the call offers, and `skills_unavailable` each one it
+leaves out, `{name, reason}` (see [Skills in a call](#skills-in-a-call)); both are `[]` for a setup
+without skills. The last six fields repeat `connect` in the shape the first version answered.
+
+### Tools and skills in a call
+
+A call has the tools a typed turn on the setup has: the tools of its MCP servers (its own and its
+plugins'), and its plugs through the plugs server, under the same consent. The Realtime Harness
+runs them, and offers each by the tool's own name (`uhp_echo`, not `mcp__fixture__uhp_echo`). The
+thread shows each call with its arguments and the tool's own answer, or `<kind>: <why>` for a
+refusal, as a typed turn's does.
+
+A tool the setup disables is neither offered to a call nor run for it, whichever server has it, the
+plugs server included: disabled by the name a person sees (`mcp__<server>__<tool>`), it is that
+server's; disabled by a bare name, it is every server's, as on a typed turn. The answer's `tools`
+does not name a disabled plug tool.
+
+### Skills in a call
+
+The Realtime Harness knows nothing of skills, so the gateway serves them to the call itself, by the
+rules a typed turn's driver uses ([Skills](#skills)): the setup's own skills, its enabled plugins'
+skills and the image's built-ins.
+
+- The name and description of each skill the call offers are added to the call's instructions,
+  after the setup's own.
+- The call is handed one more MCP server, `skills`, on the gateway (`POST /v1/mcp/call-skills`),
+  which offers `load_skill`, and `read_skill_resource` when a skill has a reference file. It comes
+  first among the call's servers, so its `load_skill` is the one the instructions name. Its
+  credential names the setup and the call, and opens nothing once the call has ended.
+- A skill that carries scripts, one whose `SKILL.md` is missing or empty, and one the list has no
+  room for are not offered; disabling `load_skill` withdraws them all. Each one is named, with the
+  reason, in the answer's `skills_unavailable`, and the call's thread opens with a note that says
+  so (`_Note: the skill was not offered on this call: "…" (it runs scripts, and this base has no
+  shell)._`): the first turn of the call, said before anything the model says, streamed and kept
+  like any turn. A built-in left out is not named, as on a typed turn.
 
 ### The device
 
@@ -333,7 +371,8 @@ turn, in the same shapes, with `response_id` (the turn's id) added to each:
 | `response.incomplete` | the provider ended the response itself |
 
 A turn is sent from its first item: a turn in which the model said and called nothing is not
-sent, and is not kept. Around the turns:
+sent, and is not kept. A call that leaves a skill out starts with one more turn, before any of the
+model's: the note that names it (one message, `metadata.notice` on the kept turn). Around the turns:
 
 | Event | Carries |
 |---|---|
@@ -408,11 +447,12 @@ python -m pytest runner/tests/test_realtime_backend.py runner/tests/test_realtim
 python -m pytest runner/tests/test_realtime_skills.py
 python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instruction_file_label.py
 python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
+python -m pytest gateway/tests/test_call_skills.py
 python -m pytest gateway/tests/test_realtime_gemini.py runner/tests/test_realtime_gemini_route.py
 ```
 
-The last three are the calls: the routes, the event stream, the turns kept as they complete and
-the end, on a stand-in harness and provider.
+The last four are the calls: the routes, the event stream, the turns kept as they complete and
+the end, on a stand-in harness and provider, and a call's skills.
 
 The driver's tests run in an environment that has the Realtime Harness installed (they skip
 anywhere else), against a scripted provider on the OpenAI realtime wire:

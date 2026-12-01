@@ -169,6 +169,10 @@ HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost"
 FOLLOW_RETRY_MAX_S = 30.0        # the longest a follower waits before it reads the harness's events again
 # The most of the conversation before a call that the call starts with, in characters, newest kept first.
 CONTEXT_MAX = 12000
+# A call's note (the skills it left out, and why) opens its thread as a turn of its own, under this id of the call's
+# (turn_id): a harness's turns are named resp_..., so none is named this.
+NOTICE_TURN = "notice"
+NOTICE_MAX = 2000
 # How many provider credentials one relayed call may be given: its first connection, and the harness's
 # replacements when the provider drops (it makes at most two), with one to spare.
 MAX_UPSTREAM_MINTS = 4
@@ -786,6 +790,26 @@ class HarnessRealtime:
             raise ProviderError(502, f"The voice service could not be reached ({type(e).__name__}).") from None
 
 
+def answer_of(output) -> str:
+    """A tool's answer in a relayed call, as a typed turn on the Realtime base shows it (runner/realtime_driver.py
+    _tool_output). The harness records each answer as its executor's object: {"status": "done", "output": the tool's
+    text}, or {"error": what kind, "detail": why}. The thread shows the tool's text, or "<kind>: <why>", as the typed
+    turn's does, so a memory search reads as one there too (the console reads the memory tool's own answer). Anything
+    else as it came."""
+    doc = output
+    if isinstance(output, str):
+        try:
+            doc = json.loads(output)
+        except ValueError:
+            return output
+    if isinstance(doc, dict):
+        if doc.get("error") and set(doc) <= {"error", "detail"}:
+            return f"{doc.get('error')}: {doc.get('detail') or ''}".strip(": ")
+        if doc.get("output") is not None and set(doc) <= {"status", "output"}:
+            return doc["output"] if isinstance(doc["output"], str) else json.dumps(doc["output"], default=str)
+    return output if isinstance(output, str) else json.dumps(output, default=str)
+
+
 def turn_id(call_id: str, harness_turn: str) -> str:
     """The id one of a call's turns has in this gateway: the same from every reader of the harness's record (the
     follower that keeps it, the end that keeps the rest, every client's stream), so a turn is one response however
@@ -817,8 +841,10 @@ class CallStream:
     PASS = ("realtime.session.live", "realtime.session.paused", "realtime.session.resumed",
             "realtime.session.provider_reconnected", "realtime.speech_started")
 
-    def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None):
+    def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None, notice: str = "",
+                 started: float = 0.0):
         self.session_id, self.call_id, self.model, self.prev = session_id, call_id, model, prev or None
+        self.notice, self.started = notice or "", started
         self.seq = 0
         self.turns: dict[str, dict] = {}      # harness turn id: {gid, prev, created, opened, has_input, status, items}
         self.order: list[str] = []
@@ -856,9 +882,8 @@ class CallStream:
                     "name": str(i.get("name") or ""), "status": "completed",
                     "arguments": args if isinstance(args, str) else json.dumps(args or {}, default=str)}
         if kind == "function_call_output":
-            o = i.get("output")
             return {"id": str(i.get("id") or ""), "type": "function_call_output", "call_id": str(i.get("call_id") or ""),
-                    "output": o if isinstance(o, str) else json.dumps(o, default=str), "status": "completed"}
+                    "output": answer_of(i.get("output")), "status": "completed"}
         return None
 
     def _turn(self, hid: str, src: dict | None = None) -> dict:
@@ -870,6 +895,36 @@ class CallStream:
             self.turns[hid] = t
             self.order.append(hid)
         return t
+
+    def opening(self) -> list[dict]:
+        """The call's note (`notice`: the skills it left out, and why), as the thread's first turn: one message, said
+        before anything the model says, under its own id (turn_id(call, NOTICE_TURN)), as the session's
+        conversation keeps it. Nothing for a call with no note. Once."""
+        if not self.notice:
+            return []
+        text, self.notice = self.notice, ""
+        t = {"gid": turn_id(self.call_id, NOTICE_TURN), "prev": self.last_out or self.prev, "created": self.started,
+             "opened": True, "has_input": True, "status": "completed", "items": {}}
+        self.last_out = t["gid"]
+        gid, iid = t["gid"], "msg_" + t["gid"].removeprefix("resp_") + "_0"
+        item = {"id": iid, "type": "message", "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}]}
+        part = {"type": "output_text", "text": text, "annotations": []}
+        snap = self._response(t, "in_progress")
+        return [self._ev("response.created", response_id=gid, response=snap),
+                self._ev("response.in_progress", response_id=gid, response=snap),
+                self._ev("response.output_item.added", response_id=gid, output_index=0,
+                         item={**item, "status": "in_progress", "content": []}),
+                self._ev("response.content_part.added", response_id=gid, item_id=iid, output_index=0, content_index=0,
+                         part={**part, "text": ""}),
+                self._ev("response.output_text.delta", response_id=gid, item_id=iid, output_index=0, content_index=0,
+                         delta=text),
+                self._ev("response.output_text.done", response_id=gid, item_id=iid, output_index=0, content_index=0,
+                         text=text),
+                self._ev("response.content_part.done", response_id=gid, item_id=iid, output_index=0, content_index=0,
+                         part=part),
+                self._ev("response.output_item.done", response_id=gid, output_index=0, item=item),
+                self._ev("response.completed", response_id=gid, response=self._response(t, "completed", {"output": [item]}))]
 
     def _open(self, t: dict) -> list[dict]:
         """A turn is shown from its first item: one the model said or called nothing in is not a turn here."""
@@ -986,12 +1041,13 @@ class CallStream:
 
 
 # ── what a call is made of ───────────────────────────────────────────────────────────────────────
-def instructions(system_prompt: str, context: str = "") -> str:
-    """The harness's instructions, the call's own line, and for a call that continues a session what was said in
+def instructions(system_prompt: str, context: str = "", skills: str = "") -> str:
+    """The harness's instructions, the list of its skills (`skills`, call_skills.catalog: the names and what each is
+    for, loaded with load_skill), the call's own line, and for a call that continues a session what was said in
     it so far (`context`, the gateway's block of it: the session's turns, oldest first). The Realtime Harness
     takes a call's earlier conversation only for a session it holds itself, and the session is this gateway's,
     so it reaches the model here, where the model reads it before the caller says anything."""
-    base = (system_prompt or "").strip()
+    base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip()) if x)
     out = f"{base}\n\n{CALL_NOTE}" if base else CALL_NOTE
     ctx = (context or "").strip()
     if ctx:
@@ -1188,6 +1244,11 @@ class Ports:
     # spawn(coroutine): runs it beside the request that placed the call (the call's follower); None: no follower,
     # and a call is kept and ended only by its end, the sweep and the delete
     spawn: typing.Callable[[typing.Coroutine], None] | None = None
+    # for a provider that carries the call (runs_tools). skills(harness, call, until): the setup's skills as the call
+    # offers them (call_skills.py): {"offered": [names], "left_out": [{name, reason}], "catalog": the list for the
+    # instructions, "note": what the thread says of those left out, "server": the MCP server {name, url, transport,
+    # headers} that serves load_skill to the call until `until`, or None when no skill is offered}. None: no skills.
+    skills: typing.Callable[[str, str, float], typing.Awaitable[dict]] | None = None
 
 
 class Service:
@@ -1266,7 +1327,17 @@ class Service:
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
             servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
-            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context), tools + page,
+            kit = await self._skills(hid, sid, created + limit * 60) if relayed else {}
+            if kit.get("server"):
+                # the skills' server first, under a name no other server of the call has: its load_skill is the one
+                # the instructions name (the harness gives a later server's tool of the same name its server's prefix)
+                srv, taken, n = dict(kit["server"]), {str(x.get("name") or "") for x in servers}, 2
+                base_name = str(srv.get("name") or "skills")
+                while str(srv.get("name") or "") in taken:
+                    srv["name"], n = f"{base_name}-{n}", n + 1
+                servers = [srv, *servers]
+            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
+                                                                    str(kit.get("catalog") or "")), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers),
                                                        model=model))
@@ -1279,10 +1350,13 @@ class Service:
         names = [t["name"] for t in tools]
         # rt_tools: the tools the tool calls route may run, the harness's alone; page tools are only listed.
         # None for a relayed call: the harness runs them, at the plugs server, and that route runs nothing.
+        note = str(kit.get("note") or "")[:NOTICE_MAX]
         live = {"status": LIVE, "rt_deployment": minted.deployment, "rt_voice": minted.voice,
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),
-                "rt_ref": json.dumps(minted.ref)}
+                "rt_ref": json.dumps(minted.ref),
+                # what the call's thread opens with: the skills it left out, and why (CallStream, ports.turns)
+                **({"rt_notice": note} if note else {})}
         if not await self.ports.put(sid, live):
             # A call the record does not say is live would be refused its tools and its end, and metered by
             # nothing: so it is not started. What was minted is ended where it can be (a harness hangs up; a
@@ -1295,9 +1369,16 @@ class Service:
             raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         rec.update(live)
         await self.ports.card(session_id, {**rec, "id": sid})
+        offered, left = list(kit.get("offered") or []), list(kit.get("left_out") or [])
         print(f"[realtime] started sid={sid} harness={hid} provider={self.provider.name} model={model} tools={len(names)} "
               f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
+              + (f" skills={len(offered)} skills_left_out={len(left)}" if offered or left else "")
               + (f" continues={session_id}" if context else ""), flush=True)
+        if note and self.ports.turns is not None:
+            try:
+                await self.ports.turns(sid, {**rec, "id": sid}, [])      # the thread says it from the start
+            except Exception as e:  # noqa: BLE001 — written again with the call's first turn
+                print(f"[realtime] the call's note not kept yet sid={sid}: {type(e).__name__}", flush=True)
         self._spawn_follower(sid)
         return {"session_id": session_id, "call_id": sid,
                 "connect": {"transport": minted.transport, "url": minted.webrtc_url, "token": minted.client_secret,
@@ -1306,7 +1387,20 @@ class Service:
                 "transport": minted.transport, "connect_url": minted.webrtc_url,
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
                 "deployment": minted.deployment, "model": model, "voice": minted.voice,
-                "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes}
+                "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes,
+                "skills": offered, "skills_unavailable": left}
+
+    async def _skills(self, hid: str, call: str, until: float) -> dict:
+        """The setup's skills as this call offers them (ports.skills), or none: a call whose skills could not be read
+        is placed with its tools, and the log says so, as a call whose MCP servers could not be read is."""
+        if self.ports.skills is None:
+            return {}
+        try:
+            kit = await self.ports.skills(hid, call, until)
+        except Exception as e:  # noqa: BLE001
+            print(f"[realtime] the skills of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            return {}
+        return kit if isinstance(kit, dict) else {}
 
     # ── a session the caller may use ──
     async def call_of(self, p: dict, sid: str) -> str:
@@ -1714,7 +1808,10 @@ class Service:
             ref = json.loads(v.get("rt_ref") or "{}")
         except ValueError:
             ref = {}
-        cs = CallStream(session_id, v["id"], str(v.get("model") or MODEL), prev=str(v.get("rt_prev") or "") or None)
+        cs = CallStream(session_id, v["id"], str(v.get("model") or MODEL), prev=str(v.get("rt_prev") or "") or None,
+                        notice=str(v.get("rt_notice") or ""), started=_f(v.get("created_at")))
+        for out in cs.opening():
+            yield out
         try:
             async with contextlib.aclosing(events(ref)) as stream:      # its connection let go when the call ends
                 async for ev in stream:
