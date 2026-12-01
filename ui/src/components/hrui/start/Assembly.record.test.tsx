@@ -39,6 +39,37 @@ test('a plugin taken away in Settings leaves the card; while the save goes on no
   expect(saving.cfg.plugins.map((p) => p.name)).toEqual(['Microsoft 365']);
 });
 
+describe('the plugins on the card', () => {
+  let root: Root; let el: HTMLElement;
+  beforeEach(() => {
+    el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el);
+    (harnessFetch as jest.Mock).mockImplementation(service({ 'GET /v1/harnesses/chrn_t': { id: 'chrn_t', name: 'x' } }).fetcher);
+  });
+  afterEach(() => { act(() => root.unmount()); el.remove(); });
+  const tiles = () => Array.from(el.querySelectorAll('.bs-g3 .bs-t')).map((t) => [t.querySelector('small')?.textContent, t.querySelector('b')?.textContent]);
+  // a setup saved with a plugin package, two skills of its own and an MCP server (12-01: the card named the skills and
+  // the tool, and no plugin, while the Agent stack beside it said "Plugin 1 added")
+  const own = (name: string) => ({ id: name, name, enabled: true, files: [{ path: 'SKILL.md', content: 'x' }] });
+  const DESK = H({ plugins: [{ name: 'deskclock', enabled: true }], skills: [own('desk-clock'), own('time-zones')],
+    mcpServers: [{ id: 'm1', name: 'Echo check', url: 'https://mcp.example.test/echo', enabled: true }] } as Partial<CustomHarness>);
+
+  test('once saved, the record’s plugins are a tile like the skills’ and the tools’: how many, then their names', async () => {
+    const built: AssemblyState = { cfg: { ...CFG, plugins: [], connectionsNeeded: [] }, savedAt: 1, plugins: {}, done: true };
+    await act(async () => { root.render(<Assembly s={withRecord(built, rowOf(DESK, 'Hermes', [], false))} />); });
+    expect(tiles()).toEqual([['2 skills', 'desk-clock, time-zones'], ['1 tool', 'Echo check'], ['1 plugin', 'deskclock']]);
+  });
+
+  test('a workspace plugin the build attached is counted there by its name, one not connected yet is said on its own', async () => {
+    const row = { ...rowOf(H({ mcpServers: [] }), 'Hermes', [], false), binding: { plugs: ['m365', 'insforge'] },
+      added: { plugins: [{ kind: 'plug' as const, key: 'plug:m365', type: 'm365', on: true as const }, { kind: 'plug' as const, key: 'plug:insforge', type: 'insforge', on: true as const }], skills: [], tools: [] } };
+    await act(async () => { root.render(<Assembly s={withRecord(SAVED, row)} />); });
+    expect(tiles()).toEqual([['1 plugin', 'Microsoft 365'], ['Not connected', 'InsForge']]);
+    // while the save goes on, each plugin is its own brick as its attach answers
+    await act(async () => { root.render(<Assembly s={withRecord({ ...SAVED, done: false, plugins: { m365: 'now' } }, row)} />); });
+    expect(tiles()).toEqual([['Plugin', 'Microsoft 365'], ['Plugin', 'InsForge']]);
+  });
+});
+
 describe('the memory line', () => {
   let root: Root; let el: HTMLElement;
   const flush = async () => { for (let i = 0; i < 12; i++) await act(async () => { await Promise.resolve(); }); };

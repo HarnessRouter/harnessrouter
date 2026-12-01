@@ -34,13 +34,17 @@ export interface AssemblyState {
   /** everything has answered */
   done: boolean;
   /** what a person added that is on, from the setup's record once it is read (withRecord,
-   *  assemblyOfRow): the skills and tools the card names, never a built-in */
-  added?: { skills: Part[]; tools: Part[] };
+   *  assemblyOfRow): the skills and tools the card names, never a built-in, and its plugins once the
+   *  record names them all and nothing is still being attached */
+  added?: { skills: Part[]; tools: Part[]; plugins?: Part[] };
   /** the setup, once saved: its memory line reads the setup's own record, and Change changes it */
   hid?: string;
 }
 
 const onParts = (l: { key: string; name: string; on: boolean }[]) => l.filter((x) => x.on).map((x) => ({ id: x.key, name: x.name }));
+/** The plugins a setup's record includes that are on, by name (`labels`: a workspace plugin's name by its type). */
+const recordPlugins = (r: SetupRow, labels: Record<string, string>): Part[] =>
+  r.added.plugins.filter((p) => p.on).map((p) => ({ id: p.kind === 'plug' ? p.type : p.key, name: pluginName(p, labels) }));
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** The skills a card names as added before the setup's record is read: a template's own skills,
@@ -51,7 +55,19 @@ export const addedSkillsOf = (cfg: Composed): Part[] => (cfg.ownSkills?.length ?
 /** What the card names besides its plugins: what a person added that is on (setupParts.ts, scope
  *  'added'), the same as the Agent stack beside it; never a built-in skill or tool. */
 export function cardParts(s: AssemblyState): { skills: Part[]; tools: Part[] } {
-  return s.added || { skills: addedSkillsOf(s.cfg), tools: [] };
+  const a = s.added || { skills: addedSkillsOf(s.cfg), tools: [] };
+  return { skills: a.skills, tools: a.tools };
+}
+
+/** The plugins the card names in one tile, as it names the skills and tools: once the record names
+ *  them all, every plugin it includes, whatever added it (a plugin package as well as a workspace
+ *  plugin), less the ones the card says are not connected yet. null while the card draws each
+ *  plugin's attach as it lands (cfg.plugins). */
+export function cardPlugins(s: AssemblyState): Part[] | null {
+  const all = s.added?.plugins;
+  if (!all) return null;
+  const needed = new Set(s.cfg.connectionsNeeded.flatMap((p) => [p.id, p.name]));
+  return all.filter((p) => !needed.has(p.id) && !needed.has(p.name));
 }
 
 /** The card once the setup is saved: drawn from what was saved, read again whenever the setup's
@@ -76,7 +92,10 @@ export function withRecord(s: AssemblyState, r: SetupRow | null | undefined): As
     cfg.plugins = s.cfg.plugins.filter((p) => names.has(p.id) || names.has(p.name));
     cfg.connectionsNeeded = s.cfg.connectionsNeeded.filter((p) => names.has(p.id) || names.has(p.name));
   }
-  return { ...s, cfg, hid: h.id, added: { skills: onParts(r.added.skills), tools: onParts(r.added.tools) } };
+  // its plugins as the record names them, a workspace plugin by the name the build gave it
+  const labels = Object.fromEntries([...s.cfg.plugins, ...s.cfg.connectionsNeeded].map((p) => [p.id, p.name]));
+  const plugins = names ? recordPlugins(r, labels) : undefined;
+  return { ...s, cfg, hid: h.id, added: { skills: onParts(r.added.skills), tools: onParts(r.added.tools), ...(plugins ? { plugins } : {}) } };
 }
 
 /** The card a saved setup's record draws, settled: its agent harness, model and instructions, the
@@ -85,8 +104,8 @@ export function withRecord(s: AssemblyState, r: SetupRow | null | undefined): As
  *  workspace plugins' names by type). */
 export function assemblyOfRow(r: SetupRow, labels: Record<string, string> = {}): AssemblyState {
   const h = r.h;
-  const plugins = r.added.plugins.filter((p) => p.on).map((p) => ({ id: p.key, name: pluginName(p, labels) }));
-  const added = { skills: onParts(r.added.skills), tools: onParts(r.added.tools) };
+  const plugins = recordPlugins(r, labels);
+  const added = { skills: onParts(r.added.skills), tools: onParts(r.added.tools), plugins };
   const cfg: Composed = {
     name: h.name, instructions: h.systemPrompt || '', exampleTask: '', base: h.base, baseName: r.baseName, model: h.defaultModel || '',
     skills: added.skills, plugins, connectionsNeeded: [],
@@ -134,6 +153,7 @@ export function Assembly({ s }: { s: AssemblyState }) {
   const late = (3 + SUBS.length) * STAGGER_MS;
   const g3: ReactNode[] = [];
   const { skills, tools } = cardParts(s);
+  const plugins = cardPlugins(s);
   if (skills.length) {
     const names = skills.map((x) => x.name).join(', ');
     g3.push(<Chip still={still} key="skill" fam="skill" lab={count(skills.length, 'skill')} name={names} tip={`Skills: ${names}`} look={saved ? 'on' : 'wait'} delay={late} />);
@@ -142,7 +162,12 @@ export function Assembly({ s }: { s: AssemblyState }) {
     const names = tools.map((x) => x.name).join(', ');
     g3.push(<Chip still={still} key="tool" fam="mcp" lab={count(tools.length, 'tool')} name={names} tip={`Tools: ${names}`} look={saved ? 'on' : 'wait'} delay={late} />);
   }
-  cfg.plugins.forEach((p, i) => {
+  if (plugins?.length) {
+    const names = plugins.map((x) => x.name).join(', ');
+    g3.push(<Chip still={still} key="plugin" fam="plugin" lab={count(plugins.length, 'plugin')} name={names} tip={`Plugins: ${names}`} look="on" delay={late} />);
+  }
+  // while it is saved, each plugin as its attach answers; once the record names them all, the tile above
+  if (!plugins) cfg.plugins.forEach((p, i) => {
     const st = s.plugins[p.id];
     const look: Look = st === 'on' ? 'on' : st === 'now' ? 'now' : st === 'off' ? 'lock' : 'wait';
     g3.push(<Chip still={still} key={`p-${p.id}`} fam="plugin" lab="Plugin" name={p.name} tip={`Plugin: ${p.name}`} look={look}
