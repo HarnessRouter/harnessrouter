@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -54,6 +55,8 @@ class Harness:
         # fields of the call's record beside its turns: a harness that keeps the call's own usage total says
         # {"usage": ..., "unanswered_input": [...]}; an older one says neither
         self.record: dict = {}
+        # what GET /v1/sessions/{id}/events streams, as written on the wire
+        self.events_status, self.events_body = 200, ""
 
     def handle(self, r: httpx.Request) -> httpx.Response:
         self.calls.append(r)
@@ -70,6 +73,11 @@ class Harness:
         if r.method == "POST" and r.url.path == "/v1/sessions/hsess_relay1/cancel":
             self.order.append("cancel")
             return httpx.Response(200, json={"id": "hsess_relay1", "status": "ended"})
+        if r.method == "GET" and r.url.path == "/v1/sessions/hsess_relay1/events":
+            self.order.append("events")
+            if self.events_status != 200:
+                return httpx.Response(self.events_status, json={"error": {"code": "session_not_found"}})
+            return httpx.Response(200, content=self.events_body.encode(), headers={"content-type": "text/event-stream"})
         if r.method == "GET" and r.url.path == "/v1/sessions/hsess_relay1":
             self.order.append("read")
             return httpx.Response(200, json={"id": "hsess_relay1", "status": "ended", "responses": self.turns,
@@ -531,11 +539,13 @@ def test_no_usage_reported_is_no_figure_not_zero():
 
 
 # ── the instance's choice of provider ───────────────────────────────────────────────────────────
-def test_calls_run_between_the_browser_and_azure_unless_the_instance_says_harness():
+def test_calls_are_relayed_by_a_harness_unless_the_instance_says_azure():
     saved = {k: os.environ.pop(k, None) for k in ("HR_REALTIME_PROVIDER", "HR_REALTIME_HARNESS_URL", "HR_REALTIME_HARNESS_PUBLIC_URL")}
     try:
         m = importlib.reload(rp)
-        assert m.PROVIDER == "azure" and m.HARNESS_URL == "" and m.HARNESS_PUBLIC_URL == ""
+        assert m.PROVIDER == "harness" and m.HARNESS_URL == "" and m.HARNESS_PUBLIC_URL == ""
+        os.environ.update({"HR_REALTIME_PROVIDER": " Azure "})
+        assert importlib.reload(rp).PROVIDER == "azure"
         os.environ.update({"HR_REALTIME_PROVIDER": " Harness ", "HR_REALTIME_HARNESS_URL": "http://rth:8790/",
                            "HR_REALTIME_HARNESS_PUBLIC_URL": "wss://voice.example/"})
         m = importlib.reload(rp)
@@ -556,3 +566,184 @@ def test_the_direct_provider_still_answers_a_webrtc_address_and_runs_tools_here(
     assert rec["rt_provider"] == "azure" and rec["rt_relayed"] == "0" and len(json.loads(rec["rt_tools"])) == 2
     assert w.tool(out["session_id"])["status"] == "done"
     assert MCP_TOOLS and w.end(out["session_id"])["minutes"] == 0.0 and w.records[out["session_id"]]["rt_billed_by"] == "clock"
+
+
+# ── the call as it happens: the harness's events, read and turned into a text turn's ────────────
+def _sse(*events, comments=True) -> str:
+    out = ": keep-alive\n\n" if comments else ""
+    for e in events:
+        # one event over two data lines, as SSE allows: the reader joins them
+        text = json.dumps(e)
+        half = len(text) // 2
+        out += f"data: {text[:half]}\ndata: {text[half:]}\n\n"
+    return out
+
+
+def test_the_harness_events_are_read_with_the_operator_key_comments_skipped_and_lines_joined(r):
+    r.create()
+    r.rth.events_body = _sse({"type": "realtime.session.live", "sequence_number": 0},
+                             {"type": "realtime.session.ended", "reason": "hangup", "sequence_number": 1})
+
+    async def read():
+        return [e async for e in r.provider.events({"session": "hsess_relay1"})]
+    assert [e["type"] for e in asyncio.run(read())] == ["realtime.session.live", "realtime.session.ended"]
+    req = r.rth.calls[-1]
+    assert str(req.url) == BASE + "/v1/sessions/hsess_relay1/events" and req.headers["authorization"] == f"Bearer {OPERATOR_KEY}"
+    r.rth.events_status = 404
+    with pytest.raises(rp.ProviderError) as e:
+        asyncio.run(read())
+    assert e.value.status == 404
+    r.rth.down = True
+    with pytest.raises(rp.ProviderError) as e:
+        asyncio.run(read())
+    assert e.value.status == 502 and OPERATOR_KEY not in e.value.text
+
+
+def _feed(cs, *events):
+    out = []
+    for e in events:
+        out += cs.feed(e)
+    return out
+
+
+def test_a_turn_in_which_the_model_said_and_called_nothing_is_not_streamed():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    out = _feed(cs, {"type": "response.created", "response": {"id": "r1", "input": []}},
+                {"type": "response.failed", "response": {"id": "r1", "status": "cancelled", "output": []}})
+    assert out == []
+
+
+def test_a_turn_cut_off_by_the_caller_ends_as_a_failed_response_with_status_cancelled():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL, prev="resp_before")
+    msg = {"id": "m1", "type": "message", "role": "assistant", "status": "incomplete",
+           "content": [{"type": "output_text", "text": "Well,"}]}
+    out = _feed(cs, {"type": "response.created", "response": {"id": "r1", "input": []}},
+                {"type": "response.output_item.added", "response_id": "r1", "output_index": 0, "item": {**msg, "content": []}},
+                {"type": "realtime.output_transcript.delta", "response_id": "r1", "item_id": "m1", "delta": "Well,"},
+                {"type": "response.failed", "response": {"id": "r1", "status": "cancelled", "output": [msg]}})
+    assert out[0]["response"]["previous_response_id"] == "resp_before"
+    end = out[-1]
+    assert end["type"] == "response.failed" and end["response"]["status"] == "cancelled" and end["response"]["error"] is None
+    assert end["response"]["output"][0]["content"][0]["text"] == "Well,"
+    failed = _feed(cs, {"type": "response.created", "response": {"id": "r2"}},
+                   {"type": "response.failed", "response": {"id": "r2", "status": "failed", "output": [msg]}})
+    assert failed[-1]["response"]["status"] == "failed" and failed[-1]["response"]["error"]["code"] == "turn_failed"
+    assert failed[0]["response"]["previous_response_id"] == rp.turn_id("hrrt_c", "r1")
+
+
+def test_what_the_caller_said_names_the_turn_it_is_the_input_of_as_the_harness_assigns_it():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    said = lambda t: {"type": "realtime.input_transcript.done", "item_id": t, "transcript": t}      # noqa: E731
+    g1, g2 = rp.turn_id("hrrt_c", "r1"), rp.turn_id("hrrt_c", "r2")
+    # said before any answer: it waits, and the turn that answers it takes it
+    assert cs.feed(said("a"))[0]["response_id"] is None
+    _feed(cs, {"type": "response.created", "response": {"id": "r1", "input": [{"type": "message"}]}})
+    # the turn has its words: what is said now waits for the next
+    assert cs.feed(said("b"))[0]["response_id"] is None
+    _feed(cs, {"type": "response.completed", "response": {"id": "r1", "status": "completed", "output": [{"type": "message"}]}})
+    # transcribed after the model began answering it: the answering turn takes it
+    _feed(cs, {"type": "response.created", "response": {"id": "r2", "input": []}})
+    assert cs.feed(said("c"))[0]["response_id"] == g2
+    _feed(cs, {"type": "response.completed", "response": {"id": "r2", "status": "completed", "output": [{"type": "message"}]}})
+    assert cs.feed(said("d"))[0]["response_id"] is None                     # r2 has its words
+    # a turn that ended with no words of its own takes the next ones said
+    _feed(cs, {"type": "response.created", "response": {"id": "r3", "input": []}},
+          {"type": "response.completed", "response": {"id": "r3", "status": "completed", "output": [{"type": "message"}]}})
+    assert cs.feed(said("e"))[0]["response_id"] == rp.turn_id("hrrt_c", "r3")
+    assert g1 != g2
+
+
+def test_the_calls_own_events_name_the_gateways_session_and_an_error_reads_as_a_text_turns():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    live = cs.feed({"type": "realtime.session.live", "session_id": "hsess_harness", "model": rp.MODEL, "tools": ["t"],
+                    "sequence_number": 7})[0]
+    assert live == {"type": "realtime.session.live", "sequence_number": 0, "model": rp.MODEL, "tools": ["t"],
+                    "session_id": "hsess_s"}
+    err = cs.feed({"type": "error", "error": {"type": "harness_error", "code": "call_failed", "message": "It stopped."}})[0]
+    assert err == {"type": "error", "sequence_number": 1, "code": "call_failed", "message": "It stopped.", "param": None}
+    assert cs.feed({"type": "something.new"}) == []
+    assert cs.feed({"type": "realtime.session.ended", "reason": "budget"})[0]["reason"] == "budget"
+
+
+def test_a_turn_id_is_the_same_from_every_reader_and_differs_by_call():
+    a = rp.turn_id("hrrt_" + "a" * 32, "resp_1")
+    assert a == rp.turn_id("hrrt_" + "a" * 32, "resp_1") and re.fullmatch(r"resp_[0-9a-f]{32}", a)
+    assert a != rp.turn_id("hrrt_" + "b" * 32, "resp_1") and a != rp.turn_id("hrrt_" + "a" * 32, "resp_2")
+
+
+def test_keeping_a_live_calls_turns_stops_at_the_one_still_in_progress(r):
+    sid = r.create()["session_id"]
+    r.rth.turns = [dict(TURNS[0]), {"id": "resp_2", "status": "in_progress", "output": []}, dict(TURNS[0], id="resp_3")]
+    assert asyncio.run(r.svc.keep(sid)) == 1
+    ((kept_sid, kept_rec, responses),) = r.kept
+    assert kept_sid == sid and [t["id"] for t in responses] == ["resp_1"] and kept_rec["status"] == "live"
+    r.end(sid)
+    assert asyncio.run(r.svc.keep(sid)) == 0                             # an ended call is kept by its end
+
+
+@pytest.mark.parametrize("said, reason", [("hangup", "hangup"), ("budget", "max_minutes"), ("device_lost", "device_lost"),
+                                          ("provider_closed", "provider_closed"), ("error", "error"), ("other", "ended")])
+def test_the_follower_ends_the_call_for_the_reason_the_harness_gives(r, said, reason):
+    sid = r.create()["session_id"]
+    r.rth.events_body = _sse({"type": "response.completed", "response": {"id": "resp_1", "status": "completed"}},
+                             {"type": "realtime.session.ended", "reason": said})
+    asyncio.run(r.svc.follow(sid))
+    rec = r.records[sid]
+    assert rec["status"] == "done" and rec["rt_end_reason"] == reason and len(r.posted) == 1
+    assert len(r.kept) == 2                                              # as the turn completed, and at the end
+
+
+def test_a_follower_of_a_call_that_is_over_does_nothing(r):
+    sid = r.create()["session_id"]
+    r.end(sid)
+    r.rth.calls.clear()
+    asyncio.run(r.svc.follow(sid))
+    assert r.rth.calls == [] and len(r.posted) == 1
+
+
+def test_a_call_that_continues_a_session_is_told_what_was_said_in_it_and_no_more_than_the_bound():
+    assert rp.instructions(PROMPT) == f"{PROMPT}\n\n{rp.CALL_NOTE}"
+    long = "user: " + "x" * (rp.CONTEXT_MAX * 2) + "\nassistant: the newest words"
+    out = rp.instructions(PROMPT, long)
+    assert out.startswith(f"{PROMPT}\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
+    assert out.endswith("the newest words") and len(out) < len(PROMPT) + len(rp.CALL_NOTE) + rp.CONTEXT_MAX + 200
+    assert rp.instructions("", "  ") == rp.CALL_NOTE
+
+
+def test_a_call_placed_on_a_session_records_it_and_cards_that_session(r):
+    out = asyncio.run(r.svc.create(P, HID, HV, rp.SessionBody(), session_id="hsess_task", context="user: hi",
+                                   prev="resp_last", workspace="ws9"))
+    call = out["call_id"]
+    assert out["session_id"] == "hsess_task" and call.startswith(rp.SID_PREFIX)
+    assert out["connect"]["token"] == CONNECT_TOKEN and out["connect"]["transport"] == "websocket"
+    rec = r.records[call]
+    assert rec["session_id"] == "hsess_task" and rec["rt_prev"] == "resp_last" and rec["workspace"] == "ws9"
+    assert r.cards[-1][0] == "hsess_task"
+    assert "user: hi" in r.rth.body()["harness"]["instructions"]
+    r.now[0] += 60
+    asyncio.run(r.svc.end(P, call))
+    assert r.posted[0][3]["task_id"] == "hsess_task" and r.cards[-1][0] == "hsess_task"
+
+
+def test_a_follower_whose_stream_broke_reads_it_again_and_handles_no_event_twice(r, monkeypatch):
+    sid = r.create()["session_id"]
+    waits, keeps = [], []
+    first = [{"type": "response.completed", "sequence_number": 0, "response": {"id": "resp_1"}},
+             {"type": "realtime.input_transcript.done", "sequence_number": 1, "transcript": "hi"}]
+    bodies = [_sse(*first), _sse(*first, {"type": "response.completed", "sequence_number": 2, "response": {"id": "resp_2"}},
+                                 {"type": "realtime.session.ended", "sequence_number": 3, "reason": "hangup"})]
+
+    async def wait(s):
+        waits.append(s)
+        r.rth.events_body = bodies.pop(0)
+    real = r.svc.keep
+
+    async def keep(call, v=None):
+        keeps.append(call)
+        return await real(call, v)
+    monkeypatch.setattr(rp, "sleep", wait)
+    monkeypatch.setattr(r.svc, "keep", keep)
+    r.rth.events_body = bodies.pop(0)
+    asyncio.run(r.svc.follow(sid))
+    assert waits == [1.0] and len(keeps) == 3                           # 0 and 1 once, then 2; then the end
+    assert r.records[sid]["rt_end_reason"] == "hangup"

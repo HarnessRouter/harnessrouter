@@ -2349,9 +2349,9 @@ install -d -m 700 -o root -g root "$RUNNER_KEY_DIR"
     HR_SESSION_UIDS=1 "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8081 --log-level warning ) &
 pids+=($!)
 
-# The Realtime Harness, beside the gateway, for the voice calls it relays (docs/voice-calls.md, "A call
-# relayed by a Realtime Harness"). Started only when the operator asked for relayed calls (HR_REALTIME=1
-# and HR_REALTIME_PROVIDER=harness) and named no harness of their own (HR_REALTIME_HARNESS_URL), and only
+# The Realtime Harness, beside the gateway, for the voice calls it relays (docs/realtime.md, "Voice calls").
+# Started only when the operator turned calls on (HR_REALTIME=1) and left them on the harness, their default
+# (HR_REALTIME_PROVIDER unset or harness), named no harness of their own (HR_REALTIME_HARNESS_URL), and only
 # when the realtime base is installed: its venv holds the harness. The operator key is made here at every
 # start and handed to the two processes that use it, so nobody types it and no disk holds it. The harness
 # holds no provider key and no harness file: each call the gateway creates brings both. It runs as nobody,
@@ -2359,7 +2359,7 @@ pids+=($!)
 # of the container at HR_REALTIME_HARNESS_PORT (8790), because a person's device connects to it there:
 # publish that port behind TLS and give its address as HR_REALTIME_HARNESS_PUBLIC_URL. A harness that
 # exits is started again: a voice call failing must not take the console and the text turns down with it.
-if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
+if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
   if [ -x "$TOOLS/realtime-venv/bin/rth" ]; then
     RTH_PORT="${HR_REALTIME_HARNESS_PORT:-8790}"
     HR_REALTIME_HARNESS_KEY="$("$PY" -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -2384,7 +2384,7 @@ if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-}" = "harness" ] &
     pids_side=($!)
     echo "[harnessrouter] Realtime Harness for relayed voice calls on :$RTH_PORT"
   else
-    echo "[harnessrouter] WARN: HR_REALTIME_PROVIDER=harness, but the realtime base is not installed (add realtime to HR_BACKENDS): relayed calls cannot be placed"
+    echo "[harnessrouter] WARN: voice calls are on (HR_REALTIME=1), but the realtime base is not installed (add realtime to HR_BACKENDS): calls cannot be placed"
   fi
 fi
 
