@@ -49,6 +49,7 @@ import urllib.request
 MAX_REFERENCES = 6                      # generate_image's from_images takes this many
 BUDGET_MARK = "limit for one session"   # the media server's own words when the session budget is reached
 CLIP_SECONDS = 5.0
+ASPECT = "16:9"                         # ViMax draws its frames in this shape
 IMAGE_WAIT_S = 300.0
 VIDEO_WAIT_S = 900.0
 IMAGE_POLL_S = 3.0
@@ -386,8 +387,14 @@ class Film:
         caps = await self._capabilities()
         cap = "image_to_video" if refs else "text_to_video"
         row = next((c for c in caps.get("capabilities") or [] if isinstance(c, dict) and c.get("name") == cap), {})
-        args: dict = {"prompt": str(prompt or ""), "aspect": "16:9",
-                      "seconds": clip_seconds(row.get("limits") if isinstance(row.get("limits"), dict) else {})}
+        limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+        args: dict = {"prompt": str(prompt or ""), "seconds": clip_seconds(limits)}
+        # A shape is asked for only of a model that says it can be told one. The media server refuses a
+        # shape nothing it has can honour rather than return another, and the models that start a clip
+        # from a picture take the picture's shape and no word about it (hr-verify run
+        # 2026-12-02-vimax-film-2: every clip was refused with "No model is available for image_to_video").
+        if ASPECT in [str(a) for a in (limits.get("aspects") or [])]:
+            args["aspect"] = ASPECT
         if refs:
             args["from_image"] = await self._media_id(refs[0])
         if len(refs) > 1:

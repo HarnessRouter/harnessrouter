@@ -56,7 +56,7 @@ class Fake:
         self.polls_until_ready = 2
         self.fail_job = ""                           # an error for every clip
         self.caps = {"capabilities": [
-            {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10]}},
+            {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10], "aspects": ["16:9", "9:16"]}},
             {"name": "image_to_video", "available": True, "limits": {"durations_s": [5, 10]},
              "estimated_usd_per_unit": 2.0}],
             "session": {"budget_usd": 25.0, "spent_usd": 0.0}}
@@ -107,6 +107,12 @@ class Fake:
             self.generations += 1
             if self.refuse_from is not None and self.generations > self.refuse_from:
                 return self._result(error=BUDGET_REFUSAL)
+            if name == "generate_video" and args.get("aspect"):
+                # as the media server: a shape no model of the capability can be told is refused, not swapped
+                cap = "image_to_video" if args.get("from_image") else "text_to_video"
+                row = next(c for c in self.caps["capabilities"] if c["name"] == cap)
+                if args["aspect"] not in (row["limits"].get("aspects") or []):
+                    return self._result(error=f"No model is available for {cap} right now. Nothing was generated and nothing was charged.")
             jid = self._id("mjob_")
             if name == "generate_image":
                 med = self._id("med_")
@@ -295,6 +301,25 @@ def test_however_many_vimax_starts_at_once_no_two_tool_calls_overlap(tmp_path):
 
 
 # ── a clip ────────────────────────────────────────────────────────────────────────────────────
+def test_a_shape_is_asked_only_of_a_model_that_can_be_told_one(tmp_path):
+    """Found live (hr-verify run 2026-12-02-vimax-film-2): every clip asked for 16:9, the models that start
+    from a picture cannot be told a shape, and the media server refused each one."""
+    f, fake = film(tmp_path)
+    run(f.video("a wide empty street"))                                   # from text: the model lists 16:9
+    assert fake.called("generate_video")[0]["aspect"] == "16:9"
+    run(f.video("she turns", [saved(tmp_path, "first.png", png(1))]))     # from a picture: it lists none
+    assert "aspect" not in fake.called("generate_video")[1]
+    # what a model says is read once a turn, so each of these is another turn
+    f, fake = film(tmp_path / "told")
+    fake.caps["capabilities"][1]["limits"]["aspects"] = ["16:9"]          # a model that can be told
+    run(f.video("she turns again", [saved(tmp_path, "other.png", png(3))]))
+    assert fake.called("generate_video")[0]["aspect"] == "16:9"
+    f, fake = film(tmp_path / "square")
+    fake.caps["capabilities"][0]["limits"]["aspects"] = ["1:1"]           # one that renders another shape only
+    run(f.video("a square"))
+    assert "aspect" not in fake.called("generate_video")[0]
+
+
 def test_a_clip_starts_from_its_first_frame_and_is_asked_after_until_it_lands(tmp_path):
     notices: list[str] = []
     f, fake = film(tmp_path, notices=notices)
@@ -302,8 +327,8 @@ def test_a_clip_starts_from_its_first_frame_and_is_asked_after_until_it_lands(tm
     seen: list[tuple] = []
     clip = run(f.video("she turns to the window", [first, last], progress=lambda *a: seen.append(a)))
     args = fake.called("generate_video")[0]
-    assert args == {"prompt": "she turns to the window", "aspect": "16:9", "seconds": 5.0,
-                    "from_image": args["from_image"]}
+    # no shape is asked of a model that starts from a picture and cannot be told one: the server refuses it
+    assert args == {"prompt": "she turns to the window", "seconds": 5.0, "from_image": args["from_image"]}
     assert fake.files[args["from_image"]] == png(1)
     assert png(2) not in fake.files.values()               # the last frame is not sent anywhere
     assert len(fake.called("check_jobs")) == fake.polls_until_ready
