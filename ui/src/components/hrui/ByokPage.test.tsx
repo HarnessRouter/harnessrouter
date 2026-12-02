@@ -269,3 +269,49 @@ it('a key HarnessRouter Cloud refused says so on its own line, and Reconnect put
     config: { api_key: 'hr-key-2', base_url: 'https://hosted.example/v1', models_url: 'https://hosted.example/v1/models' } });
   expect(toast).toHaveBeenCalledWith('HarnessRouter API is reconnected to HarnessRouter.');
 });
+
+it('the saved toast says what the server tried: tested, a model it refused, or saved without a test past the limit', async () => {
+  const answers: unknown[] = [
+    { key_tests: [{ connection: 'default', provider: 'Anthropic', result: 'ok', model: 'claude-sonnet', refused_models: [] }] },
+    { key_tests: [{ connection: 'default', provider: 'Anthropic', result: 'ok', model: 'claude-sonnet', refused_models: ['claude-opus'] }] },
+    { key_tests: [{ connection: 'default', provider: 'Anthropic', result: 'untested', model: '', refused_models: [], limited: true }] },
+  ];
+  const said: string[] = [];
+  for (const a of answers) {
+    fetchMock.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url.startsWith('/api/harness/v1/harnesses')) return ok({ harnesses: [] });
+      if (url === '/api/harness/v1/admin/integrations' && init?.method === 'PUT') { puts.push(JSON.parse(init.body || '{}')); return ok(a); }
+      if (url === '/api/harness/v1/admin/integrations') return ok(doc);
+      return ok({}, 404);
+    });
+    (toast as jest.Mock).mockClear();
+    await open();
+    await click('Add key', rowOf('anthropic'));
+    await type(document.getElementById('pk-anthropic-api_key'), 'sk-ant-123456789');
+    await click('Create', rowOf('anthropic'));
+    said.push(String((toast as jest.Mock).mock.calls.at(-1)?.[0]));
+    act(() => root.unmount()); root = createRoot(el);
+  }
+  expect(said[0]).toBe('Anthropic key tested and saved.');
+  expect(said[1]).toBe('Anthropic key tested and saved. Anthropic refused claude-opus for it, so tasks on that model fail on this key until you enable it with Anthropic.');
+  expect(said[2]).toBe('Anthropic key saved without a test (too many keys were tried lately).');
+});
+
+it('a route change the server refused says why', async () => {
+  doc.integrations = [{ name: 'or', provider: 'openrouter', config: { api_key: SECRET }, models: CATALOG[2].models },
+    { name: 'an', provider: 'anthropic', config: { api_key: SECRET }, models: CATALOG[1].models }];
+  doc.model_map = { 'claude-sonnet': 'or', 'gpt-x': 'or' };
+  fetchMock.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+    if (url.startsWith('/api/harness/v1/harnesses')) return ok({ harnesses: [] });
+    if (url === '/api/harness/v1/admin/integrations' && init?.method === 'PUT') {
+      return ok({ detail: "integration 'an': Anthropic refused claude-sonnet for this key when we tried it (the key itself was accepted): 404." }, 400);
+    }
+    if (url === '/api/harness/v1/admin/integrations') return ok(doc);
+    return ok({}, 404);
+  });
+  await open();
+  const select = document.querySelector('#pvRoutes select[aria-label="Which key serves claude-sonnet"]');
+  expect(select).not.toBeNull();
+  await choose(select, 'an');
+  expect(toast).toHaveBeenCalledWith('Anthropic refused claude-sonnet for this key when we tried it (the key itself was accepted): 404.');
+});

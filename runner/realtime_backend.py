@@ -127,7 +127,7 @@ def socket_url(base_url: str, model: str) -> str:
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, max_turns=None, timeout_seconds=None, agent_doc="",
-          partial=False, skills=None, shell=None):
+          partial=False, skills=None, shell=None, input_requests=False):
     """One realtime turn's command line, its job in the environment (driver_cmd).
 
     `relay(base_url, api_key, model) -> (relay base, placeholder)` registers the turn's route, which
@@ -138,7 +138,10 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
 
     `shell` is the runner's word on run_command (realtime_shell.py): {"on": the turn runs in a sandbox and a command
     can be kept off the network, "why": the reason when not, "withhold": the setup's variables whose values came from a
-    secret reference, which a command's environment leaves out}. Without it the driver offers no shell."""
+    secret reference, which a command's environment leaves out}. Without it the driver offers no shell.
+
+    `input_requests` is the gateway's word that the turn takes a question for the person (UHP Tasks §3.2): the driver
+    then offers `ask_user`, and its call ends the turn on the question."""
     from fastapi import HTTPException
     pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
@@ -166,7 +169,9 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            # what the runner wrote into the workspace for this turn (server.py _write_skills): each
            # skill's name, its description and its SKILL.md's path. The files stay in the workspace.
            "skills": [{"name": str(s.get("name") or ""), "desc": str(s.get("desc") or ""),
-                       "entry": str(s.get("entry") or "")} for s in (skills or []) if isinstance(s, dict)]}
+                       "entry": str(s.get("entry") or "")} for s in (skills or []) if isinstance(s, dict)],
+           # ask_user, which ends the turn on a question (realtime_driver.AskTool)
+           "input_requests": bool(input_requests)}
     if shell is not None:
         job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
                         "withhold": [str(n) for n in shell.get("withhold") or [] if n]}

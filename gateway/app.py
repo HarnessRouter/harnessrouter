@@ -5407,7 +5407,7 @@ _PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": 
                     "gemini": "Google AI", "typesafe": "TypeSafe AI", "qoder": "Qoder", "openrouter": "OpenRouter",
                     "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
                     "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
-                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek"}
+                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek", "harnessrouter": "HarnessRouter"}
 
 
 def _provider_brand(label: str) -> str:
@@ -6184,9 +6184,11 @@ UHP_CAPABILITIES = {
     "resume": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
-# The bases the runner serves `ask_user` to and ends a turn at its call (runner/ask_user_mcp.py).
-# One base end to end is the reference; the others ask in prose until each gets its own wiring.
-_INPUT_REQUEST_BASES = {"claude"}
+# The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
+# (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
+# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
+# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -7762,11 +7764,310 @@ class IntegrationsBody(BaseModel):
     media_policy: dict | None = None
 
 
+# ── a key is tried once before it is saved ──────────────────────────────────────────────────────────────────────────
+# A key that could not spend used to be found by the first task, after whoever added it had gone. So a key typed now,
+# and a model routed to a key now, is tried once with the vendor's smallest request (one token) before the document is
+# written. Only a clear answer stops the save: the key refused, the account with no credit or quota left, or a model
+# routed to a key that was already saved refused for it. A new key is never refused for a model (the account may never
+# use the one tried, so the next is tried, and a refused routed model is said in the answer). A timeout, a rate limit,
+# an answer this cannot read, or a connection this does not know how to try (Bedrock, Qoder, Microsoft Entra, a custom
+# endpoint in Anthropic's format) saves as before, and the answer says it was not tried. The key is in no message and
+# no log line. HR_KEY_TEST=off turns it off.
+_KEY_TEST_OFF = os.environ.get("HR_KEY_TEST", "on").strip().lower() in ("0", "off", "false", "no")
+_KEY_TEST_TIMEOUT_S = float(os.environ.get("HR_KEY_TEST_TIMEOUT_S", "10"))
+_KEY_TEST_ROUTED_MAX = 3                 # routed models tried for one key in one save
+# The models a key is tried on when nothing is routed to it yet, in order: inexpensive ones each vendor serves to most
+# accounts. A vendor not named here is tried on the first model it serves.
+_KEY_TEST_MODELS = {
+    "openai": ("gpt-5.4-mini", "gpt-6-luna"),
+    "anthropic": ("claude-haiku-4.5", "claude-haiku-5.5"),
+    "google": ("gemini-3.5-flash-lite", "gemini-3.5-flash"),
+    "azure-foundry": ("gpt-5.4-mini", "gpt-4.1-mini"),
+    "openrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "tokenrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "vercel": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "llmtr": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "harnessrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+}
+# A key scoped to some endpoints only (OpenAI's restricted keys) answers 401 "insufficient permissions ... Missing
+# scopes" on the one it lacks: the try's chat completions, while the turn's own endpoint may be granted. No refusal.
+_OWN_KEY_SCOPED_RE = re.compile(r"missing scopes?|insufficient permissions", re.I)
+# How many keys may be tried, so the save is never an oracle that says whether a key someone holds is live and funded:
+# per instance and per caller address, an hour and a day. Past a cap the save goes ahead UNTESTED, with no try and no
+# verdict. Counted in the shared store when there is one (one INCRBY per key, never MULTI: a store may be clustered),
+# else in this process; a count that cannot be read tries nothing.
+_KEY_TEST_CAPS = {"org-hour": int(os.environ.get("HR_KEY_TEST_ORG_HOUR", "20")),
+                  "org-day": int(os.environ.get("HR_KEY_TEST_ORG_DAY", "100")),
+                  "src-hour": int(os.environ.get("HR_KEY_TEST_SRC_HOUR", "20")),
+                  "src-day": int(os.environ.get("HR_KEY_TEST_SRC_DAY", "100"))}
+_KEY_TEST_ORG = "local"                  # this edition's one keys document: the instance's own windows
+_key_test_mem: dict[str, tuple[float, int]] = {}       # without a shared store: key -> (expires at, count)
+_key_test_redis = None
+
+
+def _key_test_store():
+    global _key_test_redis
+    if _key_test_redis is None:
+        _key_test_redis = aioredis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=3)
+    return _key_test_redis
+
+
+def _key_test_who(kind: str, value: str) -> str:
+    """A counter's name: never the address itself (an address is masked, never an unkeyed hash)."""
+    return hmac.new((INTERNAL_KEY or "hr-key-test").encode(), f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def _key_test_source(request) -> str:
+    """The caller's address the counts are kept per: the last hop the ingress saw (a caller writes everything before
+    it in x-forwarded-for), else the connection's own peer; "" with no request."""
+    if request is None:
+        return ""
+    hops = [x.strip() for x in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if x.strip()]
+    return hops[-1] if hops else (request.client.host if request.client else "")
+
+
+async def _key_test_take(org: str, source: str, n: int) -> str:
+    """Count `n` tries for the instance and the caller's address; "" when every cap still holds, else the window that
+    is full (nothing is counted then). A count that cannot be read answers "unread": nothing is tried."""
+    now = time.time()
+    windows = [("org-hour", "org", org, 3600, int(now // 3600)), ("org-day", "org", org, 86400, int(now // 86400))]
+    if source:
+        windows += [("src-hour", "src", source, 3600, int(now // 3600)), ("src-day", "src", source, 86400, int(now // 86400))]
+    keys = [(w, f"hr:keytest:{w}:{_key_test_who(kind, v)}:{b}", ttl) for w, kind, v, ttl, b in windows]
+    try:
+        if REDIS_URL:
+            r = _key_test_store()
+            counts = [int(await r.get(k) or 0) for _, k, _ in keys]
+        else:
+            counts = [(_key_test_mem.get(k) or (0.0, 0))[1] if (_key_test_mem.get(k) or (0.0, 0))[0] > now else 0
+                      for _, k, _ in keys]
+    except Exception:  # noqa: BLE001
+        return "unread"
+    for (w, _, _), c in zip(keys, counts):
+        if c + n > _KEY_TEST_CAPS[w]:
+            return w
+    try:
+        for (w, k, ttl), c in zip(keys, counts):
+            if REDIS_URL:
+                if await r.incrby(k, n) == n:
+                    await r.expire(k, ttl + 60)
+            else:
+                exp = (_key_test_mem.get(k) or (0.0, 0))[0]
+                _key_test_mem[k] = (exp if exp > now else now + ttl, c + n)
+        if len(_key_test_mem) > 20000:
+            _key_test_mem.clear()
+    except Exception:  # noqa: BLE001
+        return "unread"
+    return ""
+
+
+def _own_key_check_request(conn: dict, model: str) -> tuple[str, dict, dict] | None:
+    """(url, headers, body) of the smallest request that tells whether the provider serves `model` to this key, in the
+    shape its vendor answers, with the connection's own request headers beside the key; None for a connection this
+    does not know how to ask (Entra sign-in, Bedrock, Qoder, no key, no address, a custom endpoint in Anthropic's
+    format)."""
+    c = _with_provider_base(conn)
+    if not c or _entra_conn(c):
+        return None
+    vendor = str(c.get("_integration_provider") or c.get("provider") or "").strip().lower()
+    key = str(c.get("api_key") or "").strip()
+    if not key or vendor in ("bedrock", "qoder"):
+        return None
+    base = _provider_base_url(vendor, str(c.get("base_url") or _PROVIDER_BASE.get(vendor) or ""))
+    if not base or "?" in base or "#" in base:
+        # an address that carries its own query (an Azure base pasted with ?api-version=) would put the path after it,
+        # and the 404 that answers would read as the model refused: such a connection is not asked
+        return None
+    pid = str(c.get("model") or model)
+    msg = [{"role": "user", "content": "ok"}]
+    extra = _conn_headers(c)
+    if vendor == "custom":
+        # a custom endpoint is asked only in OpenAI's format: its base is the prefix the wire path joins (or, with
+        # full_url, the whole request address)
+        if str(c.get("api_format") or "openai").lower() != "openai":
+            return None
+        full = str(c.get("full_url") or "").strip().lower() in ("1", "true", "on", "yes")
+        return (base if full else f"{base}/chat/completions", {**extra, "authorization": f"Bearer {key}"},
+                {"model": pid, "messages": msg, "max_tokens": 16})
+    if vendor == "anthropic":
+        return (f"{base}/messages", {**extra, "x-api-key": key, "anthropic-version": "2023-06-01"},
+                {"model": pid, "max_tokens": 1, "messages": msg})
+    header = {"api-key": key} if vendor in ("azure", "azure-foundry") else {"authorization": f"Bearer {key}"}
+    # OpenAI's own models (and Azure's deployments of them) refuse max_tokens on the reasoning models with a 400 that is
+    # about the parameter, not the model; max_completion_tokens is the name both take for every model
+    cap = "max_completion_tokens" if vendor in ("openai", "azure", "azure-foundry") else "max_tokens"
+    return f"{base}/chat/completions", {**extra, **header}, {"model": pid, "messages": msg, cap: 16}
+
+
+def _key_test_verdict(status: int, said: str) -> str:
+    """What a vendor's answer to the try says: "ok", "refused" (the key), "quota" (no credit or quota left), "model"
+    (that model, for this key), or "" (nothing a save can stand on: a rate limit, an answer this cannot read). Read as
+    a refused model call is read (_relay_refusal_kind); a key scoped to other endpoints than the try's is not read."""
+    if 200 <= status < 300:
+        return "ok"
+    if status in (401, 403) and _OWN_KEY_SCOPED_RE.search(f"{status} {said}"):
+        return ""
+    return _relay_refusal_kind(status, said)
+
+
+def _key_test_client():
+    return _relay_client() if _pool_is_local() else _relay_checked_client()
+
+
+async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tuple[str, int, str]:
+    """One try of `cfg`'s key on `model` (`pid` on the wire): (verdict, status, the vendor's words without the key).
+    Status 0 when nothing was asked or nothing answered in time."""
+    req = _own_key_check_request({**cfg, "provider": provider, "_integration_provider": provider, "model": pid}, model)
+    if not req:
+        return "", 0, ""
+    url, headers, body = req
+    if not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
+        return "", 0, ""
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), str(cfg.get("api_key") or ""))
+    return _key_test_verdict(r.status_code, said), r.status_code, said
+
+
+async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
+    """A provider that serves no chat model is tried by reading its account, as its catalog entry's `key_check` says
+    (media_catalog.json's $key_check: a GET that spends nothing, signed as the catalog signs that provider)."""
+    meta = media_plane.provider_meta(provider)
+    check, key = meta.get("key_check") or {}, str(cfg.get("api_key") or "").strip()
+    if not key or not check.get("path"):
+        return "", 0, ""
+    url = f"{str(cfg.get('base_url') or meta.get('base_url') or '').rstrip('/')}{check['path']}"
+    if not url.startswith("https://") or not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().get(url, headers=media_plane.auth_headers({**meta, "api_key": key})),
+                                   _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        return "", 0, ""
+    text = str(r.text or "")[:20000]
+    try:
+        doc = json.loads(text)
+    except Exception:  # noqa: BLE001
+        doc = None
+    if r.status_code == 200 and isinstance(doc, dict):
+        used, limit = doc.get(str(check.get("used") or "")), doc.get(str(check.get("limit") or ""))
+        if isinstance(used, int) and isinstance(limit, int) and 0 < limit <= used:
+            return "quota", 200, f"{used:,} of {limit:,} {check.get('unit') or 'units'} used this period"
+        return "ok", 200, ""
+    det = doc.get("detail") if isinstance(doc, dict) else None
+    said = _without_key(" ".join(str(det.get("message") or det.get("status") or "").split())[:400] if isinstance(det, dict)
+                        else _provider_error_said(text.encode()), key)
+    if r.status_code == 401 and not (check.get("not_a_refusal") and str(check["not_a_refusal"]) in text):
+        return "refused", 401, said
+    return "", r.status_code, said
+
+
+def _key_test_candidates(provider: str, served: dict[str, str]) -> list[str]:
+    """The models a key with nothing routed to it is tried on (_KEY_TEST_MODELS), among those it serves."""
+    want = [m for m in _KEY_TEST_MODELS.get(provider, ()) if m in served]
+    return want or list(served)[:1]
+
+
+def _key_test_refusal(name: str, brand: str, kind: str, said: str, model: str = "") -> str:
+    """The refusal a person reads where they saved the key: what happened, the vendor's own words, and what to do."""
+    words = _as_sentence(said or "no reason given")
+    if kind == "quota":
+        msg = (f"your {brand} key was accepted, but your {brand} account has no credit or quota left for it: {words} "
+               f"Add credit with {brand}, then save the key again.")
+    elif kind == "model":
+        msg = (f"{brand} refused {model} for this key when we tried it (the key itself was accepted): {words} "
+               f"Enable {model} for your {brand} account, or route {model} to another key.")
+    else:
+        msg = (f"your {brand} key didn't work when we tried it: {words} Check that the key is complete and still active "
+               f"with {brand}, and that your {brand} account has credit, then save it again.")
+    return f"integration '{name}': {msg}"
+
+
+async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
+    """Try one connection (see above): its routed models first, then, for a new key nothing answered for yet, its
+    candidates until one answers. Returns {connection, provider, result, model, refused_models, refuse}; `refuse` is
+    the message when the save must stop."""
+    name, provider, cfg = str(integ["name"]), str(integ["provider"]), integ.get("config") or {}
+    # a custom endpoint has no vendor's name ("add credit with custom" names nobody): it is called by its own
+    brand = name if provider == "custom" else _provider_brand(provider)
+    rec = {"connection": name, "provider": brand, "result": "untested", "model": "", "refused_models": [], "refuse": ""}
+    if _entra_conn(cfg):
+        return rec                               # signing in is checked where the connection is used
+
+    def note(model: str, verdict: str, status: int) -> None:
+        print(f"[key-test] connection={name!r} provider={provider} model={model} status={status} "
+              f"verdict={verdict or 'unread'}", flush=True)
+
+    if media_plane.provider_meta(provider).get("key_check"):
+        v, st, said = await _key_test_account(provider, cfg)
+        note("account", v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+        elif v == "ok":
+            rec["result"] = "ok"
+        return rec
+    served = _integration_models(integ)
+    if not served:
+        return rec                               # a vendor that serves no chat model, and that this cannot try
+    pid_of = lambda m: served.get(m) or served.get(m.lower()) or ""  # noqa: E731
+    for m in [x for x in routed if pid_of(x)][:_KEY_TEST_ROUTED_MAX]:
+        v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+        note(m, v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+            return rec
+        if v == "model":
+            if not fresh:                        # a model routed to a key that already works: the person chose it
+                rec["refuse"] = _key_test_refusal(name, brand, v, said, m)
+                return rec
+            rec["refused_models"].append(m)
+        elif v == "ok" and not rec["model"]:
+            rec.update(result="ok", model=m)
+    if fresh and not rec["model"]:
+        for m in [x for x in _key_test_candidates(provider, served) if x not in rec["refused_models"]]:
+            v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+            note(m, v, st)
+            if v in ("refused", "quota"):
+                rec["refuse"] = _key_test_refusal(name, brand, v, said)
+                return rec
+            if v == "ok":
+                rec.update(result="ok", model=m)
+                break
+            if v != "model" and st not in (400, 404):
+                break                            # no answer in time, a rate limit: the key stays untested
+    return rec
+
+
+async def _key_tests(out: list[dict], fresh: set[str], routed: dict[str, list[str]], source: str = "") -> list[dict]:
+    """Try every connection with a new key or a newly routed model, all at once; raise the first refusal (400, the
+    connection named first, as this document's other refusals are); return what was tried, for the answer. Past a cap
+    (_key_test_take) nothing is tried and every one saves untested, said as limited."""
+    if _KEY_TEST_OFF:
+        return []
+    todo = [i for i in out if i["name"] in fresh or routed.get(i["name"])]
+    if not todo:
+        return []
+    full = await _key_test_take(_KEY_TEST_ORG, source, len(todo))
+    if full:
+        print(f"[key-test] limited window={full} keys={len(todo)}: saved untested", flush=True)
+        brand = lambda i: str(i["name"]) if i["provider"] == "custom" else _provider_brand(str(i["provider"]))  # noqa: E731
+        return [{"connection": str(i["name"]), "provider": brand(i), "result": "untested", "model": "",
+                 "refused_models": [], "limited": True} for i in todo]
+    done = await asyncio.gather(*(_key_test_one(i, i["name"] in fresh, routed.get(i["name"], [])) for i in todo))
+    for r in done:
+        if r["refuse"]:
+            raise HTTPException(400, r["refuse"])
+    return [{k: v for k, v in r.items() if k != "refuse"} for r in done]
+
+
 @app.put("/v1/admin/integrations")
 async def admin_integrations_put(body: IntegrationsBody, request: Request) -> dict:
     await _require_integrations_admin(request)
     stored = {str(i.get("name") or ""): i for i in await _integrations_doc()}
     out: list[dict] = []
+    fresh: set[str] = set()                  # connections whose key was typed now: each is tried before saving
     for i in body.integrations:
         name = str(i.get("name") or "").strip()
         provider = str(i.get("provider") or "").lower()
@@ -7896,6 +8197,12 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         # mark was written by a version that stored the whole derived list, and its unlisted rows
         # are a stale snapshot; _integration_models keeps ignoring those.
         out.append({"name": name, "provider": provider, "config": cfg, "models": models, "rows_v": 2})
+        # a key typed now (a new connection, a new key, or its key typed again for a new address) is tried
+        field = next((k for k in _INTEGRATION_SECRET_FIELDS if cfg.get(k)), "")
+        if field and cfg.get("auth") != "entra" and field not in carried and (
+                name not in stored or str(cfg[field]) != str(prior_cfg.get(field) or "")
+                or str(cfg.get("base_url") or "").strip() != str(prior_cfg.get("base_url") or "").strip()):
+            fresh.add(name)
     names = {i["name"] for i in out}
     if len(names) != len(out):
         raise HTTPException(400, "integration names must be unique")
@@ -7916,6 +8223,16 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         for model, iname in imm.items():
             if iname and iname not in names:
                 raise HTTPException(400, f"image model '{model}' maps to unknown integration '{iname}'")
+    # Before anything is written: every key typed now, and every model routed now to a key, is tried once. A route is
+    # new when it differs from what the console was shown (the effective map, claims included), so a save that sends
+    # the shown routes back unchanged tries nothing.
+    routed: dict[str, list[str]] = {}
+    if mm and not _KEY_TEST_OFF:
+        shown = await _effective_model_map()
+        for model, iname in mm.items():
+            if iname and str(shown.get(model) or "") != iname:
+                routed.setdefault(iname, []).append(model)
+    key_tests = await _key_tests(out, fresh, routed, _key_test_source(request))
     # Only EXPLICIT routes are stored. Claiming every servable model here is what froze the map:
     # a model added to the source table afterwards had no entry and read as "no provider", while
     # the console showed a full list and no way to tell anything was missing. _effective_model_map
@@ -7962,7 +8279,9 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
     # every model claimed on read, and the console renders this straight into the picker.
     return {"ok": True, "integrations": [_integration_public(i) for i in out],
             "model_map": await _effective_model_map(),
-            "image_model_map": await _effective_image_model_map()}
+            "image_model_map": await _effective_image_model_map(),
+            # what was tried now: {connection, provider, result "ok"|"untested", model, refused_models}
+            "key_tests": key_tests}
 
 
 @app.post("/v1/admin/integrations/restore")
@@ -8436,11 +8755,7 @@ class _RespTranslator:
             if not (self.cur and self.cur["kind"] == "message"):
                 evs += self._close_cur()
                 evs += self._open_message()
-            self.cur["annotations"] = [
-                {"type": "container_file_citation", "container_id": f["container_id"],
-                 "file_id": f["file_id"], "filename": f["filename"],
-                 "download_url": _file_url(f["container_id"], f["file_id"]),
-                 "start_index": 0, "end_index": len(self.cur["text"])} for f in files]
+            self.cur["annotations"] = _file_citations(files, self.cur["text"])
         evs += self._close_cur()
         if big:
             evs += self._open_message()
@@ -11354,6 +11669,30 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
     return out
 
 
+async def _changed_put(sid: str, produced: list[dict]) -> None:
+    """Persist THIS turn's changed/created files as the session's "latest changed" set so
+    GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
+    sandbox is gone after the turn). Overwrites each turn = always the most recent run."""
+    try:
+        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
+            "at": time.time(),
+            "produced": _produced_total.pop(sid, len(produced)),
+            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
+                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
+        }).encode(), kb=RESP_BLOB_KB)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _file_citations(files: list[dict], text: str) -> list[dict]:
+    """The file cards of a turn's answer: one `container_file_citation` per file it produced and
+    attached (_collect_produced), on the message whose text is `text`."""
+    return [{"type": "container_file_citation", "container_id": f["container_id"],
+             "file_id": f["file_id"], "filename": f["filename"],
+             "download_url": _file_url(f["container_id"], f["file_id"]),
+             "start_index": 0, "end_index": len(text)} for f in files]
+
+
 def _branch_origin(value) -> dict:
     try:
         origin = json.loads(value) if isinstance(value, str) else value
@@ -12332,18 +12671,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             break
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
                 if status in ("completed", "incomplete") else [])
-    # Persist THIS turn's changed/created files as the session's "latest changed" set so
-    # GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
-    # sandbox is gone after the turn). Overwrites each turn = always the most recent run.
-    try:
-        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
-            "at": time.time(),
-            "produced": _produced_total.pop(sid, len(produced)),
-            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
-                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
-        }).encode(), kb=RESP_BLOB_KB)
-    except Exception:  # noqa: BLE001
-        pass
+    await _changed_put(sid, produced)
     if rec.get("status") in ("starting", "running"):
         rec["status"] = "failed"
     # Thread the turn's token usage (the CLI's own report, captured by the translator) into the
@@ -22348,6 +22676,11 @@ _BASE_CATALOG: dict[str, dict] = {
         # its environment, the layer's variables with it, is scrubbed of every credential-shaped
         # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
         # cannot be started by this base and is named as unavailable on the turn.
+        # A typed turn can end on a question for the person: `ask_user` is built into the driver
+        # beside run_command (runner/realtime_driver.py AskTool), since the stdio server the claude
+        # base is given cannot be started here. A voice call is not given it: on a call the model
+        # asks aloud.
+        "input_requests": True,
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
@@ -28393,7 +28726,10 @@ async def _call_environment(hv: dict) -> tuple[dict | None, str]:
 def _call_shell_state(call: str) -> dict:
     st = _CALL_SHELL.get(call)
     if st is None:
-        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False}
+        # ran: the commands it has run; saved: how many of them the last checkpoint of one of its turns holds
+        # (_realtime_turn_end), so its end keeps the workspace again only when a command ran since (_realtime_workspace)
+        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False,
+                                  "ran": 0, "saved": 0}
         while len(_CALL_SHELL) > _CALL_SHELL_MAX:
             _CALL_SHELL.popitem(last=False)
     return st
@@ -28459,6 +28795,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         if not st["marked"]:
             # said before the command runs: one that wrote and then could not answer still changed the workspace
             st["marked"] = await _realtime_put(call, {"rt_workspace_changed": "1"})
+        st["ran"] += 1                    # counted before it runs: one that wrote and then failed changed the files
         try:
             async with _ws_change_lock(session_id):
                 r = await _sandbox("/exec", session_id, "POST", body=body)
@@ -28525,6 +28862,9 @@ async def _realtime_workspace(call: str, rec: dict) -> None:
             return
         out = {"tenant": str(v.get("tenant") or "")}
         async with (st["lock"] if st else contextlib.nullcontext()):
+            if st is not None and st["ran"] and st["saved"] == st["ran"]:
+                # every command it ran is in the checkpoint its turn's end took (_realtime_turn_end): kept already
+                return
             await _checkpoint(session_id, out)
         if out.get("checkpoint_error") or out.get("checkpoint_skipped_hydrate_failed"):
             raise RuntimeError(str(out.get("checkpoint_error") or "the workspace was not restored"))
@@ -28590,8 +28930,100 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
 # What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
 # of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
 _REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
-_REALTIME_KEPT: dict[str, str] = {}
+# and what its end kept (_realtime_turn_end), compared too when the record is read
+_REALTIME_TURN_END = ("_files", "_branch_point", "_turn_end_due")
+# (and its branch point, once known: {"_branch_point": point}, which the turn after it that changed no file takes)
+_REALTIME_KEPT: dict[str, tuple[str, dict]] = {}
 _REALTIME_KEPT_MAX = 5000
+# one keeping of a call's turns at a time in this process: the follower's and the hang-up's would otherwise both take
+# a new turn's end, and the second, finding its files already collected, would write the turn without them
+_REALTIME_TURNS_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _realtime_ran_command(out: list[dict]) -> bool:
+    """Whether a call's turn ran a command in its task's sandbox (call_shell's run_command, under whatever server name
+    the harness gives it): the one tool of a call that changes the task's files."""
+    return any(isinstance(i, dict) and i.get("type") == "function_call"
+               and str(i.get("name") or "").rsplit("__", 1)[-1] == call_shell.TOOL for i in out)
+
+
+async def _realtime_inherited_point(prev: str | None, rid: str, session_id: str) -> dict | None:
+    """The branch point of a call's turn that changed no file: the point of the response before it, kept under this
+    turn's id, so a branch from it restores the files as they stood when it ended. None when that response has none
+    (a call's first turn in a new task, a turn after one whose files could not be kept): such a turn is not offered
+    for a branch, rather than given an older point whose files are not the ones it saw."""
+    if not prev:
+        return None
+    known = _REALTIME_KEPT.get(prev, ("", {}))[1]
+    if "_branch_point" in known:
+        point = known["_branch_point"]
+        return {**point, "response_id": rid} if point and point.get("session_id") == session_id else None
+    try:
+        before = await _resp_get(prev)
+        point = await _branch_point_of(prev, before) if before else None
+    except Exception:  # noqa: BLE001 — unread: no point, never a guessed one
+        return None
+    if not point or point.get("session_id") != session_id:
+        return None
+    return {**point, "response_id": rid}
+
+
+async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, out: list[dict],
+                             prev: str | None) -> tuple[list[dict], dict | None]:
+    """What a typed turn's end does, for a call's turn kept for the first time: (the files it produced, its branch point).
+
+    A turn that ran a command ends as a typed turn does: the files it produced are collected (_collect_produced) and
+    the task's workspace committed and kept, its commit the turn's branch point (_checkpoint). After the command still
+    running, if one is (the call's command lock), and only once a command of the call has restored the task's
+    workspace (rt_workspace_changed): a sandbox that never restored it is not kept over the task's files.
+
+    Any other turn changed no file, so nothing is collected or kept for it: its point is the one before it
+    (_realtime_inherited_point). A call's many quick exchanges cost no tarball each."""
+    restored = str(rec.get("rt_workspace_changed") or "") == "1"
+    if _realtime_ran_command(out) and not restored:
+        try:
+            restored = str((await _vertex_get(call) or {}).get("rt_workspace_changed") or "") == "1"
+        except Exception:  # noqa: BLE001 — unread: what the record handed in says
+            pass
+    if not (_realtime_ran_command(out) and restored):
+        return [], await _realtime_inherited_point(prev, rid, session_id)
+    st = _CALL_SHELL.get(call)
+    kept = {"tenant": str(rec.get("tenant") or ""), "backend": realtime_plane.KIND}
+    async with (st["lock"] if st else contextlib.nullcontext()):
+        ran = st["ran"] if st else 0
+        produced = await _collect_produced(session_id, set())
+        await _changed_put(session_id, produced)
+        point = await _checkpoint(session_id, kept, response_id=rid)
+        if st is not None and kept.get("checkpointed") is True:
+            st["saved"] = ran
+    _too_large_saved(produced, kept)
+    if not kept.get("checkpointed"):
+        print(f"[realtime] a call's turn was not checkpointed sid={call} session={session_id} "
+              f"({str(kept.get('checkpoint_error') or 'skipped')[:120]})", flush=True)
+    return produced, point
+
+
+def _realtime_turn_files(out: list[dict], rid: str, files: list[dict]) -> list[dict]:
+    """A call's turn's output with the files its end collected, as a typed turn's answer carries them (complete): a
+    card on its last message for each file attached (one message of their own when the turn ended on a tool step),
+    then a paragraph of its own for any too large to attach (_too_large_note)."""
+    cards = [f for f in files if not f.get("too_large") and f.get("file_id")]
+    big = [f for f in files if f.get("too_large")]
+    out = list(out)
+    base = rid.removeprefix("resp_")
+    if cards:
+        if not (out and out[-1].get("type") == "message"):
+            out.append({"id": f"msg_{base}_files", "type": "message", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "", "annotations": []}]})
+        last = dict(out[-1])
+        parts = [dict(c) for c in last.get("content") or []] or [{"type": "output_text", "text": "", "annotations": []}]
+        parts[-1]["annotations"] = _file_citations(cards, str(parts[-1].get("text") or ""))
+        last["content"] = parts
+        out[-1] = last
+    if big:
+        out.append({"id": f"msg_{base}_note", "type": "message", "status": "completed", "role": "assistant",
+                    "content": [{"type": "output_text", "text": _too_large_note(big), "annotations": []}]})
+    return out
 
 
 async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
@@ -28604,7 +29036,15 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
     (realtime_plane.turn_id), so a turn written again is the same response, and one whose record already says the
     same is not written at all. The first turn follows the session's last response before the call, and each the
     one before it. A turn with nothing said and nothing called is not a turn of the conversation. Raises when a
-    record cannot be written: the caller logs it, and the call stays ended and metered."""
+    record cannot be written: the caller logs it, and the call stays ended and metered.
+
+    Each turn, the first time it is kept, ends as a typed turn does (_realtime_turn_end): the files it produced are
+    its file cards, and it can be branched from."""
+    async with backing.keyed_lock(_REALTIME_TURNS_LOCKS, sid):
+        await _realtime_turns_kept(sid, rec, responses)
+
+
+async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> None:
     session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
     at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
@@ -28644,15 +29084,30 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
                   "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
         sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
-        if _REALTIME_KEPT.get(rid) == sig:
+        if _REALTIME_KEPT.get(rid, ("",))[0] == sig:
             prev = rid                                  # kept by this process as it is now: nothing to read or write
             continue
         try:
-            had = await _resp_get(rid)
+            had, unread = await _resp_get(rid, strict=True), False
         except Exception:  # noqa: BLE001 — unread: written again, which changes nothing
-            had = None
-        if isinstance(had, dict) and all(had.get(k) == stored[k] for k in _REALTIME_TURN_SAME):
-            _REALTIME_KEPT[rid] = sig
+            had, unread = None, True
+        # Its end, as a typed turn's (_realtime_turn_end): taken once, the first time the turn is kept, and carried by
+        # every later write of it (words said late). A turn whose record could not be read is written as due, and its
+        # end taken once it can be; one kept before turns kept an end is left as it was.
+        if isinstance(had, dict) and "_branch_point" in had:
+            end = {"_files": had.get("_files") or [], "_branch_point": had["_branch_point"]}
+        elif unread:
+            end = {"_turn_end_due": True}
+        elif had is None or had.get("_turn_end_due"):
+            files, point = await _realtime_turn_end(sid, rec, session_id, rid, out, prev)
+            end = {"_files": files, "_branch_point": point}
+        else:
+            end = {}
+        if end.get("_files"):
+            stored["output"] = _realtime_turn_files(out, rid, end["_files"])
+        stored.update(end)
+        if isinstance(had, dict) and all(had.get(k) == stored.get(k) for k in _REALTIME_TURN_SAME + _REALTIME_TURN_END):
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
             prev = rid
             continue
         # when it ended: the first time it was kept final, which a later write of the same turn keeps
@@ -28663,7 +29118,9 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
             raise RuntimeError("a turn's record was refused")
         await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
-        _REALTIME_KEPT[rid] = sig
+        if not end.get("_turn_end_due"):
+            # (one still due is read again at the next keeping)
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
         while len(_REALTIME_KEPT) > _REALTIME_KEPT_MAX:
             _REALTIME_KEPT.pop(next(iter(_REALTIME_KEPT)))
         prev = rid
@@ -28774,7 +29231,10 @@ async def realtime_session_create(harness_id: str, request: Request,
 
     The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
     the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
-    with a call already live, or a typed turn running, is busy (409 session_busy).
+    with a call already live, or a typed turn running, is busy (409 session_busy). With `branch_from`, a reply in
+    one of the setup's tasks, the call is placed in a new task branched from that reply, made as a typed branch is
+    (the files as they stood when it ended, the conversation up to it), and starts from what was said up to it; a
+    reply that cannot be branched is 409 branch_unavailable, and a call that does not start leaves no branch.
 
     `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
     each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
@@ -28799,12 +29259,20 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
     asked = str(body.session_id or "").strip()
-    context, prev, fresh = "", None, not asked
+    branch_from = str(body.branch_from or "").strip()
+    if asked and branch_from:
+        raise uhp_error(422, "invalid_input", "A call goes on in a task (session_id) or branches from a reply "
+                                              "(branch_from), not both.", "branch_from")
+    # a branch from a reply is checked as a typed branch is (_branch_source), before anything is made
+    branch = await _branch_source(branch_from, org, harness_id, p) if branch_from else None
+    context, prev, fresh = "", None, not asked and branch is None
     if asked:
         _org, v = await _owned_session(request, asked)
         if str(v.get("harness_id") or "") != harness_id:
             raise uhp_error(404, "session_not_found", "No session of this setup with that id.", "session_id")
         sid = asked
+    elif branch is not None:
+        sid, v = "hsess" + uuid.uuid4().hex, {}
     else:
         sid, _ = await _resp_resolve_session(org, member, None, realtime_plane.KIND, harness_id=harness_id,
                                              harness_name=str(hv.get("name") or ""),
@@ -28813,8 +29281,18 @@ async def realtime_session_create(harness_id: str, request: Request,
     claim = f"realtime-session::{sid}"
     if not await _realtime_lock(claim, 60):
         raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+    made = False
     try:
-        if not fresh:
+        if branch is not None:
+            # the new task, made as a typed branch makes it (_branch_prepare): the files restored from the reply's
+            # point and the conversation up to it imported; the call then goes on from what was said in it
+            async with _turn_slot(org, sid, heartbeat=False):
+                await _branch_prepare(branch, sid, org, member, realtime_plane.KIND, harness_id,
+                                      str(hv.get("name") or ""), branch["workspace"], p, time.time(), True)
+            made = True
+            v = await _vertex_get(sid) or {}
+            context, prev = await _realtime_context(sid)
+        elif not fresh:
             v = await _vertex_get(sid) or v
             if await REALTIME.live_call(v):
                 raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
@@ -28827,6 +29305,11 @@ async def realtime_session_create(harness_id: str, request: Request,
         if fresh:
             # a new task the call never started in holds nothing: it is not left in the lists as an empty one
             await _vertex_upsert(sid, {"status": "failed", "end_reason": "call not started"})
+        elif made:
+            # nor a branch it never started in (placed again, the call makes it again): removed as a deleted task is
+            with contextlib.suppress(Exception):
+                await _vertex_upsert(sid, {"status": "deleted", "deleted_at": str(_now_ms())})
+                await _session_purge(sid, await _vertex_get(sid))
         raise
     finally:
         await _realtime_unlock(claim)

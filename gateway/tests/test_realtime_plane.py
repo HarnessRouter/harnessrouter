@@ -559,3 +559,13 @@ def test_input_transcription_follows_its_setting(w):
     w.provider.transcribe = ""
     w.create()
     assert "transcription" not in w.az.body()["session"]["audio"]["input"]
+
+
+def test_a_call_is_never_given_ask_user(w):
+    """A typed turn on the realtime base can end on a question for the person (Tasks §3.2: `ask_user`, built into the
+    runner's driver, runner/realtime_driver.py AskTool). A call is not given it: there is no turn to end and wait on,
+    and on a call the model asks aloud. So a call offers the harness's own tools and the page's, and no ask_user."""
+    out = w.create(client_tools=[{"name": "page_a", "parameters": {"type": "object"}}])
+    s = w.az.body()["session"]
+    assert [t["name"] for t in s["tools"]] == ["github__list_pull_requests", "github__merge_pull_request", "page_a"]
+    assert "ask_user" not in out["tools"] and "ask_user" not in s["instructions"]
