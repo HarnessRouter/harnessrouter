@@ -59,7 +59,6 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
     "seed-2.0-mini": ("step-3.7-flash", {"openrouter": "bytedance-seed/seed-2.0-mini",
                                          "tokenrouter": "seed-2-0-mini-260428"}),
     "step-5-preview": ("step-3.7-flash", {"openrouter": "stepfun/step-5-preview", "vercel": "stepfun/step-5-preview"}),
-    "ling-3.2-flash": ("ling-3.0-flash", {"openrouter": "inclusionai/ling-3.2-flash"}),
 }
 # Every provider with a table of its own here; harnessrouter's is the hosted list, read at run time.
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
@@ -67,7 +66,7 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
 # A base that offers the sibling offers the new id, and so does a base where the sibling is off for its own
 # measured answer (_NOT_OFFERED): that is the sibling's, not the family's, as qwen4-max went to fast-agent.
 BASES = {"gemini-4-neon": 26, "gemini-4-hydrogen": 26, "gemini-4-carbon": 26, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 24, "ling-3.2-flash": 2}   # every other new id: 25
+         "muse-ember-1.0": 24}   # every other new id: 25
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -118,10 +117,6 @@ PRICES = {
                       "$0.10 in / $0.40 out, cached $0.02 up to 128k, and above it $0.20 / $0.80, cached $0.04", BYTEPLUS),
     "step-5-preview": ("StepFun, on OpenRouter since 2026-10-08 and Vercel since 2026-09-20",
                        "$1 in / $2.70 out, cached $0.10", "https://platform.stepfun.ai/docs/en/guides/pricing/details"),
-    "ling-3.2-flash": ("Ant Group, Ling-3.2-flash, released 2026-11-05",
-                       "¥2 in / ¥6 out, cached ¥0.40 on Ant's own API, which bills in CNY only, and Ant's own USD price "
-                       "for its OpenRouter listing $0.30 / $0.90, cached $0.06",
-                       "https://developer.ant-ling.com/en/docs/models/price/"),
 }
 # Retiring, still served: the vendor's announced date and replacement, beside the catalog.
 RETIRING = {
@@ -167,7 +162,7 @@ def test_each_provider_that_lists_a_new_model_names_it_by_its_own_id_and_no_othe
 
 
 def test_the_slug_reaches_the_wire():
-    backend = {"gpt-6.1-terra": "codex", "ling-3.2-flash": "hermes"}
+    backend = {"gpt-6.1-terra": "codex"}
     for m, (_, slugs) in NEW.items():
         for p, slug in slugs.items():
             b = backend.get(m, "gemini" if p == "google" else "pi")
@@ -215,7 +210,7 @@ def test_each_sits_in_its_family_newest_first():
     run("mistral-large-4", "mistral-medium-3.5")
     run("step-5-preview", "step-3.7-flash")
     run("hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "hunyuan-3")
-    run("ling-3.2-flash", "ling-3.0-flash", "mimo-v2.6-pro", "mimo-v2.6-flash",
+    run("ling-3.0-flash", "mimo-v2.6-pro", "mimo-v2.6-flash",
         "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini")
     assert o[-1] == "seed-2.0-mini"
 
