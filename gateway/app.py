@@ -22502,6 +22502,11 @@ _BASE_CATALOG: dict[str, dict] = {
         # shell is withheld. A turn that names one is refused (_backend_takes_environments) rather
         # than run without it.
         "environments": False,
+        # Its stills and clips are made by the media server this gateway hosts (runner/vimax_media.py),
+        # and without it a render is refused. So a harness made on this base has the media server
+        # attached when it is made (_base_media_attach): nowhere else attaches it to a harness that
+        # was not launched from a kit or built by New setup with the media plugin chosen.
+        "media": True,
     },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
@@ -26149,6 +26154,36 @@ async def create_harness_public(body: HarnessBody, request: Request) -> dict:
                                     ws=_plug_workspace(request, p) if p.get("org") else "")
 
 
+async def _base_media_attach(org: str, hid: str) -> bool:
+    """A harness on a base whose own work is made by the media server gets the media server, when it
+    is made. True when it was attached here.
+
+    The base says so in the catalog (`media`). ViMax is the one today: its pictures and clips are tool
+    calls its driver makes on this gateway's media server, and a ViMax harness without it can plan a
+    film and render none of it. The entry is the one a kit's launch and New setup write
+    (_hosted_media_attach, the same id), so a harness that already has it is left as it is, a
+    person can still switch it off, and it holds no secret.
+
+    WHEN IT IS MADE, AND NOT AFTER. An entry a person later takes out of the harness stays out: this
+    does not run on an update. And a failure here never fails the create: an instance with no
+    address an agent could reach it on (nothing in HARNESS_PUBLIC_BASE_URL, and not local) makes
+    the harness without the media server, and a render then says that none is connected.
+    """
+    v = await _vertex_get(hid)
+    base = str((v or {}).get("base") or "")
+    if not (_BASE_CATALOG.get(base) or {}).get("media"):
+        return False
+    if any(str(e.get("id") or "") == _SETUP_MEDIA_DECL["id"] for e in _mcp_list(v)):
+        return False
+    try:
+        await _hosted_media_attach(org, hid, v, dict(_SETUP_MEDIA_DECL))
+    except Exception as e:  # noqa: BLE001 — the harness is made either way; see above
+        code = (e.detail.get("code") if isinstance(getattr(e, "detail", None), dict) else "") or type(e).__name__
+        print(f"[media] {hid}: media tools not attached to a new {base} harness ({code})", flush=True)
+        return False
+    return True
+
+
 async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
                              idem_key: str = "", ws: str = "") -> dict:
     """The public create, for the caller `p`: every check it makes, then the record. `hid` is the id
@@ -26192,6 +26227,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
             await control_store.idem_release(org, idem_sha, hid)
         raise
     await _plugs_ensure_required(org, hid)
+    await _base_media_attach(org, hid)
     await _memory_provision_new(org, p, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
