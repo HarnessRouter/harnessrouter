@@ -3300,7 +3300,9 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
 # server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here.
+# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
+# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
+# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
 _TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
@@ -3311,10 +3313,11 @@ def _turn_tool_output(text) -> str:
     return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
 
 
-def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[dict]]:
+def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
-    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL)."""
+    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -3337,7 +3340,7 @@ def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[di
         elif t == "function_call":
             tool = {"name": o.get("name"), "arguments": o.get("arguments", "")}
             said = answers.get(str(o.get("call_id") or ""))
-            if said is not None and _MEMORY_TOOL.search(str(o.get("name") or "")):
+            if said is not None and (every_answer or _MEMORY_TOOL.search(str(o.get("name") or ""))):
                 tool["output"] = _turn_tool_output(said)
             tools.append(tool)
     return "\n\n".join(asst_parts), tools, files
@@ -8821,7 +8824,6 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gemini-4-neon":         "google/gemini-4-neon",       # 2026-11-29 additions, see the catalog's note
         "gemini-4-hydrogen":     "google/gemini-4-hydrogen",
         "gemini-4-carbon":       "google/gemini-4-carbon",
-        "gemini-4-argon":        "google/gemini-4-argon",
         "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
         "gemini-3-flash-preview": "google/gemini-3-flash-preview",
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
@@ -9045,7 +9047,6 @@ _TOKENROUTER_NO_CHANNEL = {
     "muse-wonder-1.0",   # still none on 2026-10-14: "No available channel" under either name
     # TokenRouter's /v1/models on 2026-09-06 lists eight Gemini text models and not this one.
     "gemini-3.1-flash-lite",
-    "gemini-4-argon",   # not on TokenRouter's /v1/models (2026-10-14): Google, OpenRouter and Vercel serve it
     # 2026-10-25, every base, re-checked four hours apart: deepseek-v4-flash answered 503 "No available
     # channel for model deepseek/deepseek-v4-flash under group default" from 05:00Z to past 09:00Z;
     # moonshotai/kimi-k3 was answered by qianfan-vl-v1 (the answer's own model field) from 05:20Z to
@@ -9317,7 +9318,7 @@ _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUG
 _GOOGLE_ANSWERS_AS_ANOTHER = {"gemini-3.7-flash", "gemini-3.5-flash"}
 # gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) by the ids Google's own model and
 # pricing pages give them; not yet called here, see the catalog's note.
-_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
+_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
                             if m not in _GOOGLE_ANSWERS_AS_ANOTHER}
 # Gemini Live, added to Google AI Studio's table once it is built, as gpt-realtime-2.1 is to Azure's: Google's newest
 # Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
@@ -9339,7 +9340,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
     "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
     # Google
-    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
     "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     # xAI
@@ -9653,6 +9654,12 @@ _MODEL_CATALOG: dict[str, dict] = {
     #     (https://developers.openai.com/api/docs/deprecations).
     #   deepseek-v4-flash: retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017 at
     #     the Flash price for now, replacement deepseek-v4.1-flash (https://api-docs.deepseek.com/updates).
+    # Retired and redirected, off every list and table here, a request for it run on its successor
+    # (_RETIRED_MODELS):
+    #   gemini-4-argon: Google's deprecation notice, effective 2026-12-15: every gemini-4-argon request is
+    #     redirected to gemini-4-carbon, at the same price ($4 in / $20 out, cached $0.20 per 1M from
+    #     2026-12-01), with the same API, context window and tools. Taken off 2026-12-01; a setup, task or
+    #     conversation that names it runs on gemini-4-carbon, and its served model and bill say so.
     # gpt-6-sol and gpt-6-luna (2026-09-27: OpenAI's pricing page, Azure's catalog at model version
     # 2026-09-22 and deployed on our resource that day, openrouter, tokenrouter, vercel and llmtr as
     # `openai/<id>`, all read the same day; no provider lists a gpt-6-terra) are the line's sol and
@@ -9689,7 +9696,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
                           # CLI on the TokenRouter connection)
-                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
                           "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash",
@@ -9719,7 +9726,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
+                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                        "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -9739,7 +9746,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                             "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # qwen-code speaks OPENAI_BASE_URL/OPENAI_API_KEY at the same relays; serving paths are pi's.
     # Measured on the self-hosted instance, 2026-09-06 support matrix (five scenarios per pair):
@@ -9770,7 +9777,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                   "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                   "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                   "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                   "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                   "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
@@ -9796,7 +9803,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
@@ -9827,7 +9834,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                     "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                     "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                     "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                     "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                     "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
@@ -9848,7 +9855,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
@@ -9870,7 +9877,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                       "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                       "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                       "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                       "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                       "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
@@ -9890,7 +9897,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash",
                          "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
-                         "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
+                         "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
                          "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                          # muse-spark 1.1 and 1.3 are excluded: on the family tour (hr-test,
                          # 2026-09-26, three attempts) each ran the same edit into a loop of 90-odd
@@ -9921,7 +9928,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                         "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                         "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
@@ -9946,14 +9953,14 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
            "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                       "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -9976,7 +9983,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # The default is the newest flash, honest like the rest.
     "gemini": {"default": "gemini-3.8-flash",
                "models": ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                           "gemini-3-flash-preview"]},
     # omp (Oh My Pi) is pi's lineage and speaks the OpenAI and Anthropic shapes through the same
     # loopback relay, so it reaches what pi reaches; the list is pi's, and the support matrix
@@ -10024,7 +10031,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8",
                          "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash",
-                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
                          "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
@@ -10286,12 +10293,6 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                                    instructions say is never shown (no file reached the console), 1 of 4
     #                                    conversations; another ran about 150 shell commands for the same
     #                                    file (OpenRouter, 0.37.1 on the test instance): what took it off dcode.
-    #                 gemini-4-argon     after another model's turn (gpt-6.1-sol, claude-haiku-4.5) whose
-    #                                    history holds an image attach_media added, on Google's own API: one
-    #                                    tool call and then an empty answer, or a promise and no tool call,
-    #                                    twice each (hosted, 2026-10-27). argon after argon, and the same
-    #                                    conversation without the image, pass, as does Vercel's route. Off
-    #                                    here as on the hosted service (Richard: "Hide those two pairs").
     #   dcode         grok-4.5           wrote its write_file call as JSON text, 1 of 4 in sequence.
     #                 kimi-k2.7-code     answered the artifact turn DONE with no tool call (Vercel).
     #                 hunyuan-4-preview  a follow-up streamed until Vercel ended it, about 13 minutes
@@ -10315,7 +10316,7 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     "docker-agent": frozenset({"grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
                                "nemotron-3.5-lightning", "grok-4.20"}),
     "fast-agent": frozenset({"grok-4.5", "llama-3.3-70b", "kimi-k2.7-code", "hunyuan-4-preview", "qwen3.8-27b",
-                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning", "gemini-4-argon"}),
+                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning"}),
     "dcode": frozenset({"grok-4.5", "kimi-k2.7-code", "hunyuan-4-preview", "muse-glimmer-30b", "muse-spark-1.1",
                         "llama-3.3-70b", "nemotron-3.5-lightning"}),
 }
@@ -10505,11 +10506,11 @@ _CHANNEL_REFUSES[("tokenrouter", "dcode")] = frozenset({"glm-5.3-flash",
 # The HarnessRouter API's Responses route reaches every family dcode is offered but Gemini's: one first turn
 # per id on 0.37.0-rc.15, every Claude, DeepSeek, GLM, Grok, Kimi, Llama, Mistral, Muse, Nemotron, Qwen and
 # Step id completed, and eight Gemini ids answered "Error code: 404" (gemini-3.7-flash completed, and stays).
-# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) ride it as gemini-4-argon does, the route
-# refusing the family; their own measurement follows.
+# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) ride it as gemini-4-argon did before Google
+# retired it (_RETIRED_MODELS), the route refusing the family; their own measurement follows.
 _CHANNEL_REFUSES[("harnessrouter", "dcode")] = frozenset({
     "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
-    "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"})
 
 
@@ -10610,6 +10611,22 @@ def _backend_of_harness(hv: dict | None) -> str:
     return str((_BASE_CATALOG.get(base) or {}).get("backend") or "")
 
 
+# A model its vendor retired by redirecting every request for it to another, the way Google retires
+# gemini-4-argon into gemini-4-carbon on 2026-12-15 (same price, API, context window and tools; see the
+# catalog's note). The retired id is offered nowhere: it is off every catalog, vendor table and list.
+# A request, a setup's saved default or a conversation's previous turn that still names it runs on the
+# successor, as the vendor itself would answer it, so the turn's served model and its bill both say the
+# successor. Applied where a turn's model is resolved (_resolve_model_policy, _harness_model_default) and
+# where a setup's model is checked (_require_offered_model).
+_RETIRED_MODELS: dict[str, str] = {"gemini-4-argon": "gemini-4-carbon"}
+
+
+def _successor(model):
+    """The model a request naming `model` runs on: its successor when the vendor retired it with a
+    redirect (_RETIRED_MODELS), else `model` itself, unchanged."""
+    return _RETIRED_MODELS.get(str(model or "").strip().lower(), model)
+
+
 def _model_authorized(requested: str, backend: str) -> bool:
     r = (requested or "").strip().lower()
     if not r:
@@ -10650,7 +10667,8 @@ async def _model_authorized_async(requested: str, backend: str, org: str) -> boo
 
 
 def _harness_model_default(hv: dict | None, backend: str) -> str:
-    return str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or "")
+    # a setup saved on a retired model runs on its successor (_RETIRED_MODELS)
+    return _successor(str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or ""))
 
 
 async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, org: str = "") -> str:
@@ -10663,7 +10681,8 @@ async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, o
     nine runs later (a customer benchmark). An answer from the wrong model is not an answer to
     the request made; the caller says what runs, and this says no when it cannot."""
     default = _harness_model_default(hv, backend)
-    req = (requested or "").strip()
+    # a retired model is asked for as its successor, as its vendor answers it (_RETIRED_MODELS)
+    req = _successor((requested or "").strip())
     if not req or req.lower() in _BARE_MODELS:
         return default
     if await _model_authorized_async(req, backend, org):
@@ -13825,7 +13844,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                         user_text += p.get("text", "")
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [])
+        # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
+        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -21985,11 +22005,16 @@ _BASE_CATALOG: dict[str, dict] = {
         # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
         # driver does not offer it and names it on the turn (system/skills_unavailable), so a
         # built-in that runs scripts is sent like any other and decided there, in one place.
-        # No environment layer: a layer is files and binaries mounted for a shell, and nothing on this
-        # base reads them. A turn that names one is refused (_backend_takes_environments) rather than
-        # run without it. MCP servers are reached by URL; a plugin's stdio server cannot be started
-        # by this base and is named as unavailable on the turn.
-        "environments": False,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. On a typed turn the runner applies the layer to the
+        # driver's environment, which a command inherits (runner/environments.py apply_env), and the
+        # instructions carry the environment's section as every base's instruction file does; on a
+        # call the gateway names the setup's environment on every command (POST /exec) and the
+        # runner applies the same layer to it (_call_shell_run). The layer adds no network and no
+        # credential: a command still starts through the no-network launcher, as the session, and
+        # its environment, the layer's variables with it, is scrubbed of every credential-shaped
+        # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
+        # cannot be started by this base and is named as unavailable on the turn.
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
@@ -22339,6 +22364,9 @@ async def _require_offered_model(org: str, base: str, model: str | None, previou
     if not m or m == (previous or "").strip():
         return
     backend = _backend_of_harness({"base": base}) or base
+    # a retired model is saved as given and runs on its successor (_RETIRED_MODELS), so it is
+    # checked as the successor: a client still sending gemini-4-argon is not refused
+    m = _successor(m)
     if await _model_authorized_async(m, backend, org):
         return
     offered = list(_MODEL_CATALOG.get(backend, {}).get("models", []))
@@ -25854,7 +25882,8 @@ async def _setup_person(request: Request) -> dict:
 async def _setup_bases(org: str) -> dict:
     """The agent harnesses this organization may choose now, read the way the console's pickers read
     them: each offered base with the models it can run (/v1/bases' view), its default, whether it
-    takes skills and whether Auto may pick it."""
+    takes skills, whether it takes an environment (/v1/bases' takesEnvironments) and whether Auto may
+    pick it."""
     bases: dict = {}
     views: dict[str, list[str]] = {}
     for bid, b in _BASE_CATALOG.items():
@@ -25870,7 +25899,7 @@ async def _setup_bases(org: str) -> dict:
         d = str((_MODEL_CATALOG.get(backend) or {}).get("default") or "")
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
-                      "auto": takes and bid not in _SETUP_NOT_AUTO}
+                      "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
     return bases
 
 
@@ -26282,7 +26311,7 @@ async def setup_build_start(body: SetupBuildBody, request: Request) -> dict:
              "exists": lambda hid: _setup_build_exists(org, hid),
              "propose": lambda cfg: _setup_build_memory(p, {**cfg, "goal": body.job})}
     try:
-        return await setup_builder.start(org, who, body.key, body.job, body.base, body.model, bases=bases, run_parts=parts)
+        return await setup_builder.start(org, who, body.key, body.job, body.base, _successor(body.model), bases=bases, run_parts=parts)
     except setup_builder.BadKey:
         raise HTTPException(400, "A build needs a key of its own: 8 to 80 letters, digits, underscores or hyphens.") from None
     except setup_builder.JobEmpty:
@@ -27936,9 +27965,32 @@ async def _realtime_shell(hid: str, call: str, session_id: str, until: float) ->
     if not on:
         return {"server": None, "note": call_shell.note(why)}
     cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    # the setup's environment, said in the call's instructions as a typed turn's say it; one that cannot be read now
+    # or has nothing built is not said, and each command then says why it did not run (_call_shell_run)
+    environment, _refused = await _call_environment(v)
     return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
                        "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
-            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S}
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S,
+            "environment": call_shell.environment_section(environment)}
+
+
+async def _call_environment(hv: dict) -> tuple[dict | None, str]:
+    """The setup's environment for a call's command, read as a typed turn reads its own (_environment_for_turn):
+    ({id, slug, entry, version, path}, "") when it names one with a built version, (None, "") when it names none, and
+    (None, the words the model reads) when the one it names is gone, has nothing built or cannot be read now. A typed
+    turn naming such an environment is refused before it starts; a call's command is refused in those words, and
+    never run without the environment its setup names."""
+    ref = str((hv or {}).get("environment") or "").strip()
+    if not ref:
+        return None, ""
+    try:
+        return await _environment_for_turn(str(hv.get("org") or ""), ref), ""
+    except HTTPException as e:
+        code = str(e.detail.get("code") or "") if isinstance(e.detail, dict) else ""
+        return None, call_shell.environment_refusal(code)
+    except Exception as e:  # noqa: BLE001 — unread is said, never run without it
+        print(f"[realtime] a setup's environment could not be read for a call: {type(e).__name__}", flush=True)
+        return None, call_shell.environment_refusal("")
 
 
 def _call_shell_state(call: str) -> dict:
@@ -27969,6 +28021,11 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
     session_id = str(rec.get("session_id") or "")
     if not session_id:
         return call_shell.NOT_LIVE, True
+    # the setup's environment, read as a typed turn's is: the runner runs the command with its layer (files, packages
+    # on PATH, PYTHONPATH and NODE_PATH), or the command is refused in words, never run without it
+    environment, refused = await _call_environment(hv)
+    if refused:
+        return refused, True
     st = _call_shell_state(call)
     why = st["pace"].take()
     if why:
@@ -27993,6 +28050,10 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         env, secret = await _harness_env(hv, org, {})
         body: dict = {"command": command, "timeout_seconds": seconds,
                       "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if environment:
+            # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
+            body["environment"] = {"id": environment["id"], "slug": environment["slug"],
+                                   "entry": environment.get("entry") or ""}
         if first:
             # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
             _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)

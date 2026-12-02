@@ -3,8 +3,8 @@
 A realtime speech model is reached over a WebSocket and answers no chat call, so its id lives in
 the one vendor table whose provider serves it (gpt-realtime-2.1 on Azure OpenAI, gemini-3.8-live on
 Google AI Studio), and only the realtime base lists it.
-The base has one tool built in, run_command (a shell command in the task's sandbox), and no environment
-layer. Skills reach it as a list and a tool that loads one. Its
+The base has one tool built in, run_command (a shell command in the task's sandbox), which runs with the
+setup's environment. Skills reach it as a list and a tool that loads one. Its
 connection's key stays on the runner's relay, which the broker cannot stand in for, so a brokered
 connection is refused in words.
 """
@@ -122,12 +122,15 @@ def test_the_images_own_default_skills_left_out_are_not_said_on_every_reply(monk
     assert '"refunds"' in mine and '"extra"' in mine and '"pdf"' not in mine
 
 
-def test_the_base_mounts_no_environment_layer(monkeypatch):
-    assert gw._BASE_CATALOG["realtime"]["environments"] is False
-    assert not gw._backend_takes_environments("realtime")
-    assert gw._backend_takes_environments("codex")
+def test_the_base_takes_an_environment_for_run_command(monkeypatch):
+    """run_command is this base's shell, and an environment is files and packages for a shell: a typed turn on a
+    Realtime setup that names one is run with it rather than refused, and the console offers one rather than warning
+    that every task would be refused. A remote runtime (qoder) still takes none."""
+    assert gw._BASE_CATALOG["realtime"].get("environments", True) is True
+    assert gw._backend_takes_environments("realtime")
+    assert gw._backend_takes_environments("codex") and not gw._backend_takes_environments("qoder")
 
-    # and the console is told so, with the rest of what the base does not take
+    # and the console is told so, with the rest of what the base takes
     async def org_member(_request):
         return "local", "owner"
 
@@ -137,7 +140,7 @@ def test_the_base_mounts_no_environment_layer(monkeypatch):
     monkeypatch.setattr(gw, "_pub_org_member", org_member)
     monkeypatch.setattr(gw, "_servable_models", servable)
     base = {b["id"]: b for b in asyncio.run(gw.list_bases(None))["bases"]}["realtime"]
-    assert base["takesEnvironments"] is False and base["takesSkills"] is True
+    assert base["takesEnvironments"] is True and base["takesSkills"] is True
     assert base["tools"] == [{"name": "run_command", "label": "Shell", "enforcement": "hard"}]
     assert base["builtinSkills"] == []
 

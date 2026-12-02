@@ -117,8 +117,19 @@ function readFile(f: File): Promise<Attach> {
   });
 }
 
+/** The workspace a setup is in when it is not the console's: its name ('' for one the person cannot open), and
+ *  what switches the console to it (none where it cannot). */
+export interface Away { name: string; switchTo?: () => void }
+/** Where a setup in another workspace is, and what to do: "This harness is in the Default Workspace. Switch to it to
+ *  call." (a workspace's name that says workspace is not said twice). */
+export function awayWords(name: string, voice: boolean): string {
+  if (!name) return 'This harness is in a workspace you can’t open.';
+  const where = /\bworkspace$/i.test(name.trim()) ? name.trim() : `${name.trim()} workspace`;
+  return `This harness is in the ${where}. Switch to it to ${voice ? 'call' : 'run tasks'}.`;
+}
+
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel }: {
+function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
   /** the voice chosen for the next call ('' : the setup's own for its model, else the model's default, server side),
    *  and the one that is, as the picker names it, said in the bar until placing the call answers with its own */
@@ -126,6 +137,8 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   /** a voice setup's call was placed on this model, in this voice: the picker shows them from then on (one left on
    *  the default, too) */
   onCallModel?: (model: string, voice?: string) => void;
+  /** the setup is in another workspace than the console's (the page's link was opened there): said in the composer's place */
+  away?: Away | null;
   /** the model of this task's latest turn or call, as its replies' lines name it ('' before it has run one) */
   onModel?: (model: string) => void;
   /** the agent's own memory (0.40), where what a turn remembered is kept: its records are linked from the turn */
@@ -501,8 +514,13 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
       onAnswer={(answer, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, answer }] }); }} />
   ) : null;
-  // a voice setup's task has the call in the composer's place, and no message box
-  const composer = (ph: string) => (voice ? (
+  // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
+  // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
+  const composer = (ph: string) => (away ? (
+    <div className="readonly" data-testid="ws-away"><span>{awayWords(away.name, voice)}</span>
+      {away.switchTo ? <button type="button" className="btn small" aria-label={`Switch to ${away.name}`} onClick={away.switchTo}>Switch</button> : null}
+    </div>
+  ) : voice ? (
     <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
       model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown} />
   ) : recorded && !offerFork ? (
@@ -677,8 +695,10 @@ export interface Slot {
   branch?: BranchDraft | null;
 }
 
-export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel }: {
+export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
   r: SetupRow; onRan: () => void;
+  /** the setup is in another workspace than the console's: its tasks are read here, and run only there */
+  away?: Away | null;
   /** the open task's model, its latest turn's or call's ('' before it has run one): the page's bar and Agent stack */
   onModel?: (model: string) => void;
   /** the setup's first request handed over by its save, for an unchanged demo: the recorded run its
@@ -911,7 +931,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
         branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
         callVoice={callVoice} voiceShown={voiceNow?.id || ''}
-        onCallModel={(m, v) => { setModel((cur) => cur || m); if (v) setCallVoice((cur) => cur || v); }} onModel={onModel} />
+        onCallModel={(m, v) => { setModel((cur) => cur || m); if (v) setCallVoice((cur) => cur || v); }} onModel={onModel} away={away} />
       {modelPop}
       {headersPop}
     </>

@@ -22,6 +22,9 @@ What these pin:
   a call's command (POST /exec): refused with no sandbox, while a turn of the task runs, and with no task; run in the
       task's workspace with the setup's variables and none of the runner's secrets, a secret's value redacted from
       what it printed, after the setup's skills are written where a typed turn's are
+  the setup's environment: a call's command names it and runs with its layer (its interpreter, its own modules,
+      PROJECT_ROOT), still with no credential and, on Linux, no network; one with nothing built is refused and runs
+      nothing; a typed turn's commands run with the layer the runner gave the turn, and its instructions say where it is
 
 The driver's own turn with the tool, on the Realtime Harness, is in test_realtime_driver.py.
 """
@@ -427,6 +430,122 @@ def test_a_calls_command_is_held_to_its_time(runner):
     started = time.monotonic()
     doc = client.post("/exec", params={"identifier": "hsess_a"}, json={"command": "sleep 30", "timeout_seconds": 1}).json()
     assert doc["timed_out"] is True and time.monotonic() - started < 6
+
+
+# ── the setup's environment ─────────────────────────────────────────────────────────────────────
+ENV_ID = "henv_rtshell"
+
+
+@pytest.fixture(scope="module")
+def layer(tmp_path_factory):
+    """One environment built as the runner builds every one (environments.py): a module of the project's own at its
+    root and a virtualenv (an empty requirements.txt: no network needed), the layer read-only at its mount path. Its
+    store is its own, never under a session's workspace."""
+    import environments as E
+    mp = pytest.MonkeyPatch()
+    root = tmp_path_factory.mktemp("envstore")
+    mp.setattr(E, "ENV_ROOT", str(root / "environments"))
+    mp.setattr(E, "ENV_MOUNT", str(root / "env"))
+    try:
+        E.write_file(ENV_ID, "hr_layer_probe.py", b"WORD = 'from the layer'\n")
+        E.write_file(ENV_ID, "requirements.txt", b"")
+        E.start_build(ENV_ID, 1, "studio")
+        for _ in range(240 * 4):
+            rec = E.build_record(ENV_ID, 1)
+            if rec and rec["status"] in ("ready", "failed"):
+                break
+            time.sleep(0.25)
+        assert rec and rec["status"] == "ready", (rec or {}).get("log")
+        yield {"id": ENV_ID, "slug": "studio", "entry": "", "path": E.mount_path("studio")}
+    finally:
+        mp.undo()
+
+
+def test_a_calls_command_runs_with_the_setups_environment_and_no_credential(runner, layer, monkeypatch):
+    """A voice call's command names the setup's environment (the gateway's POST /exec, as a turn's request names it):
+    the layer's interpreter is the command's `python3`, the project's own module imports, PROJECT_ROOT says where it is.
+    The layer adds no credential: the runner's secret, the setup's secret variable and every credential-shaped name
+    stay out of the command's environment, the layer's variables passed through the same scrub."""
+    rs, client = runner
+    monkeypatch.setenv("SMTP_PASSWORD", "runner-secret-0123456789")
+    link = layer["path"]
+    cmd = ("command -v python3; python3 -c 'import hr_layer_probe, sys; print(hr_layer_probe.WORD); print(sys.prefix)'; "
+           'printf "%s\\n" "$PROJECT_ROOT"; env')
+    r = client.post("/exec", params={"identifier": "hsess_env"}, json={
+        "command": cmd, "env": {"DESK_CODE": "code-0123456789abcdef", "REGION": "eu"}, "env_secret": ["DESK_CODE"],
+        "environment": {"id": layer["id"], "slug": layer["slug"], "entry": ""}})
+    assert r.status_code == 200, r.text
+    out = json.loads(r.json()["text"])
+    lines = out["stdout"].splitlines()
+    assert out["exit_code"] == 0, out["stderr"]
+    assert lines[0] == f"{link}/.venv/bin/python3"                       # a program of the layer
+    assert lines[1] == "from the layer"                                   # a module of the layer
+    assert pathlib.Path(lines[2]).resolve() == (pathlib.Path(link) / ".venv").resolve()
+    assert lines[3] == link
+    names = {line.split("=", 1)[0] for line in lines[4:] if "=" in line}
+    assert {"PROJECT_ROOT", "HR_ENVIRONMENT", "VIRTUAL_ENV", "PYTHONPATH", "REGION"} <= names
+    assert [n for n in names if sh.SECRET_NAME.search(n)] == [] and "DESK_CODE" not in names
+    assert "runner-secret" not in r.text and "code-0123456789abcdef" not in r.text
+    # the same command naming none: nothing of the layer
+    r = client.post("/exec", params={"identifier": "hsess_env"}, json={"command": "python3 -c 'import hr_layer_probe'"})
+    assert json.loads(r.json()["text"])["exit_code"] != 0
+
+
+def test_a_calls_command_whose_environment_has_nothing_built_is_refused_and_runs_nothing(runner, layer):
+    """A turn naming an environment with no built version is refused before anything starts; so is a command."""
+    rs, client = runner
+    r = client.post("/exec", params={"identifier": "hsess_env"}, json={
+        "command": "touch ran", "environment": {"id": "henv_nothingbuilt", "slug": "nothing-built", "entry": ""}})
+    assert r.status_code == 409 and r.json()["detail"] == "the environment has no built version"
+    r = client.post("/exec", params={"identifier": "hsess_env"}, json={
+        "command": "touch ran", "environment": {"id": layer["id"], "slug": "../up", "entry": ""}})
+    assert r.status_code == 400
+    assert not (pathlib.Path(rs.WORKSPACE_ROOT) / "ran").exists()
+
+
+@linux_only
+def test_a_command_with_the_environment_still_has_no_network(runner, layer):
+    """The layer is files and packages, never a way out: the same command that runs the layer's interpreter is refused
+    a socket by the filter."""
+    _rs, client = runner
+    probe = ("import errno, socket\ntry:\n    socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n    print('opened')\n"
+             "except OSError as e:\n    print(errno.errorcode.get(e.errno, e.errno))")
+    import shlex
+    doc = client.post("/exec", params={"identifier": "hsess_env"}, json={
+        "command": f"command -v python3 && python3 -c {shlex.quote(probe)}",
+        "environment": {"id": layer["id"], "slug": layer["slug"], "entry": ""}}).json()
+    assert json.loads(doc["text"])["stdout"].splitlines() == [f"{layer['path']}/.venv/bin/python3", "EACCES"]
+
+
+def test_a_typed_turn_is_told_its_environment_and_its_commands_run_with_it(runner, layer, monkeypatch, tmp_path):
+    """On a typed turn the runner applies the layer to the driver's environment as it does for every base (the base is
+    not a remote runtime, so a turn naming one is not refused), the driver's run_command hands that environment to
+    each command, scrubbed, and the instructions carry the environment's section, as every base's instruction file
+    does, where run_command is offered: not where the setup disables it or the box cannot run commands."""
+    import inspect
+    import environments as E
+    rs, _client = runner
+    assert not rs.BACKENDS["realtime"].get("remote")
+    branch = inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
+    assert "agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled)" in branch
+    applied = E.resolve({"id": layer["id"], "slug": layer["slug"], "entry": "python3 render.py"})
+    section = "\n".join(E.doc_section(applied)).strip()
+    assert "## Project environment" in section and layer["path"] in section
+    assert rs._realtime_doc("You are Neo.", applied, []) == "You are Neo.\n\n" + section
+    assert rs._realtime_doc("", applied, None) == section
+    assert rs._realtime_doc("You are Neo.", None, []) == "You are Neo."
+    assert rs._realtime_doc("You are Neo.", applied, ["run_command"]) == "You are Neo."
+    monkeypatch.setattr(sh, "confinement", lambda: sh.NO_CONFINEMENT)
+    assert rs._realtime_doc("You are Neo.", applied, []) == "You are Neo."
+    # the driver's environment as the runner makes it for the turn, and a command run with it
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HR_REALTIME_KEY": "hr-relay-placeholder"}
+    E.apply_env(env, applied)
+    t = shell(tmp_path, env=env)
+    out = asyncio.run(t.call("run_command", {"command": "command -v python3; python3 -c 'import hr_layer_probe as p; "
+                                                        "print(p.WORD)'; env"}))
+    stdout = json.loads(out["output"])["stdout"]
+    assert stdout.splitlines()[:2] == [f"{layer['path']}/.venv/bin/python3", "from the layer"]
+    assert "HR_REALTIME_KEY" not in stdout and "hr-relay-placeholder" not in stdout
 
 
 # ── no network ──────────────────────────────────────────────────────────────────────────────────

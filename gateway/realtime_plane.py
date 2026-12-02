@@ -1204,14 +1204,16 @@ def now_line(zone: str | None = None, now: float | None = None) -> str:
     return f"Now: {_DAYS[t.weekday()]} {t.day} {_MONTHS[t.month - 1]} {t.year}, {t:%H:%M} ({zone})."
 
 
-def instructions(system_prompt: str, context: str = "", skills: str = "", now: str = "") -> str:
+def instructions(system_prompt: str, context: str = "", skills: str = "", now: str = "", environment: str = "") -> str:
     """The harness's instructions, the list of its skills (`skills`, call_skills.catalog: the names and what each is
-    for, loaded with load_skill), the call's own line, when it starts (`now`, now_line), and for a call that
-    continues a session what was said in it so far (`context`, the gateway's block of it: the session's turns,
-    oldest first). The Realtime Harness takes a call's earlier conversation only for a session it holds itself, and
-    the session is this gateway's, so it reaches the model here, where the model reads it before the caller says
-    anything."""
-    base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip()) if x)
+    for, loaded with load_skill), what its environment is when run_command runs with one (`environment`,
+    call_shell.environment_section: a typed turn's section, in its words), the call's own line, when it starts
+    (`now`, now_line), and for a call that continues a session what was said in it so far (`context`, the gateway's
+    block of it: the session's turns, oldest first). The Realtime Harness takes a call's earlier conversation only for
+    a session it holds itself, and the session is this gateway's, so it reaches the model here, where the model reads
+    it before the caller says anything."""
+    base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip(), (environment or "").strip())
+                       if x)
     out = "\n\n".join(x for x in (base, CALL_NOTE, (now or "").strip()) if x)
     ctx = (context or "").strip()
     if ctx:
@@ -1410,8 +1412,10 @@ class Ports:
     # offers it (call_shell.py): {"server": the MCP server {name, url, transport, headers} that runs a command in the
     # task's sandbox for this call until `until`, or None when the call does not offer it; "note": what the thread
     # says when it is not offered for a reason (an instance with no sandbox), "" when the setup disabled it;
-    # "tool_timeout_seconds": the harness's tool timeout the call then needs}. A call that offers it is asked of its
-    # skills with shell=True (Ports.skills), so a skill that carries scripts is offered. None: no run_command.
+    # "tool_timeout_seconds": the harness's tool timeout the call then needs; "environment": what the call's
+    # instructions say of the setup's environment, which its commands run with, "" for none}. A call that offers it
+    # is asked of its skills with shell=True (Ports.skills), so a skill that carries scripts is offered. None: no
+    # run_command.
     shell: typing.Callable[[str, str, str, float], typing.Awaitable[dict]] | None = None
     # workspace(call, record): once a call has ended, the task's workspace its commands changed is kept as the task's
     # (a checkpoint, as a turn's end takes one). Not for a call whose session is being deleted. None: nothing kept.
@@ -1523,7 +1527,9 @@ class Service:
             servers = [*ours, *servers]
             minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
                                                                     str(kit.get("catalog") or ""),
-                                                                    now_line(body.time_zone)), tools + page,
+                                                                    now_line(body.time_zone),
+                                                                    str(shell.get("environment") or "")
+                                                                    if shell.get("server") else ""), tools + page,
                                                        voice, limit, session_id=sid, harness_id=hid,
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers),
                                                        model=model,

@@ -219,7 +219,9 @@ disables is not offered, on any server, the plugs server included. A relayed cal
 skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.md#skills-in-a-call)), and
 `run_command`: one shell command in the sandbox of the call's task, with no network and no credential, served
 by the gateway and run by the runner, never by the harness ([docs/realtime.md, "run_command"](realtime.md#run_command)).
-The files a command writes are the task's, kept when the call ends.
+A command runs with the setup's environment, as a typed turn's does: its files and its installed packages, with
+no network and no credential added, and the call's instructions say where the project is. The files a command
+writes are the task's, kept when the call ends.
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
