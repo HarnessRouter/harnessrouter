@@ -976,7 +976,8 @@ class CallStream:
     `metadata.voice` the voice the call speaks in.
 
     What the caller is saying, as it is transcribed: realtime.input_transcript.delta {item_id, delta}, on the message the
-    final words then are. What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
+    final words then are. What the caller said: realtime.input_transcript.done {item_id, transcript, response_id, and
+    typed: true for words they typed during the call}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
     .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
@@ -1108,9 +1109,11 @@ class CallStream:
                 target = last
             if target is not None:
                 target["has_input"] = True
+            # words the caller typed during the call (Realtime Harness 0.2.4, realtime.input.text) say so
             return [self._ev("realtime.input_transcript.done", item_id=str(ev.get("item_id") or ""),
                              transcript=str(ev.get("transcript") or ""),
-                             response_id=target["gid"] if target is not None else None)]
+                             response_id=target["gid"] if target is not None else None,
+                             **({"typed": True} if ev.get("typed") is True else {}))]
         if kind in ("response.output_item.added", "response.output_item.done", "realtime.output_transcript.delta",
                     "realtime.output_transcript.done", "response.function_call_arguments.done"):
             hid = str(ev.get("response_id") or "")

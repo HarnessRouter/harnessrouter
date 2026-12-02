@@ -659,6 +659,17 @@ def test_a_turn_cut_off_by_the_caller_ends_as_a_failed_response_with_status_canc
     assert failed[0]["response"]["previous_response_id"] == rp.turn_id("hrrt_c", "r1")
 
 
+def test_words_the_caller_typed_during_the_call_reach_the_tasks_stream_marked_typed():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    typed = cs.feed({"type": "realtime.input_transcript.done", "item_id": "t1", "transcript": "Move it to Friday.",
+                     "typed": True})
+    said = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u2", "transcript": "Thanks."})
+    assert typed[0]["transcript"] == "Move it to Friday." and typed[0]["typed"] is True
+    assert "typed" not in said[0]                                     # spoken words carry no mark
+    odd = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u3", "transcript": "x", "typed": "yes"})
+    assert "typed" not in odd[0]                                      # only a true boolean is passed on
+
+
 def test_the_callers_words_while_they_speak_pass_to_the_tasks_stream_as_they_come():
     cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
     out = _feed(cs, {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": "Hello,"},
