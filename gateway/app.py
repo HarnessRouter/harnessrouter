@@ -8419,11 +8419,7 @@ class _RespTranslator:
             if not (self.cur and self.cur["kind"] == "message"):
                 evs += self._close_cur()
                 evs += self._open_message()
-            self.cur["annotations"] = [
-                {"type": "container_file_citation", "container_id": f["container_id"],
-                 "file_id": f["file_id"], "filename": f["filename"],
-                 "download_url": _file_url(f["container_id"], f["file_id"]),
-                 "start_index": 0, "end_index": len(self.cur["text"])} for f in files]
+            self.cur["annotations"] = _file_citations(files, self.cur["text"])
         evs += self._close_cur()
         if big:
             evs += self._open_message()
@@ -11324,6 +11320,30 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
     return out
 
 
+async def _changed_put(sid: str, produced: list[dict]) -> None:
+    """Persist THIS turn's changed/created files as the session's "latest changed" set so
+    GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
+    sandbox is gone after the turn). Overwrites each turn = always the most recent run."""
+    try:
+        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
+            "at": time.time(),
+            "produced": _produced_total.pop(sid, len(produced)),
+            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
+                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
+        }).encode(), kb=RESP_BLOB_KB)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _file_citations(files: list[dict], text: str) -> list[dict]:
+    """The file cards of a turn's answer: one `container_file_citation` per file it produced and
+    attached (_collect_produced), on the message whose text is `text`."""
+    return [{"type": "container_file_citation", "container_id": f["container_id"],
+             "file_id": f["file_id"], "filename": f["filename"],
+             "download_url": _file_url(f["container_id"], f["file_id"]),
+             "start_index": 0, "end_index": len(text)} for f in files]
+
+
 def _branch_origin(value) -> dict:
     try:
         origin = json.loads(value) if isinstance(value, str) else value
@@ -12302,18 +12322,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             break
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
                 if status in ("completed", "incomplete") else [])
-    # Persist THIS turn's changed/created files as the session's "latest changed" set so
-    # GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
-    # sandbox is gone after the turn). Overwrites each turn = always the most recent run.
-    try:
-        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
-            "at": time.time(),
-            "produced": _produced_total.pop(sid, len(produced)),
-            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
-                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
-        }).encode(), kb=RESP_BLOB_KB)
-    except Exception:  # noqa: BLE001
-        pass
+    await _changed_put(sid, produced)
     if rec.get("status") in ("starting", "running"):
         rec["status"] = "failed"
     # Thread the turn's token usage (the CLI's own report, captured by the translator) into the
@@ -28299,7 +28308,10 @@ async def _call_environment(hv: dict) -> tuple[dict | None, str]:
 def _call_shell_state(call: str) -> dict:
     st = _CALL_SHELL.get(call)
     if st is None:
-        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False}
+        # ran: the commands it has run; saved: how many of them the last checkpoint of one of its turns holds
+        # (_realtime_turn_end), so its end keeps the workspace again only when a command ran since (_realtime_workspace)
+        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False,
+                                  "ran": 0, "saved": 0}
         while len(_CALL_SHELL) > _CALL_SHELL_MAX:
             _CALL_SHELL.popitem(last=False)
     return st
@@ -28365,6 +28377,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         if not st["marked"]:
             # said before the command runs: one that wrote and then could not answer still changed the workspace
             st["marked"] = await _realtime_put(call, {"rt_workspace_changed": "1"})
+        st["ran"] += 1                    # counted before it runs: one that wrote and then failed changed the files
         try:
             async with _ws_change_lock(session_id):
                 r = await _sandbox("/exec", session_id, "POST", body=body)
@@ -28431,6 +28444,9 @@ async def _realtime_workspace(call: str, rec: dict) -> None:
             return
         out = {"tenant": str(v.get("tenant") or "")}
         async with (st["lock"] if st else contextlib.nullcontext()):
+            if st is not None and st["ran"] and st["saved"] == st["ran"]:
+                # every command it ran is in the checkpoint its turn's end took (_realtime_turn_end): kept already
+                return
             await _checkpoint(session_id, out)
         if out.get("checkpoint_error") or out.get("checkpoint_skipped_hydrate_failed"):
             raise RuntimeError(str(out.get("checkpoint_error") or "the workspace was not restored"))
@@ -28496,8 +28512,100 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
 # What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
 # of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
 _REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
-_REALTIME_KEPT: dict[str, str] = {}
+# and what its end kept (_realtime_turn_end), compared too when the record is read
+_REALTIME_TURN_END = ("_files", "_branch_point", "_turn_end_due")
+# (and its branch point, once known: {"_branch_point": point}, which the turn after it that changed no file takes)
+_REALTIME_KEPT: dict[str, tuple[str, dict]] = {}
 _REALTIME_KEPT_MAX = 5000
+# one keeping of a call's turns at a time in this process: the follower's and the hang-up's would otherwise both take
+# a new turn's end, and the second, finding its files already collected, would write the turn without them
+_REALTIME_TURNS_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _realtime_ran_command(out: list[dict]) -> bool:
+    """Whether a call's turn ran a command in its task's sandbox (call_shell's run_command, under whatever server name
+    the harness gives it): the one tool of a call that changes the task's files."""
+    return any(isinstance(i, dict) and i.get("type") == "function_call"
+               and str(i.get("name") or "").rsplit("__", 1)[-1] == call_shell.TOOL for i in out)
+
+
+async def _realtime_inherited_point(prev: str | None, rid: str, session_id: str) -> dict | None:
+    """The branch point of a call's turn that changed no file: the point of the response before it, kept under this
+    turn's id, so a branch from it restores the files as they stood when it ended. None when that response has none
+    (a call's first turn in a new task, a turn after one whose files could not be kept): such a turn is not offered
+    for a branch, rather than given an older point whose files are not the ones it saw."""
+    if not prev:
+        return None
+    known = _REALTIME_KEPT.get(prev, ("", {}))[1]
+    if "_branch_point" in known:
+        point = known["_branch_point"]
+        return {**point, "response_id": rid} if point and point.get("session_id") == session_id else None
+    try:
+        before = await _resp_get(prev)
+        point = await _branch_point_of(prev, before) if before else None
+    except Exception:  # noqa: BLE001 — unread: no point, never a guessed one
+        return None
+    if not point or point.get("session_id") != session_id:
+        return None
+    return {**point, "response_id": rid}
+
+
+async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, out: list[dict],
+                             prev: str | None) -> tuple[list[dict], dict | None]:
+    """What a typed turn's end does, for a call's turn kept for the first time: (the files it produced, its branch point).
+
+    A turn that ran a command ends as a typed turn does: the files it produced are collected (_collect_produced) and
+    the task's workspace committed and kept, its commit the turn's branch point (_checkpoint). After the command still
+    running, if one is (the call's command lock), and only once a command of the call has restored the task's
+    workspace (rt_workspace_changed): a sandbox that never restored it is not kept over the task's files.
+
+    Any other turn changed no file, so nothing is collected or kept for it: its point is the one before it
+    (_realtime_inherited_point). A call's many quick exchanges cost no tarball each."""
+    restored = str(rec.get("rt_workspace_changed") or "") == "1"
+    if _realtime_ran_command(out) and not restored:
+        try:
+            restored = str((await _vertex_get(call) or {}).get("rt_workspace_changed") or "") == "1"
+        except Exception:  # noqa: BLE001 — unread: what the record handed in says
+            pass
+    if not (_realtime_ran_command(out) and restored):
+        return [], await _realtime_inherited_point(prev, rid, session_id)
+    st = _CALL_SHELL.get(call)
+    kept = {"tenant": str(rec.get("tenant") or ""), "backend": realtime_plane.KIND}
+    async with (st["lock"] if st else contextlib.nullcontext()):
+        ran = st["ran"] if st else 0
+        produced = await _collect_produced(session_id, set())
+        await _changed_put(session_id, produced)
+        point = await _checkpoint(session_id, kept, response_id=rid)
+        if st is not None and kept.get("checkpointed") is True:
+            st["saved"] = ran
+    _too_large_saved(produced, kept)
+    if not kept.get("checkpointed"):
+        print(f"[realtime] a call's turn was not checkpointed sid={call} session={session_id} "
+              f"({str(kept.get('checkpoint_error') or 'skipped')[:120]})", flush=True)
+    return produced, point
+
+
+def _realtime_turn_files(out: list[dict], rid: str, files: list[dict]) -> list[dict]:
+    """A call's turn's output with the files its end collected, as a typed turn's answer carries them (complete): a
+    card on its last message for each file attached (one message of their own when the turn ended on a tool step),
+    then a paragraph of its own for any too large to attach (_too_large_note)."""
+    cards = [f for f in files if not f.get("too_large") and f.get("file_id")]
+    big = [f for f in files if f.get("too_large")]
+    out = list(out)
+    base = rid.removeprefix("resp_")
+    if cards:
+        if not (out and out[-1].get("type") == "message"):
+            out.append({"id": f"msg_{base}_files", "type": "message", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "", "annotations": []}]})
+        last = dict(out[-1])
+        parts = [dict(c) for c in last.get("content") or []] or [{"type": "output_text", "text": "", "annotations": []}]
+        parts[-1]["annotations"] = _file_citations(cards, str(parts[-1].get("text") or ""))
+        last["content"] = parts
+        out[-1] = last
+    if big:
+        out.append({"id": f"msg_{base}_note", "type": "message", "status": "completed", "role": "assistant",
+                    "content": [{"type": "output_text", "text": _too_large_note(big), "annotations": []}]})
+    return out
 
 
 async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
@@ -28510,7 +28618,15 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
     (realtime_plane.turn_id), so a turn written again is the same response, and one whose record already says the
     same is not written at all. The first turn follows the session's last response before the call, and each the
     one before it. A turn with nothing said and nothing called is not a turn of the conversation. Raises when a
-    record cannot be written: the caller logs it, and the call stays ended and metered."""
+    record cannot be written: the caller logs it, and the call stays ended and metered.
+
+    Each turn, the first time it is kept, ends as a typed turn does (_realtime_turn_end): the files it produced are
+    its file cards, and it can be branched from."""
+    async with backing.keyed_lock(_REALTIME_TURNS_LOCKS, sid):
+        await _realtime_turns_kept(sid, rec, responses)
+
+
+async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> None:
     session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
     at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
@@ -28550,15 +28666,30 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
                   "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
         sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
-        if _REALTIME_KEPT.get(rid) == sig:
+        if _REALTIME_KEPT.get(rid, ("",))[0] == sig:
             prev = rid                                  # kept by this process as it is now: nothing to read or write
             continue
         try:
-            had = await _resp_get(rid)
+            had, unread = await _resp_get(rid, strict=True), False
         except Exception:  # noqa: BLE001 — unread: written again, which changes nothing
-            had = None
-        if isinstance(had, dict) and all(had.get(k) == stored[k] for k in _REALTIME_TURN_SAME):
-            _REALTIME_KEPT[rid] = sig
+            had, unread = None, True
+        # Its end, as a typed turn's (_realtime_turn_end): taken once, the first time the turn is kept, and carried by
+        # every later write of it (words said late). A turn whose record could not be read is written as due, and its
+        # end taken once it can be; one kept before turns kept an end is left as it was.
+        if isinstance(had, dict) and "_branch_point" in had:
+            end = {"_files": had.get("_files") or [], "_branch_point": had["_branch_point"]}
+        elif unread:
+            end = {"_turn_end_due": True}
+        elif had is None or had.get("_turn_end_due"):
+            files, point = await _realtime_turn_end(sid, rec, session_id, rid, out, prev)
+            end = {"_files": files, "_branch_point": point}
+        else:
+            end = {}
+        if end.get("_files"):
+            stored["output"] = _realtime_turn_files(out, rid, end["_files"])
+        stored.update(end)
+        if isinstance(had, dict) and all(had.get(k) == stored.get(k) for k in _REALTIME_TURN_SAME + _REALTIME_TURN_END):
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
             prev = rid
             continue
         # when it ended: the first time it was kept final, which a later write of the same turn keeps
@@ -28569,7 +28700,9 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
             raise RuntimeError("a turn's record was refused")
         await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
                                                   "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
-        _REALTIME_KEPT[rid] = sig
+        if not end.get("_turn_end_due"):
+            # (one still due is read again at the next keeping)
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
         while len(_REALTIME_KEPT) > _REALTIME_KEPT_MAX:
             _REALTIME_KEPT.pop(next(iter(_REALTIME_KEPT)))
         prev = rid
@@ -28680,7 +28813,10 @@ async def realtime_session_create(harness_id: str, request: Request,
 
     The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
     the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
-    with a call already live, or a typed turn running, is busy (409 session_busy).
+    with a call already live, or a typed turn running, is busy (409 session_busy). With `branch_from`, a reply in
+    one of the setup's tasks, the call is placed in a new task branched from that reply, made as a typed branch is
+    (the files as they stood when it ended, the conversation up to it), and starts from what was said up to it; a
+    reply that cannot be branched is 409 branch_unavailable, and a call that does not start leaves no branch.
 
     `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
     each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
@@ -28705,12 +28841,20 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
     asked = str(body.session_id or "").strip()
-    context, prev, fresh = "", None, not asked
+    branch_from = str(body.branch_from or "").strip()
+    if asked and branch_from:
+        raise uhp_error(422, "invalid_input", "A call goes on in a task (session_id) or branches from a reply "
+                                              "(branch_from), not both.", "branch_from")
+    # a branch from a reply is checked as a typed branch is (_branch_source), before anything is made
+    branch = await _branch_source(branch_from, org, harness_id, p) if branch_from else None
+    context, prev, fresh = "", None, not asked and branch is None
     if asked:
         _org, v = await _owned_session(request, asked)
         if str(v.get("harness_id") or "") != harness_id:
             raise uhp_error(404, "session_not_found", "No session of this setup with that id.", "session_id")
         sid = asked
+    elif branch is not None:
+        sid, v = "hsess" + uuid.uuid4().hex, {}
     else:
         sid, _ = await _resp_resolve_session(org, member, None, realtime_plane.KIND, harness_id=harness_id,
                                              harness_name=str(hv.get("name") or ""),
@@ -28719,8 +28863,18 @@ async def realtime_session_create(harness_id: str, request: Request,
     claim = f"realtime-session::{sid}"
     if not await _realtime_lock(claim, 60):
         raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+    made = False
     try:
-        if not fresh:
+        if branch is not None:
+            # the new task, made as a typed branch makes it (_branch_prepare): the files restored from the reply's
+            # point and the conversation up to it imported; the call then goes on from what was said in it
+            async with _turn_slot(org, sid, heartbeat=False):
+                await _branch_prepare(branch, sid, org, member, realtime_plane.KIND, harness_id,
+                                      str(hv.get("name") or ""), branch["workspace"], p, time.time(), True)
+            made = True
+            v = await _vertex_get(sid) or {}
+            context, prev = await _realtime_context(sid)
+        elif not fresh:
             v = await _vertex_get(sid) or v
             if await REALTIME.live_call(v):
                 raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
@@ -28733,6 +28887,11 @@ async def realtime_session_create(harness_id: str, request: Request,
         if fresh:
             # a new task the call never started in holds nothing: it is not left in the lists as an empty one
             await _vertex_upsert(sid, {"status": "failed", "end_reason": "call not started"})
+        elif made:
+            # nor a branch it never started in (placed again, the call makes it again): removed as a deleted task is
+            with contextlib.suppress(Exception):
+                await _vertex_upsert(sid, {"status": "deleted", "deleted_at": str(_now_ms())})
+                await _session_purge(sid, await _vertex_get(sid))
         raise
     finally:
         await _realtime_unlock(claim)

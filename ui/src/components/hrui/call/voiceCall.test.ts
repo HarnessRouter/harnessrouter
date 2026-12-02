@@ -7,6 +7,7 @@ const harnessFetch = jest.fn();
 jest.mock('@/lib/hfetch', () => ({ harnessFetch: (...a: unknown[]) => harnessFetch(...a) }));
 jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'application/json' }), basesDoc: jest.fn() }));
 
+import { BRANCH_REFUSED } from '@/lib/conversation';
 import type { CallAudio } from './callAudio';
 import type { CallAction, ServerEvent } from './callState';
 import { LIVE_WAIT_MS, VoiceCall, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
@@ -38,7 +39,7 @@ type Track = ReturnType<typeof track>;
 /** The task's events feed, as the call reads it: each read is one open feed, ended by the test or by the call. */
 interface Feed { sid: string; on: (ev: ServerEvent) => void; signal: AbortSignal; end: (fail?: boolean) => void }
 
-function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sessionId: string; model: string; voice: string }> = {}) {
+function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sessionId: string; model: string; voice: string; branchFrom: string }> = {}) {
   FakeSocket.all = [];
   const tracks: Track[] = [track()];
   const stream = { getTracks: () => tracks, getAudioTracks: () => tracks } as unknown as MediaStream;
@@ -58,8 +59,9 @@ function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sess
         level: () => audio.level,
       } as CallAudio;
     },
-    placeCall: async (hid, sid, model, voice) => {
-      placed.push(voice !== undefined ? [hid, sid, model, voice] : model === undefined ? [hid, sid] : [hid, sid, model]);
+    placeCall: async (hid, sid, model, voice, branchFrom) => {
+      placed.push(branchFrom !== undefined ? [hid, sid, model, voice, branchFrom]
+        : voice !== undefined ? [hid, sid, model, voice] : model === undefined ? [hid, sid] : [hid, sid, model]);
       return over.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://voice.example/v1/realtime/connect', token: 'tok-1', maxMinutes: 10 };
     },
     endCall: (sid) => { ended.push(sid); },
@@ -71,7 +73,7 @@ function world(over: Partial<{ placed: Placed; mic: () => Promise<unknown>; sess
     socket: (url) => new FakeSocket(url) as unknown as WebSocket,
     now: () => 1000,
   };
-  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps, { sessionId: over.sessionId, model: over.model, voice: over.voice, onTurn: (ev) => turns.push(ev) });
+  const call = new VoiceCall('chrn_a', (a) => actions.push(a), deps, { sessionId: over.sessionId, model: over.model, voice: over.voice, branchFrom: over.branchFrom, onTurn: (ev) => turns.push(ev) });
   calls.push(call);
   return { call, deps, tracks, audio, actions, ended, placed, feeds, turns, types: () => actions.map((a) => (a.type === 'event' ? a.event.type : a.type)) };
 }
@@ -557,4 +559,25 @@ test('the task’s events are read as they arrive: a wrapped frame unwrapped, a 
   expect(harnessFetch).toHaveBeenCalledWith('/api/harness/v1/sessions/sess%201/events', expect.objectContaining({ cache: 'no-store' }));
   harnessFetch.mockResolvedValueOnce({ ok: false, status: 404, body: null } as unknown as Response);
   await expect(readCallEvents('x', () => {}, new AbortController().signal)).rejects.toThrow('404');
+});
+
+// A branch of a voice task, not made yet, is made by its first call: the call names the reply it branches from, never a
+// task as well, and a reply that can no longer be branched is said in the words a text branch's refusal uses.
+test('a branch’s first call is placed with the reply it branches from, and a call in a task never names one', async () => {
+  const w = world({ branchFrom: 'resp_from', model: 'gpt-realtime-2.1' });
+  await w.call.start();
+  expect(w.placed).toEqual([['chrn_a', null, 'gpt-realtime-2.1', null, 'resp_from']]);
+  const open = world({ sessionId: 'sess_open', branchFrom: 'resp_from' });
+  await open.call.start();
+  expect(open.placed).toEqual([['chrn_a', 'sess_open', null]]);
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_b', connect: CONNECT, model: 'gpt-realtime-2.1' }));
+  await expect(placeCall('h', null, 'gpt-realtime-2.1', 'cedar', 'resp_from')).resolves.toMatchObject({ ok: true, sid: 'sess_b' });
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
+    expect.objectContaining({ body: '{"branch_from":"resp_from","model":"gpt-realtime-2.1","voice":"cedar","time_zone":"Europe/Paris"}' }));
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h', 'sess_9', null, null, 'resp_from');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
+    expect.objectContaining({ body: '{"session_id":"sess_9","time_zone":"Europe/Paris"}' }));
+  harnessFetch.mockResolvedValueOnce(answer(409, { error: { code: 'branch_unavailable', message: 'x' } }));
+  await expect(placeCall('h', null, null, null, 'resp_gone')).resolves.toEqual({ ok: false, error: BRANCH_REFUSED, retry: false });
 });
