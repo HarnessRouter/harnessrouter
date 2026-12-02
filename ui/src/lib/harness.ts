@@ -67,6 +67,9 @@ export interface CustomHarness {
   // Where it came from, as whatever made it said at create ("demo:<n>@<ms>": the recorded demo run
   // Start saved it from, start/replay.ts). Sent only on create; the server never changes it after.
   source?: string;
+  // The workspace it was made in, as its record says ('' for one made before workspaces: the Default
+  // Workspace's). On a read; the server stamps it at create and never takes it from a save.
+  workspace?: string;
   createdAt: number;
 }
 

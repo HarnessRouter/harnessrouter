@@ -516,7 +516,9 @@ both has the same id, and the client keeps one.
 
 Each spoken exchange is a turn of the task, written **as it completes**, not at the hang-up. Its
 `user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
-called (the same fields a typed turn uses), `model` and `served_model` the realtime model,
+called (the same fields a typed turn uses), each with what it answered as `output`: its first
+8 KiB, with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
+no other tool's; a share link shows none), `model` and `served_model` the realtime model,
 `status` `completed`, `cancelled` (cut off by the caller or by the hang-up) or `failed`, and
 `realtime: true`. Words the caller said that were transcribed after the turn was written are added
 to it when they arrive. A reload mid-call shows the conversation so far, and after the hang-up the

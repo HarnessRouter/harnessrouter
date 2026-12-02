@@ -3300,7 +3300,9 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
 # server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here.
+# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
+# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
+# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
 _TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
@@ -3311,10 +3313,11 @@ def _turn_tool_output(text) -> str:
     return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
 
 
-def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[dict]]:
+def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
-    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL)."""
+    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -3337,7 +3340,7 @@ def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[di
         elif t == "function_call":
             tool = {"name": o.get("name"), "arguments": o.get("arguments", "")}
             said = answers.get(str(o.get("call_id") or ""))
-            if said is not None and _MEMORY_TOOL.search(str(o.get("name") or "")):
+            if said is not None and (every_answer or _MEMORY_TOOL.search(str(o.get("name") or ""))):
                 tool["output"] = _turn_tool_output(said)
             tools.append(tool)
     return "\n\n".join(asst_parts), tools, files
@@ -14134,7 +14137,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                         user_text += p.get("text", "")
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [])
+        # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
+        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
