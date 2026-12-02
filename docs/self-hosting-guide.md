@@ -366,6 +366,24 @@ the product's own table for that vendor, and a `models` row there only changes t
 model that table already lists. `model_map` routes a model id to the integration that serves it;
 a model with no route goes to the first integration that can serve it.
 
+**Each key is tried before it is saved.** A key typed now (a new connection, a new key, or a key typed
+again for a new address), and a model routed now to a key, is tried once with the vendor's smallest
+request: one token on Chat Completions (on Messages for Anthropic), or, for ElevenLabs, a read of the
+account's subscription, which spends nothing. The save is refused with `400` and the vendor's own words
+when the key is refused, when its account has no credit or quota left, or when a model routed to a key
+that was already saved is refused for it. A new key is never refused for a model: the next one is tried,
+and a refused routed model is named in the answer. A timeout, a rate limit, an answer that can't be read,
+AWS Bedrock, Qoder, Microsoft Entra and a custom endpoint in the Anthropic Messages or Responses format
+save as before, untried. The answer's `key_tests` lists what was tried, each
+`{"connection", "provider", "result": "ok" | "untested", "model", "refused_models"}`. A route sent back
+as it was read tries nothing. So the save never answers whether a key someone holds is live, the tries
+are counted per instance and per caller address, an hour and a day (`HR_KEY_TEST_ORG_HOUR` 20,
+`HR_KEY_TEST_ORG_DAY` 100, `HR_KEY_TEST_SRC_HOUR` 20, `HR_KEY_TEST_SRC_DAY` 100, in Redis when
+`HARNESS_REDIS_URL` is set); past one, a key saves untried and `key_tests` says `"limited": true`.
+The caller address is read from `X-Forwarded-For`, so the per-address cap assumes a trusted reverse proxy in front
+that sets that header; without one a caller chooses its own address, and only the per-instance cap holds.
+`HR_KEY_TEST=off` turns the tries off, and `HR_KEY_TEST_TIMEOUT_S` (default 10) bounds each one.
+
 **Request headers.** A gateway in front of the provider often wants a header beside the key:
 Cloudflare AI Gateway's `cf-aig-authorization`, Helicone's `Helicone-Auth`, Portkey's `x-portkey-*`,
 OpenRouter's `HTTP-Referer` and `X-Title`, or an internal gateway's project header. Put them in the

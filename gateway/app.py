@@ -5392,7 +5392,7 @@ _PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": 
                     "gemini": "Google AI", "typesafe": "TypeSafe AI", "qoder": "Qoder", "openrouter": "OpenRouter",
                     "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
                     "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
-                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek"}
+                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek", "harnessrouter": "HarnessRouter"}
 
 
 def _provider_brand(label: str) -> str:
@@ -7747,11 +7747,310 @@ class IntegrationsBody(BaseModel):
     media_policy: dict | None = None
 
 
+# ── a key is tried once before it is saved ──────────────────────────────────────────────────────────────────────────
+# A key that could not spend used to be found by the first task, after whoever added it had gone. So a key typed now,
+# and a model routed to a key now, is tried once with the vendor's smallest request (one token) before the document is
+# written. Only a clear answer stops the save: the key refused, the account with no credit or quota left, or a model
+# routed to a key that was already saved refused for it. A new key is never refused for a model (the account may never
+# use the one tried, so the next is tried, and a refused routed model is said in the answer). A timeout, a rate limit,
+# an answer this cannot read, or a connection this does not know how to try (Bedrock, Qoder, Microsoft Entra, a custom
+# endpoint in Anthropic's format) saves as before, and the answer says it was not tried. The key is in no message and
+# no log line. HR_KEY_TEST=off turns it off.
+_KEY_TEST_OFF = os.environ.get("HR_KEY_TEST", "on").strip().lower() in ("0", "off", "false", "no")
+_KEY_TEST_TIMEOUT_S = float(os.environ.get("HR_KEY_TEST_TIMEOUT_S", "10"))
+_KEY_TEST_ROUTED_MAX = 3                 # routed models tried for one key in one save
+# The models a key is tried on when nothing is routed to it yet, in order: inexpensive ones each vendor serves to most
+# accounts. A vendor not named here is tried on the first model it serves.
+_KEY_TEST_MODELS = {
+    "openai": ("gpt-5.4-mini", "gpt-6-luna"),
+    "anthropic": ("claude-haiku-4.5", "claude-haiku-5.5"),
+    "google": ("gemini-3.5-flash-lite", "gemini-3.5-flash"),
+    "azure-foundry": ("gpt-5.4-mini", "gpt-4.1-mini"),
+    "openrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "tokenrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "vercel": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "llmtr": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "harnessrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+}
+# A key scoped to some endpoints only (OpenAI's restricted keys) answers 401 "insufficient permissions ... Missing
+# scopes" on the one it lacks: the try's chat completions, while the turn's own endpoint may be granted. No refusal.
+_OWN_KEY_SCOPED_RE = re.compile(r"missing scopes?|insufficient permissions", re.I)
+# How many keys may be tried, so the save is never an oracle that says whether a key someone holds is live and funded:
+# per instance and per caller address, an hour and a day. Past a cap the save goes ahead UNTESTED, with no try and no
+# verdict. Counted in the shared store when there is one (one INCRBY per key, never MULTI: a store may be clustered),
+# else in this process; a count that cannot be read tries nothing.
+_KEY_TEST_CAPS = {"org-hour": int(os.environ.get("HR_KEY_TEST_ORG_HOUR", "20")),
+                  "org-day": int(os.environ.get("HR_KEY_TEST_ORG_DAY", "100")),
+                  "src-hour": int(os.environ.get("HR_KEY_TEST_SRC_HOUR", "20")),
+                  "src-day": int(os.environ.get("HR_KEY_TEST_SRC_DAY", "100"))}
+_KEY_TEST_ORG = "local"                  # this edition's one keys document: the instance's own windows
+_key_test_mem: dict[str, tuple[float, int]] = {}       # without a shared store: key -> (expires at, count)
+_key_test_redis = None
+
+
+def _key_test_store():
+    global _key_test_redis
+    if _key_test_redis is None:
+        _key_test_redis = aioredis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=3)
+    return _key_test_redis
+
+
+def _key_test_who(kind: str, value: str) -> str:
+    """A counter's name: never the address itself (an address is masked, never an unkeyed hash)."""
+    return hmac.new((INTERNAL_KEY or "hr-key-test").encode(), f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def _key_test_source(request) -> str:
+    """The caller's address the counts are kept per: the last hop the ingress saw (a caller writes everything before
+    it in x-forwarded-for), else the connection's own peer; "" with no request."""
+    if request is None:
+        return ""
+    hops = [x.strip() for x in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if x.strip()]
+    return hops[-1] if hops else (request.client.host if request.client else "")
+
+
+async def _key_test_take(org: str, source: str, n: int) -> str:
+    """Count `n` tries for the instance and the caller's address; "" when every cap still holds, else the window that
+    is full (nothing is counted then). A count that cannot be read answers "unread": nothing is tried."""
+    now = time.time()
+    windows = [("org-hour", "org", org, 3600, int(now // 3600)), ("org-day", "org", org, 86400, int(now // 86400))]
+    if source:
+        windows += [("src-hour", "src", source, 3600, int(now // 3600)), ("src-day", "src", source, 86400, int(now // 86400))]
+    keys = [(w, f"hr:keytest:{w}:{_key_test_who(kind, v)}:{b}", ttl) for w, kind, v, ttl, b in windows]
+    try:
+        if REDIS_URL:
+            r = _key_test_store()
+            counts = [int(await r.get(k) or 0) for _, k, _ in keys]
+        else:
+            counts = [(_key_test_mem.get(k) or (0.0, 0))[1] if (_key_test_mem.get(k) or (0.0, 0))[0] > now else 0
+                      for _, k, _ in keys]
+    except Exception:  # noqa: BLE001
+        return "unread"
+    for (w, _, _), c in zip(keys, counts):
+        if c + n > _KEY_TEST_CAPS[w]:
+            return w
+    try:
+        for (w, k, ttl), c in zip(keys, counts):
+            if REDIS_URL:
+                if await r.incrby(k, n) == n:
+                    await r.expire(k, ttl + 60)
+            else:
+                exp = (_key_test_mem.get(k) or (0.0, 0))[0]
+                _key_test_mem[k] = (exp if exp > now else now + ttl, c + n)
+        if len(_key_test_mem) > 20000:
+            _key_test_mem.clear()
+    except Exception:  # noqa: BLE001
+        return "unread"
+    return ""
+
+
+def _own_key_check_request(conn: dict, model: str) -> tuple[str, dict, dict] | None:
+    """(url, headers, body) of the smallest request that tells whether the provider serves `model` to this key, in the
+    shape its vendor answers, with the connection's own request headers beside the key; None for a connection this
+    does not know how to ask (Entra sign-in, Bedrock, Qoder, no key, no address, a custom endpoint in Anthropic's
+    format)."""
+    c = _with_provider_base(conn)
+    if not c or _entra_conn(c):
+        return None
+    vendor = str(c.get("_integration_provider") or c.get("provider") or "").strip().lower()
+    key = str(c.get("api_key") or "").strip()
+    if not key or vendor in ("bedrock", "qoder"):
+        return None
+    base = _provider_base_url(vendor, str(c.get("base_url") or _PROVIDER_BASE.get(vendor) or ""))
+    if not base or "?" in base or "#" in base:
+        # an address that carries its own query (an Azure base pasted with ?api-version=) would put the path after it,
+        # and the 404 that answers would read as the model refused: such a connection is not asked
+        return None
+    pid = str(c.get("model") or model)
+    msg = [{"role": "user", "content": "ok"}]
+    extra = _conn_headers(c)
+    if vendor == "custom":
+        # a custom endpoint is asked only in OpenAI's format: its base is the prefix the wire path joins (or, with
+        # full_url, the whole request address)
+        if str(c.get("api_format") or "openai").lower() != "openai":
+            return None
+        full = str(c.get("full_url") or "").strip().lower() in ("1", "true", "on", "yes")
+        return (base if full else f"{base}/chat/completions", {**extra, "authorization": f"Bearer {key}"},
+                {"model": pid, "messages": msg, "max_tokens": 16})
+    if vendor == "anthropic":
+        return (f"{base}/messages", {**extra, "x-api-key": key, "anthropic-version": "2023-06-01"},
+                {"model": pid, "max_tokens": 1, "messages": msg})
+    header = {"api-key": key} if vendor in ("azure", "azure-foundry") else {"authorization": f"Bearer {key}"}
+    # OpenAI's own models (and Azure's deployments of them) refuse max_tokens on the reasoning models with a 400 that is
+    # about the parameter, not the model; max_completion_tokens is the name both take for every model
+    cap = "max_completion_tokens" if vendor in ("openai", "azure", "azure-foundry") else "max_tokens"
+    return f"{base}/chat/completions", {**extra, **header}, {"model": pid, "messages": msg, cap: 16}
+
+
+def _key_test_verdict(status: int, said: str) -> str:
+    """What a vendor's answer to the try says: "ok", "refused" (the key), "quota" (no credit or quota left), "model"
+    (that model, for this key), or "" (nothing a save can stand on: a rate limit, an answer this cannot read). Read as
+    a refused model call is read (_relay_refusal_kind); a key scoped to other endpoints than the try's is not read."""
+    if 200 <= status < 300:
+        return "ok"
+    if status in (401, 403) and _OWN_KEY_SCOPED_RE.search(f"{status} {said}"):
+        return ""
+    return _relay_refusal_kind(status, said)
+
+
+def _key_test_client():
+    return _relay_client() if _pool_is_local() else _relay_checked_client()
+
+
+async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tuple[str, int, str]:
+    """One try of `cfg`'s key on `model` (`pid` on the wire): (verdict, status, the vendor's words without the key).
+    Status 0 when nothing was asked or nothing answered in time."""
+    req = _own_key_check_request({**cfg, "provider": provider, "_integration_provider": provider, "model": pid}, model)
+    if not req:
+        return "", 0, ""
+    url, headers, body = req
+    if not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
+        return "", 0, ""
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), str(cfg.get("api_key") or ""))
+    return _key_test_verdict(r.status_code, said), r.status_code, said
+
+
+async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
+    """A provider that serves no chat model is tried by reading its account, as its catalog entry's `key_check` says
+    (media_catalog.json's $key_check: a GET that spends nothing, signed as the catalog signs that provider)."""
+    meta = media_plane.provider_meta(provider)
+    check, key = meta.get("key_check") or {}, str(cfg.get("api_key") or "").strip()
+    if not key or not check.get("path"):
+        return "", 0, ""
+    url = f"{str(cfg.get('base_url') or meta.get('base_url') or '').rstrip('/')}{check['path']}"
+    if not url.startswith("https://") or not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().get(url, headers=media_plane.auth_headers({**meta, "api_key": key})),
+                                   _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        return "", 0, ""
+    text = str(r.text or "")[:20000]
+    try:
+        doc = json.loads(text)
+    except Exception:  # noqa: BLE001
+        doc = None
+    if r.status_code == 200 and isinstance(doc, dict):
+        used, limit = doc.get(str(check.get("used") or "")), doc.get(str(check.get("limit") or ""))
+        if isinstance(used, int) and isinstance(limit, int) and 0 < limit <= used:
+            return "quota", 200, f"{used:,} of {limit:,} {check.get('unit') or 'units'} used this period"
+        return "ok", 200, ""
+    det = doc.get("detail") if isinstance(doc, dict) else None
+    said = _without_key(" ".join(str(det.get("message") or det.get("status") or "").split())[:400] if isinstance(det, dict)
+                        else _provider_error_said(text.encode()), key)
+    if r.status_code == 401 and not (check.get("not_a_refusal") and str(check["not_a_refusal"]) in text):
+        return "refused", 401, said
+    return "", r.status_code, said
+
+
+def _key_test_candidates(provider: str, served: dict[str, str]) -> list[str]:
+    """The models a key with nothing routed to it is tried on (_KEY_TEST_MODELS), among those it serves."""
+    want = [m for m in _KEY_TEST_MODELS.get(provider, ()) if m in served]
+    return want or list(served)[:1]
+
+
+def _key_test_refusal(name: str, brand: str, kind: str, said: str, model: str = "") -> str:
+    """The refusal a person reads where they saved the key: what happened, the vendor's own words, and what to do."""
+    words = _as_sentence(said or "no reason given")
+    if kind == "quota":
+        msg = (f"your {brand} key was accepted, but your {brand} account has no credit or quota left for it: {words} "
+               f"Add credit with {brand}, then save the key again.")
+    elif kind == "model":
+        msg = (f"{brand} refused {model} for this key when we tried it (the key itself was accepted): {words} "
+               f"Enable {model} for your {brand} account, or route {model} to another key.")
+    else:
+        msg = (f"your {brand} key didn't work when we tried it: {words} Check that the key is complete and still active "
+               f"with {brand}, and that your {brand} account has credit, then save it again.")
+    return f"integration '{name}': {msg}"
+
+
+async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
+    """Try one connection (see above): its routed models first, then, for a new key nothing answered for yet, its
+    candidates until one answers. Returns {connection, provider, result, model, refused_models, refuse}; `refuse` is
+    the message when the save must stop."""
+    name, provider, cfg = str(integ["name"]), str(integ["provider"]), integ.get("config") or {}
+    # a custom endpoint has no vendor's name ("add credit with custom" names nobody): it is called by its own
+    brand = name if provider == "custom" else _provider_brand(provider)
+    rec = {"connection": name, "provider": brand, "result": "untested", "model": "", "refused_models": [], "refuse": ""}
+    if _entra_conn(cfg):
+        return rec                               # signing in is checked where the connection is used
+
+    def note(model: str, verdict: str, status: int) -> None:
+        print(f"[key-test] connection={name!r} provider={provider} model={model} status={status} "
+              f"verdict={verdict or 'unread'}", flush=True)
+
+    if media_plane.provider_meta(provider).get("key_check"):
+        v, st, said = await _key_test_account(provider, cfg)
+        note("account", v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+        elif v == "ok":
+            rec["result"] = "ok"
+        return rec
+    served = _integration_models(integ)
+    if not served:
+        return rec                               # a vendor that serves no chat model, and that this cannot try
+    pid_of = lambda m: served.get(m) or served.get(m.lower()) or ""  # noqa: E731
+    for m in [x for x in routed if pid_of(x)][:_KEY_TEST_ROUTED_MAX]:
+        v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+        note(m, v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+            return rec
+        if v == "model":
+            if not fresh:                        # a model routed to a key that already works: the person chose it
+                rec["refuse"] = _key_test_refusal(name, brand, v, said, m)
+                return rec
+            rec["refused_models"].append(m)
+        elif v == "ok" and not rec["model"]:
+            rec.update(result="ok", model=m)
+    if fresh and not rec["model"]:
+        for m in [x for x in _key_test_candidates(provider, served) if x not in rec["refused_models"]]:
+            v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+            note(m, v, st)
+            if v in ("refused", "quota"):
+                rec["refuse"] = _key_test_refusal(name, brand, v, said)
+                return rec
+            if v == "ok":
+                rec.update(result="ok", model=m)
+                break
+            if v != "model" and st not in (400, 404):
+                break                            # no answer in time, a rate limit: the key stays untested
+    return rec
+
+
+async def _key_tests(out: list[dict], fresh: set[str], routed: dict[str, list[str]], source: str = "") -> list[dict]:
+    """Try every connection with a new key or a newly routed model, all at once; raise the first refusal (400, the
+    connection named first, as this document's other refusals are); return what was tried, for the answer. Past a cap
+    (_key_test_take) nothing is tried and every one saves untested, said as limited."""
+    if _KEY_TEST_OFF:
+        return []
+    todo = [i for i in out if i["name"] in fresh or routed.get(i["name"])]
+    if not todo:
+        return []
+    full = await _key_test_take(_KEY_TEST_ORG, source, len(todo))
+    if full:
+        print(f"[key-test] limited window={full} keys={len(todo)}: saved untested", flush=True)
+        brand = lambda i: str(i["name"]) if i["provider"] == "custom" else _provider_brand(str(i["provider"]))  # noqa: E731
+        return [{"connection": str(i["name"]), "provider": brand(i), "result": "untested", "model": "",
+                 "refused_models": [], "limited": True} for i in todo]
+    done = await asyncio.gather(*(_key_test_one(i, i["name"] in fresh, routed.get(i["name"], [])) for i in todo))
+    for r in done:
+        if r["refuse"]:
+            raise HTTPException(400, r["refuse"])
+    return [{k: v for k, v in r.items() if k != "refuse"} for r in done]
+
+
 @app.put("/v1/admin/integrations")
 async def admin_integrations_put(body: IntegrationsBody, request: Request) -> dict:
     await _require_integrations_admin(request)
     stored = {str(i.get("name") or ""): i for i in await _integrations_doc()}
     out: list[dict] = []
+    fresh: set[str] = set()                  # connections whose key was typed now: each is tried before saving
     for i in body.integrations:
         name = str(i.get("name") or "").strip()
         provider = str(i.get("provider") or "").lower()
@@ -7881,6 +8180,12 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         # mark was written by a version that stored the whole derived list, and its unlisted rows
         # are a stale snapshot; _integration_models keeps ignoring those.
         out.append({"name": name, "provider": provider, "config": cfg, "models": models, "rows_v": 2})
+        # a key typed now (a new connection, a new key, or its key typed again for a new address) is tried
+        field = next((k for k in _INTEGRATION_SECRET_FIELDS if cfg.get(k)), "")
+        if field and cfg.get("auth") != "entra" and field not in carried and (
+                name not in stored or str(cfg[field]) != str(prior_cfg.get(field) or "")
+                or str(cfg.get("base_url") or "").strip() != str(prior_cfg.get("base_url") or "").strip()):
+            fresh.add(name)
     names = {i["name"] for i in out}
     if len(names) != len(out):
         raise HTTPException(400, "integration names must be unique")
@@ -7901,6 +8206,16 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         for model, iname in imm.items():
             if iname and iname not in names:
                 raise HTTPException(400, f"image model '{model}' maps to unknown integration '{iname}'")
+    # Before anything is written: every key typed now, and every model routed now to a key, is tried once. A route is
+    # new when it differs from what the console was shown (the effective map, claims included), so a save that sends
+    # the shown routes back unchanged tries nothing.
+    routed: dict[str, list[str]] = {}
+    if mm and not _KEY_TEST_OFF:
+        shown = await _effective_model_map()
+        for model, iname in mm.items():
+            if iname and str(shown.get(model) or "") != iname:
+                routed.setdefault(iname, []).append(model)
+    key_tests = await _key_tests(out, fresh, routed, _key_test_source(request))
     # Only EXPLICIT routes are stored. Claiming every servable model here is what froze the map:
     # a model added to the source table afterwards had no entry and read as "no provider", while
     # the console showed a full list and no way to tell anything was missing. _effective_model_map
@@ -7947,7 +8262,9 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
     # every model claimed on read, and the console renders this straight into the picker.
     return {"ok": True, "integrations": [_integration_public(i) for i in out],
             "model_map": await _effective_model_map(),
-            "image_model_map": await _effective_image_model_map()}
+            "image_model_map": await _effective_image_model_map(),
+            # what was tried now: {connection, provider, result "ok"|"untested", model, refused_models}
+            "key_tests": key_tests}
 
 
 @app.post("/v1/admin/integrations/restore")
