@@ -246,10 +246,10 @@ export const OOB: OobHarness[] = [
     tools: [], skills: [] },
   { id: 'vimax', name: 'ViMax', version: '1.2.0', backend: 'vimax', status: 'ready',
     // Placeholder only: the gateway's catalog wins once fetched. ViMax plans and renders a film from an
-    // idea, a script or a novel. Still qualifying, so it offers the one model its default names. Its
-    // tools are its own (the gateway's catalog lists them), and its image and video generation is not
-    // connected on this base yet.
-    models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol', moreModels: 0,
+    // idea or a script. Still qualifying, so it offers the one model its default names. Its tools are
+    // its own (the gateway's catalog lists them), and its stills and clips are made by the media
+    // server its harness is given.
+    models: ['gpt-5.4'], defaultModel: 'gpt-5.4', moreModels: 0,
     systemPrompt: "You make short films from an idea or a script. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
     tools: [], skills: [] },
   { id: 'mimo', name: 'MiMo Code', version: 'v0.1.15', backend: 'mimo', status: 'ready',

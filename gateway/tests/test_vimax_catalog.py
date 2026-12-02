@@ -37,7 +37,7 @@ def test_the_catalog_entry():
 
 def test_it_is_still_qualifying_and_offers_the_one_model_its_default_names():
     assert "vimax" in A._STILL_QUALIFYING
-    assert A._MODEL_CATALOG["vimax"] == {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+    assert A._MODEL_CATALOG["vimax"] == {"default": "gpt-5.4", "models": ["gpt-5.4"]}
     assert vb.DEFAULT_MODEL == A._MODEL_CATALOG["vimax"]["default"]
 
 

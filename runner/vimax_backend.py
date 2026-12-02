@@ -33,7 +33,9 @@ import vimax_media
 
 # The providers ViMax's client can be pointed at: OpenAI chat completions on a base address.
 PROVIDERS = {"openai", "openai-api", "tokenrouter"}
-DEFAULT_MODEL = os.environ.get("VIMAX_DEFAULT_MODEL", "gpt-6.1-sol")
+# gpt-5.4, not the newest GPT: ViMax sends function tools over chat completions, and gpt-6.1-sol refused
+# that request on TokenRouter (measured 2026-12-02; the gateway's catalog has the refusal).
+DEFAULT_MODEL = os.environ.get("VIMAX_DEFAULT_MODEL", "gpt-5.4")
 PYTHON = os.environ.get("HR_VIMAX_PYTHON", "/data/agent-tools/vimax-venv/bin/python")
 # Where ViMax's code is, when it is not the package installed in that venv: "" by default, and the
 # driver finds the installed one itself (vimax_driver.source_dir). An operator who runs a source tree

@@ -10382,8 +10382,15 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
 # (_STILL_QUALIFYING): no live provider column has run on it, so it offers the one model its default
-# names until one has. Its images and video are not connected (runner/vimax_driver.py).
-_MODEL_CATALOG["vimax"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# names until one has. Its stills and clips come from the media server (runner/vimax_media.py).
+# gpt-5.4, the default the other chat-completions-only bases with a measured GPT hold (openhands,
+# cline). Its first default, gpt-6.1-sol, was never measured and failed its first live turn
+# (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
+# "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
+# 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
+# so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
+# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen).
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.4", "models": ["gpt-5.4"]}
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
