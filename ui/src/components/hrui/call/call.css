@@ -41,12 +41,6 @@
 /* muted: Mute pressed, the microphone struck through */
 #hrui .call-c.neutral[aria-pressed="true"],
 #hrui .call-c.neutral[aria-pressed="true"]:hover:not(:disabled){background:var(--fg);color:var(--bg)}
-/* ringing until the call is answered: the call button pulses, and is not to be pressed again */
-#hrui .call-c.go.ringing:disabled{opacity:1;cursor:progress;animation:call-ring 1.4s ease-out infinite}
-@keyframes call-ring{
-  from{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 45%,transparent)}
-  to{box-shadow:0 0 0 calc(var(--call-pad) * 2) transparent}
-}
 /* the microphone's level: four bars that rise with --lv (0 to 1), each a little differently, like a voice */
 #hrui .call-lv{flex:none;display:inline-flex;align-items:center;gap:2px;height:16px;--lv:0}
 #hrui .call-lv i{display:block;width:3px;height:16px;border-radius:2px;background:var(--accent);transform-origin:center;
@@ -64,6 +58,5 @@
 }
 @media (prefers-reduced-motion:reduce){
   #hrui .call-lv i{transition:none}
-  #hrui .call-c.go.ringing:disabled{animation:none}
   #hrui .call-c{transition:none}
 }
