@@ -6,6 +6,14 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Model retired 2026-12-01
+
+| Model | What the vendor announced | Runs on now | Source |
+|---|---|---|---|
+| gemini-4-argon | Google's deprecation notice, effective 2026-12-15: every `gemini-4-argon` request is redirected to `gemini-4-carbon`, which has the same price ($4 / $20, $0.20 cached per 1M from 2026-12-01), the same API, context window and tools | gemini-4-carbon | [Gemini deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
+
+It is offered nowhere from 2026-12-01: off every base's list, off Google's, OpenRouter's and Vercel's tables (TokenRouter and LLMTR never carried it), and off the console's lists. No base defaulted to it. A setup, task or conversation that still names it runs on gemini-4-carbon, the redirect Google makes: the gateway resolves a retired id to its successor (`_RETIRED_MODELS` in `gateway/app.py`) where a turn's model is resolved and where a setup's default is checked, so the turn's served model and its bill both say gemini-4-carbon. gemini-4-carbon is offered on fast-agent, where gemini-4-argon was off for its own measured answer (2026-10-27), so a fast-agent setup saved on argon runs there too. Its rows in [support-matrix.md](support-matrix.md) are kept as the record of what was measured.
+
 ## Models added 2026-12-01
 
 **What was read.** On 2026-12-01, StepFun's own pricing page and the aggregators' own lists (OpenRouter's and Vercel's `/v1/models`, TokenRouter's public `/api/pricing`). One model is new since 2026-11-29: `step-5`, StepFun's general release (2026-11-30) of `step-5-preview`. Both aggregators list it with tools and 1M context at StepFun's price; TokenRouter's list carries neither `step-5` nor `step-5-preview`, so the gateway holds it in TokenRouter's no-channel set.
@@ -55,7 +63,7 @@ A provider not named in the last column does not carry the model: the gateway ho
 - gemini-4-neon, -hydrogen, -carbon: the 26 bases that reach gemini-4-argon, the Gemini CLI included (its pinned ids carry them), and Google AI Studio's own table.
 - gpt-6.1-terra: Responses-only, on the 8 bases that offer gpt-6-astra (codex, hermes, pi, dsh, opencode, omp, kilo, mimo). OpenAI's model page says tool calling needs the Responses API.
 - muse-ember-1.0: the 24 bases that offer Muse Spark and Wonder (cheetahclaws offers only Glimmer of that family).
-- ling-3.2-flash: hermes and goose, where ling-3.0-flash is.
+- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it.
 - mimo-v2.6-pro, mimo-v2.6-flash, seed-2.1-turbo, seed-2.0-lite, seed-2.0-mini: no sibling in the catalog, so the 25 bases that offer every cross-vendor family (those with step-3.7-flash), the mimo base among them.
 - every other one: the 25 bases of its sibling (grok-4.6, mistral-medium-3.5, kimi-k3, qwen3.8-27b, qwen3.8-flash, glm-5.3-flash, hunyuan-4-preview, step-3.7-flash).
 

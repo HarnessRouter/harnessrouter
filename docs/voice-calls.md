@@ -95,7 +95,7 @@ takes no call.
 
 | Field | Default | |
 |---|---|---|
-| `voice` | `HR_REALTIME_VOICE` (`marin`) | One of `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar`. |
+| `voice` | the setup's own, else the model's default | One of the call's model's voices, by the vendor's name, in any case: `GET /v1/models` lists them on each realtime model (`voices`). OpenAI's realtime models: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` (default `marin`, or `HR_REALTIME_VOICE`). Gemini Live: Google's thirty prebuilt voices, `Zephyr` … `Sulafat` (default `Puck`). Any other is 422 `voice_unavailable`, `param: "voice"`, with the model's voices in `error.detail.available`, before anything is made. See [Voices](#voices). |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
@@ -109,6 +109,33 @@ Answers `201`:
  "deployment": "…", "voice": "marin", "tools": ["github__list_pull_requests"],
  "client_tools": [], "max_minutes": 10}
 ```
+
+### Voices
+
+Each realtime model speaks in its vendor's voices, and the two vendors' lists share no name, so a call's voice is
+one of its own model's:
+
+| Model | Voices | Default | Source |
+|---|---|---|---|
+| `gpt-realtime-2.1` (and any OpenAI realtime model) | `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` | `marin` | [OpenAI, Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations): "Current voice options are …", and "For best quality, we recommend using `marin` or `cedar`." |
+| `gemini-3.8-live` | `Zephyr`, `Puck`, `Charon`, `Kore`, `Fenrir`, `Leda`, `Orus`, `Aoede`, `Callirrhoe`, `Autonoe`, `Enceladus`, `Iapetus`, `Umbriel`, `Algieba`, `Despina`, `Erinome`, `Algenib`, `Rasalgethi`, `Laomedeia`, `Achernar`, `Alnilam`, `Schedar`, `Gacrux`, `Pulcherrima`, `Achird`, `Zubenelgenubi`, `Vindemiatrix`, `Sadachbia`, `Sadaltager`, `Sulafat` | `Puck` | [Google, Live API capabilities](https://aistudio.google.com/docs/live-api/capabilities): native audio models "support any of the voices available for our Text-to-Speech (TTS) models", listed in [speech generation, Voices](https://aistudio.google.com/docs/speech-generation#voices); the default, [Firebase AI Logic](https://firebase.google.com/docs/ai-logic/live-api/configuration): "If you don't specify a response voice, the default is `Puck`." |
+
+The voice cascades from the model, as the model does from the setup:
+
+- a call that names a voice speaks in it, when it is one of the call's model's;
+- a call that names none speaks in the setup's own voice (the setup's `voice`, kept in Settings › Agent harness
+  under its default model) when the call's model has it;
+- else in the model's default: `HR_REALTIME_VOICE` where the model has it, else the vendor's own default above.
+
+A setup's voice chosen for one model is passed over, not refused, on a call placed on another model that lacks it.
+The answer says the voice the call speaks in (`voice`), the call's record keeps it (`rt_voice`), its live events
+carry it (`realtime.session.live` `voice`, each response's `metadata.voice`), and each of its turns in the task says
+it (`voice`, beside `realtime: true`). A Realtime Harness is handed it as the call's `harness.voice`: on Azure
+OpenAI it is the session's `audio.output.voice`, on Gemini Live the setup's `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName`.
+
+A typed turn on a Realtime setup answers in text, so it has no voice: on the OpenAI wire it asks for text output, and
+on Gemini Live, whose native audio models answer in audio only, the audio is dropped and the turn's text is Google's
+transcript of it.
 
 `client_secret` is returned once and is stored and logged nowhere. It starts a call for a short
 time only (`HR_REALTIME_SECRET_TTL_S`, default 120 seconds); the call then lasts until it is ended
@@ -192,7 +219,10 @@ disables is not offered, on any server, the plugs server included. A relayed cal
 skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.md#skills-in-a-call)), and
 `run_command`: one shell command in the sandbox of the call's task, with no network and no credential, served
 by the gateway and run by the runner, never by the harness ([docs/realtime.md, "run_command"](realtime.md#run_command)).
-The files a command writes are the task's, kept when the call ends.
+A command runs with the setup's environment, as a typed turn's does: its files and its installed packages, with
+no network and no credential added, and the call's instructions say where the project is. The files a command
+writes are the task's: the spoken turn that ran it shows them as file cards with a download, as a typed turn does,
+and the turn can be branched ([docs/realtime.md, "Branching a call's turn"](realtime.md#run_command)).
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
@@ -336,8 +366,8 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
 - the gateway reaches the harness at `HR_REALTIME_HARNESS_URL` (`http://127.0.0.1:8790` beside it);
 - the harness reaches the gateway where a runner beside it does, for the plugs server and the
   credential route;
-- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `ws://` or `wss://`
-  address. The console's own port carries no WebSocket, so the harness's port is published on its
+- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `wss://` address
+  (plain `ws://` only on `localhost` or `127.0.0.1`). The console's own port carries no WebSocket, so the harness's port is published on its
   own (`-p 8790:8790`), behind TLS wherever the console is.
 
 **The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER` unset or `harness` and no `HR_REALTIME_HARNESS_URL`,
@@ -364,7 +394,8 @@ the provider (it places none then). It is not under `capabilities`, which repeat
 How the console draws the call as it happens is in [docs/realtime.md](realtime.md#voice-calls).
 
 On a Realtime setup the task's composer is a **Start call** button. It asks for the microphone, places the
-call (a new task, or the open task continued) with the instance's defaults (voice, `max_minutes`), and
+call (a new task, or the open task continued) with the model and voice chosen in the bar's picker (its menu has the
+model, then that model's voices; the setup's own voice and the instance's `max_minutes` when nothing is chosen), and
 connects to `connect_url?token=<client_secret>`; while the call is on, the same spot is the call bar
 (timer, microphone level, Mute, Hang up) and the conversation streams into the task as it happens. It sends the microphone as PCM16
 mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what it has not played on
@@ -381,7 +412,9 @@ What the browser needs:
   over https (or on `localhost`).
 - **The harness's address.** The socket goes to `HR_REALTIME_HARNESS_PUBLIC_URL`, another origin than
   the console's. The console sends no `connect-src`, so nothing there blocks it. A console on https
-  needs a `wss://` address: a browser refuses `ws://` from an https page.
+  needs a `wss://` address: a browser refuses `ws://` from an https page. The console itself connects over
+  plain `ws://` only to `localhost` or `127.0.0.1`; any other `ws://` address places no call, so the token
+  and the audio never cross a network unencrypted.
 
 ## Settings
 
@@ -392,11 +425,11 @@ What the browser needs:
 | `HR_REALTIME_MODEL` | `gpt-realtime-2.1` | The model a call is recorded as, and the model row a deployment's name is read from. |
 | `HR_REALTIME_DEPLOYMENT` | none | The deployment's name, when the connection has no row for the model. |
 | `HR_REALTIME_TRANSCRIBE_DEPLOYMENT` | none | A transcription deployment on the same resource (`gpt-4o-transcribe`, for one). Without it the provider does not transcribe the caller's speech. |
-| `HR_REALTIME_VOICE` | `marin` | The voice of a call that names none. |
+| `HR_REALTIME_VOICE` | `marin` | The voice of a call when neither it nor its setup names one its model has, where the model has this one (else the model's own default, `Puck` on Gemini Live). |
 | `HR_REALTIME_USD_PER_MIN` | `0.10` | What a minute of call is metered at. |
 | `HR_REALTIME_PROVIDER` | `harness` | `harness` relays calls through a Realtime Harness. `azure` (the browser and Azure, directly) places no call of a Realtime setup. |
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
-| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `ws://` or `wss://`. |
+| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `wss://`, or `ws://` on `localhost` / `127.0.0.1`. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |

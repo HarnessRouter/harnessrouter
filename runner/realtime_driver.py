@@ -69,6 +69,18 @@ the runner's reason when it cannot, the turn says why in a `system/notice`. A se
 not offered it, and says nothing. A command has no network (no_network.py) and no credential in its
 environment; and while it can run, this process is not dumpable, so a command, which runs as the same
 user, can neither read this process's environment nor act through its connections (/proc/<pid>/mem).
+
+`ask_user` ENDS THE TURN ON A QUESTION FOR THE PERSON (UHP Tasks §3.2), when the job says the turn takes one
+(`input_requests`). A CLI base is given the tool as a stdio MCP server (ask_user_mcp.py), which this base cannot
+start, so it is built in here beside run_command: the same name, description, arguments and validation. A call the
+validation refuses goes back to the model as the tool's error and ends nothing; a call it accepts is answered
+`input_required` and stops the turn at once, as a cancel does, so nothing runs after it. The trace names it
+`mcp__harnessrouter__ask_user`, the name the runner ends a turn at (server.py _is_ask_tool), and the result is
+`incomplete` with the reason `input_required` and the question. The answer is the next turn's message, and the
+call and its answer stay in the record, so that turn replays the question it answers. A secret answer never
+reaches this process as text: the gateway puts it in the turn's environment and the message names the variable,
+and a command's environment leaves it out (the job's `shell.withhold`). A call has no `ask_user`: on a call the
+model asks aloud.
 """
 from __future__ import annotations
 
@@ -91,6 +103,7 @@ import uuid
 _STARTED = time.monotonic()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ask_user_mcp  # noqa: E402
 import realtime_skills  # noqa: E402
 import realtime_shell  # noqa: E402
 
@@ -514,6 +527,65 @@ class Stoppable:
         return dict(self.STOPPED)
 
 
+# The name the trace gives the built-in `ask_user`: the one the runner ends a turn at (server.py _is_ask_tool), which
+# a CLI base's call to the runner's own MCP server carries. A customer's tool of the same name keeps its server's.
+ASK_SHOWN = f"mcp__harnessrouter__{ask_user_mcp.TOOL_NAME}"
+
+
+class AskTool:
+    """A typed turn's tool executor with `ask_user` beside the tools it wraps (see the module's docstring).
+
+    `offered` is the job's word that the turn takes a question. `ask(question)` ends the turn; it is called once, with
+    the question as ask_user_mcp.validate_request makes it. A call that cannot be asked is the tool's error and ends
+    nothing, and a second question in the round that asked is refused: the turn ends on the first."""
+
+    def __init__(self, inner, *, offered: bool, ask, disabled=()):
+        self._inner = inner
+        self._ask = ask
+        off = {str(t).strip() for t in disabled or ()}
+        self.asking = bool(offered) and not ({ask_user_mcp.TOOL_NAME, ASK_SHOWN} & off)
+        self.unavailable: list[dict] = []
+        self.question: dict | None = None
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+    def settle(self) -> None:
+        """After the wrapped executor listed its tools: an MCP server's own `ask_user` keeps the name (it is the tool
+        the setup was configured with, and it ends nothing), and this one is not offered."""
+        if self.asking and ask_user_mcp.TOOL_NAME in getattr(self._inner, "tools", {}):
+            self.asking = False
+            self.unavailable = [{"name": ask_user_mcp.TOOL_NAME,
+                                 "reason": f"an MCP server has a tool named {ask_user_mcp.TOOL_NAME}"}]
+
+    def functions(self) -> list[dict]:
+        own = ([{"type": "function", "name": ask_user_mcp.TOOL_NAME, "description": ask_user_mcp.DESCRIPTION,
+                 "parameters": ask_user_mcp.INPUT_SCHEMA}] if self.asking else [])
+        return self._inner.functions() + own
+
+    def owns(self, name: str) -> bool:
+        return self.asking and name == ask_user_mcp.TOOL_NAME
+
+    async def call(self, name: str, arguments) -> dict:
+        if not self.owns(name):
+            return await self._inner.call(name, arguments)
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments or "{}")
+            except ValueError:
+                return {"error": "refused", "detail": f"{ask_user_mcp.TOOL_NAME}: the arguments are not JSON"}
+        if self.question is not None:
+            return {"error": "refused", "detail": f"{ask_user_mcp.TOOL_NAME}: one question at a time; the turn ends "
+                                                  "on the one already asked"}
+        req, why = ask_user_mcp.validate_request(arguments)
+        if req is None:
+            return {"error": "refused", "detail": f"{ask_user_mcp.TOOL_NAME}: {why}"}
+        self.question = req
+        self._ask(req)
+        # No prose for the model to read: the turn ends here (the MCP server's own answer, ask_user_mcp.serve).
+        return {"status": "input_required"}
+
+
 def claude_usage(usage: dict | None) -> dict:
     """The provider's usage in the names the runner reads. Its input count includes what it read
     from its cache, and the contract's `input_tokens` is fresh input only. {} when the provider
@@ -626,7 +698,14 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     def time_left() -> float | None:
         """What is left of the turn before it ends itself, less a second to say how a command went."""
         return (started + cap - margin - time.monotonic() - 1.0) if cap else None
-    executor = realtime_shell.ShellTools(skill_tools, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
+    # ask_user, on the job's word that the turn takes a question: its call ends the turn as a stop does
+    asked: list[dict] = []
+
+    def ask_person(question: dict) -> None:
+        asked.append(question)
+        halt("input_required")
+    ask = AskTool(skill_tools, offered=bool(job.get("input_requests")), ask=ask_person, disabled=harness.disabled_tools)
+    executor = realtime_shell.ShellTools(ask, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
                                          why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
                                          disabled=harness.disabled_tools, left=time_left,
                                          withhold=[str(n) for n in (shell or {}).get("withhold") or []])
@@ -675,8 +754,10 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
                     args = json.loads(item.get("arguments") or "{}")
                 except ValueError:
                     args = {"arguments": item.get("arguments")}
-                # Claude Code's own name for an MCP tool, so the trace says which server ran it.
-                shown = f"mcp__{server_of[name]}__{name}" if name in server_of else name
+                # Claude Code's own name for an MCP tool, so the trace says which server ran it; the built-in
+                # ask_user under the name the runner ends the turn at.
+                shown = (f"mcp__{server_of[name]}__{name}" if name in server_of
+                         else ASK_SHOWN if ask.owns(name) else name)
                 emit({"type": "assistant", "message": {"content": [
                     {"type": "tool_use", "id": str(item.get("call_id") or item.get("id") or ""), "name": shown,
                      "input": args if isinstance(args, dict) else {"arguments": args}}]}})
@@ -691,11 +772,12 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         nonlocal skills_out
         await executor.open()
         skill_tools.settle()
+        ask.settle()
         executor.settle()
         if can_run and not executor.offered:
             skill_tools.without_shell()      # an MCP server's run_command has the name: no scripts run on this turn
         skills_out += skill_tools.not_offered
-        for gone in executor.unavailable:
+        for gone in [*executor.unavailable, *ask.unavailable]:
             emit({"type": "system", "subtype": "notice", "tools_unavailable": [gone],
                   "text": f"the {gone['name']} tool was not offered on this reply: {gone['reason']}."})
         if skills_out:         # the same rule as a server that cannot be reached: the turn runs, and it is said
@@ -760,8 +842,6 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         finally:
             if timer is not None:
                 timer.cancel()
-            if on_term:
-                loop.remove_signal_handler(signal.SIGTERM)
 
         # The record, a last time. Only whole items are kept, so a connection that later replays
         # them is never handed a call without its answer.
@@ -775,7 +855,12 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         served = str(getattr(result, "model", "") or "") or events.model
         usage = result.usage if result.usage is not None else events.usage
         out = {"type": "result", "session_id": sid, "usage": claude_usage(usage), **({"model": served} if served else {})}
-        if result.status == "completed":
+        if asked:
+            # The turn ended on the person's question: whatever the harness says of the stop, the question is the
+            # turn's verdict, as the runner's own reading of the trace makes it (server.py _run_turn_proc, _settle).
+            out.update(subtype="incomplete", is_error=False, result=final, reason="input_required",
+                       input_request=asked[0])
+        elif result.status == "completed":
             out.update(subtype="success", is_error=False, result=final)
         elif result.status == "cancelled":
             # Stopped from outside or by its own deadline: neither a failure nor the step budget. The
@@ -803,6 +888,11 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         return out
     finally:
         await executor.close()
+        # Only now: a SIGTERM that lands while the record is saved and the result said is a stop of a turn already
+        # stopping, never the end of the process before it says how the turn ended. The runner sends one the moment
+        # it reads an ask_user answer, which is the moment this turn has begun to end itself.
+        if on_term:
+            loop.remove_signal_handler(signal.SIGTERM)
 
 
 def run_turn(job: dict, emit=_emit, connect=None, started: float | None = None) -> dict:

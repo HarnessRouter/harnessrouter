@@ -84,5 +84,7 @@ def test_a_refused_integration_is_named_by_its_vendor_not_the_runners_wiring():
     custom connection). A custom endpoint has no vendor name, so it is called by the connection's own name
     (0.41.26: "add credit with custom" named nobody)."""
     conn = {"name": "integration:My endpoint", "provider": "tokenrouter", "_vendor": "custom"}
-    assert gw._refusal_message(conn, "401: bad key") == "Your My endpoint key was refused: 401: bad key"
-    assert gw._refusal_message({"provider": "openai"}, "") == "Your openai key was refused: the provider returned an error"
+    assert gw._refusal_message(conn, "401: bad key") == ("Your My endpoint key was refused: 401: bad key. Check this key "
+                                                         "with My endpoint, or replace or remove it under Bring Your Own Key.")
+    assert gw._refusal_message({"provider": "openai"}, "").startswith(
+        "Your OpenAI key was refused: the provider returned an error. Check this key with OpenAI")

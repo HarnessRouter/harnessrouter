@@ -15,6 +15,14 @@ call's thread says why (`note`), as a typed reply does. Its words, and its limit
 (runner/realtime_shell.py; gateway/tests/test_call_shell.py holds the two to the same text). Its time is shorter:
 the harness waits for a call's tool at most its tool timeout, which a call that offers the tool is given as
 TOOL_TIMEOUT_S, so a command ends, and says so, before the harness stops waiting for it.
+
+A command runs with the setup's environment, as a typed turn's does: the gateway names it on every command it hands
+the runner, and the runner applies the same layer a turn gets (runner/environments.py: the project read-only at
+/env/<slug>, its packages on PATH, PYTHONPATH and NODE_PATH), under the same filter and the same scrub, so the layer
+adds no network and no credential. The call's instructions carry the environment's section in a typed turn's words
+(environment_section). An environment that is gone, has nothing built or cannot be read now is never left out
+quietly: each command is refused, and the model reads why (environment_refusal), as a typed turn naming it is refused
+before it starts.
 """
 from __future__ import annotations
 
@@ -93,6 +101,40 @@ def disabled(names: list | None) -> bool:
 def note(reason: str) -> str:
     """The sentence the call's thread opens with when the tool is not offered for a reason; "" for none."""
     return f"_Note: the {TOOL} tool was not offered on this call: {reason[:200]}._" if reason else ""
+
+
+# Why a call's command did not run, when the setup names an environment it cannot be run with.
+ENV_NOT_READY = "this setup's environment has no built version yet. Build it, then try again"
+ENV_GONE = "this setup's environment is no longer there. Choose another, or none, on the setup"
+ENV_UNREAD = "this setup's environment could not be read just now. Try again in a moment"
+
+
+def environment_refusal(code: str) -> str:
+    """What the model reads of a command refused for the setup's environment, by the code a typed turn is refused with
+    (environment_not_ready, environment_not_found); anything else is an environment that could not be read now."""
+    why = {"environment_not_ready": ENV_NOT_READY, "environment_not_found": ENV_GONE}.get(str(code or ""), ENV_UNREAD)
+    return f"The command was not run: {why}."
+
+
+def environment_section(applied: dict | None) -> str:
+    """What a call's instructions say of the setup's environment ({slug, path, entry}): the section a typed turn's
+    instructions carry, in its words (runner/environments.py doc_section; gateway/tests/test_call_shell.py holds the two
+    to the same text). "" for none."""
+    if not applied:
+        return ""
+    path = applied["path"]
+    lines = ["## Project environment", "",
+             f"The project `{applied['slug']}` is at `{path}` (also `$PROJECT_ROOT`). It is READ-ONLY and shared "
+             "with other sessions: its files are complete and its dependencies are already installed "
+             "(its Python virtualenv and node_modules are on your PATH; `python3` and `node` from your "
+             "shell use them), so do not install packages or copy the project to start. Do not try to "
+             "write under it: write every output, log and scratch file to your working directory, and "
+             "copy a project file there first if you need to change it. Run the project's scripts by "
+             f"their absolute path (for example `python3 {path}/<script>.py`) with your working directory "
+             "as the current directory, so relative outputs land where the user sees them."]
+    if applied.get("entry"):
+        lines += ["", f"How the project is run: `{applied['entry']}`"]
+    return "\n".join(lines)
 
 
 class Pace:

@@ -40,6 +40,10 @@ const MIC_IC = <svg {...RIC}><rect x="9" y="2" width="6" height="12" rx="3" /><p
 const MIC_OFF_IC = <svg {...RIC}><path d="M2 2l20 20M15 9.3V5a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 5.1 2.1M19 10v1a7 7 0 0 1-1.1 3.8M5 10v1a7 7 0 0 0 11.6 5.3M12 18v4" /></svg>;
 const X_IC = <svg {...RIC}><path d="M6 6l12 12M18 6L6 18" /></svg>;
 
+/** A voice as a person reads it: its vendor's name, capitalised (marin is Marin), as the picker names it
+ *  (lib/harness voiceLabel; the bar reads the call's own answer, which names the voice by its id). */
+const voiceWords = (id: string) => (id ? id[0].toUpperCase() + id.slice(1) : '');
+
 export interface VoiceCallView {
   s: CallState;
   /** starts a call: in the task the view names, or a new one */
@@ -52,15 +56,19 @@ export interface VoiceCallView {
   level: () => number;
 }
 
-/** One task's calls, one at a time. `sid` and `model` are read as a call starts (the open task's, or null for a new
- *  task; the realtime model chosen for it, or '' for the setup's own). `onPlaced` hears the task a call was placed in
- *  and the model it runs on, `onTurn` each of its turns' live events, and `onOver` that the call is over (its task, to
- *  read again). The call ends with the view. */
-export function useVoiceCall({ harnessId, sid, model, onPlaced, onTurn, onOver, deps }: {
+/** One task's calls, one at a time. `sid`, `model` and `voice` are read as a call starts (the open task's, or null for
+ *  a new task; the realtime model chosen for it, or '' for the setup's own; the voice chosen of that model's, or '' for
+ *  the setup's own). `onPlaced` hears the task a call was placed in, the model it runs on and the voice it speaks in,
+ *  `onTurn` each of its turns' live events, and `onOver` that the call is over (its task, to read again). The call
+ *  ends with the view. */
+export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps }: {
   harnessId: string;
   sid: () => string | null;
+  /** with no task: the reply a new task is branched from by the call (a branch not made yet); '' for none */
+  branchFrom?: () => string;
   model?: () => string;
-  onPlaced?: (sid: string, model: string) => void;
+  voice?: () => string;
+  onPlaced?: (sid: string, model: string, voice: string) => void;
   onTurn?: (ev: ServerEvent) => void;
   onOver?: (sid: string | null) => void;
   /** stand-ins for the browser and the service (tests, the screenshots' mocked call) */
@@ -68,8 +76,8 @@ export function useVoiceCall({ harnessId, sid, model, onPlaced, onTurn, onOver, 
 }): VoiceCallView {
   const [s, dispatch] = useReducer(callReducer, undefined, initialCall);
   const call = useRef<VoiceCall | null>(null);
-  const cb = useRef({ sid, model, onPlaced, onTurn, onOver, deps });
-  cb.current = { sid, model, onPlaced, onTurn, onOver, deps };
+  const cb = useRef({ sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps });
+  cb.current = { sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps };
   useEffect(() => () => { call.current?.dispose(); call.current = null; }, []);
   const start = useCallback(() => {
     if (call.current && !call.current.over) return;
@@ -77,8 +85,10 @@ export function useVoiceCall({ harnessId, sid, model, onPlaced, onTurn, onOver, 
     const c = new VoiceCall(harnessId, (a) => {
       if (call.current !== c) return;
       dispatch(a);
-      if (a.type === 'local.placed') cb.current.onPlaced?.(a.sid, a.model || '');
-    }, cb.current.deps, { sessionId: cb.current.sid(), model: cb.current.model?.() || null, onTurn: (ev) => cb.current.onTurn?.(ev) });
+      if (a.type === 'local.placed') cb.current.onPlaced?.(a.sid, a.model || '', a.voice || '');
+    }, cb.current.deps, { sessionId: cb.current.sid(), model: cb.current.model?.() || null,
+      ...(cb.current.branchFrom?.() ? { branchFrom: cb.current.branchFrom() } : {}),
+      ...(cb.current.voice?.() ? { voice: cb.current.voice() } : {}), onTurn: (ev) => cb.current.onTurn?.(ev) });
     call.current = c;
     void c.start();
   }, [harnessId]);
@@ -132,7 +142,7 @@ export function callNotice(s: CallState): string {
   return s.phase === 'ended' && s.ending !== 'lost' ? endWords(s) : '';
 }
 
-export function CallBar({ v, off, picker, model, hint }: {
+export function CallBar({ v, off, picker, model, voice, hint }: {
   v: VoiceCallView;
   /** this instance takes no calls: said in the bar's place */
   off?: boolean;
@@ -140,6 +150,8 @@ export function CallBar({ v, off, picker, model, hint }: {
   picker?: ReactNode;
   /** the model a call is being placed on, said in the row until placing it answers with the call's own */
   model?: string;
+  /** the voice it is being placed in, said beside the model the same way */
+  voice?: string;
   /** the top line between calls, where a text task's box has its placeholder: what the bar does ("Call Front desk") */
   hint?: string;
 }) {
@@ -165,6 +177,7 @@ export function CallBar({ v, off, picker, model, hint }: {
   if (on) {
     const answered = live || s.phase === 'reconnecting';
     const m = s.model || model || '';
+    const said = voiceWords(s.voice || voice || '');
     top = (
       <>
         <span className={`dot ${live && !s.muted ? 'ok' : live ? '' : 'run'}`} aria-hidden="true" />
@@ -176,7 +189,8 @@ export function CallBar({ v, off, picker, model, hint }: {
     // the model the call is on, where the picker is between calls: its words, in the picker's own place and type
     left = m ? (
       <div className="pg-opts in-bar call-on-model">
-        <span className="nw-pk" data-testid="call-model" title={`This call is on ${m}`}><b className="mono">{m}</b></span>
+        <span className="nw-pk" data-testid="call-model" title={`This call is on ${m}${said ? `, in the voice ${said}` : ''}`}><b className="mono">{m}</b>
+          {said ? <span data-testid="call-voice">{`·\u00a0${said}`}</span> : null}</span>
       </div>
     ) : null;
     right = (

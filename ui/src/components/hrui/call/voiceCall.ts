@@ -2,10 +2,12 @@
 // where it stands). A call is held in a task of a Realtime setup, the way a text task's turns are:
 //
 //   1. the microphone, first: a call nobody can speak on is never placed (and so never metered)
-//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, model?, time_zone?}: the call, in a new task, or in the
-//      open task when it names one, on the realtime model the person chose for it (none: the setup's own), told the
-//      date and time in the browser's time zone. The answer names the task (`session_id`), the call's `model`, and
-//      where the device connects
+//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, branch_from?, model?, voice?, time_zone?}: the call, in
+//      a new task, or in the open task when it names one, or in a new task branched from a reply (a branch not made
+//      yet: the call makes it, and starts from what was said up to the reply), on the realtime model the person chose for it (none: the setup's own), in
+//      the voice they chose of that model's (none: the setup's own where the model has it, else the model's default),
+//      told the date and time in the browser's time zone. The answer names the task (`session_id`), the call's `model`
+//      and `voice`, and where the device connects
 //      (`connect: {transport: "websocket", url, token, expires_at}`), with a token good for a short time
 //   3. GET /v1/sessions/{sid}/events, the task's live events: the call from its first event (each numbered,
 //      `sequence_number`), the caller's words as each is transcribed, and each of the model's turns as the same events
@@ -53,14 +55,18 @@ export function useVoiceCalls(): boolean | null {
 }
 
 export type Placed =
-  | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string }
+  | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string; voice?: string }
   | { ok: false; error: string; retry: boolean };
 
-/** Where the device connects, with its token: a ws:// or wss:// address only. */
+/** Plain ws:// is allowed only to the device's own machine (a harness on the same computer); anywhere else the token
+ *  and the call's audio would cross the network unencrypted. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/** Where the device connects, with its token: a wss:// address, or ws:// to localhost / 127.0.0.1 only. */
 export function connectAddress(connectUrl: string, token: string): string | null {
   try {
     const u = new URL(connectUrl);
-    if (u.protocol !== 'wss:' && u.protocol !== 'ws:') return null;
+    if (u.protocol !== 'wss:' && !(u.protocol === 'ws:' && LOCAL_HOSTS.has(u.hostname))) return null;
     u.searchParams.set('token', token);
     return u.toString();
   } catch { return null; }
@@ -75,15 +81,20 @@ export function callerTimeZone(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
 }
 
-/** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s; on `model`, or on
- *  the setup's own model when none is named; told the date and time in the caller's time zone. */
-export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null): Promise<Placed> {
+/** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s, or in a new task
+ *  branched from the reply `branchFrom`; on `model`, or on the setup's own model when none is named; in `voice`, one of
+ *  that model's, or the setup's own for the model (else the model's default) when none is named; told the date and
+ *  time in the caller's time zone. */
+export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null, voice?: string | null,
+  branchFrom?: string | null): Promise<Placed> {
   const tz = callerTimeZone();
   let r: Response;
   try {
     r = await harnessFetch(`/api/harness/v1/harnesses/${enc(harnessId)}/realtime/sessions`,
       { method: 'POST', headers: gwHeaders(),
-        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(tz ? { time_zone: tz } : {}) }) });
+        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(branchFrom && !sessionId ? { branch_from: branchFrom } : {}),
+          ...(model ? { model } : {}), ...(voice ? { voice } : {}),
+          ...(tz ? { time_zone: tz } : {}) }) });
   } catch { return { ok: false, error: NETWORK, retry: true }; }
   let d: Record<string, unknown> | null = null;
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }
@@ -100,8 +111,8 @@ export async function placeCall(harnessId: string, sessionId?: string | null, mo
     if (sid) endCall(sid);
     return { ok: false, error: NOT_FROM_HERE, retry: false };
   }
-  const on = str(d?.model);
-  return { ok: true, sid, connectUrl, token, maxMinutes: Number(d?.max_minutes) || 0, ...(on ? { model: on } : {}) };
+  const on = str(d?.model), says = str(d?.voice);
+  return { ok: true, sid, connectUrl, token, maxMinutes: Number(d?.max_minutes) || 0, ...(on ? { model: on } : {}), ...(says ? { voice: says } : {}) };
 }
 
 /** Ends and meters a call. Sent so that it outlives the page (keepalive), and answered by nobody: asked again,
@@ -156,8 +167,12 @@ export interface CallDeps {
 export interface CallOpts {
   /** the task the call goes on in (a new task when absent) */
   sessionId?: string | null;
+  /** with no task: the reply the call's new task is branched from (a branch not made yet) */
+  branchFrom?: string | null;
   /** the realtime model the call runs on (the setup's own when absent) */
   model?: string | null;
+  /** the voice the call speaks in, one of that model's (the setup's own for the model, else its default, when absent) */
+  voice?: string | null;
   /** each of the task's live events that is a turn's (the caller's words, an answer's), for the conversation */
   onTurn?: (ev: ServerEvent) => void;
 }
@@ -225,12 +240,18 @@ export class VoiceCall {
     if (this.done) { this.audio.close(); this.audio = null; return; }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onLeave);
     this.dispatch({ type: 'local.placing' });
-    const placed = await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
+    const branchFrom = this.opts.sessionId ? '' : this.opts.branchFrom || '';
+    const placed = branchFrom
+      ? await this.d.placeCall(this.harnessId, null, this.opts.model || null, this.opts.voice || null, branchFrom)
+      : this.opts.voice
+        ? await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null, this.opts.voice)
+        : await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
     if (this.done) { if (placed.ok) this.d.endCall(placed.sid); return; }
     if (!placed.ok) { this.fail(placed.error, placed.retry); return; }
     this.sid = placed.sid;
     this.connectUrl = placed.connectUrl;
-    this.dispatch({ type: 'local.placed', sid: placed.sid, maxMinutes: placed.maxMinutes, ...(placed.model ? { model: placed.model } : {}) });
+    this.dispatch({ type: 'local.placed', sid: placed.sid, maxMinutes: placed.maxMinutes, ...(placed.model ? { model: placed.model } : {}),
+      ...(placed.voice ? { voice: placed.voice } : {}) });
     // the task's events first, so nothing said once the call connects is missed
     void this.listen();
     this.connect(placed.token);

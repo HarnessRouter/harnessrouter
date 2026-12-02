@@ -16437,6 +16437,9 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # `input_required` and the question beside it, which the gateway turns into the response's
 # `input_request` item.
 _ASK_SERVER_NAME = "harnessrouter"
+# The bases served `ask_user` when the turn takes a question: claude as one more MCP server (_ask_user_server), the
+# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way.
+_ASKING_BASES = {"claude", "realtime"}
 
 
 def _ask_user_server() -> dict:
@@ -18382,6 +18385,17 @@ def _shell_policy() -> dict:
     return {"on": not why, "why": why}
 
 
+def _realtime_doc(agent_doc: str, environment: dict | None, tools_disabled: list | None) -> str:
+    """A typed turn's instructions on the Realtime base: the harness's, then the environment's section, the one every
+    other base's instruction file carries (environments.doc_section), when the turn has an environment and run_command,
+    the one tool that reaches it, is offered (a sandbox that keeps commands off the network, and the setup does not
+    disable it). A call's instructions say it in the same words (gateway/call_shell.py environment_section)."""
+    section = "\n".join(environments.doc_section(environment)).strip()
+    if not section or not _shell_policy()["on"] or realtime_shell.TOOL in {str(t).strip() for t in tools_disabled or []}:
+        return agent_doc
+    return ((agent_doc.rstrip() + "\n\n") if (agent_doc or "").strip() else "") + section
+
+
 class ExecReq(BaseModel):
     command: str
     timeout_seconds: float | None = None
@@ -18392,6 +18406,9 @@ class ExecReq(BaseModel):
     # the setup's skills, written into the workspace as a typed turn on the base writes them (_write_skills), before
     # the command: a call's first command brings them, so a skill's scripts are where load_skill says they are
     skills: list[dict] | None = None
+    # the setup's environment, {id, slug, entry}, as a turn names it (TurnReq.environment): the command runs with the
+    # layer a turn's agent gets (environments.resolve + apply_env), or is refused when it has nothing built
+    environment: dict | None = None
 
 
 @app.get("/exec")
@@ -18421,9 +18438,10 @@ def _exec_env(cwd: str, uid: int | None, caller: dict | None) -> dict:
 
 @app.post("/exec")
 def exec_command(req: ExecReq, identifier: str = "") -> dict:
-    """Run one command for a session, as the session, in its workspace (a voice call's run_command). The answer is
-    what the model reads (`text`) and how it went. Refused with no sandbox, with no session, and while a turn of the
-    session runs here: one thing works in a workspace at a time."""
+    """Run one command for a session, as the session, in its workspace (a voice call's run_command), with the setup's
+    environment when it names one, as a turn's agent runs. The answer is what the model reads (`text`) and how it went.
+    Refused with no sandbox, with no session, while a turn of the session runs here (one thing works in a workspace at
+    a time), and when the environment it names has nothing built."""
     policy = _shell_policy()
     if not policy["on"]:
         raise HTTPException(409, policy["why"])
@@ -18439,6 +18457,10 @@ def exec_command(req: ExecReq, identifier: str = "") -> dict:
     if isinstance(got, str):
         raise HTTPException(400, got)
     command, seconds = got
+    # The setup's environment, resolved as a turn's is (_start_turn), before anything is written: 409 when it has
+    # nothing built, so the command is refused in words rather than run without it. Read here, outside the session's
+    # own scopes, since its folders are its group's to read.
+    applied = environments.resolve(req.environment)
     cwd = _ws(ident)
     os.makedirs(cwd, exist_ok=True)
     _isolate_session(cwd)
@@ -18447,8 +18469,13 @@ def exec_command(req: ExecReq, identifier: str = "") -> dict:
         with _fs_as(uid):
             _write_skills(cwd, [s for s in req.skills if isinstance(s, dict)], "realtime")
         _isolate_session(cwd)
-    # none of the setup's secret variables: a command has no network to use one on, and the model could read one
-    env = realtime_shell.scrub(_exec_env(cwd, uid, req.env), withhold=req.env_secret or [])
+    # The layer's variables (PROJECT_ROOT, its venv and node_modules on PATH, PYTHONPATH, NODE_PATH), then the scrub
+    # over all of it: none of the setup's secret variables and no credential-shaped name, the layer's included. A
+    # command has no network to use one on, and the model could read one. HR_ENVIRONMENT is what makes the session's
+    # process join the environment's group (_in_session), so the command reads that layer and no other.
+    env = _exec_env(cwd, uid, req.env)
+    environments.apply_env(env, applied)
+    env = realtime_shell.scrub(env, withhold=req.env_secret or [])
     try:
         result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
                                     wrap=lambda argv: _in_session(argv, cwd, env))
@@ -18750,7 +18777,7 @@ class TurnReq(BaseModel):
                                            # which knows it when the base here is a broker's; unset = read it off the base
     traceparent: str | None = None          # the caller's W3C trace context (#473); unset = the turn has none
     tracestate: str | None = None           # its vendor state for that trace; never `baggage`
-    input_requests: bool = False            # claude: serve `ask_user`, and end the turn at its call (#476)
+    input_requests: bool = False            # claude, realtime: serve `ask_user`, and end the turn at its call (#476)
 
 
 def _session_tree_refused(e: OSError, ws: str) -> bool:
@@ -19156,16 +19183,20 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         elif backend == "realtime":
             model = model or realtime_backend.DEFAULT_MODEL
             # The agent doc is the model's instructions and travels in the job: nothing on this box
-            # reads a workspace file for it (the systemone precedent).
+            # reads a workspace file for it (the systemone precedent). The turn's environment is in
+            # `env` already (apply_env above), which the driver's run_command hands every command.
             cmd = realtime_backend.build(req.provider, auth, model, req.prompt, cwd, env,
                                          relay=_realtime_relay_route, driver_cmd=_driver_cmd,
                                          resume_session_id=req.resume_session_id,
                                          mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
                                                       for s in (req.mcp_servers or [])],
                                          tools_disabled=req.tools_disabled, max_turns=req.max_turns,
-                                         timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
+                                         timeout_seconds=_turn_cap(req.timeout_seconds),
+                                         agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
                                          partial=bool(req.partial_messages), skills=installed_skills,
-                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])})
+                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
+                                         # ask_user, built into the driver: no stdio server for this base
+                                         input_requests=bool(req.input_requests))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
@@ -19257,7 +19288,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                            # the values the record may not carry (see get_turn)
                            "secrets": _turn_secrets(req.env or {}, req.env_secret),
                            # served `ask_user` on this turn, so its result ends the turn (#476)
-                           "asks": bool(req.input_requests) and backend == "claude"}
+                           "asks": bool(req.input_requests) and backend in _ASKING_BASES}
         if codex_note:   # the follow-up's Codex history was not here: the transcript says so first
             _turns[turn_id]["events"].append({"type": "assistant", "_ts": time.time(),
                                               "message": {"content": [{"type": "text", "text": codex_note}]}})
