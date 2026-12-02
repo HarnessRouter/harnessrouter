@@ -105,6 +105,17 @@ def _no_key(text: str) -> bool:
     (401, "You have insufficient permissions for this operation. Missing scopes: model.request", ""),
     (500, "internal error", ""),
     (400, "max_tokens is too small", ""),
+    # each vendor's own answer to a made-up key (Google refuses a key with a 400, Bedrock with a 403)
+    (400, "400: API key not valid. Please pass a valid API key.", "refused"),
+    (400, "400: Please pass a valid API key", "refused"),
+    (400, "400: Invalid Auth key.", "refused"),
+    (403, "Invalid API Key format: Base64 decoding failed", "refused"),
+    (403, "The security token included in the request is invalid.", "refused"),
+    (401, "TOKEN_INVALID: invalid pt-token", "refused"),
+    (401, "Cannot authenticate with the server. Please check your API key and try again.", "refused"),
+    # the key taken, the model not given to it: the model's
+    (403, "You don't have access to the model with the specified model ID.", "model"),
+    (400, "The provided model identifier is invalid.", ""),
 ])
 def test_the_answer_is_read_as_a_refused_model_call_is(status, said, want):
     assert gw._key_test_verdict(status, said) == want
@@ -294,14 +305,106 @@ def test_an_elevenlabs_key_is_tried_by_reading_its_subscription(world, status, b
         assert r.status_code == 200 and r.json()["key_tests"][0]["result"] == want
 
 
-def test_a_vendor_this_cannot_try_saves_untested(world):
+def _saved_names(store) -> set:
+    raw = store.get((gw.GLOBAL_TENANT, gw._INTEGRATIONS_KEY))
+    return {str(i.get("name")) for i in json.loads(raw)} if raw else set()
+
+
+def test_a_made_up_google_key_is_refused_not_saved_untested(world):
+    """A random Google key saved and showed Connected: Google answers a key it does not know with a 400."""
     client, vendor, store = world
-    r = _put(client, {"name": "aws", "provider": "bedrock", "config": {"aws_bearer_token": "ABSK" + KEY, "aws_region": "us-east-1"},
-                      "models": []},
-             _key(name="q", provider="qoder"))
-    assert r.status_code == 200, r.text
-    assert {t["connection"]: t["result"] for t in r.json()["key_tests"]} == {"aws": "untested", "q": "untested"}
+    vendor.answer = lambda m, u, b: (400, '[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.",'
+                                          '"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}]')
+    r = _put(client, _key(name="g", provider="google"))
+    assert r.status_code == 400, r.text
+    assert "your Google AI key didn't work when we tried it: API key not valid. Please pass a valid API key. Check" in r.json()["detail"]
+    assert len(vendor.calls) == 1 and "g" not in _saved_names(store)
+    assert _no_key(r.text)
+
+
+def test_a_bedrock_key_is_tried_with_one_token_in_its_own_region(world):
+    client, vendor, store = world
+    tok = "ABSK" + KEY
+    vendor.answer = lambda m, u, b: (403, '{"Message":"Invalid API Key format: Base64 decoding failed"}')
+    r = _put(client, {"name": "aws", "provider": "bedrock", "config": {"aws_bearer_token": tok, "aws_region": "eu-west-1"}, "models": []})
+    assert r.status_code == 400 and "your AWS Bedrock key didn't work when we tried it: Invalid API Key format" in r.json()["detail"], r.text
+    (c,) = vendor.calls
+    pid = gw._vendor_models("bedrock")["claude-haiku-4.5"]
+    assert c["url"] == f"https://bedrock-runtime.eu-west-1.amazonaws.com/model/{pid}/converse"
+    assert c["headers"] == {"authorization": f"Bearer {tok}"}
+    assert c["json"] == {"messages": [{"role": "user", "content": [{"text": "ok"}]}], "inferenceConfig": {"maxTokens": 1}}
+    vendor.calls.clear()
+    vendor.answer = lambda m, u, b: (200, '{"output":{}}')
+    r = _put(client, {"name": "aws", "provider": "bedrock", "config": {"aws_bearer_token": tok, "aws_region": "eu-west-1"}, "models": []})
+    assert r.status_code == 200 and r.json()["key_tests"][0]["result"] == "ok"
+
+
+@pytest.mark.parametrize("region", ["evil.example.com#", "us-east-1.evil.example.com", "", "US-EAST-1/../x"])
+def test_a_bedrock_region_that_is_not_one_is_never_put_in_an_address(world, region):
+    client, vendor, store = world
+    r = _put(client, {"name": "aws", "provider": "bedrock", "config": {"aws_bearer_token": "ABSK" + KEY, "aws_region": region}, "models": []})
     assert vendor.calls == []
+    assert r.status_code != 200 or r.json().get("key_tests", [{}])[0].get("result") == "untested"
+
+
+def test_a_bedrock_key_without_the_model_goes_on_to_the_next_model(world):
+    client, vendor, store = world
+    first = gw._vendor_models("bedrock")["claude-haiku-4.5"]
+    vendor.answer = lambda m, u, b: ((403, '{"message":"You don\'t have access to the model with the specified model ID."}')
+                                     if first in u else (200, "{}"))
+    r = _put(client, {"name": "aws", "provider": "bedrock", "config": {"aws_bearer_token": "ABSK" + KEY, "aws_region": "us-east-1"}, "models": []})
+    assert r.status_code == 200 and r.json()["key_tests"][0]["result"] == "ok" and len(vendor.calls) == 2
+
+
+@pytest.mark.parametrize("provider,url,status,body,want", [
+    ("qoder", "https://api.qoder.com/api/v1/cloud/agents", 401, '{"code":"TOKEN_INVALID","message":"invalid pt-token"}', "refused"),
+    ("qoder", "https://api.qoder.com/api/v1/cloud/agents", 200, '{"data":[]}', "ok"),
+    ("typesafe", "https://api.typesafe.ai/v1/models", 401,
+     '{"detail":{"error_type":"authentication_error","message":"Cannot authenticate with the server. Please check your API key and try again."}}', "refused"),
+    ("typesafe", "https://api.typesafe.ai/v1/models", 200, '{"data":[]}', "ok"),
+    ("typesafe", "https://api.typesafe.ai/v1/models", 503, "busy", "untested"),
+])
+def test_qoder_and_typesafe_keys_are_tried_by_a_read_that_spends_nothing(world, provider, url, status, body, want):
+    client, vendor, store = world
+    vendor.answer = lambda m, u, b: (status, body)
+    r = _put(client, _key(name="k", provider=provider))
+    (c,) = vendor.calls
+    assert c["method"] == "GET" and c["url"] == url and c["headers"] == {"authorization": f"Bearer {KEY}"}
+    if want == "refused":
+        assert r.status_code == 400 and "didn't work when we tried it" in r.json()["detail"]
+        assert "{" not in r.json()["detail"]                                     # the vendor's words, never its JSON
+    else:
+        assert r.status_code == 200 and r.json()["key_tests"][0]["result"] == want
+    assert _no_key(r.text)
+
+
+EVERY = [
+    ("openai", {}), ("anthropic", {}), ("google", {}), ("alibabacloud", {"base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"}),
+    ("openrouter", {"base_url": "https://openrouter.ai/api/v1"}), ("tokenrouter", {"base_url": "https://api.tokenrouter.com/v1"}),
+    ("vercel", {"base_url": "https://ai-gateway.vercel.sh/v1"}), ("llmtr", {"base_url": "https://llmtr.example.com/v1"}),
+    ("azure-foundry", {"base_url": "https://r.openai.azure.com/openai/v1"}), ("typesafe", {"base_url": "https://api.typesafe.ai/v1"}),
+    ("qoder", {}), ("elevenlabs", {}),
+]
+REFUSALS = {"google": (400, '[{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}]'),
+            "anthropic": (401, '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'),
+            "qoder": (401, '{"code":"TOKEN_INVALID","message":"invalid pt-token"}'),
+            "elevenlabs": (401, '{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}')}
+
+
+@pytest.mark.parametrize("provider,cfg", EVERY + [("bedrock", None)])
+def test_every_vendor_a_person_can_add_a_key_for_is_tried_and_a_made_up_key_never_saves(world, provider, cfg):
+    if provider not in {p for p, _ in gw._INTEGRATION_WIRING} and not gw.media_plane.provider_meta(provider).get("key_check"):
+        pytest.skip(f"{provider} is not offered by this build")
+    client, vendor, store = world
+    vendor.answer = lambda m, u, b: REFUSALS.get(provider, (401, '{"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}'))
+    integ = ({"name": "k", "provider": "bedrock", "config": {"aws_bearer_token": "ABSK" + KEY, "aws_region": "us-east-1"}, "models": []}
+             if cfg is None else _key(name="k", provider=provider, **cfg))
+    if provider == "bedrock":
+        vendor.answer = lambda m, u, b: (403, '{"Message":"The security token included in the request is invalid."}')
+    r = _put(client, integ)
+    assert vendor.calls, f"{provider}: the key was never tried"
+    assert r.status_code == 400 and "didn't work when we tried it" in r.json()["detail"], (provider, r.status_code, r.text[:300])
+    assert _no_key(r.text)
 
 
 def test_the_off_switch_tries_nothing(world, monkeypatch):
