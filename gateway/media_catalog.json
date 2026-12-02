@@ -597,6 +597,8 @@
             "text"
           ],
           "accepts_input_image": true,
+          "max_input_images": 6,
+          "max_input_images_verification": "inferred",
           "output_mime": "image/jpeg",
           "input_method": "an inlineData part beside the text part",
           "verification": "inferred"
@@ -641,6 +643,8 @@
             "text"
           ],
           "accepts_input_image": true,
+          "max_input_images": 6,
+          "max_input_images_verification": "inferred",
           "output_mime": "image/png",
           "verification": "inferred"
         },
