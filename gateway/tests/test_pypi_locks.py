@@ -162,7 +162,8 @@ def test_a_volume_holding_the_previous_realtime_harness_is_replaced_from_the_loc
     installing 0.2.0, unlocked and unverified (the test instance's venv reported 0.2.0). With the default the lock was
     compiled from: a volume stamped with the 0.2.0 install is not current, its venv is installed again from
     realtime.lock.txt by hash, and a venv whose package reports another version than the pin is refused and removed.
-    The installs themselves are stand-ins here (the real one fetches); everything that decides is the script's own."""
+    The installs themselves are stand-ins here (the real one fetches); everything that decides is the script's own.
+    Moved on with each release: the previous image is the one before this lock's (0.2.1, before 0.2.2)."""
     assignments = "\n".join(l for l in ENTRY.splitlines() if re.match(r"^REALTIME_[A-Z_]+=", l))
     funcs = "".join(_func(f) for f in ("file_sha", "lock_reqs", "is_locked", "pinned_ident", "current",
                                        "install_pinned_venv", "install_realtime"))
@@ -186,10 +187,10 @@ PY
 install_locked_venv() {{ echo "locked $4" >> {log}; venv_reporting "$WHEEL"; }}
 install_unlocked_venv() {{ echo "unlocked $4" >> {log}; venv_reporting "$WHEEL"; }}
 
-# the volume as the previous image left it: 0.2.0, stamped as that image stamped it
-HR_REALTIME_VERSION=0.2.0
+# the volume as the previous image left it: 0.2.1, stamped as that image stamped it
+HR_REALTIME_VERSION=0.2.1
 {assignments}
-WHEEL=0.2.0 install_realtime || exit 10
+WHEEL=0.2.1 install_realtime || exit 10
 pinned_ident realtime "${{REALTIME_REQS[@]}}" > "$STAMPS/realtime"
 echo "before $(cat "$STAMPS/realtime")"
 unset HR_REALTIME_VERSION HR_REALTIME_SPEC
@@ -199,9 +200,9 @@ want="$(pinned_ident realtime "${{REALTIME_REQS[@]}}")"
 echo "want $want"
 current realtime "$want" && echo "current" || echo "stale"
 : > {log}
-WHEEL=0.2.1 install_realtime && echo "installed $REALTIME_PIN" || echo "refused"
+WHEEL=0.2.2 install_realtime && echo "installed $REALTIME_PIN" || echo "refused"
 # a wheel that reports another version than the one pinned is refused, and leaves no venv
-WHEEL=0.2.0 install_realtime && echo "installed a mismatch" || echo "mismatch refused"
+WHEEL=0.2.1 install_realtime && echo "installed a mismatch" || echo "mismatch refused"
 [ -e "$TOOLS/realtime-venv" ] && echo "venv left" || echo "venv removed"
 """
     out = subprocess.run(["env", "-i", f"PATH={os.environ['PATH']}", "bash", "-c", script],
@@ -209,11 +210,11 @@ WHEEL=0.2.0 install_realtime && echo "installed a mismatch" || echo "mismatch re
     lines = out.stdout.splitlines()
     assert out.returncode == 0, out.stderr
     before = next(l for l in lines if l.startswith("before "))
-    assert "/v0.2.0/" in before and before.endswith(" unverified")
+    assert "/v0.2.1/" in before and before.endswith(" unverified")
     want = next(l for l in lines if l.startswith("want "))
     assert want == f"want {' '.join(_requirement_lines((LOCKS / 'realtime.in').read_text()))} lock:" \
         + hashlib.sha256((LOCKS / "realtime.lock.txt").read_bytes()).hexdigest()
     assert "stale" in lines and "current" not in lines
-    assert "installed 0.2.1" in lines
+    assert "installed 0.2.2" in lines
     assert log.read_text().splitlines() == ["locked realtime.lock.txt", "locked realtime.lock.txt"]
     assert "mismatch refused" in lines and "venv removed" in lines
