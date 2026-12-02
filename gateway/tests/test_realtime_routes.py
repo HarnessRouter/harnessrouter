@@ -1175,7 +1175,7 @@ def test_a_live_call_streams_as_a_text_turn_does_one_turn_after_another(w):
         "response.output_text.done", "response.content_part.done", "response.output_item.done",
         "realtime.input_transcript.done", "response.completed"]
     assert first[0]["response"]["id"] == g1 and first[0]["response"]["status"] == "in_progress"
-    assert first[0]["response"]["metadata"] == {"session_id": sid, "realtime": True}
+    assert first[0]["response"]["metadata"] == {"session_id": sid, "realtime": True, "voice": "marin"}
     assert first[2]["item"]["type"] == "function_call" and first[2]["item"]["name"] == "github__list_pull_requests"
     assert first[6]["item"]["type"] == "function_call_output" and first[6]["item"]["output"] == "2 open pull requests"
     assert [e["delta"] for e in first if e["type"] == "response.output_text.delta"] == ["Two", "are", "open."]

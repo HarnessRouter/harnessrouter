@@ -30,22 +30,26 @@ let root: Root; let el: HTMLElement;
 const over: (string | null)[] = [];
 const placed: string[] = [];
 const asked: (string | null)[] = [];
+const voices: (string | null)[] = [];
 function deps(o: { placed?: Placed; mic?: () => Promise<unknown> } = {}): CallDeps {
   const t = { enabled: true, stop() {} };
   return {
     getUserMedia: (() => (o.mic ? o.mic() : Promise.resolve({ getTracks: () => [t], getAudioTracks: () => [t] }))) as unknown as CallDeps['getUserMedia'],
     startAudio: async () => ({ play() {}, clear() {}, setMuted() {}, close() {}, level: () => 0.7 }) as CallAudio,
-    placeCall: async (_h, _s, model) => { asked.push(model ?? null); return o.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://v.example/c', token: 't', maxMinutes: 10, model: model || 'gpt-realtime-2.1' }; },
+    placeCall: async (_h, _s, model, voice) => {
+      asked.push(model ?? null); voices.push(voice ?? null);
+      return o.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://v.example/c', token: 't', maxMinutes: 10, model: model || 'gpt-realtime-2.1', ...(voice ? { voice } : {}) };
+    },
     endCall: () => {},
     events: (_s, _on, signal) => new Promise<void>((ok) => signal.addEventListener('abort', () => ok())),
     socket: (url) => new FakeSocket(url) as unknown as WebSocket,
   };
 }
-const pick = { model: '' };
+const pick = { model: '', voice: '', shown: '' };
 function Bar({ d, off }: { d: CallDeps; off?: boolean }) {
-  const v = useVoiceCall({ harnessId: 'chrn_v', sid: () => null, model: () => pick.model, deps: d,
-    onPlaced: (s, m) => placed.push(`${s} on ${m}`), onOver: (s) => over.push(s) });
-  return <CallBar v={v} off={off} hint="Call Front desk" model={pick.model || 'gpt-realtime-2.1'}
+  const v = useVoiceCall({ harnessId: 'chrn_v', sid: () => null, model: () => pick.model, voice: () => pick.voice, deps: d,
+    onPlaced: (s, m, vo) => placed.push(`${s} on ${m}${vo ? ` in ${vo}` : ''}`), onOver: (s) => over.push(s) });
+  return <CallBar v={v} off={off} hint="Call Front desk" model={pick.model || 'gpt-realtime-2.1'} voice={pick.shown || undefined}
     picker={<div className="pg-opts in-bar" data-testid="picker"><button type="button" className="nw-pk">{pick.model || 'Same model'}</button></div>} />;
 }
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
@@ -56,7 +60,7 @@ async function draw(d: CallDeps, off?: boolean) {
 }
 const alerts = jest.fn();
 beforeEach(() => {
-  FakeSocket.all = []; over.length = 0; placed.length = 0; asked.length = 0; pick.model = '';
+  FakeSocket.all = []; over.length = 0; placed.length = 0; asked.length = 0; voices.length = 0; pick.model = ''; pick.voice = ''; pick.shown = '';
   for (const k of ['alert', 'confirm', 'prompt'] as const) (window as unknown as Record<string, unknown>)[k] = alerts;
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); expect(alerts).not.toHaveBeenCalled(); });
@@ -100,6 +104,29 @@ test('each call is placed on the model chosen beside it, and says while it is on
   await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
   await flush();
   expect(asked).toEqual(['gemini-3.8-live', null]);
+});
+
+test('a call is placed in the voice chosen beside the model, and says while it is on which voice that is', async () => {
+  pick.model = 'gemini-3.8-live'; pick.voice = 'Kore'; pick.shown = 'Kore';
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect([asked, voices]).toEqual([['gemini-3.8-live'], ['Kore']]);
+  expect(placed).toEqual(['sess_1 on gemini-3.8-live in Kore']);
+  // the model and the voice it is on, in the picker's place, as words: the voice quieter, after the model
+  expect(q('call-model')!.querySelector('b')!.textContent).toBe('gemini-3.8-live');
+  expect(q('call-voice')!.textContent).toBe('·\u00a0Kore');
+  expect(q('call-model')!.getAttribute('title')).toBe('This call is on gemini-3.8-live, in the voice Kore');
+  await act(async () => { (q('call-hangup') as HTMLButtonElement).click(); });
+  // the setup's own voice, left to the service: the bar says the one placing it answered, capitalised as a name
+  pick.voice = ''; pick.shown = '';
+  const d = deps({ placed: { ok: true, sid: 'sess_1', connectUrl: 'wss://v.example/c', token: 't', maxMinutes: 10, model: 'gpt-realtime-2.1', voice: 'marin' } });
+  act(() => root.unmount()); el.remove();
+  await draw(d);
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(voices).toEqual(['Kore', null]);
+  expect(q('call-voice')!.textContent).toBe('·\u00a0Marin');
 });
 
 test('a call: calling, then live with its length and the microphone’s level, Mute, and Hang up back to Start call', async () => {

@@ -473,3 +473,73 @@ DELETE /v1/responses/{response_id}
 Deletes the stored response. A server MUST NOT let this cancel a running task — cancellation and
 deletion are different intentions, and conflating them means a client cannot clean up history
 without stopping work.
+
+## 8. Voice calls
+
+A harness whose model speaks (a realtime model, one that lists `voices` in
+[Harnesses §3](harnesses.md#3-models)) can also be talked to: a **call** is a task placed by voice
+instead of by `POST /v1/responses`. It is a session of the harness like a typed task, and each spoken
+exchange is kept as one of its turns. The route is optional. A server that serves it says so in
+`GET /v1/bases` (`voiceCalls`, [Harnesses §3.2](harnesses.md#32-bases)), and a client offers calls only
+where `voiceCalls` names the harness's base.
+
+```http
+POST /v1/harnesses/{harness_id}/realtime/sessions
+Authorization: Bearer <token>
+Content-Type: application/json
+```
+
+```json
+{ "session_id": "hsess_…", "model": "gemini-3.8-live", "voice": "Kore", "time_zone": "Europe/Paris" }
+```
+
+Every field is optional:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session_id` | string | A session of this harness to continue. Without it, the call starts a new session. |
+| `model` | string | The model the call runs on: one of the harness's models that speaks and is `available`. Without it, the harness's own. Anything else is `422` `model_unavailable`, `param: "model"`. |
+| `voice` | string | The voice the call speaks in: one of **that model's** `voices`, by `id` (a server SHOULD accept any case). Without it, the harness's own `voice` where the call's model has it, else the model's default voice. Anything else is `422` `voice_unavailable`, `param: "voice"`. |
+| `time_zone` | string | The caller's IANA time zone, so the model is told the date and time where the caller is. One the server does not know, or none, is UTC. |
+| `max_minutes` | integer | How long the call may last. |
+| `max_cost_usd` | number | Where the call stops once what it used reaches this figure. |
+| `metadata` | object | The caller's own, as on a task. A server MAY keep only the keys it knows. |
+
+The voice cascades from the model, as the model cascades from the harness: a call names a voice of
+the model it runs on, or names none and gets the harness's voice for that model, or that model's
+default. A harness's voice that the call's model does not have (one chosen for another model) is
+passed over, never refused: the call runs on the model it asked for. A call continuing a session on
+another model than the session's last call names a voice of its own model; nothing carries a voice
+from one model to another.
+
+A server MUST check `model` and then `voice` before it makes anything for the call: a refused call
+creates no session, changes no session it named, and bills nothing. `voice_unavailable` carries
+the model it was checked against and that model's voices:
+
+```json
+{ "error": { "type": "invalid_request_error", "code": "voice_unavailable", "param": "voice",
+             "message": "'marin' is not one of gemini-3.8-live's voices. It speaks in: Zephyr, Puck, …",
+             "detail": { "model": "gemini-3.8-live", "available": ["Zephyr", "Puck", "…"] } } }
+```
+
+The answer, `201`, says where the device connects and what the call is:
+
+```json
+{
+  "session_id": "hsess_…", "call_id": "hrrt_…", "continued": true,
+  "connect": { "transport": "websocket", "url": "wss://…/v1/realtime/connect", "token": "…",
+               "expires_at": "2026-12-01T18:00:00Z" },
+  "model": "gemini-3.8-live", "voice": "Kore", "max_minutes": 10
+}
+```
+
+- `model` and `voice` are what the call runs on and speaks in, after the cascade above, as the
+  model's vendor writes the voice. A client shows these, not what it asked for.
+- `connect.token` is good for one connection, for a short time. How a device carries the call's
+  audio and events over `connect` is the server's own in this version.
+- A session with a task or a call already running is `409` `session_busy`. A `session_id` that is
+  not one of this harness's sessions in the caller's scope is `404` `session_not_found`.
+
+Each spoken exchange is a turn of the session: in its `turns`, `realtime: true` and `voice`, the
+voice the call spoke in ([Sessions §3](sessions.md#3-inspecting-a-session)), and on its stored
+response, `metadata.voice`. A typed task on the same session answers in text and names no voice.

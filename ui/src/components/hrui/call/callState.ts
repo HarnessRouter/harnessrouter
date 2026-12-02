@@ -23,6 +23,8 @@ export interface CallState {
   maxMinutes: number | null;
   /** the realtime model the call runs on, as placing it answered (null until then, or when it did not say) */
   model: string | null;
+  /** the voice the call speaks in, as placing it answered (absent until then, or when it did not say) */
+  voice?: string;
   ending: Ending | null;
   /** the call said it failed (an `error` event): a close that follows is an error, not a plain end */
   fault: boolean;
@@ -38,7 +40,7 @@ export type CallAction =
   | { type: 'local.reset' }
   | { type: 'local.start' }
   | { type: 'local.placing' }
-  | { type: 'local.placed'; sid: string; maxMinutes: number; model?: string }
+  | { type: 'local.placed'; sid: string; maxMinutes: number; model?: string; voice?: string }
   | { type: 'local.heard'; at: number }
   | { type: 'local.reconnecting' }
   | { type: 'local.muted'; muted: boolean }
@@ -107,7 +109,7 @@ export function callReducer(s: CallState, a: CallAction): CallState {
     case 'local.start': return { ...initialCall(), phase: 'mic', sid: s.sid };
     case 'local.placing': return over(s) ? s : { ...s, phase: 'placing' };
     case 'local.placed': return over(s) ? s : { ...s, phase: 'connecting', sid: a.sid, maxMinutes: a.maxMinutes > 0 ? a.maxMinutes : null,
-      model: a.model || null };
+      model: a.model || null, ...(a.voice ? { voice: a.voice } : {}) };
     case 'local.heard': return heard(s, a.at);
     case 'local.reconnecting': return over(s) ? s : { ...s, phase: 'reconnecting' };
     case 'local.muted': return { ...s, muted: a.muted };
@@ -174,6 +176,10 @@ export function placeError(status: number, code: string): { error: string; retry
   // the model chosen for the call is not one this instance can call on now: another model in the picker beside it may be
   if (status === 422 && code === 'model_unavailable') {
     return { error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true };
+  }
+  // the voice chosen is not one of the model's (another model was chosen since): the picker beside it lists the model's
+  if (status === 422 && code === 'voice_unavailable') {
+    return { error: 'This model doesn’t have that voice. Choose another voice, then try again.', retry: true };
   }
   if (status === 409 && code === 'session_busy') {
     return { error: 'This task is busy: a call or a task is already running in it. Try again once it ends.', retry: true };
