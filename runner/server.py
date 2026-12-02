@@ -3277,8 +3277,13 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
     # flag, and with no prompt argument Claude Code reads the prompt from stdin ("Input must be provided
     # either through stdin or as a prompt argument when using --print").
     _prompt_handover(cwd, prompt, stdin=True)
+    # max_turns is the step budget, the tool-call rounds the turn may make (UHP Tasks §1.1). Claude
+    # Code's --max-turns counts model responses, the final text-only one too, so a budget of N rounds
+    # is N + 1 of its turns; handed N, a turn that used its N rounds was stopped before it could answer.
+    # 0, which the other bases read as no budget, is passed on as it is.
     cmd = ["claude", "-p", "--output-format", "stream-json",
-           "--verbose", "--dangerously-skip-permissions", "--max-turns", str(max_turns)]
+           "--verbose", "--dangerously-skip-permissions",
+           "--max-turns", str(int(max_turns) + 1 if max_turns else max_turns)]
     if partial:   # token-level streaming: emit content_block_delta events (see _claude_passthrough)
         cmd.append("--include-partial-messages")
     if mcp_config:   # owner-attached MCP servers (.harness/mcp.json) — adds their tools this turn
