@@ -787,7 +787,13 @@ def test_the_images_themselves_are_not_written_onto_the_job(client, kit, provide
     assert params.get("from_medias") == meds and "images" not in params and "image_mimes" not in params
 
 
-def test_a_chain_that_moves_on_sends_the_next_model_every_image_again(client, kit, provider):
+def test_a_chain_that_moves_on_sends_the_next_model_every_image_again(client, kit, provider, monkeypatch):
+    # As measured on 2026-12-02 one candidate takes several images, so there is no second one for a
+    # chain to move on to. The rule is held here against the day there is: every gemini candidate
+    # that takes an image is given the tool's limit for this test.
+    real = media_plane.input_images_max
+    monkeypatch.setattr(media_plane, "input_images_max", lambda cand: (
+        media_plane.MAX_INPUT_IMAGES if cand.get("shape") == "gemini" and cand.get("accepts_input_image") else real(cand)))
     hid = _launch(client, kit)
     sid = _session(hid)
     tok = _cred(hid, sid)
@@ -868,6 +874,24 @@ def test_the_two_shapes_that_carry_several_carry_them_and_record_a_count():
     # a candidate that does not declare `image` is sent none of them
     bare = media_plane.build_submit({"model": "g", "shape": "gemini", "params": ["prompt"]}, TR, params)
     assert bare.body == {"contents": [{"parts": [{"text": "p"}]}]} and bare.tunables == {"prompt": "p"}
+
+
+def test_with_the_catalogue_as_measured_several_images_have_one_model_and_no_other_is_tried(client, kit, provider):
+    """The catalogue as it stands: one candidate was measured to take several images. When it fails,
+    the call says so. It is not retried on a model that would be sent one image of the three."""
+    hid = _launch(client, kit)
+    sid = _session(hid)
+    tok = _cred(hid, sid)
+    meds = [_put(client, tok, _png(160 + i)) for i in range(3)]
+    made = _ok(_call(client, tok, "generate_image", {"prompt": "p", "from_images": meds}))
+    assert made["model"] == "google/gemini-3.1-flash-lite-image"
+    provider.fail_models = {"gemini-3.1-flash-lite-image"}
+    sent = len(provider.calls)
+    res = _call(client, tok, "generate_image", {"prompt": "p", "from_images": meds})
+    assert res.get("isError") is True, _text(res)
+    after = provider.calls[sent:]
+    assert all("gemini-3.1-flash-lite-image" in c["url"] for c in after), [c["url"] for c in after]
+    assert "takes 1 input image and 3 were sent" in _text(res)
 
 
 def test_every_entry_that_claims_several_is_on_a_shape_that_carries_them():

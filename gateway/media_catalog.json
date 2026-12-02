@@ -578,7 +578,7 @@
     },
     "image_to_image": {
       "unit": "image",
-      "$warning": "NOTHING IN THIS CAPABILITY WAS VERIFIED \u2014 no image-input call was ever made. Ordering mirrors text_to_image. The build task for this tool is: verify each candidate with one call before the tool is enabled.",
+      "$warning": "ONE CANDIDATE OF THIS CAPABILITY IS VERIFIED: google/gemini-3.1-flash-lite-image, measured 2026-12-02 with 1 to 6 input images. Three others answered 404 that day at their first call (each entry says what it answered). seedream-4.5 has still never been called with an image. Ordering mirrors text_to_image.",
       "candidates": [
         {
           "model": "google/gemini-3.1-flash-lite-image",
@@ -598,10 +598,10 @@
           ],
           "accepts_input_image": true,
           "max_input_images": 6,
-          "max_input_images_verification": "inferred",
           "output_mime": "image/jpeg",
-          "input_method": "an inlineData part beside the text part",
-          "verification": "inferred"
+          "input_method": "an inlineData part beside the text part, one part for each image",
+          "measured": "2026-12-02 on the test TokenRouter key, six calls with 1, 2, 3, 4, 5 and 6 input images, each a square of one plain colour, asked for a row of squares in those colours in order. Every call answered 200 with a JPEG that shows every colour sent, in the order sent. usageMetadata counted 1120 prompt image tokens for each image (1120, 2240, 3360, 4480, 5600, 6720). 6.3 to 13.1 s. More than 6 was not tried: 6 is the tool's own limit.",
+          "verification": "verified"
         },
         {
           "model": "bytedance-seed/seedream-4.5",
@@ -643,9 +643,8 @@
             "text"
           ],
           "accepts_input_image": true,
-          "max_input_images": 6,
-          "max_input_images_verification": "inferred",
           "output_mime": "image/png",
+          "measured": "2026-12-02 on the test TokenRouter key: HTTP 404 \"Not found.\" to its first call, one input image, on the route that served gemini-3.1-flash-lite-image a second earlier. Nothing about its image input is known, so it claims one image.",
           "verification": "inferred"
         },
         {
@@ -665,6 +664,7 @@
           ],
           "accepts_input_image": true,
           "input_method": "an image_url content part in the user message",
+          "measured": "2026-12-02 on the test TokenRouter key: HTTP 404 to its first call, one input image. The provider's sentence: deprecated by Microsoft on Nov 27, 2026, use microsoft/mai-image-2.6 or microsoft/mai-image-2.7.",
           "verification": "inferred"
         },
         {
@@ -683,6 +683,7 @@
             "image"
           ],
           "accepts_input_image": true,
+          "measured": "2026-12-02 on the test TokenRouter key: HTTP 404 to its first call, one input image. The provider's sentence: no longer available, no provider serves this model anymore.",
           "verification": "inferred"
         }
       ]
