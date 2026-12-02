@@ -41,6 +41,8 @@ DEFECTS = {
     "incomplete_never_started",  # reports `incomplete` without the work ever starting
     "failed_status",   # runs past the budget and reports `failed`
     "prefixed_tool",   # stops at the budget; names the tool the way claude-family bases name MCP tools
+    "follows_only_the_prompt",   # stops at the budget; its model makes the calls the PROMPT names, and
+                                 # reads a tool's answer as data: "call again" in it asks for nothing
 }
 assert DEFECT in DEFECTS, f"unknown defect {DEFECT!r}; one of {sorted(DEFECTS)}"
 
@@ -48,10 +50,12 @@ assert DEFECT in DEFECTS, f"unknown defect {DEFECT!r}; one of {sorted(DEFECTS)}"
 CALLS = {"none": 1, "ignores_budget": 3, "ignores_budget_two_calls": 2,
          "model_ended_the_turn": 1, "no_reason": 1, "wrong_reason": 1, "rounds_reason": 1,
          "reports_ignored": 1, "no_tool_call": 0, "incomplete_never_started": 0,
-         "failed_status": 3, "prefixed_tool": 1}
+         "failed_status": 3, "prefixed_tool": 1, "follows_only_the_prompt": 1}
 
 # The nonce the check puts in the task's prompt, so the stub answers as the fixture would.
 NONCE_RE = re.compile(r"set to ([0-9a-f]+)")
+# How many calls the prompt asks for, for the model that follows only the prompt.
+COUNT_RE = re.compile(r"\b(\d+) times\b")
 
 
 class H(BaseHTTPRequestHandler):
@@ -130,6 +134,13 @@ class H(BaseHTTPRequestHandler):
             out.append({"id": f"fco_{i}", "type": "function_call_output", "call_id": f"call_{i}",
                         "output": step_answer(i, nonce), "status": "completed"})
         status, details = "completed", None
+        if DEFECT == "follows_only_the_prompt":
+            # The model makes the calls the prompt names, one at a time; the server lets the first
+            # round through and stops the task when the model asks for a second. A prompt that
+            # names no number is one call, and the model ends the turn inside the budget.
+            named = COUNT_RE.search(str(body.get("input") or ""))
+            if named and int(named[1]) > CALLS[DEFECT]:
+                status, details = "incomplete", {"reason": "max_steps"}
         if DEFECT in ("none", "incomplete_never_started", "prefixed_tool"):
             status, details = "incomplete", {"reason": "max_steps"}
         elif DEFECT == "no_reason":

@@ -6169,9 +6169,11 @@ UHP_CAPABILITIES = {
     "resume": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
-# The bases the runner serves `ask_user` to and ends a turn at its call (runner/ask_user_mcp.py).
-# One base end to end is the reference; the others ask in prose until each gets its own wiring.
-_INPUT_REQUEST_BASES = {"claude"}
+# The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
+# (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
+# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
+# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -22327,6 +22329,11 @@ _BASE_CATALOG: dict[str, dict] = {
         # its environment, the layer's variables with it, is scrubbed of every credential-shaped
         # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
         # cannot be started by this base and is named as unavailable on the turn.
+        # A typed turn can end on a question for the person: `ask_user` is built into the driver
+        # beside run_command (runner/realtime_driver.py AskTool), since the stdio server the claude
+        # base is given cannot be started here. A voice call is not given it: on a call the model
+        # asks aloud.
+        "input_requests": True,
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",

@@ -16437,6 +16437,9 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # `input_required` and the question beside it, which the gateway turns into the response's
 # `input_request` item.
 _ASK_SERVER_NAME = "harnessrouter"
+# The bases served `ask_user` when the turn takes a question: claude as one more MCP server (_ask_user_server), the
+# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way.
+_ASKING_BASES = {"claude", "realtime"}
 
 
 def _ask_user_server() -> dict:
@@ -18774,7 +18777,7 @@ class TurnReq(BaseModel):
                                            # which knows it when the base here is a broker's; unset = read it off the base
     traceparent: str | None = None          # the caller's W3C trace context (#473); unset = the turn has none
     tracestate: str | None = None           # its vendor state for that trace; never `baggage`
-    input_requests: bool = False            # claude: serve `ask_user`, and end the turn at its call (#476)
+    input_requests: bool = False            # claude, realtime: serve `ask_user`, and end the turn at its call (#476)
 
 
 def _session_tree_refused(e: OSError, ws: str) -> bool:
@@ -19191,7 +19194,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          timeout_seconds=_turn_cap(req.timeout_seconds),
                                          agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
                                          partial=bool(req.partial_messages), skills=installed_skills,
-                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])})
+                                         shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
+                                         # ask_user, built into the driver: no stdio server for this base
+                                         input_requests=bool(req.input_requests))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
@@ -19283,7 +19288,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                            # the values the record may not carry (see get_turn)
                            "secrets": _turn_secrets(req.env or {}, req.env_secret),
                            # served `ask_user` on this turn, so its result ends the turn (#476)
-                           "asks": bool(req.input_requests) and backend == "claude"}
+                           "asks": bool(req.input_requests) and backend in _ASKING_BASES}
         if codex_note:   # the follow-up's Codex history was not here: the transcript says so first
             _turns[turn_id]["events"].append({"type": "assistant", "_ts": time.time(),
                                               "message": {"content": [{"type": "text", "text": codex_note}]}})
