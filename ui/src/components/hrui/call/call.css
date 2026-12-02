@@ -37,6 +37,9 @@
 #hrui .call-c:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #hrui .call-c:disabled{cursor:not-allowed;opacity:.5}
 #hrui .call-c.go{background:var(--ok);color:var(--bg)}
+/* Start call beside the text composer's send: the send button's own size and shape (reifyui .uac-send), green */
+#hrui .uac-send.call-go,#hrui .uac-send.call-go:hover:not(:disabled){background:var(--ok);color:var(--bg)}
+#hrui .uac-send.call-go:disabled{opacity:.5}
 #hrui .call-c.end{background:var(--bad);color:var(--bg)}
 #hrui .call-c.go:hover:not(:disabled),
 #hrui .call-c.end:hover:not(:disabled){filter:brightness(.94)}

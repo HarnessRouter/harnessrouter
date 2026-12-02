@@ -34,6 +34,8 @@ const PHONE_PATH = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5
 // a round button's icon: a size up from the bar's 16, as a phone's call buttons carry theirs
 const RIC = { ...IC, width: 20, height: 20 } as const;
 const PHONE_IC = <svg {...RIC}><path d={PHONE_PATH} /></svg>;
+/** the phone at the size of the composer's send arrow, for Start call beside it */
+const PHONE_SM_IC = <svg {...IC}><path d={PHONE_PATH} /></svg>;
 // the receiver put down
 const HANG_IC = <svg {...RIC}><path d={PHONE_PATH} transform="rotate(135 12 12)" /></svg>;
 const MIC_IC = <svg {...RIC}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" /></svg>;
@@ -167,8 +169,8 @@ export function callShowing(s: CallState): boolean {
 /** Start call, for the text composer's row between calls: the same button the call bar has. */
 export function StartCallButton({ v, disabled }: { v: VoiceCallView; disabled?: boolean }) {
   return (
-    <button id="call-start" type="button" className="call-c go" data-testid="call-start" aria-label="Start call" title="Start call"
-      disabled={disabled} onClick={() => v.start()}>{PHONE_IC}</button>
+    <button id="call-start" type="button" className="uac-send call-go" data-testid="call-start" aria-label="Start call" title="Start call"
+      disabled={disabled} onClick={() => v.start()}>{PHONE_SM_IC}</button>
   );
 }
 
