@@ -408,6 +408,23 @@ def test_the_film_is_held_against_the_budget_once_and_not_for_every_clip(tmp_pat
     assert waits.count(0.3) == 1 and len(fake.called("generate_video")) == 3
 
 
+def test_clips_started_together_all_wait_for_the_one_answer(tmp_path):
+    """ViMax starts its clips at once. The first asks whether the film can be finished; the others must
+    not be sent to the media server while that is being answered."""
+    f, fake = film(tmp_path)
+    fake.caps["session"]["spent_usd"] = 24.0
+    f.progress("video_clips_start", {"shot_count": 5})
+    frame = saved(tmp_path, "f.png", png(1))
+
+    async def five_at_once():
+        return await asyncio.gather(*[f.video(f"shot {i}", [frame]) for i in range(5)], return_exceptions=True)
+
+    out = run(five_at_once())
+    assert all(isinstance(o, vm.MediaStopped) for o in out), out
+    assert fake.called("generate_video") == [] and len(fake.called("list_capabilities")) == 1
+    assert sum("was not started" in str(o) for o in out) == 5
+
+
 def test_clips_already_on_disk_are_not_counted_against_what_is_left(tmp_path):
     f, fake = film(tmp_path)
     fake.caps["session"]["spent_usd"] = 9.0
@@ -447,6 +464,66 @@ def test_progress_that_says_nothing_about_the_film_is_ignored(tmp_path):
     f.progress("video_clip_exists", {})
     f.progress("video_clip_exists", {})
     assert f.shots == 0
+
+
+# ── the operator's cap on clips ───────────────────────────────────────────────────────────────
+def test_a_turn_starts_no_more_clips_than_the_instance_allows(tmp_path, monkeypatch):
+    monkeypatch.setenv("HR_VIMAX_MAX_CLIPS", "2")
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(1))
+
+    async def five_at_once():
+        return await asyncio.gather(*[f.video(f"shot {i}", [frame]) for i in range(5)], return_exceptions=True)
+
+    out = run(five_at_once())
+    assert len(fake.called("generate_video")) == 2          # started together, and still only two
+    assert sum(isinstance(o, bytes) for o in out) == 2      # the two that were started are collected
+    stops = [o for o in out if isinstance(o, vm.MediaStopped)]
+    assert len(stops) == 3 and all("lets one turn start 2 clips (HR_VIMAX_MAX_CLIPS)" in str(s) for s in stops)
+    with pytest.raises(vm.MediaStopped):
+        run(f.image("a still after that"))                  # the film is stopped, not only its clips
+    assert f.made["clips"] == 2
+
+
+@pytest.mark.parametrize("value,cap", [("", None), ("0", 0), ("3", 3), (" 4 ", 4), ("-1", None), ("two", None), ("2.5", None)])
+def test_the_cap_is_a_whole_number_or_there_is_none(monkeypatch, value, cap):
+    monkeypatch.setenv("HR_VIMAX_MAX_CLIPS", value)
+    assert vm.max_clips() == cap
+
+
+def test_the_budget_stops_a_clip_the_cap_had_let_through(tmp_path, monkeypatch):
+    """The cap lets a counted clip be asked for after it stops the film. The budget does not: a clip
+    that meets the budget is refused by the media server, and nothing follows it."""
+    monkeypatch.setenv("HR_VIMAX_MAX_CLIPS", "3")
+    f, fake = film(tmp_path)
+    fake.refuse_from = 1
+    frame = saved(tmp_path, "f.png", png(1))
+
+    async def four_at_once():
+        return await asyncio.gather(*[f.video(f"shot {i}", [frame]) for i in range(4)], return_exceptions=True)
+
+    out = run(four_at_once())
+    assert sum(isinstance(o, bytes) for o in out) == 1 and sum(isinstance(o, vm.MediaStopped) for o in out) == 3
+    assert len(fake.called("generate_video")) == 2          # the one made, and the one the budget refused
+    assert "media budget was reached" in f.stopped
+
+
+def test_with_no_cap_set_every_clip_is_started(tmp_path, monkeypatch):
+    monkeypatch.delenv("HR_VIMAX_MAX_CLIPS", raising=False)
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(1))
+    for i in range(6):
+        run(f.video(f"shot {i}", [frame]))
+    assert len(fake.called("generate_video")) == 6 and not f.stopped
+
+
+def test_a_cap_of_none_at_all_starts_no_clip_and_stills_are_still_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("HR_VIMAX_MAX_CLIPS", "0")
+    f, fake = film(tmp_path)
+    run(f.image("a still"))
+    with pytest.raises(vm.MediaStopped):
+        run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert fake.called("generate_video") == [] and len(fake.called("generate_image")) == 1
 
 
 # ── the wire ──────────────────────────────────────────────────────────────────────────────────

@@ -25,6 +25,10 @@ every later request is refused here, with no call made. Before the first clip, t
 shot count is held against what the session has left, and a film that cannot be finished is not
 started.
 
+An operator can also cap how many clips one turn may start (HR_VIMAX_MAX_CLIPS, no cap when it is
+unset): a clip is the expensive thing, its count is the model's choice when it writes the storyboard,
+and the session budget is held against measured prices only. At the cap the film stops the same way.
+
 Left out, and said in the turn when it happens: a clip is started from its first frame only (the
 media server takes one picture for a clip), and a still takes at most six reference pictures.
 """
@@ -175,10 +179,16 @@ class Film:
         self.stopped = ""               # why, once the film was stopped
         self.shots: int | None = None   # clips still to render, as ViMax's pipeline counted them
         self.made = {"images": 0, "clips": 0}
+        self.started_clips = 0          # clips asked of the media server in this turn, landed or not
+        self.max_clips = max_clips()
         self._said: set[str] = set()
         self._caps: dict | None = None
         self._checked = False
+        self._check_lock: asyncio.Lock | None = None
         self._lock: asyncio.Lock | None = None
+        # A clip that was let through the operator's cap is still asked for after the cap stops the
+        # film: it was counted as one of the clips the turn may start. Not so after the budget.
+        self._capped_only = False
         self.ledger: dict[str, str] = {}
         try:
             raw = json.loads(self.ledger_path.read_text(encoding="utf-8"))
@@ -215,19 +225,22 @@ class Film:
         except OSError:
             pass                        # the next turn uploads the picture again; nothing is lost
 
-    async def _call(self, name: str, args: dict, after_stop: bool = False) -> dict:
+    async def _call(self, name: str, args: dict, after_stop: bool = False, admitted: bool = False) -> dict:
         """One tool call, after the one before it has answered. A budget refusal stops the film.
         `after_stop` is for asking after a job that was already started: what was paid for is still
-        collected once the film has stopped."""
+        collected once the film has stopped. `admitted` is a clip the operator's cap counted in: it is
+        still asked for when the cap, and nothing else, has stopped the film since. Looked at when the
+        call's turn comes, not when it joined the queue."""
         if self._lock is None:
             self._lock = asyncio.Lock()
         async with self._lock:
-            if self.stopped and not after_stop:
+            if self.stopped and not (after_stop or (admitted and self._capped_only)):
                 raise MediaStopped(f"Not sent. {self.stopped}")
             try:
                 return await asyncio.to_thread(self.server.tool, name, args)
             except RuntimeError as e:
                 if BUDGET_MARK in str(e):
+                    self._capped_only = False
                     self.stopped = (f"The session's media budget was reached, so the film was stopped: {e} "
                                     f"Made in this turn before that: {self.made['images']} pictures and "
                                     f"{self.made['clips']} clips, which are kept.")
@@ -298,9 +311,17 @@ class Film:
     async def _can_finish(self) -> None:
         """Before the first clip: the storyboard's clips against what the session has left. Checked once,
         and only when both the price of a clip and the session's limit are known."""
-        if self._checked:
-            return
-        self._checked = True
+        # ViMax starts its clips together. Every one of them waits here for the one answer, so none is
+        # asked of the media server while the film is still being held against the budget.
+        if self._check_lock is None:
+            self._check_lock = asyncio.Lock()
+        async with self._check_lock:
+            if self._checked:
+                return
+            await self._hold_against_budget()
+            self._checked = True
+
+    async def _hold_against_budget(self) -> None:
         # ViMax hands its progress on every tenth of a second, and it counts its clips in the moment
         # before it starts them: long enough for that count to have arrived before it is read.
         await self.sleep(0.3)
@@ -321,6 +342,7 @@ class Film:
                             f"${need:.2f} at ${float(unit):.2f} a clip, and this session has ${left:.2f} of its "
                             f"${budget:.2f} media budget left, which covers {fit}. No clip was rendered. "
                             f"A storyboard of {fit} clips or fewer would fit.")
+            self._checked = True
             raise MediaStopped(self.stopped)
 
     async def video(self, prompt: str, reference_image_paths: list | None = None, progress=None) -> bytes:
@@ -338,13 +360,30 @@ class Film:
         if len(refs) > 1:
             self._say("Clips are started from their first frame only: the media server takes one picture for a "
                       "clip, so the last frame ViMax drew for a shot is not sent.")
+        # counted where it is asked for, with nothing awaited between the look and the count, so clips
+        # ViMax starts together cannot each see room for one more
+        if self.max_clips is not None and self.started_clips >= self.max_clips:
+            if not self.stopped:
+                self._capped_only = True
+                self.stopped = (f"This instance lets one turn start {self.max_clips} clip{'' if self.max_clips == 1 else 's'} "
+                                f"(HR_VIMAX_MAX_CLIPS), and the film needs more, so it was stopped. The "
+                                f"{self.max_clips} already started are collected and kept.")
+            raise MediaStopped(self.stopped)
+        self.started_clips += 1
         if progress is not None:
             progress("video_create", "Asking the media server for the clip", {"seconds": args["seconds"]})
-        job = await self._call("generate_video", args)
+        job = await self._call("generate_video", args, admitted=True)
         med = await self._wait(job, VIDEO_POLL_S, _video_wait(), "this clip", progress)
         data = await asyncio.to_thread(self.server.fetch, med)
         self.made["clips"] += 1
         return data
+
+
+def max_clips() -> int | None:
+    """The operator's cap on the clips one turn may start, or None for no cap. A value that is not a
+    whole number of zero or more is no cap, said nowhere: a typo must not stop every film."""
+    raw = (os.environ.get("HR_VIMAX_MAX_CLIPS") or "").strip()
+    return int(raw) if raw.isdigit() else None
 
 
 def _video_wait() -> float:
