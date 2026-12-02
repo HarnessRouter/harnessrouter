@@ -117,6 +117,15 @@ def save_history(cwd: pathlib.Path, sid: str, history: list) -> None:
 
 
 # ── ViMax, as it is, with what a turn on this base needs ──────────────────────────────────────
+# ViMax's workflow prompt names three workflows and has the model ask which one. The novel one needs an
+# embedding model and a reranker this base does not have (its tool is in ALWAYS_WITHHELD), so a person
+# who answered "novel2video" would be led to a tool that is not there (hr-verify run 2026-12-02-vimax-film:
+# the first reply of a new harness offered all three).
+NO_NOVEL = ("Two workflows are available in this installation: `idea2video` and `script2video`. `novel2video` "
+            "is not available here: do not offer it, and if it is asked for, say it is not available here "
+            "and offer the other two.")
+
+
 class Instructions:
     """ViMax's own prompt builder, with the harness's instructions as one more part of the system
     prompt. Everything else is ViMax's: the loop calls `build_parts` and `trace`, and both are passed on."""
@@ -126,11 +135,13 @@ class Instructions:
 
     def build_parts(self, user_input: str) -> list:
         parts = list(self._inner.build_parts(user_input))
+        # before the person's request, which ViMax keeps last and leaves out of the system prompt
+        at = next((i for i, p in enumerate(parts) if getattr(p, "id", "") == "request.user"), len(parts))
+        new = [self._part("harness.base", "This installation", NO_NOVEL, "stable", "workflow", True)]
         if self._text:
-            # before the person's request, which ViMax keeps last and leaves out of the system prompt
-            at = next((i for i, p in enumerate(parts) if getattr(p, "id", "") == "request.user"), len(parts))
-            parts.insert(at, self._part("harness.instructions", "Instructions from the owner of this agent",
-                                        self._text, "stable", "agent", True))
+            new.append(self._part("harness.instructions", "Instructions from the owner of this agent",
+                                  self._text, "stable", "agent", True))
+        parts[at:at] = new
         return parts
 
     def __getattr__(self, name):
