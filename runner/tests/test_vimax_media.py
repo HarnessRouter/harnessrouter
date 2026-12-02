@@ -375,6 +375,39 @@ def test_a_film_that_cannot_be_finished_is_not_started(tmp_path):
     assert fake.called("generate_image") == []
 
 
+def test_the_count_is_read_after_vimax_has_had_time_to_hand_it_on(tmp_path):
+    """ViMax forwards its progress every tenth of a second, and counts its clips just before it starts
+    them: a clip whose frames are already on disk asks at once, and must not be let through uncounted."""
+    fake = Fake()
+    fake.caps["session"]["spent_usd"] = 24.0
+    waits: list[float] = []
+
+    async def arrives_meanwhile(s):
+        waits.append(s)
+        f.progress("video_clips_start", {"shot_count": 3})      # what the driver does when the event reaches it
+        await asyncio.sleep(0)
+
+    f = vm.Film(vm.MediaServer(URL, {}, fake.send), tmp_path / "media.json", sleep=arrives_meanwhile)
+    with pytest.raises(vm.MediaStopped):
+        run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert waits and waits[0] >= 0.2 and fake.called("generate_video") == []
+
+
+def test_the_film_is_held_against_the_budget_once_and_not_for_every_clip(tmp_path):
+    fake = Fake()
+    waits: list[float] = []
+
+    async def sleep(s):
+        waits.append(s)
+        await asyncio.sleep(0)
+
+    f = vm.Film(vm.MediaServer(URL, {}, fake.send), tmp_path / "media.json", sleep=sleep)
+    frame = saved(tmp_path, "f.png", png(1))
+    for i in range(3):
+        run(f.video(f"shot {i}", [frame]))
+    assert waits.count(0.3) == 1 and len(fake.called("generate_video")) == 3
+
+
 def test_clips_already_on_disk_are_not_counted_against_what_is_left(tmp_path):
     f, fake = film(tmp_path)
     fake.caps["session"]["spent_usd"] = 9.0

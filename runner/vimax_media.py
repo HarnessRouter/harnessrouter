@@ -301,6 +301,9 @@ class Film:
         if self._checked:
             return
         self._checked = True
+        # ViMax hands its progress on every tenth of a second, and it counts its clips in the moment
+        # before it starts them: long enough for that count to have arrived before it is read.
+        await self.sleep(0.3)
         caps = await self._capabilities()
         row = next((c for c in caps.get("capabilities") or []
                     if isinstance(c, dict) and c.get("name") == "image_to_video"), {})
