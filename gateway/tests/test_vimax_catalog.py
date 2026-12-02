@@ -27,7 +27,8 @@ def test_the_catalog_entry():
     entry = A._BASE_CATALOG["vimax"]
     assert entry["backend"] == "vimax" and entry["label"] == "ViMax" and entry["status"] == "ready"
     ids = [t[0] for t in entry["tools"]]
-    assert {"vimax_narrative_planning", "vimax_novel_planning", "vimax_render_video"} <= set(ids)
+    assert {"vimax_narrative_planning", "vimax_render_video"} <= set(ids)
+    assert "vimax_novel_planning" not in ids       # the driver withholds it: its models have no route here
     assert "run_shell" not in ids                         # withheld on every turn, so there is no switch for it
     assert len(ids) == len(set(ids))
     assert entry["tool_enforcement"] == "hard"

@@ -22479,13 +22479,14 @@ _BASE_CATALOG: dict[str, dict] = {
         # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
         # and workflow parts (runner/vimax_driver.py Instructions): this base reads no instruction file
         # from the workspace.
-        "system_prompt": ("You make short films from an idea, a script or a novel. Ask what you need to "
+        "system_prompt": ("You make short films from an idea or a script. Ask what you need to "
                           "know before you plan, keep the person's own words for the story, and say "
                           "plainly what each step produced."),
         # ViMax's own tool names (agent_runtime/tools.py and its three pipeline tools), the ids a
-        # disable carries. Its shell tool is not listed: it is withheld on every turn. The three
+        # disable carries. Its shell tool and its novel-planning tool are not listed: both are withheld
+        # on every turn (the novel tool's embedding model and reranker have no route here). The two
         # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
-        "tools": [("vimax_narrative_planning", "Plan a Story"), ("vimax_novel_planning", "Plan from a Novel"),
+        "tools": [("vimax_narrative_planning", "Plan a Story"),
                   ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
                   ("write_json", "Write JSON"), ("list_files", "List Files"), ("glob_files", "Glob"),
                   ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),

@@ -1,0 +1,515 @@
+"""ViMax's pictures and clips through the gateway's media server (runner/vimax_media.py).
+
+No media server and no provider is called: `Fake` stands where the wire is and answers as the
+gateway's media server does (its tool results, its file routes, its budget refusal in the gateway's
+own words). Most of this file needs nothing of ViMax; the last tests, which hand ViMax's own result
+classes back to its own adapter module, are skipped where ViMax is not installed.
+
+  the media server is found among a harness's MCP servers by its address, with the turn's credential
+  a still: its prompt and size, one reference as from_image, several as from_images in order, and
+      more than the media server takes refused with none dropped
+  a reference picture is found by its content: one this module fetched is never uploaded, one it has
+      not seen is uploaded once, and what it learned is there for the next turn
+  no two tool calls overlap, however many ViMax starts at once
+  a clip: started from its first frame, at a length the model renders, asked after until it lands
+  at the session's budget the film stops: nothing more is sent, and a clip already paid for is collected
+  a film that cannot be finished on what the session has left is not started
+"""
+import asyncio
+import hashlib
+import json
+import os
+import pathlib
+import re
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+import vimax_media as vm  # noqa: E402
+
+URL = "https://gateway.example/v1/mcp/media"
+TOKEN = "hrs_the-turns-credential"
+BUDGET_REFUSAL = ("This video has already cost $25.00, which is the $25.00 limit for one session. Nothing was "
+                  "generated. Ask the person whether to carry on — you cannot raise the limit yourself.")
+
+
+def png(seed: int) -> bytes:
+    return b"\x89PNG\r\n\x1a\n" + bytes([seed]) * 40
+
+
+class Fake:
+    """The media server's wire. Records every request, counts the tool calls in flight, and can be told
+    to refuse for budget from the Nth generation on."""
+
+    def __init__(self):
+        self.requests: list[tuple[str, str]] = []
+        self.tools: list[tuple[str, dict]] = []
+        self.files: dict[str, bytes] = {}
+        self.jobs: dict[str, dict] = {}
+        self.in_flight = self.most_in_flight = 0
+        self.refuse_from: int | None = None          # the index of the first generation refused for budget
+        self.generations = 0
+        self.polls_until_ready = 2
+        self.fail_job = ""                           # an error for every clip
+        self.caps = {"capabilities": [
+            {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10]}},
+            {"name": "image_to_video", "available": True, "limits": {"durations_s": [5, 10]},
+             "estimated_usd_per_unit": 2.0}],
+            "session": {"budget_usd": 25.0, "spent_usd": 0.0}}
+        self.auth_seen: set[str] = set()
+        self.statuses: list[int] = []                # forced HTTP statuses for the next file requests
+        self._lock = threading.Lock()
+        self._n = 0
+
+    def _id(self, prefix: str) -> str:
+        self._n += 1
+        return f"{prefix}{self._n:016x}" if prefix == "med_" else f"{prefix}{self._n}"
+
+    def _result(self, obj=None, error: str = ""):
+        text = error or json.dumps(obj)
+        return 200, {}, json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+            "content": [{"type": "text", "text": text}], "isError": bool(error)}}).encode()
+
+    def send(self, method, url, headers, body, timeout):
+        self.requests.append((method, url))
+        self.auth_seen.add(headers.get("Authorization", ""))
+        if url == URL:
+            with self._lock:
+                self.in_flight += 1
+                self.most_in_flight = max(self.most_in_flight, self.in_flight)
+            try:
+                time.sleep(0.01)
+                params = json.loads(body)["params"]
+                return self._tool(params["name"], params["arguments"])
+            finally:
+                with self._lock:
+                    self.in_flight -= 1
+        if self.statuses:
+            status = self.statuses.pop(0)
+            if status != 200:
+                return status, {"retry-after": "1"}, json.dumps({"error": {"message": f"refused {status}"}}).encode()
+        if method == "GET":
+            data = self.files.get(url.rsplit("/", 1)[-1])
+            return (200, {}, data) if data else (404, {}, b"{}")
+        med = self._id("med_")
+        self.files[med] = body
+        return 200, {}, json.dumps({"media_id": med, "kind": "image"}).encode()
+
+    def _tool(self, name, args):
+        self.tools.append((name, args))
+        if name == "list_capabilities":
+            return self._result(self.caps)
+        if name in ("generate_image", "generate_video"):
+            self.generations += 1
+            if self.refuse_from is not None and self.generations > self.refuse_from:
+                return self._result(error=BUDGET_REFUSAL)
+            jid = self._id("mjob_")
+            if name == "generate_image":
+                med = self._id("med_")
+                self.files[med] = png(self._n) + b"made by the server"     # never the bytes of a test's own picture
+                self.jobs[jid] = {"status": "succeeded", "media_id": med}
+                return self._result({"job_id": jid, "status": "succeeded", "media_id": med})
+            self.jobs[jid] = {"status": "running", "polls": 0}
+            return self._result({"job_id": jid, "status": "running"})
+        if name == "check_jobs":
+            rows = []
+            for jid in args["job_ids"]:
+                job = self.jobs[jid]
+                job["polls"] = job.get("polls", 0) + 1
+                if job["status"] == "running" and job["polls"] >= self.polls_until_ready:
+                    if self.fail_job:
+                        job.update(status="failed", error=self.fail_job)
+                    else:
+                        med = self._id("med_")
+                        self.files[med] = b"\x00\x00\x00\x18ftypmp42" + bytes([self._n]) * 30
+                        job.update(status="succeeded", media_id=med)
+                rows.append({"job_id": jid, **{k: v for k, v in job.items() if k != "polls"}})
+            return self._result({"jobs": rows})
+        return self._result(error=f"no tool called {name}")
+
+    def called(self, name: str) -> list[dict]:
+        return [a for n, a in self.tools if n == name]
+
+
+async def no_sleep(_s):
+    await asyncio.sleep(0)
+
+
+def film(tmp_path, fake=None, notices=None):
+    fake = fake or Fake()
+    f = vm.Film(vm.MediaServer(URL, {"Authorization": f"Bearer {TOKEN}"}, fake.send), tmp_path / "media.json",
+                notice=(notices.append if notices is not None else None), sleep=no_sleep)
+    return f, fake
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def saved(tmp_path, name: str, data: bytes) -> str:
+    p = tmp_path / name
+    p.write_bytes(data)
+    return str(p)
+
+
+# ── finding the media server ──────────────────────────────────────────────────────────────────
+def test_the_media_server_is_the_one_at_the_gateways_media_address_with_the_turns_credential():
+    servers = [{"name": "media", "url": "https://other.example/mcp", "auth": "x"},
+               {"name": "weather", "url": "https://w.example/v1/mcp/weather"},
+               {"name": "films", "url": URL + "/", "auth": TOKEN, "headers": {"X-A": "1"}}]
+    assert vm.find_server(servers) == {"url": URL, "headers": {"Authorization": f"Bearer {TOKEN}", "X-A": "1"}}
+    assert vm.find_server(servers[:2]) is None and vm.find_server(None) is None
+    assert vm.find_server([{"url": URL, "auth": "Bearer " + TOKEN}])["headers"] == {"Authorization": "Bearer " + TOKEN}
+    assert vm.find_server([{"url": URL, "auth": TOKEN, "enabled": False}]) is None
+    assert vm.find_server([{"url": "https://gateway.example/v1/mcp/media-other", "auth": TOKEN}]) is None
+    assert vm.find_server([{"command": "media"}, "media", {"url": ""}]) is None
+
+
+# ── a still ───────────────────────────────────────────────────────────────────────────────────
+def test_a_still_is_one_tool_call_and_the_bytes_behind_its_id(tmp_path):
+    f, fake = film(tmp_path)
+    data = run(f.image("a lighthouse at dusk", size="1600x900"))
+    assert fake.called("generate_image") == [{"prompt": "a lighthouse at dusk", "size": "1600x900"}]
+    med = next(iter(fake.files))
+    assert data == fake.files[med] and ("GET", f"{URL}/files/{med}") in fake.requests
+    assert fake.auth_seen == {f"Bearer {TOKEN}"}
+    assert f.made == {"images": 1, "clips": 0}
+
+
+@pytest.mark.parametrize("size", [None, "", "512", "wide", "1600x900\n", "16000000x9"])
+def test_a_size_that_is_not_one_is_not_sent(tmp_path, size):
+    f, fake = film(tmp_path)
+    run(f.image("p", size=size))
+    assert fake.called("generate_image") == [{"prompt": "p"}]
+
+
+def test_a_picture_this_module_fetched_is_named_by_its_id_and_never_uploaded(tmp_path):
+    f, fake = film(tmp_path)
+    portrait = run(f.image("her, front view"))
+    med = next(iter(fake.files))
+    path = saved(tmp_path, "front.png", portrait)        # ViMax saves what it was handed, then names the path
+    run(f.image("her, side view", [path]))
+    assert fake.called("generate_image")[1] == {"prompt": "her, side view", "from_image": med}
+    assert not [r for r in fake.requests if r == ("POST", f"{URL}/files")]
+
+
+def test_a_picture_it_has_not_seen_is_uploaded_once_however_often_it_is_named(tmp_path):
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "new_camera.png", png(7))     # cut out of a clip by ViMax: never fetched
+    run(f.image("one", [frame]))
+    run(f.image("two", [frame]))
+    copy = saved(tmp_path, "copy.png", png(7))            # the same picture under another name
+    run(f.image("three", [copy]))
+    uploads = [r for r in fake.requests if r == ("POST", f"{URL}/files")]
+    assert len(uploads) == 1
+    assert len({a["from_image"] for a in fake.called("generate_image")}) == 1
+
+
+def test_several_references_are_named_in_order_and_one_too_many_is_refused_with_none_dropped(tmp_path):
+    f, fake = film(tmp_path)
+    paths = [saved(tmp_path, f"r{i}.png", png(10 + i)) for i in range(7)]
+    run(f.image("her in that kitchen", paths[:6]))
+    args = fake.called("generate_image")[0]
+    assert "from_image" not in args and len(args["from_images"]) == 6
+    assert [fake.files[m] for m in args["from_images"]] == [png(10 + i) for i in range(6)]
+    before = len(fake.requests)
+    with pytest.raises(RuntimeError) as e:
+        run(f.image("too many", paths))
+    assert "7 reference pictures" in str(e.value) and "takes 6" in str(e.value)
+    assert len(fake.requests) == before                   # nothing uploaded, nothing asked
+
+
+def test_what_was_learned_is_there_for_the_next_turn_and_a_damaged_record_is_not_believed(tmp_path):
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(3))
+    run(f.image("one", [frame]))
+    ledger = json.loads((tmp_path / "media.json").read_text())
+    assert ledger[hashlib.sha256(png(3)).hexdigest()] in fake.files
+    again, _ = film(tmp_path, fake)                        # a new process, the same session
+    run(again.image("two", [frame]))
+    assert len([r for r in fake.requests if r == ("POST", f"{URL}/files")]) == 1
+    # the file is in the workspace, where ViMax's tools can write: only an entry of the right shape is read
+    (tmp_path / "media.json").write_text(json.dumps({
+        hashlib.sha256(png(4)).hexdigest(): "../../other-session/med_0000000000000001",
+        "not-a-hash": "med_0000000000000002", hashlib.sha256(png(5)).hexdigest(): "med_00000000000000aa"}))
+    third, _ = film(tmp_path, fake)
+    assert third.ledger == {hashlib.sha256(png(5)).hexdigest(): "med_00000000000000aa"}
+    for bad in ("[]", "not json", ""):
+        (tmp_path / "media.json").write_text(bad)
+        assert film(tmp_path, fake)[0].ledger == {}
+
+
+def test_however_many_vimax_starts_at_once_no_two_tool_calls_overlap(tmp_path):
+    f, fake = film(tmp_path)
+    frame = saved(tmp_path, "f.png", png(9))
+
+    async def burst():
+        return await asyncio.gather(*[f.image(f"still {i}") for i in range(6)],
+                                    *[f.video(f"clip {i}", [frame]) for i in range(4)])
+
+    out = run(burst())
+    assert len(out) == 10 and all(out)
+    assert fake.most_in_flight == 1
+    assert len(fake.called("generate_image")) == 6 and len(fake.called("generate_video")) == 4
+
+
+# ── a clip ────────────────────────────────────────────────────────────────────────────────────
+def test_a_clip_starts_from_its_first_frame_and_is_asked_after_until_it_lands(tmp_path):
+    notices: list[str] = []
+    f, fake = film(tmp_path, notices=notices)
+    first, last = saved(tmp_path, "first.png", png(1)), saved(tmp_path, "last.png", png(2))
+    seen: list[tuple] = []
+    clip = run(f.video("she turns to the window", [first, last], progress=lambda *a: seen.append(a)))
+    args = fake.called("generate_video")[0]
+    assert args == {"prompt": "she turns to the window", "aspect": "16:9", "seconds": 5.0,
+                    "from_image": args["from_image"]}
+    assert fake.files[args["from_image"]] == png(1)
+    assert png(2) not in fake.files.values()               # the last frame is not sent anywhere
+    assert len(fake.called("check_jobs")) == fake.polls_until_ready
+    assert clip.startswith(b"\x00\x00\x00\x18ftyp") and f.made["clips"] == 1
+    assert [s[0] for s in seen][:2] == ["video_create", "video_status"]
+    run(f.video("again", [first, last]))
+    assert len(notices) == 1 and "first frame only" in notices[0]     # said once, not per clip
+
+
+def test_a_clip_with_no_picture_is_made_from_its_prompt(tmp_path):
+    f, fake = film(tmp_path)
+    run(f.video("a wide shot of the harbour"))
+    assert "from_image" not in fake.called("generate_video")[0]
+
+
+def test_a_clip_the_media_server_could_not_make_fails_with_its_reason(tmp_path):
+    f, fake = film(tmp_path)
+    fake.fail_job = "kling-v3 refused the frame"
+    with pytest.raises(RuntimeError) as e:
+        run(f.video("p", [saved(tmp_path, "f.png", png(1))]))
+    assert "kling-v3 refused the frame" in str(e.value) and not isinstance(e.value, vm.MediaStopped)
+    assert not f.stopped                                    # one failed clip is not the budget
+
+
+def test_a_clip_that_never_lands_stops_being_asked_after(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIMAX_VIDEO_QUERY_TIMEOUT_SECONDS", "40")
+    f, fake = film(tmp_path)
+    fake.polls_until_ready = 10 ** 6
+    with pytest.raises(RuntimeError) as e:
+        run(f.video("p"))
+    assert "was not ready after 40 s" in str(e.value)
+    assert len(fake.called("check_jobs")) == 4              # every 10 s
+
+
+@pytest.mark.parametrize("limits,seconds", [
+    ({}, 5.0), ({"durations_s": [4, 8]}, 8.0), ({"durations_s": [10, 5]}, 5.0), ({"durations_s": [3, 4]}, 4.0),
+    ({"duration_min_s": 6}, 6.0), ({"duration_max_s": 4}, 4.0), ({"duration_min_s": 2, "duration_max_s": 12}, 5.0),
+    ({"durations_s": ["five"]}, 5.0),
+])
+def test_the_length_asked_for_is_one_the_model_renders(limits, seconds):
+    assert vm.clip_seconds(limits) == seconds
+
+
+# ── the budget ────────────────────────────────────────────────────────────────────────────────
+def test_the_words_this_looks_for_are_the_gateways_own():
+    """The stop is recognised by a phrase of the media server's refusal: held to the gateway's source,
+    so a reworded refusal fails here and not on a film."""
+    app = pathlib.Path(__file__).resolve().parents[2] / "gateway" / "app.py"
+    if not app.is_file():
+        pytest.skip("the gateway's source is not beside the runner here")
+    src = app.read_text(encoding="utf-8")
+    at = src.index("if spent >= media_plane.SESSION_BUDGET_USD:")
+    assert vm.BUDGET_MARK in re.sub(r'"\s*f?"', "", src[at:at + 700])
+    assert vm.BUDGET_MARK in BUDGET_REFUSAL
+
+
+def test_at_the_budget_the_film_stops_and_nothing_more_is_sent(tmp_path):
+    f, fake = film(tmp_path)
+    fake.refuse_from = 2
+    frame = saved(tmp_path, "f.png", png(1))
+    run(f.image("one"))
+    run(f.image("two"))
+    with pytest.raises(vm.MediaStopped) as e:
+        run(f.image("three"))
+    assert "media budget was reached" in str(e.value) and "2 pictures and 0 clips, which are kept" in str(e.value)
+    assert "$25.00" in str(e.value)                         # the media server's own sentence is in it
+    before = list(fake.requests)
+    for again in (f.image("four"), f.image("five", [saved(tmp_path, "new.png", png(8))]), f.video("six", [frame])):
+        with pytest.raises(vm.MediaStopped) as e2:
+            run(again)
+        assert str(e2.value).startswith("Not sent.")
+    assert fake.requests == before                          # not a tool call, not an upload
+
+
+def test_a_clip_already_started_is_still_collected_after_the_stop(tmp_path):
+    f, fake = film(tmp_path)
+    fake.refuse_from = 1
+    fake.polls_until_ready = 3
+    frame = saved(tmp_path, "f.png", png(1))
+
+    async def both():
+        clip = asyncio.ensure_future(f.video("the one already paid for", [frame]))
+        while not fake.called("generate_video"):
+            await asyncio.sleep(0.005)
+        with pytest.raises(vm.MediaStopped):
+            await f.image("the one that meets the budget")
+        return await clip
+
+    clip = run(both())
+    assert clip.startswith(b"\x00\x00\x00\x18ftyp") and f.stopped and f.made["clips"] == 1
+
+
+def test_a_film_that_cannot_be_finished_is_not_started(tmp_path):
+    f, fake = film(tmp_path)
+    fake.caps["session"]["spent_usd"] = 9.0                 # $16 left, $2 a clip: 8 fit
+    f.progress("video_clips_start", {"shot_count": 12})
+    frame = saved(tmp_path, "f.png", png(1))
+    with pytest.raises(vm.MediaStopped) as e:
+        run(f.video("shot 0", [frame]))
+    said = str(e.value)
+    assert "was not started" in said and "12 clips" in said and "$24.00" in said and "$16.00" in said
+    assert "covers 8" in said and "No clip was rendered" in said
+    assert fake.called("generate_video") == [] and not [r for r in fake.requests if r == ("POST", f"{URL}/files")]
+    with pytest.raises(vm.MediaStopped):
+        run(f.image("a still after that"))                  # the stop is the film's, not the clip's
+    assert fake.called("generate_image") == []
+
+
+def test_clips_already_on_disk_are_not_counted_against_what_is_left(tmp_path):
+    f, fake = film(tmp_path)
+    fake.caps["session"]["spent_usd"] = 9.0
+    f.progress("video_clips_start", {"shot_count": 12})
+    for _ in range(4):
+        f.progress("video_clip_exists", {"shot_idx": 0})   # an earlier turn rendered four
+    assert f.shots == 8
+    run(f.video("shot 4", [saved(tmp_path, "f.png", png(1))]))
+    assert len(fake.called("generate_video")) == 1
+
+
+@pytest.mark.parametrize("change", ["no price", "no session", "no count", "odd session"])
+def test_without_a_price_a_limit_or_a_count_the_film_is_not_held_back(tmp_path, change):
+    f, fake = film(tmp_path)
+    fake.caps["session"]["spent_usd"] = 24.0
+    if change != "no count":
+        f.progress("video_clips_start", {"shot_count": 12})
+    if change == "no price":
+        del fake.caps["capabilities"][1]["estimated_usd_per_unit"]
+    if change == "no session":
+        del fake.caps["session"]
+    if change == "odd session":
+        fake.caps["session"] = {"budget_usd": "plenty"}
+    run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert len(fake.called("generate_video")) == 1          # the hard stop at the budget is still there
+    assert len(fake.called("list_capabilities")) == 1       # asked once for the whole film
+
+
+def test_progress_that_says_nothing_about_the_film_is_ignored(tmp_path):
+    f, _ = film(tmp_path)
+    f.progress("video_clip_exists", {})                     # before any count: nothing to take from
+    f.progress("frame_done", {"shot_count": 99})
+    assert f.shots is None
+    f.progress("video_clips_start", {"shot_count": "many"})
+    assert f.shots is None
+    f.progress("video_clips_start", {"shot_count": 1})
+    f.progress("video_clip_exists", {})
+    f.progress("video_clip_exists", {})
+    assert f.shots == 0
+
+
+# ── the wire ──────────────────────────────────────────────────────────────────────────────────
+def test_told_to_come_back_it_comes_back_and_then_gives_up_with_the_servers_sentence(tmp_path, monkeypatch):
+    waits: list[float] = []
+    monkeypatch.setattr(vm.time, "sleep", lambda s: waits.append(s) if s >= 1 else None)   # the fake's own pause is not a wait
+    f, fake = film(tmp_path)
+    fake.statuses = [429, 200]
+    run(f.image("one", [saved(tmp_path, "a.png", png(1))]))
+    assert waits == [1.0]
+    fake.statuses = [429, 429, 429]
+    del waits[:]
+    with pytest.raises(RuntimeError) as e:
+        run(f.image("two", [saved(tmp_path, "b.png", png(2))]))
+    assert "could not be given to the media server: refused 429" in str(e.value)
+    assert waits == [1.0, 1.0, 1.0]                         # asked three times in all, and no more
+    fake.statuses = [413]
+    with pytest.raises(RuntimeError) as e:
+        run(f.image("three", [saved(tmp_path, "c.png", png(3))]))
+    assert "refused 413" in str(e.value)
+
+
+def test_an_answer_that_is_not_the_media_servers_is_a_sentence_and_never_a_crash(tmp_path):
+    for status, body in ((500, b"oops"), (200, b"not json"), (200, b"{}"), (401, b'{"error": {"message": "expired"}}'),
+                         (200, json.dumps({"result": {"content": [{"type": "text", "text": "plain words"}]}}).encode())):
+        server = vm.MediaServer(URL, {}, lambda *a, status=status, body=body: (status, {}, body))
+        with pytest.raises(RuntimeError) as e:
+            server.tool("generate_image", {"prompt": "p"})
+        assert "media server" in str(e.value)
+    server = vm.MediaServer(URL, {}, lambda *a: (404, {}, b"{}"))
+    with pytest.raises(RuntimeError) as e:
+        server.fetch("med_0000000000000001")
+    assert "could not be fetched" in str(e.value)
+
+
+def test_the_credential_is_in_no_sentence_this_raises(tmp_path):
+    f, fake = film(tmp_path)
+    fake.refuse_from = 0
+    said = []
+    for coro in (f.image("one"), f.image("two")):
+        with pytest.raises(RuntimeError) as e:
+            run(coro)
+        said.append(str(e.value))
+    fake.statuses = [403]
+    g, _ = film(tmp_path / "x", fake)
+    with pytest.raises(RuntimeError) as e:
+        run(g._media_id(saved(tmp_path, "a.png", png(1))))
+    said.append(str(e.value))
+    assert len(said) == 3 and TOKEN not in json.dumps(said)
+    for written in tmp_path.rglob("media.json"):
+        assert TOKEN not in written.read_text()
+
+
+# ── with ViMax's own classes ──────────────────────────────────────────────────────────────────
+def _vimax():
+    import vimax_driver as drv
+    src = os.environ.get("HR_VIMAX_SRC", "") or drv.source_dir()
+    if not src or not (pathlib.Path(src) / "agent_runtime" / "loop.py").is_file():
+        pytest.skip("ViMax is not here: it is installed in a venv of its own (or name a tree in HR_VIMAX_SRC)")
+    _rt, _prompts, adapters = drv.load_vimax(src)
+    return drv, adapters
+
+
+def test_vimaxs_render_tool_is_handed_generators_whose_results_it_can_save(tmp_path):
+    drv, adapters = _vimax()
+    f, fake = film(tmp_path)
+    try:
+        vm.connect(adapters, f, *drv.media_classes())
+        image, video = adapters._build_image_generator(), adapters._build_video_generator()
+        from tools.protocols import ImageGenerator, VideoGenerator
+        assert isinstance(image, ImageGenerator) and isinstance(video, VideoGenerator)     # ViMax's own contracts
+
+        async def make():
+            front = await image.generate_single_image(prompt="her, front view")
+            front.save(str(tmp_path / "front.png"))
+            side = await image.generate_single_image(prompt="side", reference_image_paths=[str(tmp_path / "front.png")],
+                                                     size="1600x900")
+            side.save(str(tmp_path / "side.png"))
+            clip = await video.generate_single_video(prompt="she turns", reference_image_paths=[str(tmp_path / "side.png")],
+                                                     progress=None)
+            clip.save(str(tmp_path / "video.mp4"))
+
+        run(make())
+    finally:
+        drv.refuse_media(adapters)
+    stills = fake.called("generate_image")
+    assert (tmp_path / "front.png").read_bytes() == fake.files[stills[1]["from_image"]]     # saved as fetched, found by content
+    assert stills[1]["size"] == "1600x900"
+    assert (tmp_path / "side.png").read_bytes() == fake.files[fake.called("generate_video")[0]["from_image"]]
+    assert (tmp_path / "video.mp4").read_bytes().startswith(b"\x00\x00\x00\x18ftyp")
+    assert not [r for r in fake.requests if r == ("POST", f"{URL}/files")]
+
+
+def test_a_vimax_without_the_two_builders_is_not_connected():
+    class Other:
+        _build_image_generator = staticmethod(lambda: None)
+    with pytest.raises(RuntimeError) as e:
+        vm.connect(Other, None, object, object)
+    assert "_build_video_generator" in str(e.value)

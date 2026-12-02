@@ -2,7 +2,8 @@
 
 ViMax (github.com/HKUDS/ViMax, MIT) plans and renders a film from an idea, a script or a novel. Its
 loop asks a model which of its tools to run next: its own file, memory and todo tools, and three that
-each run a whole pipeline (narrative planning, novel planning, render).
+each run a whole pipeline (narrative planning, novel planning, render). Novel planning is not offered
+on this base (see the driver).
 
 What the runner needs to know about it, kept in one place: its providers and default model, the venv
 its driver runs in and where ViMax's source is, how one turn's job is built, and how the session is
@@ -14,10 +15,12 @@ the loopback relay and its placeholder, in the ENVIRONMENT, where the runner fin
 (_relay_served_model, _relay_usage): ViMax reports no usage of its own, so the relay's count of what
 the provider said is the turn's.
 
-IMAGES AND VIDEO ARE NOT CONNECTED YET. ViMax's generators reach providers this instance holds no
-connection for, and its image and video keys fall back to the model's key, which here is the relay's
-placeholder. The driver replaces both builders with a refusal, so a render ends with a sentence and
-nothing is sent anywhere.
+IMAGES AND VIDEO COME FROM THE GATEWAY'S MEDIA SERVER, when the harness has it connected
+(runner/vimax_media.py). ViMax's own generators reach providers this instance holds no connection
+for, and its image and video keys fall back to the model's key, which here is the relay's
+placeholder, so they are never built. The media server's address and the turn's credential for it
+travel in the job, as every MCP server's do for a driver base. Without the media server a render ends
+with a sentence and nothing is sent anywhere.
 """
 from __future__ import annotations
 
@@ -25,6 +28,8 @@ import json
 import os
 import pathlib
 import re
+
+import vimax_media
 
 # The providers ViMax's client can be pointed at: OpenAI chat completions on a base address.
 PROVIDERS = {"openai", "openai-api", "tokenrouter"}
@@ -61,13 +66,19 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     env["VIMAX_LLM_BASE_URL"] = relay_base
     env["VIMAX_LLM_API_KEY"] = token          # the placeholder; the route is found by it
     env["VIMAX_LLM_MODEL"] = model
+    # The media server is the one MCP server this base uses, and it is the driver that calls it, not
+    # ViMax's model: its address and the turn's credential for it go in the job (which travels in the
+    # process's environment), and it is not listed with the servers the turn runs without.
+    media = vimax_media.find_server(mcp_servers)
+    others = [s for s in (mcp_servers or []) if isinstance(s, dict) and (s.get("url") or s.get("command"))
+              and not (media and vimax_media.find_server([s]))]
     job = {"cwd": cwd, "src": SRC, "model": model, "prompt": prompt,
            "resume_session_id": resume_session_id or "",
+           "media": media,
            # ViMax has no MCP client. The driver names these in system/mcp_unavailable and the turn runs
            # without them, the remote-runtime precedent: a parameter accepted and dropped in silence is
            # the defect this repository has met before.
-           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp")} for s in (mcp_servers or [])
-                           if isinstance(s, dict) and (s.get("url") or s.get("command"))],
+           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp")} for s in others],
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
            "timeout_seconds": timeout_seconds, "agent_doc": agent_doc or "",
            "skills": [{"name": str(s.get("name") or "")} for s in (skills or []) if isinstance(s, dict)]}

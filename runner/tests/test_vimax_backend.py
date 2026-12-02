@@ -4,6 +4,7 @@
       names ViMax's own client reads; the connection's key is in neither the environment nor the job
   ViMax's own switches and second keys are taken out of the environment a harness set
   ViMax has no MCP client: the job carries the servers' names and nothing else of them
+  the gateway's media server is the exception: its address and the turn's credential go to the driver
   a provider this base cannot be pointed at, and a connection with no key, are refused before a process
   the session is found by its history file, and only by an id that is one
 """
@@ -68,6 +69,21 @@ def test_the_job_carries_an_mcp_servers_name_and_nothing_else_of_it():
     assert job["tools_disabled"] == ["memory_write"] and job["skills"] == [{"name": "pdf"}]
     assert (job["resume_session_id"], job["timeout_seconds"], job["agent_doc"]) == ("s1", 600, "Be brief.")
     assert (job["cwd"], job["model"], job["prompt"], job["src"]) == ("/ws", "m1", "a film", vb.SRC)
+
+
+def test_the_media_server_goes_to_the_driver_with_its_credential_and_is_not_one_the_turn_runs_without():
+    media = {"name": "media", "id": "mcp.media", "url": "https://gateway.example/v1/mcp/media", "auth": "hrs_turn-credential"}
+    servers = [{"name": "weather", "url": "https://mcp.example.com", "auth": "Bearer secret-token"}, media]
+    cmd, env, seen = build(mcp_servers=servers)
+    job = seen["job"]
+    assert job["media"] == {"url": "https://gateway.example/v1/mcp/media",
+                            "headers": {"Authorization": "Bearer hrs_turn-credential"}}
+    assert job["mcp_servers"] == [{"name": "weather"}]
+    assert "secret-token" not in json.dumps(job)
+    assert "hrs_turn-credential" not in " ".join(cmd)      # the job travels in the environment, not the command line
+    assert build(mcp_servers=servers[:1])[2]["job"]["media"] is None
+    assert build(mcp_servers=[{**media, "enabled": False}])[2]["job"] == {
+        **build()[2]["job"], "mcp_servers": [{"name": "media"}]}     # switched off: not used, and named as not used
 
 
 @pytest.mark.parametrize("kw", [{"provider": "anthropic"}, {"api_key": ""}, {"base_url": ""}])

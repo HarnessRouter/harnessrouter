@@ -198,10 +198,79 @@ def test_the_shell_tool_is_never_offered(tmp_path, monkeypatch):
     assert block["is_error"] is True and "Unknown tool" in block["content"]
 
 
-def test_the_three_pipeline_tools_are_offered(tmp_path):
-    llm = Script("ok")
-    turn(tmp_path, llm)
-    assert {"vimax_narrative_planning", "vimax_novel_planning", "vimax_render_video"} <= set(llm.seen[0]["tools"])
+def test_planning_and_rendering_are_offered_and_novel_planning_is_not(tmp_path):
+    """Novel planning needs an embedding model and a reranker no connection here serves: it is taken out
+    like a disabled tool, so the model is never told it exists and cannot run it by name."""
+    llm = Script(("call", "vimax_novel_planning", {"novel_path": "novel.txt"}), "done")
+    events, _ = turn(tmp_path, llm)
+    assert {"vimax_narrative_planning", "vimax_render_video"} <= set(llm.seen[0]["tools"])
+    assert "vimax_novel_planning" not in llm.seen[0]["tools"]
+    block = next(e for e in events if e["type"] == "user")["message"]["content"][0]
+    assert block["is_error"] is True and "Unknown tool" in block["content"]
+
+
+MEDIA = {"url": "https://gateway.example/v1/mcp/media", "headers": {"Authorization": "Bearer hrs_turn"}}
+
+
+def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(tmp_path):
+    sent: list[tuple] = []
+
+    def send(method, url, headers, body, timeout):
+        sent.append((method, url, headers.get("Authorization")))
+        return 200, {}, json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [
+            {"type": "text", "text": json.dumps({"job_id": "mjob_1", "status": "succeeded", "media_id": "med_" + "0" * 16})}]}}).encode() \
+            if method == "POST" else b"\x89PNG picture"
+
+    events: list[dict] = []
+    job = {"cwd": str(tmp_path), "src": SRC, "model": "m", "prompt": "hello", "media": MEDIA,
+           "mcp_servers": [{"name": "weather"}]}
+    result = drv.run_turn(job, emit=events.append, llm=Script("ok"), started=time.monotonic(), send=send)
+    assert result["subtype"] == "success"
+    from agent_runtime import vimax_adapters
+    try:
+        image = vimax_adapters._build_image_generator()
+        out = asyncio.run(image.generate_single_image(prompt="a lighthouse"))
+        out.save(str(tmp_path / "still.png"))
+    finally:
+        drv.refuse_media(vimax_adapters)
+    assert (tmp_path / "still.png").read_bytes() == b"\x89PNG picture"
+    assert sent[0] == ("POST", MEDIA["url"], "Bearer hrs_turn") and sent[1][:2] == ("GET", MEDIA["url"] + "/files/med_" + "0" * 16)
+    assert "hrs_turn" not in json.dumps(events)
+    # what it learned is kept beside the conversation, in the session's own folder
+    assert (tmp_path / ".harness" / "vimax" / result["session_id"] / "media.json").is_file()
+    assert next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"] == [{"name": "weather"}]
+
+
+@pytest.mark.parametrize("media", [None, {}, {"url": ""}, "https://gateway.example/v1/mcp/media", {"headers": {}}])
+def test_without_a_media_server_in_the_job_a_render_is_refused(tmp_path, media):
+    turn(tmp_path, Script("ok"), media=media)
+    from agent_runtime import vimax_adapters
+    with pytest.raises(RuntimeError) as e:
+        vimax_adapters._build_video_generator()
+    assert str(e.value) == drv.NO_MEDIA
+
+
+def test_vimaxs_account_of_its_progress_reaches_the_film_and_nothing_else_of_it_is_emitted(tmp_path, monkeypatch):
+    seen: list[tuple] = []
+
+    class FilmStub:
+        def progress(self, stage, metadata):
+            seen.append((stage, metadata))
+
+    class Loop:
+        history: list = []
+
+        async def stream_events(self, text):
+            yield {"type": "tool_progress", "progress": {"stage": "video_clips_start", "message": "m", "metadata": {"shot_count": 4}}}
+            yield {"type": "tool_progress", "progress": {"stage": "video_clip_exists", "message": "m"}}
+            yield {"type": "tool_progress", "progress": "not an object"}
+            yield {"type": "token", "delta": "done"}
+
+    monkeypatch.setattr(drv, "film_for", lambda *a, **k: FilmStub())
+    monkeypatch.setattr(drv, "runtime_for", lambda job, cwd, llm=None, film=None: (Loop(), []))
+    events, result = turn(tmp_path, Script("ok"), media=MEDIA)
+    assert seen == [("video_clips_start", {"shot_count": 4}), ("video_clip_exists", {}), ("", {})]
+    assert result["result"] == "done" and not [e for e in events if "video_clips_start" in json.dumps(e)]
 
 
 def test_image_and_video_generators_are_refused(tmp_path):

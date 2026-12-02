@@ -26,18 +26,23 @@ USAGE IS THE RELAY'S. ViMax reports none, and the planning pipelines inside its 
 too. Every one of those calls goes through the turn's relay route, which sums what the provider
 reported; the result here carries an empty usage and the runner fills it (_fill_relay_usage).
 
-IMAGES AND VIDEO ARE REFUSED ON THIS BASE FOR NOW. ViMax builds its image and its video generator
-inside its render tool, from two functions of its adapter module. They reach providers this instance
-has no connection for, with a key that falls back to the model's, which here is the relay's
-placeholder. The driver replaces both functions with one that raises, so a render fails with a
-sentence the model can pass on and no request leaves this process.
+IMAGES AND VIDEO COME FROM THE GATEWAY'S MEDIA SERVER (vimax_media.py). ViMax builds its image and
+its video generator inside its render tool, from two functions of its adapter module. Its own reach
+providers this instance has no connection for, with a key that falls back to the model's, which here
+is the relay's placeholder. The driver replaces both functions: with generators that ask the media
+server the harness has connected, or, on a harness without it, with one that raises, so a render
+fails with a sentence the model can pass on and no request leaves this process.
+
+NOVEL PLANNING IS NOT OFFERED. ViMax's novel tool needs an embedding model and a reranker on keys and
+addresses of their own, which no connection of this instance serves and which would not be metered.
+The tool is taken out of the registry like a disabled one. An idea and a script are not affected.
 
 A DISABLED TOOL IS NOT OFFERED: it is taken out of ViMax's registry before the turn, so the model is
 never told it exists. ViMax's shell tool is off on this base whatever the harness says (ViMax's own
 switch for it is left unset).
 
-MCP SERVERS AND SKILLS ARE NOT USED YET. ViMax has no MCP client and reads no skills. A harness that
-carries either is told so in `system/mcp_unavailable` and `system/skills_unavailable`, and the turn
+MCP SERVERS AND SKILLS ARE NOT USED YET, the media server apart. ViMax has no MCP client and reads
+no skills. A harness that carries either is told so in `system/mcp_unavailable` and `system/skills_unavailable`, and the turn
 runs without them.
 
 A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP, and a SIGTERM ends it the same way: the history is saved
@@ -67,7 +72,9 @@ _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let
 # The roles ViMax's own history holds: the person, its answers, and the summary its compactor leaves.
 _ROLES = ("user", "assistant", "system")
 STOPPED_NOTE = "[This turn was stopped before it finished.]"
-NO_MEDIA = ("Image and video generation is not connected on this harness yet, so nothing was rendered "
+# Off on this base whatever the harness says: the shell, and the tool whose models have no route here.
+ALWAYS_WITHHELD = ("run_shell", "vimax_novel_planning")
+NO_MEDIA = ("No media tools are connected to this agent, so nothing was rendered "
             "and nothing was charged. The plan and the script are kept.")
 
 
@@ -184,11 +191,31 @@ def check(src: str = "") -> str:
     the base installed, so a ViMax this driver was not written for fails there and not on a turn.
     -> the folder ViMax was loaded from."""
     import tempfile
+    import vimax_media
     agent_runtime, prompts, adapters = load_vimax(src)
     refuse_media(adapters)
+    pipeline = pathlib.Path(agent_runtime.__file__).resolve().parents[1] / "pipelines" / "script2video_pipeline.py"
+    try:
+        stages = pipeline.read_text(encoding="utf-8")
+    except OSError:
+        stages = ""
+    try:
+        image_output, video_output = media_classes()
+        outputs = (callable(getattr(image_output, "save_b64", None)) and callable(getattr(video_output, "save_bytes", None)))
+    except Exception:  # noqa: BLE001 — whatever is wrong with them, they are not the classes this driver hands back
+        outputs = False
     with tempfile.TemporaryDirectory() as tmp:
+        if outputs:
+            vimax_media.connect(adapters, vimax_media.Film(vimax_media.MediaServer("", {}), pathlib.Path(tmp) / "m.json"),
+                                image_output, video_output)
+            outputs = (callable(getattr(adapters._build_image_generator(), "generate_single_image", None))
+                       and callable(getattr(adapters._build_video_generator(), "generate_single_video", None)))
+            refuse_media(adapters)
         loop = agent_runtime.build_runtime(tmp, llm=object())
         missing = [what for what, there in (
+            ("ImageOutput.save_b64 and VideoOutput.save_bytes", outputs),
+            ("the render pipeline's video_clips_start and video_clip_exists stages",
+             '"video_clips_start"' in stages and '"video_clip_exists"' in stages),
             ("AgentLoop.history", isinstance(getattr(loop, "history", None), list)),
             ("AgentLoop.stream_events", callable(getattr(loop, "stream_events", None))),
             ("PromptBuilder.prompt_dir", hasattr(loop.prompt_builder, "prompt_dir")),
@@ -205,17 +232,40 @@ def check(src: str = "") -> str:
     return str(pathlib.Path(agent_runtime.__file__).resolve().parents[1])
 
 
-def runtime_for(job: dict, cwd: pathlib.Path, llm=None):
+def media_classes():
+    """ViMax's own result classes for a still and a clip (after load_vimax has put its folder on the path)."""
+    from interfaces.image_output import ImageOutput
+    from interfaces.video_output import VideoOutput
+    return ImageOutput, VideoOutput
+
+
+def film_for(job: dict, cwd: pathlib.Path, sid: str, emit, send=None):
+    """This turn's dealings with the media server, or None on a harness that has not connected it."""
+    import vimax_media
+    media = job.get("media")
+    if not (isinstance(media, dict) and media.get("url")):
+        return None
+    server = vimax_media.MediaServer(str(media["url"]), media.get("headers") or {}, *([send] if send else []))
+    return vimax_media.Film(server, cwd / ".harness" / "vimax" / sid / "media.json",
+                            notice=lambda text: emit({"type": "system", "subtype": "notice", "text": text}))
+
+
+def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None):
     """ViMax's loop for this turn -> (loop, tools withheld). `llm` is injectable for tests, in place of
-    ViMax's client and the address it reads from the environment."""
+    ViMax's client and the address it reads from the environment. `film` is the turn's media server
+    (film_for); without one a render is refused."""
     agent_runtime, prompts, adapters = load_vimax(str(job.get("src") or ""))
-    refuse_media(adapters)
+    if film is None:
+        refuse_media(adapters)
+    else:
+        import vimax_media
+        vimax_media.connect(adapters, film, *media_classes())
     loop = agent_runtime.build_runtime(cwd, llm=llm)
     # ViMax reads its two prompt files from the workspace first and its own package second. The
     # workspace is the task's, where its tools write: the package's are the ones this base runs on.
     loop.prompt_builder.prompt_dir = pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts"
     loop.prompt_builder = Instructions(loop.prompt_builder, str(job.get("agent_doc") or ""), prompts.PromptPart)
-    gone = withhold(loop.tool_registry, ["run_shell", *[str(t) for t in job.get("tools_disabled") or []]])
+    gone = withhold(loop.tool_registry, [*ALWAYS_WITHHELD, *[str(t) for t in job.get("tools_disabled") or []]])
     return loop, gone
 
 
@@ -232,7 +282,7 @@ def _result_text(result: dict) -> str:
     return str(result.get("content") if result.get("content") is not None else "")
 
 
-async def _run(job: dict, emit, llm=None, started: float | None = None) -> dict:
+async def _run(job: dict, emit, llm=None, started: float | None = None, send=None) -> dict:
     cwd = pathlib.Path(str(job.get("cwd") or ".")).resolve()
     os.chdir(cwd)          # ViMax's configuration and its tools resolve paths against the current directory
     asked = str(job.get("resume_session_id") or "")
@@ -249,7 +299,8 @@ async def _run(job: dict, emit, llm=None, started: float | None = None) -> dict:
         emit({"type": "system", "subtype": "skills_unavailable",
               "skills": [{"name": str(s["name"]), "reason": "this base does not read skills"} for s in skills]})
 
-    loop, _gone = runtime_for(job, cwd, llm)
+    film = film_for(job, cwd, sid, emit, send)
+    loop, _gone = runtime_for(job, cwd, llm, film)
     history, left_out = load_history(cwd, sid)
     if left_out:
         emit({"type": "system", "subtype": "notice",
@@ -294,6 +345,11 @@ async def _run(job: dict, emit, llm=None, started: float | None = None) -> dict:
                     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
             elif kind == "error":
                 failed.append(str(ev.get("message") or "The turn failed."))
+            elif kind == "tool_progress" and film is not None:
+                # read for the film's size only (how many clips the storyboard has, which are on disk)
+                progress = ev.get("progress") if isinstance(ev.get("progress"), dict) else {}
+                meta = progress.get("metadata")
+                film.progress(str(progress.get("stage") or ""), meta if isinstance(meta, dict) else {})
             # turn, status, tool_progress, terminal, prompt_trace, done, session: ViMax's own account of
             # its progress, which has no place in the stream the runner reads yet
 
@@ -346,9 +402,10 @@ async def _run(job: dict, emit, llm=None, started: float | None = None) -> dict:
     return out
 
 
-def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None) -> dict:
-    """Run one turn and emit its events; returns the result event."""
-    return asyncio.run(_run(job, emit, llm, started))
+def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None, send=None) -> dict:
+    """Run one turn and emit its events; returns the result event. `send` stands in for the media
+    server's wire in a test."""
+    return asyncio.run(_run(job, emit, llm, started, send))
 
 
 def main(argv: list[str] | None = None) -> int:

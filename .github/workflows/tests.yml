@@ -148,7 +148,7 @@ jobs:
           "$vm/python" -c "import importlib.util as u; assert not u.find_spec('chardet'), 'chardet is in the venv'"
           "$vm/python" runner/vimax_driver.py --check
           "$vm/pip" install -q --disable-pip-version-check pytest
-          "$vm/python" -m pytest runner/tests/test_vimax_driver.py -q -rs -p no:cacheprovider
+          "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py -q -rs -p no:cacheprovider
 
   integration:
     runs-on: ubuntu-latest

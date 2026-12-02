@@ -250,7 +250,7 @@ export const OOB: OobHarness[] = [
     // tools are its own (the gateway's catalog lists them), and its image and video generation is not
     // connected on this base yet.
     models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol', moreModels: 0,
-    systemPrompt: "You make short films from an idea, a script or a novel. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
+    systemPrompt: "You make short films from an idea or a script. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
     tools: [], skills: [] },
   { id: 'mimo', name: 'MiMo Code', version: 'v0.1.15', backend: 'mimo', status: 'ready',
     // Placeholder only, like every list above: the gateway's catalog wins once fetched. MiMo Code is
