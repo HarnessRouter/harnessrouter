@@ -15,7 +15,7 @@ the [protocol README](../../README.md).
 | 4 | [Plugins](plugins.md) | Packages of tools and skills, in the Agent Plugins format, installed into a harness; composition; export |
 | 5 | [Environments](environments.md) | A project's files and installed dependencies, built once, read-only in every session that names it; builds, versions, attachment |
 | 6 | [Memories](memories.md) | Memory that outlasts a session: a tree of memories with access granted per node, records, recall, providers, and when a harness reaches them |
-| 7 | [Tasks](tasks.md) | Running work, the response object, model substitution, idempotency |
+| 7 | [Tasks](tasks.md) | Running work, the response object, model substitution, idempotency, voice calls |
 | 8 | [Streaming](streaming.md) | The event vocabulary, ordering guarantees, reconnection |
 | 9 | [Sessions](sessions.md) | Continuing, inspecting, cancelling, sharing, deleting |
 | 10 | [Files](files.md) | File input, artifacts, download, retention and scope |
@@ -47,6 +47,7 @@ the [protocol README](../../README.md).
 | `GET` | `/v1/containers/{cid}/files/{fid}/content` | Extended | [Files](files.md) |
 | `GET` | `/v1/containers/{cid}/files/{fid}/pdf` | Extended | [Files](files.md) |
 | `GET` | `/v1/bases` | Full, optional | [Harnesses](harnesses.md#32-bases) |
+| `POST` | `/v1/harnesses/{id}/realtime/sessions` | Full, optional (`voiceCalls`) | [Tasks](tasks.md#8-voice-calls) |
 | `POST` | `/v1/harnesses` | Full | [Harnesses](harnesses.md) |
 | `PUT` | `/v1/harnesses/{id}` | Full | [Harnesses](harnesses.md) |
 | `DELETE` | `/v1/harnesses/{id}` | Full | [Harnesses](harnesses.md) |
@@ -144,6 +145,11 @@ Against `2026-10-04`, one rule changes and the rest is additive.
 - **Each turn says when it began and ended** ([Sessions §3](sessions.md#3-inspecting-a-session)),
   added after publication and additive: a session's turns carry `created_at` and `completed_at` in
   Unix seconds, `completed_at` `null` while the turn runs or when its end is not known.
+- **A call's voice is chosen per model** ([Tasks §8](tasks.md#8-voice-calls)), added after
+  publication and additive: a model that speaks lists its `voices` in the model catalog
+  ([Harnesses §3](harnesses.md#3-models)), a harness may keep a `voice`, and the optional route that
+  places a voice call, `POST /v1/harnesses/{id}/realtime/sessions`, is described with its `voice`
+  field. A voice the call's model does not have is `422 voice_unavailable`, before anything is made.
 - **The harness models view's `fallback` is deprecated** ([Harnesses §3](harnesses.md#3-models)),
   after publication: it only ever repeats `default`. Nothing changes on the wire, and it is removed
   no earlier than the second version after this one.

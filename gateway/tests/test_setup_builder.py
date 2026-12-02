@@ -430,6 +430,49 @@ def test_a_chosen_harness_and_model_are_kept_and_an_environment_from_the_workspa
     assert built(env)[0]["environment"] == "henv_a"
 
 
+def test_the_builder_reads_which_bases_take_an_environment_as_the_console_does(monkeypatch):
+    """/v1/bases' takesEnvironments, for each base the builder may choose: a remote runtime (qoder) takes none, and the
+    Realtime base, whose run_command runs with one, does."""
+    async def servable(_org, _backend):
+        return None
+
+    async def view(_h, backend, *_a, **_k):
+        return {"models": [{"id": f"{backend}-model", "available": True}]}
+    monkeypatch.setattr(gw, "_servable_models", servable)
+    monkeypatch.setattr(gw, "_harness_models_view", view)
+    monkeypatch.setattr(gw, "_backend_installed", lambda _b: True)
+    offered = asyncio.run(gw._setup_bases(ORG_A))
+    assert offered["qoder"]["environments"] is False
+    assert offered["realtime"]["environments"] is True and offered["hermes"]["environments"] is True
+    for bid, b in offered.items():
+        assert b["environments"] is gw._backend_takes_environments(gw._BASE_CATALOG[bid]["backend"]), bid
+
+
+def test_a_base_that_takes_no_environment_is_never_given_one(env, monkeypatch):
+    """Every task of a setup whose base takes no environment and names one is refused, so the builder is neither
+    shown the workspace's environments nor offered the field, and an answer that names one anyway is saved without
+    it. Where the person chose a base that takes one, the environment is offered and saved (the test above)."""
+    remote = {**BASES, "qoder": {"name": "Qoder Cloud Agent", "default": "qwen-max", "models": ["qwen-max"],
+                                 "skills": True, "environments": False, "auto": False}}
+
+    async def bases(_org):
+        return json.loads(json.dumps(remote))
+    monkeypatch.setattr(gw, "_setup_bases", bases)
+    env["chat"].answer = (200, call(sb.TOOL, configure(base="qoder", model="qwen-max", environment="henv_a")))
+    assert start(env, base="qoder", model="qwen-max").status_code == 200
+    out = settled(env)
+    assert out["status"] == "saved", out
+    asked = env["chat"].calls[0]
+    schema = next(t for t in asked["json"]["tools"] if t["function"]["name"] == sb.TOOL)["function"]["parameters"]
+    assert "environment" not in schema["properties"]
+    assert "environments" not in first_message(asked)["workspace"]
+    assert out["config"]["base"] == "qoder" and out["config"]["environment"] is None
+    assert not built(env)[0].get("environment")
+    # with Auto, a base that takes one is among the choices, so the workspace's environments are offered
+    inv = {"bases": remote, "default_base": "hermes", "environments": {"henv_a": {"name": "Data tools"}}}
+    assert sb.takes_environment(inv, "auto", "auto") and not sb.takes_environment(inv, "qoder", "auto")
+
+
 def test_a_choice_this_server_does_not_offer_is_refused_before_anything_starts(env):
     assert start(env, base="aider").status_code == 400
     assert start(env, base="hermes", model="gpt-9").status_code == 400

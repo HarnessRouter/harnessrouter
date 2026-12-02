@@ -571,7 +571,9 @@ async def group_migrated(account_id: str, old_id: str, new_id: str, title: str, 
         await store.create_vertex(MESSAGE, message_id_of(account_id, new_id, mid), {
             "account_id": account_id, "chat_id": new_id, "message_id": mid, "thread_key": f"{MOVED}{m['thread_key']}",
             "sender_id": m["sender_id"], "sender_label": m["sender_label"], "text": m["text"],
-            "reply_to": m["reply_to"], "handled": "1", "ts": m["ts"], "day": day_of(at)})
+            "reply_to": m["reply_to"], "handled": "1", "ts": m["ts"], "day": day_of(at),
+            # its attachments, as store_message keeps them: a file's ref is the bot's own, so it is still fetched
+            **({"files": json.dumps(m["files"][:MESSAGE_MAX_FILES])} if m["files"] else {})})
     await store.drop(old["id"], label=PEER)
     return state
 

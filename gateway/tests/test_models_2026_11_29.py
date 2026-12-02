@@ -20,12 +20,14 @@ HARNESS_TS = ROOT / "ui" / "src" / "lib" / "harness.ts"
 
 # canonical -> (the sibling it is placed beside, {provider: that provider's id}). Every id is copied from
 # the day's research; a provider that does not list the model is absent here and must not carry it.
+# The three Gemini 4 ids were placed beside gemini-4-argon, retired 2026-12-01 (Google redirects it to
+# gemini-4-carbon, test_gemini_4_argon.py); gemini-3.8-flash, next in the family, reaches the same 26 bases.
 NEW: dict[str, tuple[str, dict[str, str]]] = {
-    "gemini-4-neon": ("gemini-4-argon", {"google": "gemini-4-neon", "openrouter": "google/gemini-4-neon",
+    "gemini-4-neon": ("gemini-3.8-flash", {"google": "gemini-4-neon", "openrouter": "google/gemini-4-neon",
                                          "vercel": "google/gemini-4-neon", "tokenrouter": "google/gemini-4-neon"}),
-    "gemini-4-hydrogen": ("gemini-4-argon", {"google": "gemini-4-hydrogen", "openrouter": "google/gemini-4-hydrogen",
+    "gemini-4-hydrogen": ("gemini-3.8-flash", {"google": "gemini-4-hydrogen", "openrouter": "google/gemini-4-hydrogen",
                                              "vercel": "google/gemini-4-hydrogen"}),
-    "gemini-4-carbon": ("gemini-4-argon", {"google": "gemini-4-carbon", "openrouter": "google/gemini-4-carbon",
+    "gemini-4-carbon": ("gemini-3.8-flash", {"google": "gemini-4-carbon", "openrouter": "google/gemini-4-carbon",
                                            "vercel": "google/gemini-4-carbon"}),
     "gpt-6.1-terra": ("gpt-6-astra", {"openai": "gpt-6.1-terra", "openrouter": "openai/gpt-6.1-terra",
                                       "vercel": "openai/gpt-6.1-terra"}),
@@ -204,7 +206,7 @@ def test_each_sits_in_its_family_newest_first():
         i = o.index(ids[0])
         assert o[i:i + len(ids)] == list(ids), ids
     run("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra")
-    run("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash")
+    run("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash")   # argon retired 2026-12-01
     run("grok-4.7", "grok-4.6")
     run("muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b")
     run("kimi-k3.1-pro", "kimi-k3")

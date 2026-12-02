@@ -426,7 +426,7 @@ def test_restore_runs_off_the_event_loop_and_its_write_identity_stays_on_its_thr
     assert result.status_code == 200, result.text
     assert seen["on_loop"] is False
     # restore()'s write wall, entered and left on its own thread; the setup after it (_git_ensure)
-    # takes its own on the loop's thread, as /hydrate does
+    # still runs on the loop's thread on the branch path
     on_restore_thread = [kind for kind, thread in seen["fs_as"] if thread == seen["thread"]]
     assert on_restore_thread == ["enter", "leave"]
     for thread in {thread for _, thread in seen["fs_as"]}:

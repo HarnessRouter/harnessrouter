@@ -101,7 +101,7 @@ The tool call itself arrives as an `output_item` of type `function_call`, and it
 
 | Event | Payload |
 |---|---|
-| `error` | `code`, `message`, `param` — an error that did not end the task |
+| `error` | `code`, `message`, `param`, and the error's `detail` when it has one ([Errors §3.4](errors.md#34-a-providers-refusal)) — an error that did not end the task |
 
 An `error` event MUST be followed by a terminal event. A stream that emits `error` and then stops
 without a terminal event is malformed: the client cannot tell whether the task died or the

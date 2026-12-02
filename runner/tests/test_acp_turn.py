@@ -18,6 +18,25 @@ import fast_agent_driver as F  # noqa: E402
 AGENT = pathlib.Path(__file__).resolve().parent / "fixtures" / "batch4" / "fake_acp_agent.py"
 
 
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` is still a running process. A zombie (exited, not yet reaped) is not: in a container whose
+    first process reaps nothing (the offline audit runs one with no init), a killed child stays a zombie that
+    os.kill(pid, 0) still finds, though nothing of it runs."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    if not os.path.isdir("/proc/self"):          # no procfs (macOS): os.kill's answer is all there is
+        return True
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError, IndexError):
+        return False
+
 def _blocks(evs, kind):
     return [c for e in evs for c in (e.get("message") or {}).get("content") or [] if c.get("type") == kind]
 
@@ -258,12 +277,10 @@ def test_close_kills_what_a_terminal_left_running_after_its_own_command_exited(t
         term = acp._terms[tid]
         assert term.done.wait(10)                       # the leader is gone; its child is not
         child = int(pidfile.read_text().strip())
-        os.kill(child, 0)                               # alive
+        assert _alive(child)                            # alive
         acp.close()
         for _ in range(50):
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
+            if not _alive(child):
                 break
             time.sleep(0.1)
         else:

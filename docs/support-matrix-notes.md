@@ -6,6 +6,30 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Model retired 2026-12-01
+
+| Model | What the vendor announced | Runs on now | Source |
+|---|---|---|---|
+| gemini-4-argon | Google's deprecation notice, effective 2026-12-15: every `gemini-4-argon` request is redirected to `gemini-4-carbon`, which has the same price ($4 / $20, $0.20 cached per 1M from 2026-12-01), the same API, context window and tools | gemini-4-carbon | [Gemini deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
+
+It is offered nowhere from 2026-12-01: off every base's list, off Google's, OpenRouter's and Vercel's tables (TokenRouter and LLMTR never carried it), and off the console's lists. No base defaulted to it. A setup, task or conversation that still names it runs on gemini-4-carbon, the redirect Google makes: the gateway resolves a retired id to its successor (`_RETIRED_MODELS` in `gateway/app.py`) where a turn's model is resolved and where a setup's default is checked, so the turn's served model and its bill both say gemini-4-carbon. gemini-4-carbon is offered on fast-agent, where gemini-4-argon was off for its own measured answer (2026-10-27), so a fast-agent setup saved on argon runs there too. Its rows in [support-matrix.md](support-matrix.md) are kept as the record of what was measured.
+
+## Models added 2026-12-01
+
+**What was read.** On 2026-12-01, StepFun's own pricing page and the aggregators' own lists (OpenRouter's and Vercel's `/v1/models`, TokenRouter's public `/api/pricing`). One model is new since 2026-11-29: `step-5`, StepFun's general release (2026-11-30) of `step-5-preview`. Both aggregators list it with tools and 1M context at StepFun's price; TokenRouter's list carries neither `step-5` nor `step-5-preview`, so the gateway holds it in TokenRouter's no-channel set.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| step-5 | `step-5` | 2026-11-30 | $1 / $2.70, $0.10 (cache writes at the input price) | [StepFun pricing](https://platform.stepfun.ai/docs/en/guides/pricing/details) | OpenRouter, Vercel (`stepfun/step-5`) |
+
+It is offered on the 25 bases that offer `step-5-preview`, just before it. `step-5-preview` stays: StepFun has announced no shutdown date. No default changed.
+
+**Live turns, measured 2026-12-01** on the test instance (its running build plus this change), through its Vercel AI Gateway connection, the model measured alone on each base:
+
+| Model | Connection: bases | Result |
+|---|---|---|
+| step-5 | Vercel: opencode, hermes | 10 of 10, every step-5 turn served as `stepfun/step-5` |
+
 ## Models added 2026-11-29
 
 **What was read.** On 2026-11-29, each vendor's own model and pricing pages, and the aggregators' own lists: OpenRouter's and Vercel's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key, and a price listing does not prove a channel). Every list that carries one of these lists tools for it. Prices are list prices per million tokens, the vendor's standard tier, no markup; the same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_11_29.py`.

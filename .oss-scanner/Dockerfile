@@ -32,7 +32,7 @@ RUN python -m pip install --no-cache-dir \
       -r gateway/requirements.txt -r runner/requirements.txt \
       pytest pytest-asyncio httpx jsonschema build wheel 'setuptools>=68' \
       'systemone-harness @ https://github.com/HarnessRouter/SystemOneHarness/releases/download/v0.4.0/systemone_harness-0.4.0-py3-none-any.whl' \
-      'cheetahclaws==3.5.88' 'qca-sdk==0.6.0' \
+      'cheetahclaws==3.5.88' 'httpx2==2.16.0' 'qca-sdk==0.6.0' \
     && python -m pip install --no-cache-dir -e protocol/conformance \
     && python -m pip check
 

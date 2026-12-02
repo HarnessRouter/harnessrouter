@@ -84,6 +84,12 @@ jest.mock('@/components/hrui/start/seed', () => ({ seededSetup: () => null }));
 jest.mock('@/components/hrui/start/buildStack', () => ({ useBuildStack: () => ({ r: null, now: null, drops: null }) }));
 jest.mock('@/components/hrui/start/replay', () => ({ useRecordedRunState: () => ({ run: null, failed: false, retry: () => {} }) }));
 jest.mock('@/components/hrui/toast', () => ({ toast: jest.fn() }));
+// the console in the Default Workspace, where every setup here is (the page compares the setup's with it)
+jest.mock('@/lib/workspace', () => ({
+  ...jest.requireActual('@/lib/workspace'),
+  useWorkspace: () => ({ known: true, defaultId: 'default', current: { id: 'default', name: 'Default Workspace', description: '', site: '' },
+    workspaces: [{ id: 'default', name: 'Default Workspace', description: '', site: '' }], setCurrent: () => {} }),
+}));
 
 import SetupPage from './page';
 

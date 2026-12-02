@@ -17883,8 +17883,60 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
             os.unlink(spool_path)
 
 
+def _hydrate_prepare(identifier: str) -> str:
+    _reap_workspaces(keep=_SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default")
+    ws = _ws(identifier)
+    pathlib.Path(ws).mkdir(parents=True, exist_ok=True)
+    _isolate_session(ws)
+    return ws
+
+
+def _hydrate_restore(identifier: str, ws: str, spool_path: str, nbytes: int, sha: str) -> tuple[bool, int]:
+    ws_path = pathlib.Path(ws)
+    # Warm-pool sandboxes are REUSED across sessions, so /workspace may hold a PRIOR session's
+    # files (incl. another tenant's). Wipe it before restoring so this session starts from
+    # exactly its own checkpoint (or empty) — multi-tenant isolation, not best-effort.
+    # The marker goes first: a restart in the middle of the wipe or the untar must not leave it
+    # vouching for a half-restored folder, now that it outlives a restart.
+    _ws_marker_clear(identifier)
+    _ws_wipe(ws_path)
+    restored = False
+    if nbytes:
+        with open(spool_path, "rb") as tar_in:
+            tenv = _child_env()
+            proc = subprocess.run(_in_session(["tar", "xzf", "-", "-C", ws], ws, tenv), stdin=tar_in,
+                                  capture_output=True, env=tenv)
+        if proc.returncode != 0:
+            raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
+        restored = True
+    _ws_marker_set(identifier, sha if nbytes else "")
+    _git_ensure(ws)
+    n = sum(1 for p in ws_path.rglob("*") if ".git" not in p.parts)
+    return restored, n
+
+
+# One change to a session's folder at a time. /hydrate wipes and unpacks and DELETE /workspace removes; both run
+# their disk work off the event loop, so two of them for the same session (a retried hydrate, a delete while a
+# hydrate unpacks) would otherwise interleave in the folder. Keyed as _ws names the folder; other sessions never wait.
+_WS_CHANGE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _ws_change_lock(identifier: str) -> asyncio.Lock:
+    key = _SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default"
+    lock = _WS_CHANGE_LOCKS.get(key)
+    if lock is None:
+        lock = _WS_CHANGE_LOCKS[key] = asyncio.Lock()
+    return lock
+
+
 @app.post("/hydrate")
 async def hydrate(request: Request, identifier: str = "") -> dict:
+    """See _hydrate: one change to a session's folder at a time (_ws_change_lock)."""
+    async with _ws_change_lock(identifier):
+        return await _hydrate(request, identifier)
+
+
+async def _hydrate(request: Request, identifier: str = "") -> dict:
     """Restore /workspace from a checkpoint tarball (the request body). Empty body = a fresh
     repo. The CLI conversation state under .harness/ is restored too, so `--resume` can continue
     a prior turn that ran on a DIFFERENT sandbox.
@@ -17895,11 +17947,8 @@ async def hydrate(request: Request, identifier: str = "") -> dict:
     upload (client disconnect) raises during spooling and leaves the current workspace untouched."""
     if "branch_commit" in request.query_params:
         return await _hydrate_branch(request, identifier)
-    _reap_workspaces(keep=_SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default")
-    ws = _ws(identifier)
+    ws = await run_in_threadpool(_hydrate_prepare, identifier)
     ws_path = pathlib.Path(ws)
-    ws_path.mkdir(parents=True, exist_ok=True)
-    _isolate_session(ws)
     fd, spool_path = tempfile.mkstemp(suffix=".tgz", dir=SPOOL_DIR)   # OUTSIDE the workspace
     h = hashlib.sha256()
     nbytes = 0
@@ -17929,30 +17978,16 @@ async def hydrate(request: Request, identifier: str = "") -> dict:
             if held:
                 return {"ok": True, "skipped": True, "restored": False}
             return {"ok": True, "skipped": False}
-        # Warm-pool sandboxes are REUSED across sessions, so /workspace may hold a PRIOR session's
-        # files (incl. another tenant's). Wipe it before restoring so this session starts from
-        # exactly its own checkpoint (or empty) — multi-tenant isolation, not best-effort.
-        # The marker goes first: a restart in the middle of the wipe or the untar must not leave it
-        # vouching for a half-restored folder, now that it outlives a restart.
-        _ws_marker_clear(identifier)
-        _ws_wipe(ws_path)
-        restored = False
-        if nbytes:
-            with open(spool_path, "rb") as tar_in:
-                tenv = _child_env()
-                proc = subprocess.run(_in_session(["tar", "xzf", "-", "-C", ws], ws, tenv), stdin=tar_in,
-                                      capture_output=True, env=tenv)
-            if proc.returncode != 0:
-                raise HTTPException(500, f"untar failed: {proc.stderr.decode(errors='replace')[:300]}")
-            restored = True
-        _ws_marker_set(identifier, h.hexdigest() if nbytes else "")
+        # Off the event loop, as _hydrate_branch does: wipe, untar, _git_ensure and the file walk
+        # otherwise freeze every other session's polls and /healthz on this runner. run_in_threadpool
+        # keeps its CancelScope shielded until the worker returns, so spool_path is never unlinked
+        # while tar is still reading it.
+        restored, n = await run_in_threadpool(_hydrate_restore, identifier, ws, spool_path, nbytes, h.hexdigest())
     finally:
         try:
             os.unlink(spool_path)
         except OSError:
             pass
-    _git_ensure(ws)
-    n = sum(1 for p in pathlib.Path(ws).rglob("*") if ".git" not in p.parts)
     return {"ok": True, "restored": restored, "bytes_in": nbytes, "files": n, "workspace": ws}
 
 
@@ -18358,6 +18393,17 @@ def _shell_policy() -> dict:
     return {"on": not why, "why": why}
 
 
+def _realtime_doc(agent_doc: str, environment: dict | None, tools_disabled: list | None) -> str:
+    """A typed turn's instructions on the Realtime base: the harness's, then the environment's section, the one every
+    other base's instruction file carries (environments.doc_section), when the turn has an environment and run_command,
+    the one tool that reaches it, is offered (a sandbox that keeps commands off the network, and the setup does not
+    disable it). A call's instructions say it in the same words (gateway/call_shell.py environment_section)."""
+    section = "\n".join(environments.doc_section(environment)).strip()
+    if not section or not _shell_policy()["on"] or realtime_shell.TOOL in {str(t).strip() for t in tools_disabled or []}:
+        return agent_doc
+    return ((agent_doc.rstrip() + "\n\n") if (agent_doc or "").strip() else "") + section
+
+
 class ExecReq(BaseModel):
     command: str
     timeout_seconds: float | None = None
@@ -18368,6 +18414,9 @@ class ExecReq(BaseModel):
     # the setup's skills, written into the workspace as a typed turn on the base writes them (_write_skills), before
     # the command: a call's first command brings them, so a skill's scripts are where load_skill says they are
     skills: list[dict] | None = None
+    # the setup's environment, {id, slug, entry}, as a turn names it (TurnReq.environment): the command runs with the
+    # layer a turn's agent gets (environments.resolve + apply_env), or is refused when it has nothing built
+    environment: dict | None = None
 
 
 @app.get("/exec")
@@ -18397,9 +18446,10 @@ def _exec_env(cwd: str, uid: int | None, caller: dict | None) -> dict:
 
 @app.post("/exec")
 def exec_command(req: ExecReq, identifier: str = "") -> dict:
-    """Run one command for a session, as the session, in its workspace (a voice call's run_command). The answer is
-    what the model reads (`text`) and how it went. Refused with no sandbox, with no session, and while a turn of the
-    session runs here: one thing works in a workspace at a time."""
+    """Run one command for a session, as the session, in its workspace (a voice call's run_command), with the setup's
+    environment when it names one, as a turn's agent runs. The answer is what the model reads (`text`) and how it went.
+    Refused with no sandbox, with no session, while a turn of the session runs here (one thing works in a workspace at
+    a time), and when the environment it names has nothing built."""
     policy = _shell_policy()
     if not policy["on"]:
         raise HTTPException(409, policy["why"])
@@ -18415,6 +18465,10 @@ def exec_command(req: ExecReq, identifier: str = "") -> dict:
     if isinstance(got, str):
         raise HTTPException(400, got)
     command, seconds = got
+    # The setup's environment, resolved as a turn's is (_start_turn), before anything is written: 409 when it has
+    # nothing built, so the command is refused in words rather than run without it. Read here, outside the session's
+    # own scopes, since its folders are its group's to read.
+    applied = environments.resolve(req.environment)
     cwd = _ws(ident)
     os.makedirs(cwd, exist_ok=True)
     _isolate_session(cwd)
@@ -18423,8 +18477,13 @@ def exec_command(req: ExecReq, identifier: str = "") -> dict:
         with _fs_as(uid):
             _write_skills(cwd, [s for s in req.skills if isinstance(s, dict)], "realtime")
         _isolate_session(cwd)
-    # none of the setup's secret variables: a command has no network to use one on, and the model could read one
-    env = realtime_shell.scrub(_exec_env(cwd, uid, req.env), withhold=req.env_secret or [])
+    # The layer's variables (PROJECT_ROOT, its venv and node_modules on PATH, PYTHONPATH, NODE_PATH), then the scrub
+    # over all of it: none of the setup's secret variables and no credential-shaped name, the layer's included. A
+    # command has no network to use one on, and the model could read one. HR_ENVIRONMENT is what makes the session's
+    # process join the environment's group (_in_session), so the command reads that layer and no other.
+    env = _exec_env(cwd, uid, req.env)
+    environments.apply_env(env, applied)
+    env = realtime_shell.scrub(env, withhold=req.env_secret or [])
     try:
         result = realtime_shell.run(command, cwd=cwd, env=env, timeout_s=seconds,
                                     wrap=lambda argv: _in_session(argv, cwd, env))
@@ -19132,14 +19191,16 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         elif backend == "realtime":
             model = model or realtime_backend.DEFAULT_MODEL
             # The agent doc is the model's instructions and travels in the job: nothing on this box
-            # reads a workspace file for it (the systemone precedent).
+            # reads a workspace file for it (the systemone precedent). The turn's environment is in
+            # `env` already (apply_env above), which the driver's run_command hands every command.
             cmd = realtime_backend.build(req.provider, auth, model, req.prompt, cwd, env,
                                          relay=_realtime_relay_route, driver_cmd=_driver_cmd,
                                          resume_session_id=req.resume_session_id,
                                          mcp_servers=[{**s, "auth": None, "headers": _mcp_headers(s)}
                                                       for s in (req.mcp_servers or [])],
                                          tools_disabled=req.tools_disabled, max_turns=req.max_turns,
-                                         timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
+                                         timeout_seconds=_turn_cap(req.timeout_seconds),
+                                         agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
                                          partial=bool(req.partial_messages), skills=installed_skills,
                                          shell={**_shell_policy(), "withhold": list(req.env_secret or [])})
         elif backend == "vimax":
@@ -19335,8 +19396,27 @@ def _remote_purge(ws: str, auth: Auth | None) -> dict | None:
             "done": report.get("done") or [], "failed": failed}
 
 
+def _remove_workspace(ws: str) -> bool:
+    uid = _session_uid(ws)
+    shutil.rmtree(ws, ignore_errors=True)
+    if uid is not None:
+        # the session's passwd/group entries were only ever for this folder
+        try:
+            subprocess.run(["userdel", f"hs{uid}"], capture_output=True)
+            subprocess.run(["groupdel", f"hs{uid}"], capture_output=True)
+        except OSError:
+            pass
+    return not os.path.isdir(ws)
+
+
 @app.delete("/workspace")
 async def delete_workspace(identifier: str = "", body: WorkspaceDelete | None = None) -> dict:
+    """See _delete_workspace: one change to a session's folder at a time (_ws_change_lock)."""
+    async with _ws_change_lock(identifier):
+        return await _delete_workspace(identifier, body)
+
+
+async def _delete_workspace(identifier: str = "", body: WorkspaceDelete | None = None) -> dict:
     """Remove a session's working folder for good (session delete, Sessions §6).
 
     This lives in the runner and not the gateway on purpose: the gateway runs as an unprivileged
@@ -19364,16 +19444,8 @@ async def delete_workspace(identifier: str = "", body: WorkspaceDelete | None = 
     if not os.path.isdir(ws):
         return {"identifier": ident, "removed": False, "reason": "no folder"}
     remote = await run_in_threadpool(_remote_purge, ws, body.auth if body else None)
-    uid = _session_uid(ws)
-    shutil.rmtree(ws, ignore_errors=True)
-    if uid is not None:
-        # the session's passwd/group entries were only ever for this folder
-        try:
-            subprocess.run(["userdel", f"hs{uid}"], capture_output=True)
-            subprocess.run(["groupdel", f"hs{uid}"], capture_output=True)
-        except OSError:
-            pass
-    out = {"identifier": ident, "removed": not os.path.isdir(ws)}
+    removed = await run_in_threadpool(_remove_workspace, ws)
+    out = {"identifier": ident, "removed": removed}
     if remote is not None:
         out["remote"] = remote
     return out

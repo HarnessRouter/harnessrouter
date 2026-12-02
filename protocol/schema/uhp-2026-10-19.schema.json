@@ -222,6 +222,10 @@
             "null"
           ]
         },
+        "voice": {
+          "type": "string",
+          "description": "The voice the harness's voice calls speak in, for a harness whose model speaks: one of that\nmodel's `voices` (`Voice.id`). Empty for the model's default (Tasks §8).\n"
+        },
         "createdAt": {
           "type": "integer",
           "description": "Unix milliseconds"
@@ -698,6 +702,10 @@
             "integer",
             "null"
           ]
+        },
+        "voice": {
+          "type": "string",
+          "description": "One of the harness model's `voices` (its `default_model`, else its base's default), any case;\nempty for the model's default. Any other, or one on a harness whose model does not speak, is\n`422 voice_unavailable` (Harnesses §5.1).\n"
         }
       },
       "additionalProperties": true
@@ -781,6 +789,41 @@
         },
         "default": {
           "type": "boolean"
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Voice"
+          },
+          "description": "For a model that speaks (one a voice call can be placed on), the voices it speaks in, in its\nvendor's order, exactly one marked `default`. Absent for a model that does not speak\n(Harnesses §3).\n"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Voice": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "description": "One voice a model that speaks can speak in (Harnesses §3).",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The value a call's and a harness's `voice` take, written as the model's vendor writes it\n(`marin`, `Kore`).\n",
+          "examples": [
+            "marin",
+            "cedar",
+            "Puck",
+            "Kore"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "The name a person is shown."
+        },
+        "default": {
+          "type": "boolean",
+          "description": "The voice a call on this model speaks in when neither it nor its harness names one the model has."
         }
       },
       "additionalProperties": true
@@ -819,6 +862,28 @@
             },
             "input_requests": {
               "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        },
+        "voiceCalls": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Whether a harness here takes voice calls (Tasks §8): how a device carries one and the bases\nwhose harnesses take one, or null where this server places none.\n",
+          "properties": {
+            "transport": {
+              "type": "string",
+              "examples": [
+                "websocket"
+              ]
+            },
+            "bases": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": true
@@ -933,6 +998,114 @@
             "type": "string"
           },
           "description": "The reasoning levels the model takes, lowest first; empty when none is known."
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Voice"
+          },
+          "description": "For a model that speaks, its voices, as on `Model`. Absent for a model that does not speak."
+        }
+      },
+      "additionalProperties": true
+    },
+    "RealtimeSessionCreate": {
+      "type": "object",
+      "description": "Places a voice call on a harness whose model speaks (Tasks §8). Every field is optional.\n",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "A session of this harness to continue; without it the call starts a new one."
+        },
+        "model": {
+          "type": "string",
+          "description": "One of the harness's models that speaks and is available; without it, the harness's own.\nAnything else is `422 model_unavailable`.\n"
+        },
+        "voice": {
+          "type": "string",
+          "description": "One of the call's model's `voices` (`Voice.id`, any case). Without it, the harness's `voice`\nwhere the call's model has it, else the model's default. Anything else is\n`422 voice_unavailable`, checked before anything is made.\n"
+        },
+        "time_zone": {
+          "type": "string",
+          "description": "The caller's IANA time zone; one the server does not know, or none, is UTC."
+        },
+        "max_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How long the call may last."
+        },
+        "max_cost_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Where the call stops once what it used reaches this figure."
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "RealtimeSession": {
+      "type": "object",
+      "required": [
+        "session_id",
+        "connect",
+        "model",
+        "voice"
+      ],
+      "description": "A voice call, as placing it answers (Tasks §8).",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "The session the call is a task of."
+        },
+        "call_id": {
+          "type": "string",
+          "description": "The call's own id."
+        },
+        "continued": {
+          "type": "boolean",
+          "description": "True when the call continues the session the request named."
+        },
+        "connect": {
+          "type": "object",
+          "required": [
+            "transport",
+            "url",
+            "token"
+          ],
+          "description": "Where the device connects, with a token good for one connection for a short time. How the\ndevice carries the call's audio and events there is the server's own in this version.\n",
+          "properties": {
+            "transport": {
+              "type": "string",
+              "examples": [
+                "websocket"
+              ]
+            },
+            "url": {
+              "type": "string"
+            },
+            "token": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "additionalProperties": true
+        },
+        "model": {
+          "type": "string",
+          "description": "The model the call runs on."
+        },
+        "voice": {
+          "type": "string",
+          "description": "The voice the call speaks in, after the cascade, as the model's vendor writes it."
+        },
+        "max_minutes": {
+          "type": "integer"
         }
       },
       "additionalProperties": true
@@ -1550,6 +1723,14 @@
             "null"
           ],
           "description": "When the turn ended, in Unix seconds. `null` while the turn is running, and when the\nserver does not know when it ended. An imported turn carries the time it was imported.\n"
+        },
+        "realtime": {
+          "type": "boolean",
+          "description": "A spoken exchange of a voice call (Tasks §8)."
+        },
+        "voice": {
+          "type": "string",
+          "description": "On a spoken exchange, the voice the call spoke in."
         }
       },
       "additionalProperties": true
@@ -2275,6 +2456,7 @@
             "file_too_large",
             "model_unavailable",
             "model_not_available",
+            "voice_unavailable",
             "unsupported_base",
             "plugin_invalid",
             "unsupported_plugin_schema",

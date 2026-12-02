@@ -1132,6 +1132,7 @@ def test_the_source_has_a_total_and_a_change_past_it_leaves_the_source_as_it_was
     assert exc.value.status_code == 413 and E._usage(E.source_dir("henv_q")) == (5, 51)
     out = E.import_archive("henv_q", zip_of({"big.bin": b"z" * 100}), replace=True)   # a replace counts only itself
     assert out["count"] == 1 and out["bytes"] == 100
+    E.write_file("henv_q", "big.bin", b"z" * 100)                    # establish a kept total for the git import
 
     def fake_clone(cmd, **kw):
         repo = pathlib.Path(cmd[-1])
@@ -1142,6 +1143,7 @@ def test_the_source_has_a_total_and_a_change_past_it_leaves_the_source_as_it_was
     with pytest.raises(HTTPException) as exc:
         E.import_git("henv_q", "https://example.com/repo.git")    # 100 + 1 bytes
     assert exc.value.status_code == 413 and E.source_stat("henv_q") == {"count": 1, "bytes": 100}
+    assert str(E.source_dir("henv_q")) not in E._source_totals
     assert E.import_git("henv_q", "https://example.com/repo.git", replace=True)["bytes"] == 1
 
 
@@ -1156,6 +1158,259 @@ def test_a_source_already_past_the_total_can_shrink_but_not_grow(store, monkeypa
         E.write_file("henv_over", "a.bin", b"x" * 201)
     E.delete_path("henv_over", "b.bin")
     assert E.source_stat("henv_over") == {"count": 1, "bytes": 200}
+
+
+# ── #776: keep the source total instead of walking the whole source on every change ──────────────
+def test_source_changes_keep_an_exact_total_without_rewalking_the_source(store, monkeypatch):
+    real_usage = E._usage
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    env_id = "henv_kept"
+    src = E.source_dir(env_id)
+
+    E.write_file(env_id, "first.txt", b"first")
+    assert roots == [src]
+    roots.clear()
+
+    E.write_file(env_id, "nested/new.txt", b"new")
+    E.write_file(env_id, "nested/new.txt", b"x")
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    E.make_dir(env_id, "empty/child")
+    E.make_dir(env_id, "empty/child")
+    E.write_file(env_id, "remove.txt", b"gone")
+    E.write_file(env_id, "remove/a.txt", b"a")
+    E.write_file(env_id, "remove/deep/b.txt", b"bb")
+    E.delete_path(env_id, "remove.txt")
+    E.delete_path(env_id, "remove")
+
+    # Measuring the removed subtree is allowed; no later change measures the whole source.
+    assert src not in roots
+
+
+def test_source_changes_keep_an_exact_total_after_each_change(store):
+    env_id = "henv_exact"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def exact():
+        assert E._source_totals[key] == E._usage(src)
+
+    E.write_file(env_id, "first.txt", b"first")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"new")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"x")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    exact()
+    E.make_dir(env_id, "empty/child")
+    exact()
+    E.make_dir(env_id, "empty/child")
+    exact()
+    E.write_file(env_id, "remove.txt", b"gone")
+    exact()
+    E.write_file(env_id, "remove/a.txt", b"a")
+    exact()
+    E.write_file(env_id, "remove/deep/b.txt", b"bb")
+    exact()
+    E.delete_path(env_id, "remove.txt")
+    exact()
+    E.delete_path(env_id, "remove")
+    exact()
+
+
+def test_delete_environment_takes_the_source_lock(store):
+    env_id = "henv_delete_lock"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    thread = threading.Thread(target=E.delete_environment, args=(env_id,))
+
+    with E._source_lock(env_id):
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive() and src.is_dir()
+
+    thread.join(2)
+    assert not thread.is_alive()
+    assert not E.env_dir(env_id).exists() and key not in E._source_totals
+
+
+def test_partial_delete_drops_the_kept_total(store, monkeypatch):
+    env_id = "henv_partial_delete"
+    E.write_file(env_id, "remove/first.txt", b"first")
+    E.write_file(env_id, "remove/second.txt", b"second")
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def partial_rmtree(path):
+        (pathlib.Path(path) / "first.txt").unlink()
+        raise OSError("partial delete")
+
+    with monkeypatch.context() as m:
+        m.setattr(E.shutil, "rmtree", partial_rmtree)
+        with pytest.raises(OSError, match="partial delete"):
+            E.delete_path(env_id, "remove")
+
+    assert key not in E._source_totals
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
+
+
+def test_partial_archive_import_drops_the_kept_total(store, tmp_path, monkeypatch):
+    env_id = "henv_partial_import"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    archive = tmp_path / "partial.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("new.txt", b"new")
+
+    def partial_copy(_src, dst):
+        (dst / "partial.txt").write_bytes(b"partial")
+        raise OSError("partial import")
+
+    with monkeypatch.context() as m:
+        m.setattr(E, "_copy_without_links", partial_copy)
+        with pytest.raises(OSError, match="partial import"):
+            E.import_archive(env_id, str(archive))
+
+    assert key not in E._source_totals
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
+
+
+def test_source_total_is_recounted_after_a_failed_change(store, monkeypatch):
+    real_usage = E._usage
+    env_id = "henv_kept"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    E.write_file(env_id, "first.txt", b"first")
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    E.make_dir(env_id, "empty/child")
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", real_usage(src)[1])
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "past-cap.txt", b"x")
+    assert exc.value.status_code == 413
+    assert E._source_totals[key] == real_usage(src)
+
+    E._source_totals.pop(key)
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "still-past-cap.txt", b"x")
+    assert exc.value.status_code == 413 and roots == [src]
+    roots.clear()
+    with pytest.raises(HTTPException):
+        E.write_file(env_id, "still-past-cap.txt", b"x")
+    assert roots == []
+
+
+def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monkeypatch):
+    real_usage = E._usage
+    env_id = "henv_recount"
+    src = E.source_dir(env_id)
+    key = str(src)
+    E.write_file(env_id, "keep.txt", b"keep")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", lambda *a: (_ for _ in ()).throw(OSError("replace failed")))
+        with pytest.raises(OSError, match="replace failed"):
+            E.write_file(env_id, "failed/deep/file.txt", b"partial")
+    assert key not in E._source_totals
+    assert (src / "failed/deep/file.txt.hr-tmp").is_file()
+
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    E.write_file(env_id, "after-failure.txt", b"ok")
+    assert roots == [src]
+    assert E._source_totals[key] == real_usage(src)
+
+    E.write_file(env_id, "user.txt.hr-tmp", b"user file")
+    roots.clear()
+    E.write_file(env_id, "user.txt", b"replacement")
+    assert roots == [] and key not in E._source_totals
+    assert not (src / "user.txt.hr-tmp").exists()
+    E.make_dir(env_id, "after-temporary")
+    assert roots == [src]
+    assert E._source_totals[key] == real_usage(src)
+
+    E.write_file(env_id, "a", b"file")
+    with pytest.raises(NotADirectoryError):
+        E.make_dir(env_id, "a/b")
+    assert key not in E._source_totals
+
+
+def test_imports_and_environment_deletion_drop_the_kept_total(store, tmp_path, monkeypatch):
+    env_id = "henv_invalidate"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def archive(name, files):
+        path = tmp_path / name
+        with zipfile.ZipFile(path, "w") as zf:
+            for rel, data in files.items():
+                zf.writestr(rel, data)
+        return str(path)
+
+    E.write_file(env_id, "keep.txt", b"k")
+    E.import_archive(env_id, archive("merge.zip", {"nested/imported.txt": b"imported"}))
+    assert key not in E._source_totals
+    imported_usage = E._usage(src)
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", imported_usage[1])
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "too-much.txt", b"x")
+    assert exc.value.status_code == 413
+
+    E.write_file(env_id, "keep.txt", b"")
+    assert E._source_totals[key] == E._usage(src)
+    E.import_archive(env_id, archive("replace.zip", {"only.txt": b"only"}), replace=True)
+    assert key not in E._source_totals
+    E.make_dir(env_id, "empty")
+    assert E._source_totals[key] == E._usage(src)
+
+    E.delete_environment(env_id)
+    assert key not in E._source_totals and not E.env_dir(env_id).exists()
+    E.write_file(env_id, "new.txt", b"new")
+    assert E._source_totals[key] == E._usage(src) == (1, 3)
+
+
+def test_delete_without_a_total_does_not_walk_or_create_and_a_root_link_recounts(store, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(E, "_usage", lambda root: (_ for _ in ()).throw(AssertionError("walked the source")))
+        with pytest.raises(HTTPException) as exc:
+            E.delete_path("henv_absent", "missing")
+    assert exc.value.status_code == 404 and not E.env_dir("henv_absent").exists()
+
+    env_id = "henv_root_link"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    kept = E._source_totals[key]
+    with pytest.raises(HTTPException) as exc:
+        E.delete_path(env_id, "missing")
+    assert exc.value.status_code == 404 and E._source_totals[key] == kept
+
+    os.symlink(".", src / "legacy")
+    E.delete_path(env_id, "legacy")
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
 
 
 def _git_repo(path, files: dict, attrs: str = ""):

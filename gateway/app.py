@@ -3309,7 +3309,9 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
 # server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here.
+# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
+# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
+# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
 _TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
@@ -3320,10 +3322,11 @@ def _turn_tool_output(text) -> str:
     return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
 
 
-def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[dict]]:
+def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
-    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL)."""
+    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -3346,7 +3349,7 @@ def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[di
         elif t == "function_call":
             tool = {"name": o.get("name"), "arguments": o.get("arguments", "")}
             said = answers.get(str(o.get("call_id") or ""))
-            if said is not None and _MEMORY_TOOL.search(str(o.get("name") or "")):
+            if said is not None and (every_answer or _MEMORY_TOOL.search(str(o.get("name") or ""))):
                 tool["output"] = _turn_tool_output(said)
             tools.append(tool)
     return "\n\n".join(asst_parts), tools, files
@@ -5260,8 +5263,10 @@ def _with_provider_base(conn: dict | None) -> dict | None:
     return conn
 
 
-_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
-                                  r"insufficient_quota|rate[ _-]?limit|quota|forbidden", re.IGNORECASE)
+_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|402|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
+                                  r"insufficient_quota|rate[ _-]?limit|quota|forbidden|payment required|"
+                                  r"credit balance is too low|insufficient (?:credits?|balance|funds)|out of credits?",
+                                  re.IGNORECASE)
 # ("too many requests" alone is not on it: Entra's own throttling answers a 502 with "AADSTS90055: Too many
 # requests.", which is the sign-in failing, not the provider turning the key down, and moves on as before.)
 # Of the provider's answers that match above, three are not the key being refused, and saying they were sends people
@@ -5272,6 +5277,13 @@ _PROVIDER_REFUSAL_RE = re.compile(r"\b(401|403|429)\b|unauthori[sz]ed|incorrect 
 # and passes in 41 seconds. So the signals are read strongest first (_provider_failure_kind).
 _PROVIDER_NO_CREDIT_RE = re.compile(r"insufficient_(?:\w+_)?quota|out of credits?|credit balance is too low|"
                                     r"insufficient (?:credits?|balance|funds)", re.I)
+# HTTP's own word for an account that has to pay first: read on the first line only (a status there is the answer's).
+_PROVIDER_PAYMENT_RE = re.compile(r"\b402\b|payment required", re.I)
+# How far past the first line a no-credit code is read: the runner's reason is often the CLI's "Error code: 429" (or 403)
+# line with the provider's JSON body on the lines under it, and TokenRouter's member cap (insufficient_user_quota) or
+# OpenAI's empty account (insufficient_quota) is only in that body. Only a no-credit code is read there,
+# and only when the first line is the provider refusing: a diagnostic further down never makes a refusal.
+_PROVIDER_NO_CREDIT_SPAN = 2000
 _PROVIDER_PLAN_QUOTA_RE = re.compile(r"exceeded your (?:current )?quota|check your plan and billing", re.I)
 _PROVIDER_NO_QUOTA_RE = re.compile(r"\bquota\b", re.I)
 _PROVIDER_RATE_LIMIT_RE = re.compile(r"\b429\b|rate[ _-]?limit|too many requests|throttl|resource[ _]exhausted", re.I)
@@ -5302,8 +5314,8 @@ def _provider_failure_kind(err: str) -> str:
     # '401 {"error": "unknown relay token"}' on a 127.0.0.1 address, which is never the provider and never the key.
     if "/hr-mcp-" in first or "unknown relay token" in first.lower() or not _PROVIDER_REFUSAL_RE.search(first):
         return ""
-    if _PROVIDER_NO_CREDIT_RE.search(first):          # a code or sentence that can only mean no credit
-        return "quota"
+    if _PROVIDER_PAYMENT_RE.search(first) or _PROVIDER_NO_CREDIT_RE.search((err or "")[:_PROVIDER_NO_CREDIT_SPAN]):
+        return "quota"                                 # a status or code that can only mean no credit
     if _PROVIDER_RETRY_AFTER_RE.search(first):        # a provider names a wait only when waiting helps
         return "rate_limit"
     if _PROVIDER_PLAN_QUOTA_RE.search(first):         # the plan's quota, with no wait named
@@ -5332,19 +5344,75 @@ def _provider_retry_after(err: str) -> float | None:
     return n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
 
 
-def _provider_failure_detail(err: str) -> dict:
+def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:
     """The error.detail fields that say why the provider turned the turn down and whether a retry can succeed,
     so a client with automatic retries stops on a refused key or an empty account instead of matching words
-    in the message. Empty when the provider's line is not one of the four. None of the provider's text."""
-    kind = _provider_failure_kind(err)
-    if not kind:
+    in the message. Empty when the provider's line is not one of the four. None of the provider's text.
+    `kind` is the model-call door's own reading of the provider's answer when it saw one (_relay_refusal_kind),
+    which wins over reading the runner's line; `extra` adds what that door knew of the call (_relay_refusal_extra):
+    the provider's name, the HTTP status it answered, the model it refused and the name of the connection."""
+    kind = kind or _provider_failure_kind(err)
+    if kind not in _PROVIDER_FAILURE_REASONS:
         return {}
     reason, retryable = _PROVIDER_FAILURE_REASONS[kind]
     out: dict = {"reason": reason, "retryable": retryable}
     wait = _provider_retry_after(err) if kind == "rate_limit" else None
     if wait is not None:
         out["retry_after_seconds"] = wait
+    out.update({k: val for k, val in (extra or {}).items() if val not in (None, "") and k not in out})
     return out
+
+
+# The key's own characters a provider's words may echo ("Incorrect API key provided: sk-…") are taken out before those
+# words are shown: the person who reads a failed task need not be one who may read the instance's keys (the
+# hosted twin's _without_key). Any run of _SCRUB_MIN or more of the key's characters is caught as the key is.
+_SCRUB_MIN = 8
+
+
+def _without_key(text: str, key: str) -> str:
+    """`text` with the connection's key, and any run of _SCRUB_MIN or more of its characters, replaced by "…". Every
+    _SCRUB_MIN-character window of the key is found and the runs they cover are replaced whole."""
+    text, key = str(text or ""), str(key or "")
+    if text and len(key) >= _SCRUB_MIN:
+        hit = bytearray(len(text))
+        for w in {key[i:i + _SCRUB_MIN] for i in range(len(key) - _SCRUB_MIN + 1)}:
+            at = text.find(w)
+            while at != -1:
+                hit[at:at + _SCRUB_MIN] = b"\x01" * _SCRUB_MIN
+                at = text.find(w, at + 1)
+        if any(hit):
+            out, i = [], 0
+            while i < len(text):
+                if hit[i]:
+                    while i < len(text) and hit[i]:
+                        i += 1
+                    out.append("…")
+                else:
+                    out.append(text[i])
+                    i += 1
+            text = "".join(out)
+    return text
+
+
+# The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
+# provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
+# hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
+_PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": "OpenAI", "google": "Google AI",
+                    "gemini": "Google AI", "typesafe": "TypeSafe AI", "qoder": "Qoder", "openrouter": "OpenRouter",
+                    "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
+                    "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
+                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek"}
+
+
+def _provider_brand(label: str) -> str:
+    """A provider's name as a person knows it (_PROVIDER_BRANDS), or the label as it is."""
+    return _PROVIDER_BRANDS.get(str(label or "").strip().lower(), str(label or "").strip() or "your provider")
+
+
+def _as_sentence(text: str) -> str:
+    """`text` ended as a sentence, so the next step reads as its own sentence after the provider's words."""
+    t = str(text or "").strip()
+    return t if t.endswith((".", "!", "?")) else f"{t}."
 
 
 # A Responses provider refusing a replayed history: OpenAI's encrypted reasoning items are opened
@@ -5371,34 +5439,42 @@ def _history_refusal(rec: dict, reason: str) -> str:
             f"produced under another route). Start a new task for {model}{keep}.")
 
 
-def _refusal_message(conn: dict | None, err: str) -> str:
-    """What a turn says when the provider refused the org's own connection. A connection that signs
-    in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
-    directory, id or secret) or by the resource (no role on it), and the provider's words say which."""
-    # The vendor the operator connected, not the name the runner speaks it as: an integration's
-    # connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
-    # custom endpoint on some bases) and keeps the vendor in `_vendor`.
+def _conn_vendor_label(conn: dict | None) -> str:
+    """The provider a person knows a connection by. The vendor the operator connected, not the name the runner speaks it
+    as: an integration's connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
+    custom endpoint on some bases) and keeps the vendor in `_vendor`. A custom endpoint has no vendor's name to give, and
+    "add credit with custom" names nobody: it is called by the name the person gave the connection."""
     provider = str((conn or {}).get("_vendor") or (conn or {}).get("provider") or "your provider")
-    # A custom endpoint has no vendor's name to give, and "add credit with custom" names nobody: it is called by the
-    # name the person gave the connection.
     if provider == "custom":
         cname = str((conn or {}).get("name") or "")
         provider = (cname.split(":", 1)[1] if cname.startswith("integration:") else cname).strip() or "custom endpoint"
+    return provider
+
+
+def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
+    """What a turn says when the provider refused the org's own connection. A connection that signs
+    in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
+    directory, id or secret) or by the resource (no role on it), and the provider's words say which.
+    It says what the provider answered, then what the person can do about it: a task that names its failure and not its
+    way out left a hosted customer's scheduled runs failing for a week (11-28). `kind` is the model-call door's
+    own reading of the provider's answer (_relay_refusal_kind) when it saw one."""
+    p = _provider_brand(_conn_vendor_label(conn))
     what = "connection" if str((conn or {}).get("auth") or "").strip().lower() == "entra" else "key"
-    said = err or "the provider returned an error"
-    kind = _provider_failure_kind(err)
+    said = _as_sentence(err or "the provider returned an error")
+    kind = kind or _provider_failure_kind(err)
     if kind == "rate_limit":
         wait = _provider_retry_after(err)
         when = (f"It asked to wait {wait:g} s before trying again." if wait is not None and wait < 120
                 else f"It asked to wait {wait / 60:.0f} min before trying again." if wait is not None
                 else "Wait a minute and try again.")
-        return f"{provider} rate-limited this task (too many requests for now; your {what} was not refused). {when} {said}"
+        return f"{p} rate-limited this task (too many requests for now; your {what} was not refused). {when} {said}"
     if kind == "quota":
-        return f"Your {provider} account has no quota or credit left for this {what}; add credit with {provider}, then try again: {said}"
+        return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
+                f"or replace or remove this {what} under Bring Your Own Key.")
     if kind == "model":
-        return (f"{provider} refused this model for your {what} (the {what} itself was accepted). Choose another model, "
-                f"or enable this one for your account with {provider}: {said}")
-    return f"Your {provider} {what} was refused: {said}"
+        return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
+                f"Choose another model, or enable this one for your account with {p}.")
+    return f"Your {p} {what} was refused: {said} Check this {what} with {p}, or replace or remove it under Bring Your Own Key."
 
 
 def _failure_detail(rec: dict) -> dict:
@@ -5725,6 +5801,178 @@ async def _broker_send(rc: httpx.AsyncClient, req: httpx.Request, org_supplied: 
         raise HTTPException(403, f"This connection's address can't be used: {why.removeprefix('that address cannot be used: ')}.") from None
 
 
+# ── a provider's refusal of the instance's own connection, read where the agent's model calls pass ──────────────────────
+# Every model call a sandbox makes passes this door, so here a provider's answer is known as it was given: its HTTP status
+# and its own error body. A turn's failure used to be read from the agent's account of it instead (the runner's line from
+# the CLI's output), so its reason was whatever each CLI printed, and an agent that retried, stopped quietly or answered
+# "I couldn't reach the model" left the task's top-level error saying nothing of the key. A hosted customer's scheduled
+# runs failed for a week on a TokenRouter key that answered 403, each reading only "the model provider refused the
+# request" (11-21..11-28). So a refusal no retry can change is recorded here, on the task, for the turn to stop on and
+# say (_turn_relay_refusal): the key refused (401, 403), no credit left (402, an empty account's code on 400/403/429), or
+# this model refused for the key (a model-not-found code). A rate limit is not recorded: it passes on its own, and the
+# agent's own backoff is the right answer to it. On a self-hosted install every key is the operator's own.
+_RELAY_REFUSAL_STATUSES = frozenset({400, 401, 402, 403, 404, 429})
+_relay_refusals: dict[str, dict] = {}       # sid -> the last refusal this process recorded for that task
+_RELAY_REFUSALS_KEEP = 5000
+_relay_refusal_counts = _OpsDrops("relay_refusals", 300, ("refused", "model", "quota", "unshared", "turn_stopped",
+                                                          "turn_said"))
+# A provider's own code for a model it does not serve this key (the hosted twin's save-time model check reads the same).
+_OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
+                                    r"does not exist or you do not have access", re.I)
+_VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
+
+
+def _same_model(asked: str, served: str) -> bool:
+    """Whether two names are one model, allowing the vendor prefix an aggregator adds or drops (google/gemini-3.8-flash
+    is gemini-3.8-flash) and a dated or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
+    def norm(m: str) -> str:
+        m = (m or "").strip().lower().split("/")[-1]
+        return m.replace(".", "-")
+    a, s = norm(asked), norm(served)
+    if not a or not s:
+        return False
+    if a == s:
+        return True
+    long, short = (s, a) if len(s) > len(a) else (a, s)
+    return long.startswith(short + "-") and _VERSION_SUFFIX_RE.match(long[len(short):]) is not None
+
+
+def _provider_error_said(body: bytes) -> str:
+    """The provider's own words for a refusal, from its error body: `error.message` with its code or type in front when
+    it names one (OpenAI, Anthropic, TokenRouter, OpenRouter, Google's `error.status`), a top-level `message`, `detail`
+    or `error` string, else the body's text. One line, at most 400 characters; the key is taken out by the caller."""
+    raw = (body or b"")[:20000].decode("utf-8", "replace")
+    text = ""
+    try:
+        doc = json.loads(raw)
+    except Exception:  # noqa: BLE001 — not JSON: the text itself
+        doc = None
+    if isinstance(doc, list) and doc and isinstance(doc[0], dict):     # Google answers some errors as a one-item list
+        doc = doc[0]
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        if isinstance(err, dict):
+            msg = str(err.get("message") or "").strip()
+            code = str(err.get("code") or err.get("type") or err.get("status") or "").strip()
+            text = f"{code}: {msg}" if code and msg and code not in msg else (msg or code)
+        elif isinstance(err, str):
+            text = err
+        if not text:
+            text = str(doc.get("message") or doc.get("detail") or doc.get("error_description") or "")
+    return " ".join((text or raw).split())[:400]
+
+
+def _relay_refusal_kind(status: int, said: str) -> str:
+    """What a provider's answer to a model call says no retry can change: "refused" (the key), "quota" (no credit or
+    quota left), "model" (this model, for this key), or "" (anything else, a rate limit among them). Read from the status
+    the provider answered and its own words (_provider_error_said), never a CLI's."""
+    line = f"{status} {said}"
+    if status == 402:
+        return "quota"
+    if status in (400, 404):
+        if _PROVIDER_NO_CREDIT_RE.search(line):           # Anthropic answers an empty account 400 "credit balance is too low"
+            return "quota"
+        return "model" if _OWN_KEY_MODEL_GONE_RE.search(line) else ""
+    kind = _provider_failure_kind(line)
+    if status == 429:
+        return "quota" if kind == "quota" else ""          # a rate limit passes; only an account with nothing left is final
+    if status in (401, 403):
+        return "" if kind == "rate_limit" else (kind or "refused")
+    return ""
+
+
+async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: str, native: str, status: int,
+                              body: bytes) -> dict | None:
+    """Record, for the task `sid`, a provider's refusal of a model call that no retry can change (_relay_refusal_kind);
+    None when the answer is not one. Kept in this process and in the control store, so the turn's own loop sees it on
+    whichever replica it runs (_turn_relay_refusal). The provider's words go without the connection's key
+    (_without_key). Never raises: the answer goes back to the agent as it came either way."""
+    try:
+        said = _provider_error_said(body)
+        kind = _relay_refusal_kind(int(status), said)
+        if not kind:
+            return None
+        rec = {"at": time.time(), "kind": kind, "status": int(status), "provider": str(provider or ""),
+               "conn": str(conn_name or ""), "model": str(native or ""),
+               "said": _without_key(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))[:400]}
+        if len(_relay_refusals) >= _RELAY_REFUSALS_KEEP:
+            _relay_refusals.clear()
+        _relay_refusals[sid] = rec
+        _relay_refusal_counts.bump(kind)
+        print(f"[broker] the provider refused the connection provider={provider} status={int(status)} kind={kind} "
+              f"model={native!r} sid={sid}", flush=True)
+        if control_store.enabled():
+            try:
+                await control_store.refusal_put(sid, rec)
+            except Exception as e:  # noqa: BLE001 — this process still has it; the turn's end reads the agent's own account
+                _relay_refusal_counts.bump("unshared")
+                print(f"[broker] refusal not shared ({type(e).__name__}) sid={sid}", flush=True)
+        return rec
+    except Exception as e:  # noqa: BLE001
+        print(f"[broker] refusal not recorded ({type(e).__name__}) sid={sid}", flush=True)
+        return None
+
+
+_FINAL_REFUSALS = ("refused", "model", "quota")
+
+
+async def _turn_relay_refusal(sid: str, conn_name: str, models: tuple[str, ...], since: float, *,
+                              check_store: bool = True) -> dict | None:
+    """The refusal (_note_relay_refusal) a turn stops on and says, or None: one made since the turn started, on the
+    connection the turn runs on, of the model it runs, by any name it goes by (the one asked for, the one the connection
+    calls it; _same_model allows an aggregator's vendor prefix). A refusal of another model (an agent's side call to a small
+    model the key may not reach) is not the turn's: it goes on. This process's record first, the control store's when
+    `check_store`; a store that can't be read is no refusal (the agent's own account stands, as before)."""
+    def fits(r) -> bool:
+        return (isinstance(r, dict) and str(r.get("kind") or "") in _FINAL_REFUSALS
+                and float(r.get("at") or 0) >= since and str(r.get("conn") or "") == conn_name
+                and any(_same_model(str(r.get("model") or ""), m) for m in models))
+    r = _relay_refusals.get(sid)
+    if fits(r):
+        return r
+    if check_store and control_store.enabled():
+        try:
+            r = await control_store.refusal_get(sid)
+        except Exception:  # noqa: BLE001
+            return None
+        if fits(r):
+            return r
+    return None
+
+
+def _turn_had_output(translator: "_RespTranslator") -> bool:
+    """Whether a turn that says it completed had anything from the model: output tokens when the agent reported its usage,
+    else any words of the agent's own. An agent that "completed" with neither, after the provider refused its model,
+    completed nothing. Words with no usage are taken as an answer: an answered turn is never overruled on a guess."""
+    usage = getattr(translator, "usage", None) or {}
+    if isinstance(usage, dict) and usage:
+        try:
+            return int(usage.get("output_tokens") or 0) > 0
+        except (TypeError, ValueError):
+            return True
+    return bool(getattr(translator, "any_text", False) or getattr(translator, "output", None))
+
+
+def _relay_refusal_extra(ref: dict, provider: str, conn_name: str) -> dict:
+    """error.detail's account of whose and which call it was, beside its reason: the provider by the name a person knows
+    it by, the connection's own name (an integration's, without its "integration:"), and, when the model-call door saw the
+    answer, the HTTP status the provider gave and the model it refused. None of its words."""
+    name = str(conn_name or "")
+    out: dict = {"provider": _provider_brand(provider), "connection": name.split(":", 1)[1] if name.startswith("integration:") else name}
+    if ref:
+        out["status"] = ref.get("status")
+        out["model"] = str(ref.get("model") or "")
+    return out
+
+
+def _unread(up: httpx.Response, data: bytes) -> httpx.Response:
+    """An answer whose body was read here, as if unread, so the pass-through below hands it on exactly as it came.
+    aread() returns the decoded body, so the encoding and length headers do not travel with it."""
+    headers = [(k, val) for k, val in up.headers.items() if k.lower() not in ("content-encoding", "content-length")]
+    return httpx.Response(up.status_code, headers=headers, stream=httpx.ByteStream(data), request=up.request,
+                          extensions=up.extensions)
+
+
 @app.api_route("/v1/llm/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def llm_broker(path: str, request: Request):
     if _broker_token(request).startswith(memory_relay.PREFIX):
@@ -5782,6 +6030,19 @@ async def llm_broker(path: str, request: Request):
     rc = _relay_checked_client() if org_supplied else _relay_client()
     req = rc.build_request(request.method, url, headers=headers, content=body or None)
     up = await _broker_send(rc, req, org_supplied, sid)
+    # a refusal no retry can change is recorded for the task's turn to stop on and say: every key here is the
+    # operator's own, and only a model call (a POST that names its model) is one
+    native = _body_model_name(body) if request.method == "POST" else ""
+    notes_refusal = bool(native)
+
+    async def handed_back(resp: httpx.Response, refused: bytes) -> Response:
+        """A provider's 400 handed back to the agent as read, recorded first when it is one no retry can change."""
+        if notes_refusal:
+            await _note_relay_refusal(sid, conn, conn_name, provider, native, resp.status_code, refused)
+        return Response(content=refused, status_code=400, media_type=resp.headers.get("content-type"),
+                        headers={k: val for k, val in resp.headers.items()
+                                 if k.lower() not in ("content-length", "transfer-encoding", "connection",
+                                                      "content-encoding")})
     if provider == "google" and up.status_code == 400:
         # Google's OpenAI-compatible endpoint refuses a request that names any field it does not
         # know ("Unknown name \"store\": Cannot find field."), and the harnesses send OpenAI's
@@ -5807,10 +6068,7 @@ async def llm_broker(path: str, request: Request):
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
             # to process error response") instead of reading the refusal, 2026-09-06.
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
     if up.status_code == 400 and body and b"reasoning_effort" in body:
         # An aggregator that turns `reasoning_effort` into Anthropic's legacy thinking block is
         # refused by the newer Claude models; the request goes again without the effort, at the
@@ -5824,10 +6082,12 @@ async def llm_broker(path: str, request: Request):
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
+    if notes_refusal and up.status_code in _RELAY_REFUSAL_STATUSES:
+        # the provider's own answer, read once and passed on unchanged (_unread), recorded when no retry can change it
+        refused = await up.aread()
+        up = _unread(up, refused)
+        await _note_relay_refusal(sid, conn, conn_name, provider, native, up.status_code, refused)
     # A Google answer's tool calls carry the signatures the next request must replay.
     tap = _GoogleSigTap(up.headers.get("content-type", "")) if (provider == "google" and up.status_code < 400) else None
 
@@ -6086,6 +6346,7 @@ async def readyz(response: Response) -> dict:
     checks["redis"] = {"configured": bool(REDIS_URL), **_redis_ok}   # reported, not gating
     checks["bus_drops"] = dict(_bus_drops.counts)   # cumulative live-event drops (HR-INF-018 visibility)
     checks["billing_drops"] = dict(_billing_drops.counts)   # lost usage reports (HR-INF-023 visibility)
+    checks["relay_refusals"] = dict(_relay_refusal_counts.counts)   # connections the provider refused, turns stopped on it
     checks["turns_reads"] = dict(_turns_reads.counts)   # conversation reads that failed; turns taken from their session
     checks["identity"] = {"mode": HR_IDENTITY_MODE, **_identity_obs.counts}   # LIVE-B rollout visibility
     checks["credit"] = {"mode": HR_CREDIT_GATE, **_credit_obs.counts}   # HR-INF-023 admission-gate rollout
@@ -8208,7 +8469,10 @@ class _RespTranslator:
         # 2026-08-20). The error EVENT mirrors error.code, so the two never disagree.
         self.error = error or {"type": "harness_error", "code": "turn_failed", "message": message}
         evs = self._close_cur()
-        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None))
+        # The error event carries the error's detail too (why, whether a retry can succeed, whose call): a client reading
+        # the stream knew only the code and the words, and had to wait for the response to know what to do.
+        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None,
+                            **({"detail": self.error["detail"]} if self.error.get("detail") else {})))
         evs.append(self._ev("response.failed", response=self._response_obj("failed")))
         return evs
 
@@ -8832,7 +9096,6 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gemini-4-neon":         "google/gemini-4-neon",       # 2026-11-29 additions, see the catalog's note
         "gemini-4-hydrogen":     "google/gemini-4-hydrogen",
         "gemini-4-carbon":       "google/gemini-4-carbon",
-        "gemini-4-argon":        "google/gemini-4-argon",
         "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
         "gemini-3-flash-preview": "google/gemini-3-flash-preview",
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
@@ -8902,6 +9165,9 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "qwen3.8-omni-flash": "qwen/qwen3.8-omni-flash",
         "glm-5.3-flashx":     "z-ai/glm-5.3-flashx",
         "mistral-large-4":    "mistralai/mistral-large-4-0",
+        # step-5 added 2026-12-01: StepFun's general release of step-5-preview, the same slug on OpenRouter
+        # and Vercel (their /v1/models, read 2026-12-01); TokenRouter's public /api/pricing lists neither.
+        "step-5":             "stepfun/step-5",
         "step-5-preview":     "stepfun/step-5-preview",
         "hunyuan-4":          "tencent/hy4",
         "hunyuan-4-flash":    "tencent/hy4-flash",
@@ -9053,7 +9319,6 @@ _TOKENROUTER_NO_CHANNEL = {
     "muse-wonder-1.0",   # still none on 2026-10-14: "No available channel" under either name
     # TokenRouter's /v1/models on 2026-09-06 lists eight Gemini text models and not this one.
     "gemini-3.1-flash-lite",
-    "gemini-4-argon",   # not on TokenRouter's /v1/models (2026-10-14): Google, OpenRouter and Vercel serve it
     # 2026-10-25, every base, re-checked four hours apart: deepseek-v4-flash answered 503 "No available
     # channel for model deepseek/deepseek-v4-flash under group default" from 05:00Z to past 09:00Z;
     # moonshotai/kimi-k3 was answered by qianfan-vl-v1 (the answer's own model field) from 05:20Z to
@@ -9064,6 +9329,8 @@ _TOKENROUTER_NO_CHANNEL = {
     # a channel either; the real turns decide.
     "gpt-6.1-terra", "gemini-4-hydrogen", "gemini-4-carbon", "muse-ember-1.0", "mistral-large-4",
     "qwen3.8-2.4t-a95b", "qwen3.8-omni-flash", "step-5-preview", "seed-2.1-turbo", "ling-3.2-flash",
+    # 2026-12-01: its public /api/pricing does not list step-5 either; OpenRouter and Vercel do.
+    "step-5",
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -9323,7 +9590,7 @@ _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUG
 _GOOGLE_ANSWERS_AS_ANOTHER = {"gemini-3.7-flash", "gemini-3.5-flash"}
 # gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) by the ids Google's own model and
 # pricing pages give them; not yet called here, see the catalog's note.
-_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
+_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
                             if m not in _GOOGLE_ANSWERS_AS_ANOTHER}
 # Gemini Live, added to Google AI Studio's table once it is built, as gpt-realtime-2.1 is to Azure's: Google's newest
 # Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
@@ -9345,7 +9612,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
     "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
     # Google
-    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
     "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     # xAI
@@ -9365,7 +9632,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # Mistral
     "mistral-large-4", "mistral-medium-3.5",
     # StepFun
-    "step-5-preview", "step-3.7-flash",
+    "step-5", "step-5-preview", "step-3.7-flash",
     # Tencent
     "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "hunyuan-3",
     # MiniMax
@@ -9599,6 +9866,13 @@ _MODEL_CATALOG: dict[str, dict] = {
     #   step-5-preview (StepFun, on OpenRouter since 2026-10-08 and Vercel since 2026-09-20): $1 in / $2.70
     #     out, cached $0.10 (https://platform.stepfun.ai/docs/en/guides/pricing/details, read 2026-11-29);
     #     openrouter and vercel.
+    #   step-5 (StepFun, released 2026-11-30, the general release of step-5-preview): $1 in / $2.70 out,
+    #     cached $0.10, 1M context, cache writes at the input price
+    #     (https://platform.stepfun.ai/docs/en/guides/pricing/details, read 2026-12-01); openrouter and vercel
+    #     (stepfun/step-5, each listing tools and the same price, read 2026-12-01). Added 2026-12-01 beside
+    #     step-5-preview on the 25 bases that offer it; measured that day on the test instance through Vercel,
+    #     hermes and opencode, 10 of 10, every step-5 turn served as stepfun/step-5. step-5-preview stays until
+    #     StepFun names a shutdown date.
     #   ling-3.2-flash (Ant Group, Ling-3.2-flash, released 2026-11-05): ¥2 in / ¥6 out, cached ¥0.40 on
     #     Ant's own API, which bills in CNY only, and Ant's own USD price for its OpenRouter listing $0.30 /
     #     $0.90, cached $0.06 (https://developer.ant-ling.com/en/docs/models/price/, read 2026-11-29);
@@ -9652,6 +9926,12 @@ _MODEL_CATALOG: dict[str, dict] = {
     #     (https://developers.openai.com/api/docs/deprecations).
     #   deepseek-v4-flash: retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017 at
     #     the Flash price for now, replacement deepseek-v4.1-flash (https://api-docs.deepseek.com/updates).
+    # Retired and redirected, off every list and table here, a request for it run on its successor
+    # (_RETIRED_MODELS):
+    #   gemini-4-argon: Google's deprecation notice, effective 2026-12-15: every gemini-4-argon request is
+    #     redirected to gemini-4-carbon, at the same price ($4 in / $20 out, cached $0.20 per 1M from
+    #     2026-12-01), with the same API, context window and tools. Taken off 2026-12-01; a setup, task or
+    #     conversation that names it runs on gemini-4-carbon, and its served model and bill say so.
     # gpt-6-sol and gpt-6-luna (2026-09-27: OpenAI's pricing page, Azure's catalog at model version
     # 2026-09-22 and deployed on our resource that day, openrouter, tokenrouter, vercel and llmtr as
     # `openai/<id>`, all read the same day; no provider lists a gpt-6-terra) are the line's sol and
@@ -9688,9 +9968,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
                           # CLI on the TokenRouter connection)
-                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
-                          "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m3",
+                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash",
                           "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -9718,9 +9998,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
+                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                       "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                       "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # opencode reaches every model the same way pi does: one OpenAI-compatible (or Messages, or
     # Responses) client pointed at our relay, with the package chosen per turn from the model
@@ -9736,9 +10016,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                             "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                            "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                            "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # qwen-code speaks OPENAI_BASE_URL/OPENAI_API_KEY at the same relays; serving paths are pi's.
     # Measured on the self-hosted instance, 2026-09-06 support matrix (five scenarios per pair):
@@ -9769,13 +10049,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                   "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                   "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                   "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                   "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                   "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                   "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                   "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
-                  "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                  "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                   "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super"]},
     # kimi (Kimi Code CLI): the same relay reach as qwen and cline (OpenAI chat/completions through the
     # loopback relay), so the list is qwen's, reordered to put the kimi family first as its home family.
@@ -9795,13 +10075,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # minimax (MiniMax Code): the same relay reach as kimi — OpenAI chat/completions through the
     # loopback relay, the id sent to the provider verbatim (captured at a stub: the config's model key
@@ -9826,13 +10106,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                     "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                     "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                     "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                     "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                     "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                     "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                     "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
+                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                     "nemotron-3.5-lightning", "nemotron-3-super"]},
     # grok (Grok Build): the same relay reach as kimi (one custom chat/completions model through the
     # loopback relay), so the list is kimi's, xAI's own family (its default) included. The id
@@ -9847,12 +10127,12 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # openhands: the same relay reach as kimi and qwen (litellm's openai provider through the
     # loopback relay), so the list is theirs. Measured 2026-09-18/19: the Vercel column ran 49 of
@@ -9869,13 +10149,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                       "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                       "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                       "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
                       "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                       "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                       "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                       "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
+                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                       "nemotron-3.5-lightning", "nemotron-3-super"]},
     # cheetahclaws: the same relay reach as kimi and openhands (OpenAI chat/completions through the
     # loopback relay), so the list is theirs. OFFERED, NOT YET MEASURED on these connections: the
@@ -9889,7 +10169,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash",
                          "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
-                         "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
+                         "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
                          "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                          # muse-spark 1.1 and 1.3 are excluded: on the family tour (hr-test,
                          # 2026-09-26, three attempts) each ran the same edit into a loop of 90-odd
@@ -9902,7 +10182,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "llama-3.3-70b", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
                          "qwen3.7-max", "qwen3.7-plus", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5",
-                         "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
+                         "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
                          "nemotron-3-super"]},
     # agentzero (Agent Zero v2.13): the same relay reach as openhands (chat/completions through the
     # loopback relay), so the list is openhands'. OFFERED SO THE MATRIX CAN MEASURE IT HERE, not
@@ -9920,8 +10200,8 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                         "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
-                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
@@ -9943,18 +10223,18 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                         "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
            "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                      "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                      "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
@@ -9975,7 +10255,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # The default is the newest flash, honest like the rest.
     "gemini": {"default": "gemini-3.8-flash",
                "models": ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                           "gemini-3-flash-preview"]},
     # omp (Oh My Pi) is pi's lineage and speaks the OpenAI and Anthropic shapes through the same
     # loopback relay, so it reaches what pi reaches; the list is pi's, and the support matrix
@@ -10023,10 +10303,10 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8",
                          "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash",
-                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.1-pro-preview",
+                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
                          "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
-                         "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                         "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10289,12 +10569,6 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                                    instructions say is never shown (no file reached the console), 1 of 4
     #                                    conversations; another ran about 150 shell commands for the same
     #                                    file (OpenRouter, 0.37.1 on the test instance): what took it off dcode.
-    #                 gemini-4-argon     after another model's turn (gpt-6.1-sol, claude-haiku-4.5) whose
-    #                                    history holds an image attach_media added, on Google's own API: one
-    #                                    tool call and then an empty answer, or a promise and no tool call,
-    #                                    twice each (hosted, 2026-10-27). argon after argon, and the same
-    #                                    conversation without the image, pass, as does Vercel's route. Off
-    #                                    here as on the hosted service (Richard: "Hide those two pairs").
     #   dcode         grok-4.5           wrote its write_file call as JSON text, 1 of 4 in sequence.
     #                 kimi-k2.7-code     answered the artifact turn DONE with no tool call (Vercel).
     #                 hunyuan-4-preview  a follow-up streamed until Vercel ended it, about 13 minutes
@@ -10318,7 +10592,7 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     "docker-agent": frozenset({"grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
                                "nemotron-3.5-lightning", "grok-4.20"}),
     "fast-agent": frozenset({"grok-4.5", "llama-3.3-70b", "kimi-k2.7-code", "hunyuan-4-preview", "qwen3.8-27b",
-                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning", "gemini-4-argon"}),
+                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning"}),
     "dcode": frozenset({"grok-4.5", "kimi-k2.7-code", "hunyuan-4-preview", "muse-glimmer-30b", "muse-spark-1.1",
                         "llama-3.3-70b", "nemotron-3.5-lightning"}),
 }
@@ -10510,11 +10784,11 @@ _CHANNEL_REFUSES[("tokenrouter", "dcode")] = frozenset({"glm-5.3-flash",
 # The HarnessRouter API's Responses route reaches every family dcode is offered but Gemini's: one first turn
 # per id on 0.37.0-rc.15, every Claude, DeepSeek, GLM, Grok, Kimi, Llama, Mistral, Muse, Nemotron, Qwen and
 # Step id completed, and eight Gemini ids answered "Error code: 404" (gemini-3.7-flash completed, and stays).
-# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) ride it as gemini-4-argon does, the route
-# refusing the family; their own measurement follows.
+# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) ride it as gemini-4-argon did before Google
+# retired it (_RETIRED_MODELS), the route refusing the family; their own measurement follows.
 _CHANNEL_REFUSES[("harnessrouter", "dcode")] = frozenset({
     "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
-    "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"})
 
 
@@ -10615,6 +10889,22 @@ def _backend_of_harness(hv: dict | None) -> str:
     return str((_BASE_CATALOG.get(base) or {}).get("backend") or "")
 
 
+# A model its vendor retired by redirecting every request for it to another, the way Google retires
+# gemini-4-argon into gemini-4-carbon on 2026-12-15 (same price, API, context window and tools; see the
+# catalog's note). The retired id is offered nowhere: it is off every catalog, vendor table and list.
+# A request, a setup's saved default or a conversation's previous turn that still names it runs on the
+# successor, as the vendor itself would answer it, so the turn's served model and its bill both say the
+# successor. Applied where a turn's model is resolved (_resolve_model_policy, _harness_model_default) and
+# where a setup's model is checked (_require_offered_model).
+_RETIRED_MODELS: dict[str, str] = {"gemini-4-argon": "gemini-4-carbon"}
+
+
+def _successor(model):
+    """The model a request naming `model` runs on: its successor when the vendor retired it with a
+    redirect (_RETIRED_MODELS), else `model` itself, unchanged."""
+    return _RETIRED_MODELS.get(str(model or "").strip().lower(), model)
+
+
 def _model_authorized(requested: str, backend: str) -> bool:
     r = (requested or "").strip().lower()
     if not r:
@@ -10655,7 +10945,8 @@ async def _model_authorized_async(requested: str, backend: str, org: str) -> boo
 
 
 def _harness_model_default(hv: dict | None, backend: str) -> str:
-    return str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or "")
+    # a setup saved on a retired model runs on its successor (_RETIRED_MODELS)
+    return _successor(str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or ""))
 
 
 async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, org: str = "") -> str:
@@ -10668,7 +10959,8 @@ async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, o
     nine runs later (a customer benchmark). An answer from the wrong model is not an answer to
     the request made; the caller says what runs, and this says no when it cannot."""
     default = _harness_model_default(hv, backend)
-    req = (requested or "").strip()
+    # a retired model is asked for as its successor, as its vendor answers it (_RETIRED_MODELS)
+    req = _successor((requested or "").strip())
     if not req or req.lower() in _BARE_MODELS:
         return default
     if await _model_authorized_async(req, backend, org):
@@ -10729,14 +11021,22 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
     return servable
 
 
+def _model_voices(backend: str, model: str) -> dict:
+    """A model's voices, for a model that speaks (the realtime base's): {"voices": [{id, label, default}]}, the values
+    a call's and a setup's `voice` take (realtime_plane.voice_catalog); {} for every other model, which has none."""
+    return {"voices": realtime_plane.voice_catalog(model)} if backend == realtime_plane.KIND else {}
+
+
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
-    `servable` (from _servable_models) marks the ones a provider is actually configured for."""
+    `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
+    lists its voices (_model_voices)."""
     cat = _MODEL_CATALOG.get(backend, {})
     default = _harness_model_default(hv, backend)
     curated = cat.get("models", [])
     ok = (lambda m: True) if servable is None else (lambda m: m in servable)
-    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default}
+    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
+               **_model_voices(backend, m)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -10769,13 +11069,13 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
             continue
         if _integration_serves_backend(integ, backend):
             models.append({"id": canonical, "label": canonical, "backend": backend,
-                           "available": True, "default": canonical == default})
+                           "available": True, "default": canonical == default, **_model_voices(backend, canonical)})
             seen.add(canonical)
     # A custom model whose api_format this backend cannot speak is not listed here at all (it
     # was greyed once, as an explanation; read as the backend offering it: Richard, 2026-09-27).
     if default and default not in seen:
         models.insert(0, {"id": default, "label": default, "backend": backend,
-                          "available": ok(default), "default": True})
+                          "available": ok(default), "default": True, **_model_voices(backend, default)})
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
@@ -11774,6 +12074,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["status"] = "cancelled"
             await _vertex_upsert(sid, {"status": "cancelled", "turn_status": "cancelled"})
             break
+        # The refusals this turn stops on and says (_turn_relay_refusal): on this connection (the name its credential
+        # carries), for the model the turn runs by any name it goes by, and made after this moment, so an earlier turn's
+        # refusal never stops this one (one made before a key was fixed). Every key here is the operator's own.
+        refusal_conn = str(conn.get("name") or "")      # what _auth_from_conn put in the turn's credential, exactly
+        refusal_models = tuple(str(m) for m in (body.get("model"), body.get("native_model"), model_req) if m)
+        refusal_since = time.time()
         try:
             started = await _sandbox_json("/turn", sid, body=body)   # retries cold-start / transient empties
         except _SandboxRefused as e:
@@ -11863,6 +12169,22 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 except Exception:  # noqa: BLE001
                     terminal = "cancelled"   # sandbox unreachable — settle the turn terminally anyway
                     break
+            # The provider refused this turn's own model, as its model-call door saw it: no retry the agent
+            # makes can change that, so the turn stops here and says it, at the top, in place of the agent's retries and
+            # its own account of them. This process's record at once; the control store's every third interval.
+            if (not kill_sent
+                    and (ref := await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since,
+                                                          check_store=every("refusal", 3)))):
+                kill_sent = True
+                try:
+                    await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                except Exception:  # noqa: BLE001 — the turn ends failed on the refusal whether or not the agent heard
+                    pass
+                rec["relay_refusal"] = ref
+                _relay_refusal_counts.bump("turn_stopped")
+                print(f"[turn] stopped on the provider's refusal sid={sid} status={ref.get('status')} "
+                      f"kind={ref.get('kind')}", flush=True)
+                break                        # terminal stays None: the turn fails, with the refusal as its reason
             try:
                 s = await _sandbox_json(f"/turn/{rt}", sid, "GET", attempts=3, base=2.0,
                                         params={"since": fed_upto, **({"wait": RESP_HOLD_S} if RESP_HOLD_S > 0 else {})})
@@ -11955,16 +12277,34 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 break
         if pending:   # the loop was left between two writes (a cancel, a poll that kept failing)
             await _trace_flush(tr, {"events": pending, "n_total": fed_upto})
+        # The model-call door's record of the provider's refusal is the turn's reason when there is one: the
+        # turn stopped on it above, or the agent ended first, failed in its own words or "completed" with nothing from the
+        # model (an apology the CLI wrote itself). Read once more here, the control store's included, before it settles.
+        if terminal in (None, "completed") and not rec.get("relay_refusal"):
+            ref = await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since, check_store=True)
+            if ref and (terminal is None or not _turn_had_output(translator)):
+                rec["relay_refusal"] = ref
+                terminal = None
+                _relay_refusal_counts.bump("turn_said")
+        _ref = rec.get("relay_refusal") or {}
+        if not terminal and _ref:
+            # what the provider answered, as the door read it, is the last word on this connection
+            rec["tried"].append({"connection": name, "status": f"refused {_ref.get('status')}",
+                                 "error": str(_ref.get("said") or "")})
         _last_err = str(rec["tried"][-1].get("error") or "") if rec["tried"] else ""
         if (not terminal and rec["tried"] and rec["tried"][-1].get("connection") == name
-                and rec["tried"][-1].get("status") and _provider_refused(_last_err)):
+                and rec["tried"][-1].get("status") and (_ref or _provider_refused(_last_err))):
             # The provider refused this key. That is configuration, not an outage to route around:
             # falling through to the next connection ran the task on another key while the user
             # believed this one worked. On a self-hosted install every key is the operator's own,
             # so the rule is the refusal itself, not which store the key came from. Other failures
             # (a transient error, a timeout) still move on to the next connection.
-            rec["error_message"] = _refusal_message(conn, _last_err)
-            rec["provider_failure"] = _provider_failure_detail(_last_err)
+            # The provider's words go without the key: some echo it in a refusal ("Incorrect API key provided: sk-…").
+            _last_err = _without_key(_last_err, str(conn.get("api_key") or ""))
+            _kind = str(_ref.get("kind") or "")     # the door's reading of the provider's answer, when it saw one
+            rec["error_message"] = _refusal_message(conn, _last_err, _kind)
+            rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
+                                                               _relay_refusal_extra(_ref, _conn_vendor_label(conn), name))
             status = "failed"
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
@@ -13822,7 +14162,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                         user_text += p.get("text", "")
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [])
+        # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
+        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -13863,8 +14204,11 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       # a turn the task was started with (Tasks §2.1): nothing ran, nothing was spent
                       "imported": bool(rec.get("_imported")),
                       **({"cost_usd": 0.0} if rec.get("_imported") else {}),
-                      # a spoken exchange of a call (what the caller said, and the model's spoken answer)
+                      # a spoken exchange of a call (what the caller said, and the model's spoken answer), and the
+                      # voice the call spoke in
                       **({"realtime": True} if rec.get("_realtime") else {}),
+                      **({"voice": str(rec["metadata"]["voice"])} if rec.get("_realtime") and isinstance(
+                          rec.get("metadata"), dict) and rec["metadata"].get("voice") else {}),
                       # a branch can be made from it (Sessions §1.1): the branch route's own test, on this record
                       **({"branchable": can_branch.get(rid, False)} if branchable else {}),
                       "_model": rec.get("model") or "",
@@ -21979,11 +22323,16 @@ _BASE_CATALOG: dict[str, dict] = {
         # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
         # driver does not offer it and names it on the turn (system/skills_unavailable), so a
         # built-in that runs scripts is sent like any other and decided there, in one place.
-        # No environment layer: a layer is files and binaries mounted for a shell, and nothing on this
-        # base reads them. A turn that names one is refused (_backend_takes_environments) rather than
-        # run without it. MCP servers are reached by URL; a plugin's stdio server cannot be started
-        # by this base and is named as unavailable on the turn.
-        "environments": False,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. On a typed turn the runner applies the layer to the
+        # driver's environment, which a command inherits (runner/environments.py apply_env), and the
+        # instructions carry the environment's section as every base's instruction file does; on a
+        # call the gateway names the setup's environment on every command (POST /exec) and the
+        # runner applies the same layer to it (_call_shell_run). The layer adds no network and no
+        # credential: a command still starts through the no-network launcher, as the session, and
+        # its environment, the layer's variables with it, is scrubbed of every credential-shaped
+        # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
+        # cannot be started by this base and is named as unavailable on the turn.
     },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
@@ -22359,6 +22708,9 @@ async def _require_offered_model(org: str, base: str, model: str | None, previou
     if not m or m == (previous or "").strip():
         return
     backend = _backend_of_harness({"base": base}) or base
+    # a retired model is saved as given and runs on its successor (_RETIRED_MODELS), so it is
+    # checked as the successor: a client still sending gemini-4-argon is not refused
+    m = _successor(m)
     if await _model_authorized_async(m, backend, org):
         return
     offered = list(_MODEL_CATALOG.get(backend, {}).get("models", []))
@@ -22440,6 +22792,10 @@ class HarnessBody(BaseModel):
     max_step: int | None = _either("max_step")            # default agent step budget for this harness's turns
     timeout_seconds: int | None = _either("timeout_seconds")     # default per-turn wall-clock cap
     reasoning_effort: str | None = _either("reasoning_effort")   # how much the model thinks on this harness's turns; a turn's own level wins
+    # The voice its calls speak in, for a harness whose model speaks (the realtime base): one of its model's voices
+    # (GET /v1/models lists them). A call may name another of its own model's; a call on a model that does not have
+    # this one speaks in that model's default (realtime_plane.voice_of). Empty: the model's default.
+    voice: str | None = _either("voice")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -22575,6 +22931,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "maxStep": int(v.get("max_step")) if str(v.get("max_step") or "").isdigit() else None,
             "timeoutSeconds": int(v.get("timeout_seconds")) if str(v.get("timeout_seconds") or "").isdigit() else None,
             "reasoningEffort": _reasoning_level(v.get("reasoning_effort")),
+            # the voice its calls speak in, for a harness whose model speaks; "" for the model's default
+            "voice": str(v.get("voice") or ""),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -22657,7 +23015,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice")
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -22705,7 +23063,27 @@ def _harness_props(body: HarnessBody) -> dict:
             "environment": str(body.environment or "").strip(),
             "max_step": str(body.max_step) if body.max_step else "",
             "timeout_seconds": str(body.timeout_seconds) if body.timeout_seconds else "",
-            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort")}
+            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
+            "voice": _harness_voice(body.voice, base, body.default_model)}
+
+
+def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
+    """The voice a harness write stores (HarnessBody.voice), as its model's vendor writes it; "" for none. Only a
+    harness whose model speaks (the realtime base) takes one, and only one of that model's voices (its own model, else
+    the base's default): anything else is refused 422 `voice_unavailable` naming `voice`, and nothing is written."""
+    asked = str(voice or "").strip()
+    if not asked:
+        return ""
+    backend = _backend_of_harness({"base": base})
+    if backend != realtime_plane.KIND:
+        raise uhp_error(422, "voice_unavailable", f"A harness on {base} takes no voice: only one whose model speaks, on "
+                                                  "the realtime base, does.", "voice")
+    model = str(default_model or "").strip() or _MODEL_CATALOG.get(backend, {}).get("default", "")
+    named = realtime_plane.voice_named(asked, model)
+    if not named:
+        raise uhp_error(422, "voice_unavailable", realtime_plane.voice_unavailable(asked, model), "voice",
+                        {"model": model, "available": list(realtime_plane.voices(model))})
+    return named
 
 
 _WS_WRITE_MAX = 4 * 1024 * 1024   # an app writing its own state, not an upload path
@@ -25849,7 +26227,8 @@ async def _setup_person(request: Request) -> dict:
 async def _setup_bases(org: str) -> dict:
     """The agent harnesses this organization may choose now, read the way the console's pickers read
     them: each offered base with the models it can run (/v1/bases' view), its default, whether it
-    takes skills and whether Auto may pick it."""
+    takes skills, whether it takes an environment (/v1/bases' takesEnvironments) and whether Auto may
+    pick it."""
     bases: dict = {}
     views: dict[str, list[str]] = {}
     for bid, b in _BASE_CATALOG.items():
@@ -25865,7 +26244,7 @@ async def _setup_bases(org: str) -> dict:
         d = str((_MODEL_CATALOG.get(backend) or {}).get("default") or "")
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
-                      "auto": takes and bid not in _SETUP_NOT_AUTO}
+                      "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
     return bases
 
 
@@ -26277,7 +26656,7 @@ async def setup_build_start(body: SetupBuildBody, request: Request) -> dict:
              "exists": lambda hid: _setup_build_exists(org, hid),
              "propose": lambda cfg: _setup_build_memory(p, {**cfg, "goal": body.job})}
     try:
-        return await setup_builder.start(org, who, body.key, body.job, body.base, body.model, bases=bases, run_parts=parts)
+        return await setup_builder.start(org, who, body.key, body.job, body.base, _successor(body.model), bases=bases, run_parts=parts)
     except setup_builder.BadKey:
         raise HTTPException(400, "A build needs a key of its own: 8 to 80 letters, digits, underscores or hyphens.") from None
     except setup_builder.JobEmpty:
@@ -26874,6 +27253,8 @@ async def _cloud_harness_body(org: str, hid: str, v: dict, plugins_ok: bool = Fa
             "disabled_tools": out.get("disabledTools") or [], "max_step": out.get("maxStep"),
             "timeout_seconds": out.get("timeoutSeconds"), "additional_headers": out.get("additionalHeaders") or [],
             "reasoning_effort": out.get("reasoningEffort") or None,
+            # only when set: a cloud from before voices would refuse the field it does not have
+            **({"voice": out["voice"]} if out.get("voice") else {}),
             "kit": out.get("kit") or None,
             "source": "selfhost", "source_instance": socket.gethostname()}
 
@@ -27323,8 +27704,10 @@ async def list_bases(request: Request) -> dict:
             "defaultModel": cat.get("default", ""),
             # `reasoning`: the thinking levels the model has, lowest first; empty where none was
             # measured, and the console offers no level there (runner/reasoning.py has the table).
+            # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
-                        "reasoning": list(reasoning.levels_for(m["id"]))}
+                        "reasoning": list(reasoning.levels_for(m["id"])),
+                        **({"voices": m["voices"]} if m.get("voices") else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
@@ -27927,9 +28310,32 @@ async def _realtime_shell(hid: str, call: str, session_id: str, until: float) ->
     if not on:
         return {"server": None, "note": call_shell.note(why)}
     cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    # the setup's environment, said in the call's instructions as a typed turn's say it; one that cannot be read now
+    # or has nothing built is not said, and each command then says why it did not run (_call_shell_run)
+    environment, _refused = await _call_environment(v)
     return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
                        "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
-            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S}
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S,
+            "environment": call_shell.environment_section(environment)}
+
+
+async def _call_environment(hv: dict) -> tuple[dict | None, str]:
+    """The setup's environment for a call's command, read as a typed turn reads its own (_environment_for_turn):
+    ({id, slug, entry, version, path}, "") when it names one with a built version, (None, "") when it names none, and
+    (None, the words the model reads) when the one it names is gone, has nothing built or cannot be read now. A typed
+    turn naming such an environment is refused before it starts; a call's command is refused in those words, and
+    never run without the environment its setup names."""
+    ref = str((hv or {}).get("environment") or "").strip()
+    if not ref:
+        return None, ""
+    try:
+        return await _environment_for_turn(str(hv.get("org") or ""), ref), ""
+    except HTTPException as e:
+        code = str(e.detail.get("code") or "") if isinstance(e.detail, dict) else ""
+        return None, call_shell.environment_refusal(code)
+    except Exception as e:  # noqa: BLE001 — unread is said, never run without it
+        print(f"[realtime] a setup's environment could not be read for a call: {type(e).__name__}", flush=True)
+        return None, call_shell.environment_refusal("")
 
 
 def _call_shell_state(call: str) -> dict:
@@ -27960,6 +28366,11 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
     session_id = str(rec.get("session_id") or "")
     if not session_id:
         return call_shell.NOT_LIVE, True
+    # the setup's environment, read as a typed turn's is: the runner runs the command with its layer (files, packages
+    # on PATH, PYTHONPATH and NODE_PATH), or the command is refused in words, never run without it
+    environment, refused = await _call_environment(hv)
+    if refused:
+        return refused, True
     st = _call_shell_state(call)
     why = st["pace"].take()
     if why:
@@ -27984,6 +28395,10 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
         env, secret = await _harness_env(hv, org, {})
         body: dict = {"command": command, "timeout_seconds": seconds,
                       "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if environment:
+            # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
+            body["environment"] = {"id": environment["id"], "slug": environment["slug"],
+                                   "entry": environment.get("entry") or ""}
         if first:
             # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
             _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)
@@ -28171,6 +28586,8 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
                             if usage else None),
                   "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
                                "realtime_turn": str(turn.get("id") or "")[:80],
+                               # the voice the call spoke in (its record's)
+                               **({"voice": str(rec["rt_voice"])} if rec.get("rt_voice") else {}),
                                **({"notice": True} if turn.get("_notice") else {})},
                   "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
@@ -28310,7 +28727,12 @@ async def realtime_session_create(harness_id: str, request: Request,
     `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
     each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
     a task on another model than the task's last call starts from what was said in it all the same: the
-    conversation reaches the model as the call's instructions, whatever model said it."""
+    conversation reaches the model as the call's instructions, whatever model said it.
+
+    `voice` is one of that model's voices (realtime_plane.voices: OpenAI's or Gemini Live's, by the vendor's names,
+    GET /v1/models lists them), checked with the model before anything is made: any other is 422
+    `voice_unavailable` naming `voice`. Without it, the setup's own voice where the model has it, else the model's
+    default (realtime_plane.voice_of)."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
@@ -28320,8 +28742,10 @@ async def realtime_session_create(harness_id: str, request: Request,
     if not REALTIME.relays():
         raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
     org, member = str(p.get("org") or ""), str(p.get("member") or "")
-    # the model first: a call refused for its model makes no task and takes no lock
+    # the model first, then its voice: a call refused for either makes no task and takes no lock
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
+    body = body.model_copy(update={"voice": realtime_plane.voice_of(
+        body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
     asked = str(body.session_id or "").strip()
     context, prev, fresh = "", None, not asked
     if asked:

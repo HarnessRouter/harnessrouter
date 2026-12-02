@@ -94,8 +94,10 @@ What differs on Gemini Live, measured on `gemini-3.8-live` (Realtime Harness des
 - **Tools are declared blocking**, so a tool call, its result and the answer are one turn.
 - **The served model is not reported**: the Live API names none. The token holds the session to
   the turn's model.
-- **Voices.** A call on Gemini uses the model's own voice; the call's `voice` names an OpenAI
-  voice and is not sent to Google.
+- **Voices.** Gemini Live has voices of its own, Google's thirty prebuilt voices (`Puck` by default),
+  and a call on it names one of them: `GET /v1/models` lists each realtime model's `voices`. The
+  harness passes it to Google as the session's prebuilt voice. See
+  [docs/voice-calls.md, "Voices"](voice-calls.md#voices).
 
 ## Installation
 
@@ -174,7 +176,12 @@ so it holds none of them. The `gemini` extra adds `google-genai`, `google-auth`,
   runs with the rest.
 - **Skills** are offered as instructions the model loads when it needs them. See
   [Skills](#skills) below.
-- **Environments** are not mounted. A turn that names one is refused.
+- **An environment** is what `run_command` runs with: the setup's project files, read-only at
+  `/env/<name>`, and its installed packages (its Python virtualenv, its `node_modules`, its system
+  packages) on the command's `PATH`, `PYTHONPATH` and `NODE_PATH`, as on every other base. The
+  session's instructions carry the environment's section, where the project is and how it is run, as
+  every other base's instruction file does, when the turn offers `run_command`. See
+  [run_command](#run_command).
 - **Step budget.** `max_turns` is the number of model steps the turn may take. A turn that
   reaches it ends incomplete at its budget, and a tool call it never answered is not kept in
   the session. A response the provider ends itself (`incomplete`: a content filter, its output
@@ -263,6 +270,17 @@ the self-hosted write-wall (`HR_SESSION_UIDS`, what the image runs), or the sess
   (`POST /exec`), which runs it as the task's session in the task's workspace, restored from its
   checkpoint first as a turn's is. One command at a time per call; a command is refused while a
   typed turn of the task runs.
+
+**With the setup's environment.** A Realtime setup's commands run with its environment, on a typed
+turn and on a call alike: the project's files at `/env/<name>` (`$PROJECT_ROOT`), read-only and
+shared, and its packages on `PATH`, `PYTHONPATH` and `NODE_PATH`, so `python3` is its virtualenv's
+and a package it installed imports without installing anything. A command reads its own setup's
+environment and no other. An environment adds no network and no credential: the command still has
+no network (below), and the variables an environment sets pass the same scrub as the rest of the
+command's environment. A typed turn naming an environment that has nothing built yet is refused
+before it starts (`environment_not_ready`), as on every base; on a call, each command is refused
+instead, and the model reads why ("this setup's environment has no built version yet"), so a
+command never runs without the environment its setup names.
 
 **Nothing falls back to a host.** The tool is offered only where the runner says commands can run:
 in a sandbox, and where its network filter proves itself on the kernel (below). Otherwise it is not
@@ -360,7 +378,7 @@ a typed turn on it). The body is optional:
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
-| `voice` | One of the model's voices (default `marin`). A call on Gemini Live uses the model's own voice. |
+| `voice` | One of the call's model's voices, by the vendor's name, in any case (`GET /v1/models` lists each realtime model's `voices`). Without it, the setup's own voice where the model has it, else the model's default (`marin` on OpenAI's, `Puck` on Gemini Live). Any other is **422** `voice_unavailable` (`param: "voice"`, the model's voices in `error.detail.available`), before anything is made. See [docs/voice-calls.md, "Voices"](voice-calls.md#voices). |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
 
@@ -375,6 +393,9 @@ a typed turn on it). The body is optional:
   what was said in it all the same, and its turns, its live events and its bill carry its own model.
   A `model` that is not one of the realtime base's models, or that no connection here serves, answers
   **422** `model_unavailable` (`param: "model"`) before anything is made.
+- **Each call picks its voice**, one of its own model's, and the voice cascades from the model: the console's
+  call bar has one picker whose menu lists the models and then the chosen model's voices; a model chosen that
+  lacks the voice goes back to that model's default. Its turns and its live events say the voice it spoke in.
 - A setup on another base answers **409** `realtime_base_only` ("Calls are for Realtime
   setups.").
 - A task with a call already live, or a typed turn running, answers **409** `session_busy`.
@@ -500,7 +521,9 @@ both has the same id, and the client keeps one.
 
 Each spoken exchange is a turn of the task, written **as it completes**, not at the hang-up. Its
 `user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
-called (the same fields a typed turn uses), `model` and `served_model` the realtime model,
+called (the same fields a typed turn uses), each with what it answered as `output`: its first
+8 KiB, with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
+no other tool's; a share link shows none), `model` and `served_model` the realtime model,
 `status` `completed`, `cancelled` (cut off by the caller or by the hang-up) or `failed`, and
 `realtime: true`. Words the caller said that were transcribed after the turn was written are added
 to it when they arrive. A reload mid-call shows the conversation so far, and after the hang-up the
@@ -557,7 +580,9 @@ python -m pytest runner/tests/test_realtime_shell.py
 ```
 
 `runner/tests/test_realtime_shell.py` is `run_command`: how a command is run, timed, read and
-paced, the runner's word and its `/exec` route, and the environment. Its network tests (no
+paced, the runner's word and its `/exec` route, the command's environment variables, and a
+call's command run with the setup's environment (a module and a program of the environment found,
+with no credential and, on Linux, no network). Its network tests (no
 connection out or to loopback, no DNS, `curl` and `getent` failing, `io_uring` and `ptrace` refused)
 need Linux's seccomp and run in CI; elsewhere they skip, the filter's program is checked by
 evaluating it, and the launcher's refusal to run unfiltered is checked.
