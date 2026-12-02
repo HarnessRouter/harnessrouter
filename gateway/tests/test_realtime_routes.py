@@ -1899,3 +1899,21 @@ def test_with_run_command_a_calls_skill_that_carries_scripts_is_offered_and_writ
     _run(_shell_cred(w), "cd .harness/skills/dice-roller && python3 scripts/roll.py")
     (first,) = _execs(w)
     assert [s.get("name") for s in first[3]["skills"]] == ["codeword", "dice-roller"]
+
+
+def test_a_built_in_skill_is_named_in_a_calls_list_as_the_person_switched_it_on(w):
+    """Settings › Capabilities › Skills shows the image's "officecli" as "Word, Excel and PowerPoint", and that is what
+    a caller asks for ("change it to PPT"). The call's list named it "officecli" alone, and a gemini-3.8-live call with
+    it on said it had no way to make a PowerPoint (2026-12-02). It is listed under both names, on every model."""
+    office = ("---\nname: officecli\ndescription: Create and modify Office documents (.docx, .xlsx, .pptx).\n---\n"
+              "# officecli\n\nRun officecli.")
+    w._mp.setattr(gw, "_builtin_skills", lambda: {"officecli": {
+        "title": "Word, Excel and PowerPoint", "description": "", "default_enabled": True, "origin": "image",
+        "files": [{"path": "SKILL.md", "content": office}, {"path": "install.sh", "content": "true\n"}]}})
+    _skills_on(w, skills=[])
+    _with_gemini(w)
+    for model in (rp.MODEL, GEMINI):
+        out = w.create(model=model)
+        assert out["skills"] == ["officecli"] and out["run_command"] and out["model"] == model
+        assert ("- officecli (Word, Excel and PowerPoint): Create and modify Office documents (.docx, .xlsx, .pptx).\n"
+                in w.rth.body()["harness"]["instructions"])

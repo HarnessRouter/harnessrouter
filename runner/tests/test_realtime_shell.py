@@ -685,3 +685,15 @@ def test_curl_and_a_name_lookup_fail_in_a_command(tmp_path):
     assert said["dns"] != "0"
     if "curl" in said:
         assert said["curl"] != "0" and "example.com" not in r["stdout"].replace("curl=", "")
+
+
+def test_a_built_ins_title_rides_with_it_to_the_driver(runner):
+    """The gateway sends the image's built-in with the title a person sees ("Word, Excel and PowerPoint" for
+    officecli); the runner hands it to the driver beside the description, for the list (realtime_skills.py)."""
+    rs, _client = runner
+    office = {"name": "officecli", "title": "Word, Excel and PowerPoint",
+              "files": [{"path": "SKILL.md", "content": "---\ndescription: Office files.\n---\nRun officecli."}]}
+    (meta,) = rs._write_skills(rs.WORKSPACE_ROOT, [office], "realtime")
+    assert meta["title"] == "Word, Excel and PowerPoint" and meta["desc"] == "Office files."
+    (plain,) = rs._write_skills(rs.WORKSPACE_ROOT, [{**office, "title": None}], "realtime")
+    assert "title" not in plain

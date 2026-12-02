@@ -4467,11 +4467,13 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
             suppressed.append(name)   # present-and-disabled → suppress the inherited built-in of this name
             continue
         files = sk.get("files")
+        title = ""
         # An entry naming a built-in and carrying no files of its own is the harness switching that
         # built-in ON (it is stored only when the answer differs from the image's default). Its
         # content comes from the image, so a Harness never holds a stale copy of a bundled skill.
         if not files and not sk.get("content") and not sk.get("blob") and name in builtins:
             files = builtins[name]["files"]
+            title = str(builtins[name].get("title") or "")
         # Large skill bundles (the Agent Skills folders exceed the 64k vertex-prop cap) live in a
         # blob; the vertex prop carries only {name, enabled, blob}. Resolve the full files here.
         if not files and sk.get("blob"):
@@ -4483,7 +4485,7 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                     files = None
         if not (files or sk.get("content")):
             continue
-        skills_out.append({"name": name, "files": files, "content": sk.get("content")})
+        skills_out.append({"name": name, "files": files, "content": sk.get("content"), **({"title": title} if title else {})})
 
     # Installed plugins (Plugins §4, §6): each enabled package contributes its skills and its MCP
     # servers, and travels whole to the runner so a stdio server has a root to run from. The
@@ -22263,7 +22265,9 @@ def _builtin_default_skills(seen: set[str] | None = None) -> list[dict]:
     `seen` is what a stored harness has an opinion about — an override, or an explicit disable.
     An out-of-box harness has no stored record at all, so it passes nothing and gets the lot."""
     skip = seen or set()
-    return [{"name": n, "files": m["files"], "content": None}
+    # `title`: the name Settings shows it by ("Word, Excel and PowerPoint" for officecli), which a base whose model reads
+    # a list of skills is given beside the folder's name (call_skills.py, runner/realtime_skills.py)
+    return [{"name": n, "files": m["files"], "content": None, **({"title": m["title"]} if m.get("title") else {})}
             for n, m in sorted(_builtin_skills().items())
             if n not in skip and m["default_enabled"]]
 
