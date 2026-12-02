@@ -11,6 +11,7 @@ import { tabKeys } from '../tabKeys';
 import { ago, healthOf, type SetupRow } from '../setups';
 import { SkLine } from '../Skel';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
+import { oobById, oobDefaultModel, useModelCatalogRead } from '@/lib/harness';
 import { liveTower, runningNames } from './stackLive';
 import { recordNames } from './setupParts';
 import type { LayerKey } from './settingsModel';
@@ -184,6 +185,10 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
   const own = taskModel ? { ...r.tower, model: taskModel } : r.tower;
   const set = memories ? withMemories(own, memories.length) : own;
   const model = taskModel || r.h.defaultModel;
+  // a setup with no model of its own runs on its harness's default: the Model row names it ("gpt-realtime-2.1 ·
+  // default"), as the task's bar and Settings do in their longer words, which the row's width would cut
+  useModelCatalogRead();
+  const harnessDefault = model ? '' : oobDefaultModel(oobById(r.h.base));
   const tower = live ? liveTower(set, live) : set;
   const st = tower.st;
   const built = LAYERS.filter((L) => st[L.key] === 'built' || st[L.key] === 'run').length;
@@ -239,7 +244,8 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
       <div className="zones">
         {zr('run', 'HarnessRouter', st.backend === 'run' ? 'Running a task' : `Included · ${subsOn} parts`, st.backend === 'run' ? 'run' : '', 'backend')}
         {zr('you', 'Agent harness', r.baseName ? <>{logo ? <img className="h-logo" src={logo} alt="" /> : null}{r.baseName}</> : 'Not chosen yet', '', 'b-runtime')}
-        {zr('mdl', 'Model', model ? <span className="mono">{model}</span> : 'Harness default', '', 'model')}
+        {zr('mdl', 'Model', model ? <span className="mono">{model}</span>
+          : harnessDefault ? <><span className="mono">{harnessDefault}</span> · default</> : 'Harness default', '', 'model')}
       </div>
     </aside>
   );
