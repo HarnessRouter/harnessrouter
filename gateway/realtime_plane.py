@@ -975,7 +975,8 @@ class CallStream:
     response.incomplete. Each carries `response_id`, the turn's id in the session (turn_id), and each response's
     `metadata.voice` the voice the call speaks in.
 
-    What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
+    What the caller is saying, as it is transcribed: realtime.input_transcript.delta {item_id, delta}, on the message the
+    final words then are. What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
     .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
@@ -1092,6 +1093,10 @@ class CallStream:
                 self._turn(hid, resp)
                 self.current = hid
             return []
+        if kind == "realtime.input_transcript.delta":
+            # the caller's words while they speak (Realtime Harness 0.2.3, CallRecord.user_saying): shown, never kept
+            iid, piece = str(ev.get("item_id") or ""), str(ev.get("delta") or "")
+            return [self._ev("realtime.input_transcript.delta", item_id=iid, delta=piece)] if iid and piece else []
         if kind == "realtime.input_transcript.done":
             # as the harness gives the words a turn (realtime_harness CallRecord.user_said)
             target = None

@@ -659,6 +659,20 @@ def test_a_turn_cut_off_by_the_caller_ends_as_a_failed_response_with_status_canc
     assert failed[0]["response"]["previous_response_id"] == rp.turn_id("hrrt_c", "r1")
 
 
+def test_the_callers_words_while_they_speak_pass_to_the_tasks_stream_as_they_come():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    out = _feed(cs, {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": "Hello,"},
+                {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": " build it."},
+                {"type": "realtime.input_transcript.delta", "item_id": "", "delta": "no message"},
+                {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": ""})
+    assert [(e["type"], e["item_id"], e["delta"]) for e in out] == [
+        ("realtime.input_transcript.delta", "u1", "Hello,"), ("realtime.input_transcript.delta", "u1", " build it.")]
+    assert [e["sequence_number"] for e in out] == sorted(e["sequence_number"] for e in out)
+    # the words whole are on the same message, and only they name a turn
+    done = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u1", "transcript": "Hello, build it."})
+    assert done[0]["item_id"] == "u1" and "response_id" in done[0] and "response_id" not in out[0]
+
+
 def test_what_the_caller_said_names_the_turn_it_is_the_input_of_as_the_harness_assigns_it():
     cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
     said = lambda t: {"type": "realtime.input_transcript.done", "item_id": t, "transcript": t}      # noqa: E731
