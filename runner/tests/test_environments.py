@@ -257,6 +257,123 @@ def test_archive_import_refuses_escape_symlink_and_preserves_merge_modes(store, 
     assert oct(os.stat(src).st_mode & 0o777) == "0o700"
 
 
+@pytest.mark.parametrize("kind", ["archive", "git"])
+@pytest.mark.parametrize("existing, staged, conflict", [
+    ({"a": b"keep\n"}, {"new.txt": b"new\n", "a/inner": b"inner\n"}, "a"),
+    ({"d/keep.txt": b"keep\n"}, {"first.txt": b"first\n", "d": b"file\n"}, "d"),
+    ({"a/b": b"keep\n"}, {"new.txt": b"new\n", "a/b/c": b"deep\n"}, "a/b"),
+])
+def test_merge_import_refuses_kind_conflicts_before_writing(
+    store, tmp_path, monkeypatch, kind, existing, staged, conflict,
+):
+    env_id = "henv_conflict"
+    for name, data in existing.items():
+        E.write_file(env_id, name, data)
+    before = [(e["path"], e["dir"]) for e in E.tree(env_id)]
+
+    if kind == "archive":
+        upload = tmp_path / "conflict.zip"
+        with zipfile.ZipFile(upload, "w") as zf:
+            for name, data in staged.items():
+                zf.writestr(name, data)
+        invoke = lambda replace=False: E.import_archive(env_id, str(upload), replace=replace)
+    else:
+        def fake_clone(cmd, **kw):
+            repo = pathlib.Path(cmd[-1])
+            (repo / ".git").mkdir(parents=True)
+            for name, data in staged.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        monkeypatch.setattr(E, "_fetch_repo", fake_clone)
+        invoke = lambda replace=False: E.import_git(env_id, "https://example.com/repo.git", replace=replace)
+
+    with pytest.raises(HTTPException) as exc:
+        invoke()
+    assert exc.value.status_code == 400 and conflict in exc.value.detail
+    assert [(e["path"], e["dir"]) for e in E.tree(env_id)] == before
+    for name, data in existing.items():
+        assert E.read_file(env_id, name)[0] == data
+
+    invoke(replace=True)
+    assert {e["path"] for e in E.tree(env_id) if not e["dir"]} == set(staged)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="backslashes are POSIX file-name characters")
+def test_copy_without_links_keeps_a_root_file_backslash_literal(tmp_path):
+    stage = tmp_path / "stage"
+    dst = tmp_path / "dst"
+    stage.mkdir()
+    dst.mkdir()
+    (stage / "a\\b").write_bytes(b"new\n")
+    (dst / "a\\b").write_bytes(b"old\n")
+    (dst / "a" / "b").mkdir(parents=True)
+
+    E._copy_without_links(str(stage), dst)
+
+    assert (dst / "a\\b").read_bytes() == b"new\n"
+    assert (dst / "a" / "b").is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="backslashes are POSIX file-name characters")
+def test_copy_without_links_checks_the_normalized_staged_directory_path(tmp_path):
+    stage = tmp_path / "stage"
+    dst = tmp_path / "dst"
+    (stage / "x\\y").mkdir(parents=True)
+    (stage / "first.txt").write_bytes(b"first\n")
+    (stage / "x\\y" / "f").write_bytes(b"new\n")
+    (dst / "x" / "y" / "f").mkdir(parents=True)
+
+    with pytest.raises(HTTPException) as exc:
+        E._copy_without_links(str(stage), dst)
+
+    assert exc.value.status_code == 400
+    assert "x\\y/f" in exc.value.detail
+    assert not (dst / "first.txt").exists()
+
+
+def test_import_conflict_detail_is_utf8_encodable_for_surrogate_names():
+    detail = E._import_conflict_detail("bad-\udcff-name")
+
+    assert detail == r"the import conflicts with existing path bad-\udcff-name"
+    assert detail.encode("utf-8")
+
+
+def test_merge_import_preserves_existing_destination_symlink_behaviour(store, tmp_path):
+    E.write_file("henv_links", "real/keep.txt", b"keep\n")
+    E.write_file("henv_links", "target.txt", b"target\n")
+    src = E.source_dir("henv_links")
+    os.symlink("real", src / "linked-dir")
+    os.symlink("target.txt", src / "linked-file")
+    upload = tmp_path / "links.zip"
+    with zipfile.ZipFile(upload, "w") as zf:
+        zf.writestr("linked-dir/new.txt", b"through directory link\n")
+        zf.writestr("linked-file", b"replacement\n")
+
+    E.import_archive("henv_links", str(upload))
+    assert (src / "real" / "new.txt").read_bytes() == b"through directory link\n"
+    assert not (src / "linked-file").is_symlink()
+    assert (src / "linked-file").read_bytes() == b"replacement\n"
+    assert (src / "target.txt").read_bytes() == b"target\n"
+
+
+def test_merge_import_refuses_directory_over_link_to_file(store, tmp_path):
+    E.write_file("henv_link_conflict", "target.txt", b"target\n")
+    src = E.source_dir("henv_link_conflict")
+    os.symlink("target.txt", src / "linked-dir")
+    upload = tmp_path / "link-conflict.zip"
+    with zipfile.ZipFile(upload, "w") as zf:
+        zf.writestr("other.txt", b"other\n")
+        zf.writestr("linked-dir/new.txt", b"nested\n")
+
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_link_conflict", str(upload))
+    assert exc.value.status_code == 400
+    assert (src / "target.txt").read_bytes() == b"target\n"
+    assert (src / "linked-dir").is_symlink()
+    assert not (src / "other.txt").exists()
+
+
 def _wait(env_id, n, timeout=240):
     for _ in range(timeout * 4):
         rec = E.build_record(env_id, n)

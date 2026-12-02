@@ -58,11 +58,15 @@ export type Placed =
   | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string; voice?: string }
   | { ok: false; error: string; retry: boolean };
 
-/** Where the device connects, with its token: a ws:// or wss:// address only. */
+/** Plain ws:// is allowed only to the device's own machine (a harness on the same computer); anywhere else the token
+ *  and the call's audio would cross the network unencrypted. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+
+/** Where the device connects, with its token: a wss:// address, or ws:// to localhost / 127.0.0.1 only. */
 export function connectAddress(connectUrl: string, token: string): string | null {
   try {
     const u = new URL(connectUrl);
-    if (u.protocol !== 'wss:' && u.protocol !== 'ws:') return null;
+    if (u.protocol !== 'wss:' && !(u.protocol === 'ws:' && LOCAL_HOSTS.has(u.hostname))) return null;
     u.searchParams.set('token', token);
     return u.toString();
   } catch { return null; }

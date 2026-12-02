@@ -366,8 +366,8 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
 - the gateway reaches the harness at `HR_REALTIME_HARNESS_URL` (`http://127.0.0.1:8790` beside it);
 - the harness reaches the gateway where a runner beside it does, for the plugs server and the
   credential route;
-- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `ws://` or `wss://`
-  address. The console's own port carries no WebSocket, so the harness's port is published on its
+- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `wss://` address
+  (plain `ws://` only on `localhost` or `127.0.0.1`). The console's own port carries no WebSocket, so the harness's port is published on its
   own (`-p 8790:8790`), behind TLS wherever the console is.
 
 **The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER` unset or `harness` and no `HR_REALTIME_HARNESS_URL`,
@@ -412,7 +412,9 @@ What the browser needs:
   over https (or on `localhost`).
 - **The harness's address.** The socket goes to `HR_REALTIME_HARNESS_PUBLIC_URL`, another origin than
   the console's. The console sends no `connect-src`, so nothing there blocks it. A console on https
-  needs a `wss://` address: a browser refuses `ws://` from an https page.
+  needs a `wss://` address: a browser refuses `ws://` from an https page. The console itself connects over
+  plain `ws://` only to `localhost` or `127.0.0.1`; any other `ws://` address places no call, so the token
+  and the audio never cross a network unencrypted.
 
 ## Settings
 
@@ -427,7 +429,7 @@ What the browser needs:
 | `HR_REALTIME_USD_PER_MIN` | `0.10` | What a minute of call is metered at. |
 | `HR_REALTIME_PROVIDER` | `harness` | `harness` relays calls through a Realtime Harness. `azure` (the browser and Azure, directly) places no call of a Realtime setup. |
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
-| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `ws://` or `wss://`. |
+| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `wss://`, or `ws://` on `localhost` / `127.0.0.1`. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
