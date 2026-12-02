@@ -139,7 +139,9 @@ def test_nothing_else_of_the_media_server_passes(gateway, tokens, method, tail):
     s = _relayed(_entry(gateway))
     base = s["url"][: -len("/mcp")]
     status, _body = _call(base + tail, method, b"x" if method in ("POST", "PUT") else None)
-    assert status == 404
+    # the relay has no PUT at all, so that one is refused before a route is looked at (501, first seen in
+    # hr-verify run 2026-12-02-vimax-text-3); every other is a route the relay does not have
+    assert status == (501 if method == "PUT" else 404)
     assert Gateway.seen == []                                    # refused here: nothing reached the gateway
 
 
