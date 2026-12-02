@@ -74,7 +74,7 @@ import { useAgentMemory } from '../memories/AgentMemory';
 import { useMemoryEvents } from '../memories/editor/useMemoryEvents';
 import { branchableTurns, branchMsgs, importedTurnCount, sessionBranching, type BranchDraft } from './branch';
 import { BRANCH_ICON, BranchMark } from './BranchMark';
-import { CallBar, useVoiceCall } from '../call/CallBar';
+import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
 import { inCall } from '../call/callState';
 import { useVoiceCalls } from '../call/voiceCall';
 const MAX_FILE = 25 * 1024 * 1024;
@@ -523,9 +523,20 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     <div className="readonly" data-testid="ws-away"><span>{awayWords(away.name, voice)}</span>
       {away.switchTo ? <button type="button" className="btn small" aria-label={`Switch to ${away.name}`} onClick={away.switchTo}>Switch</button> : null}
     </div>
-  ) : voice ? (
+  ) : voice && callShowing(call.s) ? (
     <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
       model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown} />
+  ) : voice && !(recorded && !offerFork) ? (
+    // between calls a voice setup's task takes typed words too, as a typed turn the Realtime base answers in text,
+    // with Start call beside send (Richard 12-02: "the input box should also support text input")
+    <>{callsOn === false ? <div className="uac-notice" role="status" data-testid="call-off">Calls are turned off on this instance.</div>
+      : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
+      {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
+      running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
+      placeholder={callsOn === false ? ph : `Type a message, or call ${r.h.name}`} runningPlaceholder="Working on it. Write your next message here."
+      ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
+      right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
+      labels={{ send: 'Send' }} /></>
   ) : recorded && !offerFork ? (
     <div className="readonly"><span>Recorded task</span>
       {onFollowUp ? <button type="button" className="btn small" onClick={onFollowUp}>Follow up</button> : null}

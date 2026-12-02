@@ -424,7 +424,9 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
 // A call on a Realtime setup is held in a task, and its turns are that task's conversation, drawn as a text task's
 // are (Richard 11-30: "the session's conversation history is streamed in realtime, including the steps, thinking and
 // tool use, all visualized the same as the chat history"). The task's live events (GET /v1/sessions/{sid}/events,
-// call/voiceCall.ts) carry the caller's words, one `realtime.input_transcript.done` per utterance, and each of the
+// call/voiceCall.ts) carry the caller's words as they are transcribed (`realtime.input_transcript.delta`, drawn as a line
+// that grows at the end of the conversation while they speak) and whole once final (`realtime.input_transcript.done`,
+// one per utterance, which takes the growing line's place where the record keeps it), and each of the
 // model's turns as the same Responses events a text turn's stream does, each with `response_id` (the turn's id in the
 // task's record). They are folded here by the same dispatcher and the same block helpers as send's, one answer per
 // turn as the record keeps them, so a call reads exactly like a text task and reads the same once it is read again
@@ -506,16 +508,39 @@ export function callFeed(sid: string): CallFeed {
     return d;
   };
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  // the caller's words still being said, by their message id: the line drawn for them, which grows with each piece
+  const saying = new Map<string, UserMsg>();
   return {
     fold(ev) {
       if (over || !ev || typeof ev.type !== 'string') return;
       const t = ev.type;
+      if (t === 'realtime.input_transcript.delta') {
+        const id = str(ev.item_id), piece = str(ev.delta);
+        if (!id || !piece || heard.has(id)) return;
+        setConvState(sid, (s) => {
+          const was = saying.get(id);
+          const i = was ? s.msgs.indexOf(was) : -1;
+          const now: UserMsg = { role: 'user', text: (i >= 0 ? (s.msgs[i] as UserMsg).text : '') + (i >= 0 ? piece : piece.trimStart()) };
+          saying.set(id, now);
+          if (i >= 0) { const out = s.msgs.slice(); out[i] = now; return { msgs: out }; }
+          return { msgs: [...s.msgs, now], loaded: true };
+        });
+        return;
+      }
       if (t === 'realtime.input_transcript.done') {
         const text = str(ev.transcript).trim();
         const id = str(ev.item_id);
-        if (!text || (id && heard.has(id))) return;
+        if (id && heard.has(id)) return;
+        // the words whole take the place of the line drawn while they were said: where the record keeps them
+        const live = id ? saying.get(id) : undefined;
+        if (id) saying.delete(id);
+        if (!text) {
+          if (live) setConvState(sid, (s) => ({ msgs: s.msgs.filter((m) => m !== live) }));
+          return;
+        }
         if (id) heard.add(id);
-        setConvState(sid, (s) => ({ msgs: placeUtterance(s.msgs, text, str(ev.response_id) || null), loaded: true }));
+        setConvState(sid, (s) => ({ msgs: placeUtterance(live ? s.msgs.filter((m) => m !== live) : s.msgs, text,
+          str(ev.response_id) || null), loaded: true }));
         return;
       }
       const resp = ev.response as { id?: unknown } | undefined;

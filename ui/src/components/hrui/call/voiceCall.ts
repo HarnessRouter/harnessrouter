@@ -277,6 +277,16 @@ export class VoiceCall {
     this.dispatch({ type: 'local.muted', muted });
   }
 
+  /** Words the caller typed while the call is live: sent on the call (realtime.input.text), answered aloud as their
+   *  speech is; the call's stream then carries them as the caller's message. False when there is no live call to
+   *  take them (nothing is sent). */
+  typeText(text: string): boolean {
+    const t = text.trim();
+    if (!t || this.done || !this.ws || this.ws.readyState !== 1 || this.back) return false;
+    this.say({ type: 'realtime.input.text', text: t } as { type: string });
+    return true;
+  }
+
   /** How loud the microphone is now, 0 to 1 (nothing while muted or before the audio runs). */
   level(): number {
     return this.done || this.muted || !this.audio ? 0 : this.audio.level();
@@ -287,7 +297,7 @@ export class VoiceCall {
 
   // A connection the call took back sends nothing until its new resume token has arrived on it: the call spends the
   // token it was opened with at the device's first message, so a frame sent before would spend it with no way back.
-  private say(event: { type: string }): void {
+  private say(event: { type: string; [k: string]: unknown }): void {
     const ws = this.ws;
     if (this.back) return;
     if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(event)); } catch { /* closing */ } }

@@ -47,7 +47,8 @@ jest.mock('./AgentTurns', () => ({
 jest.mock('./TurnFiles', () => ({ FileCards: () => null, filesOf: () => [] }));
 jest.mock('reifyui/agent-chat', () => ({
   AgentConversation: ({ children, composer }: { children?: React.ReactNode; composer?: React.ReactNode }) => <div>{children}{composer}</div>,
-  AgentComposer: () => <div className="composer"><textarea aria-label="message" /></div>,
+  AgentComposer: ({ left, right }: { left?: React.ReactNode; right?: React.ReactNode }) => (
+    <div className="composer"><textarea aria-label="message" />{left}{right}</div>),
 }), { virtual: true });
 const mockCalls = { on: true as boolean | null };
 jest.mock('../call/voiceCall', () => ({ ...jest.requireActual('../call/voiceCall'), useVoiceCalls: () => mockCalls.on }));
@@ -79,7 +80,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
-const picker = () => el.querySelector<HTMLButtonElement>('.call-bar .pg-opts.in-bar .nw-pk[aria-haspopup="listbox"]');
+const picker = () => el.querySelector<HTMLButtonElement>('.pg-opts .nw-pk[aria-haspopup="listbox"]');
 const pillVoice = () => picker()!.querySelector('[data-testid="pick-voice"]')?.textContent?.replace('\u00a0', ' ');
 const groups = () => Array.from(document.querySelectorAll('[role="listbox"] [role="group"]'));
 const optionsIn = (g: Element) => Array.from(g.querySelectorAll<HTMLButtonElement>('[role="option"]'));
@@ -87,7 +88,7 @@ const openMenu = async () => { await act(async () => { picker()!.click(); }); };
 
 test('the one picker names the model and the voice; its menu has the model, then that model’s voices', async () => {
   await open(H());
-  expect(el.querySelectorAll('.call-bar .nw-pk')).toHaveLength(1);              // no second dropdown in the row
+  expect(el.querySelectorAll('.composer .nw-pk')).toHaveLength(1);              // no second dropdown in the row
   expect(picker()!.querySelector('b')!.textContent).toBe('Harness default (gpt-realtime-2.1)');
   expect(pillVoice()).toBe('· Marin');
   expect(picker()!.getAttribute('aria-label')).toBe('Model and voice for this call: Harness default (gpt-realtime-2.1), voice Marin');
