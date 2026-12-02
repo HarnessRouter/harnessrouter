@@ -380,6 +380,8 @@ as it was read tries nothing. So the save never answers whether a key someone ho
 are counted per instance and per caller address, an hour and a day (`HR_KEY_TEST_ORG_HOUR` 20,
 `HR_KEY_TEST_ORG_DAY` 100, `HR_KEY_TEST_SRC_HOUR` 20, `HR_KEY_TEST_SRC_DAY` 100, in Redis when
 `HARNESS_REDIS_URL` is set); past one, a key saves untried and `key_tests` says `"limited": true`.
+The caller address is read from `X-Forwarded-For`, so the per-address cap assumes a trusted reverse proxy in front
+that sets that header; without one a caller chooses its own address, and only the per-instance cap holds.
 `HR_KEY_TEST=off` turns the tries off, and `HR_KEY_TEST_TIMEOUT_S` (default 10) bounds each one.
 
 **Request headers.** A gateway in front of the provider often wants a header beside the key:
