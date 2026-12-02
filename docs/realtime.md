@@ -112,7 +112,7 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.2.2, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.2.3, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs

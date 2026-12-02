@@ -1070,7 +1070,7 @@ if have != sys.argv[1]:
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
 # two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
 # "License"), so the venv holds none of them.
-REALTIME_PIN="${HR_REALTIME_VERSION:-0.2.2}"; REALTIME_PIN="${REALTIME_PIN#v}"
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.2.3}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
 # The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
