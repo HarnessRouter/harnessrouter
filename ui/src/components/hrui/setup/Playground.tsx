@@ -15,7 +15,8 @@
 // send to carry on the conversation from that reply. The conversation scrolls in its own column, the
 // composer pinned at its foot. Where the server branches sessions, a reply its turn says can be branched
 // has a fourth action, Branch: a new conversation with this one up to that reply, whose first message
-// makes the branch (branch.ts).
+// makes the branch (branch.ts). A call's reply is branched the same way; on a Realtime setup the branch's first call
+// makes it, and the call starts from what was said up to that reply.
 //
 // A new setup's first task (start/build.ts) starts with its save card (start/Assembly), and its first
 // request, the one the build wrote as an end user would send it, waits in the box until the person
@@ -261,6 +262,8 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   const call = useVoiceCall({
     harnessId: r.h.id,
     sid: () => sid || conv.liveSessionId || null,
+    // a branch not made yet is made by its first call, as a text branch is by its first message
+    branchFrom: () => (branch && !sid && !conv.liveSessionId ? branch.responseId : ''),
     model: callModel,
     // the voice chosen for the call, or none: the setup's own for its model, else the model's default (server side)
     voice: () => callVoice,
@@ -624,7 +627,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
       // task brought with it). A reply deleted since this was read is still refused (conversation.ts
       // branchRefusal says so in words).
       const source = sid || conv.liveSessionId;
-      if (branching && !voice && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
+      if (branching && !calling && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
         acts.push(<button key="b" type="button" className="icon-btn xs" aria-label="Branch in a new task"
           title="Branch from here in a new task" onClick={() => {
             const firstAsked = conv.msgs.find((x) => x.role === 'user');

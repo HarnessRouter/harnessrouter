@@ -2,8 +2,9 @@
 // where it stands). A call is held in a task of a Realtime setup, the way a text task's turns are:
 //
 //   1. the microphone, first: a call nobody can speak on is never placed (and so never metered)
-//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, model?, voice?, time_zone?}: the call, in a new task, or
-//      in the open task when it names one, on the realtime model the person chose for it (none: the setup's own), in
+//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, branch_from?, model?, voice?, time_zone?}: the call, in
+//      a new task, or in the open task when it names one, or in a new task branched from a reply (a branch not made
+//      yet: the call makes it, and starts from what was said up to the reply), on the realtime model the person chose for it (none: the setup's own), in
 //      the voice they chose of that model's (none: the setup's own where the model has it, else the model's default),
 //      told the date and time in the browser's time zone. The answer names the task (`session_id`), the call's `model`
 //      and `voice`, and where the device connects
@@ -76,16 +77,19 @@ export function callerTimeZone(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
 }
 
-/** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s; on `model`, or on
- *  the setup's own model when none is named; in `voice`, one of that model's, or the setup's own for the model (else
- *  the model's default) when none is named; told the date and time in the caller's time zone. */
-export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null, voice?: string | null): Promise<Placed> {
+/** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s, or in a new task
+ *  branched from the reply `branchFrom`; on `model`, or on the setup's own model when none is named; in `voice`, one of
+ *  that model's, or the setup's own for the model (else the model's default) when none is named; told the date and
+ *  time in the caller's time zone. */
+export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null, voice?: string | null,
+  branchFrom?: string | null): Promise<Placed> {
   const tz = callerTimeZone();
   let r: Response;
   try {
     r = await harnessFetch(`/api/harness/v1/harnesses/${enc(harnessId)}/realtime/sessions`,
       { method: 'POST', headers: gwHeaders(),
-        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(model ? { model } : {}), ...(voice ? { voice } : {}),
+        body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(branchFrom && !sessionId ? { branch_from: branchFrom } : {}),
+          ...(model ? { model } : {}), ...(voice ? { voice } : {}),
           ...(tz ? { time_zone: tz } : {}) }) });
   } catch { return { ok: false, error: NETWORK, retry: true }; }
   let d: Record<string, unknown> | null = null;
@@ -159,6 +163,8 @@ export interface CallDeps {
 export interface CallOpts {
   /** the task the call goes on in (a new task when absent) */
   sessionId?: string | null;
+  /** with no task: the reply the call's new task is branched from (a branch not made yet) */
+  branchFrom?: string | null;
   /** the realtime model the call runs on (the setup's own when absent) */
   model?: string | null;
   /** the voice the call speaks in, one of that model's (the setup's own for the model, else its default, when absent) */
@@ -230,9 +236,12 @@ export class VoiceCall {
     if (this.done) { this.audio.close(); this.audio = null; return; }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onLeave);
     this.dispatch({ type: 'local.placing' });
-    const placed = this.opts.voice
-      ? await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null, this.opts.voice)
-      : await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
+    const branchFrom = this.opts.sessionId ? '' : this.opts.branchFrom || '';
+    const placed = branchFrom
+      ? await this.d.placeCall(this.harnessId, null, this.opts.model || null, this.opts.voice || null, branchFrom)
+      : this.opts.voice
+        ? await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null, this.opts.voice)
+        : await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
     if (this.done) { if (placed.ok) this.d.endCall(placed.sid); return; }
     if (!placed.ok) { this.fail(placed.error, placed.retry); return; }
     this.sid = placed.sid;

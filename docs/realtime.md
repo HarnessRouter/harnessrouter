@@ -324,10 +324,21 @@ command leaves running ends with it; one past its time gets SIGTERM, then SIGKIL
 At most 30 commands a minute and 200 a reply, or 200 a call.
 
 **Files.** A command writes into the task's workspace. A typed turn's files are the task's as every
-base's are, kept when the turn ends. A call's are kept when the call ends: the gateway checkpoints
-the task's workspace then, as a turn's end does, so they are listed by
-`GET /v1/sessions/{id}/files` and the next turn or call starts from them. Not for a call whose task
-is being deleted.
+base's are, kept when the turn ends. A call's spoken turn that ran a command ends the same way, when
+the turn is kept (as it completes, or at the hang-up for the last one): the files it created or
+changed are attached to the turn as file cards (`files` in `GET /v1/sessions/{id}/turns`, each with
+its download), and the task's workspace is checkpointed, so they are listed by
+`GET /v1/sessions/{id}/files` and the next turn or call starts from them. A command still running
+is waited for first. The call's end keeps the workspace again only when a command ran after the
+last turn that kept it. Not for a call whose task is being deleted.
+
+**Branching a call's turn.** Each spoken turn says whether it can be branched (`branchable`), as a
+typed turn does. A turn that ran a command branches from its own checkpoint. A turn that ran none
+changed no file, so it takes no checkpoint of its own (a call's quick exchanges cost nothing more):
+a branch from it restores the files as the turn before it left them. A turn with no earlier point
+in its task (a call's first exchanges in a new task, before any command) cannot be branched. A
+branch is made as a typed branch is (`POST /v1/responses` with `branch: true`), or by a call placed
+with `branch_from` (below); a new call in the branch starts from what was said up to that turn.
 
 ## Voice calls
 
@@ -376,6 +387,7 @@ a typed turn on it). The body is optional:
 | Field | |
 |---|---|
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
+| `branch_from` | A reply (response id) in one of this setup's tasks, with no `session_id`: the call starts a new task branched from it, made as a typed branch is (the files as they stood when the reply ended, the conversation up to it), and starts from what was said up to it. A reply that cannot be branched is **409** `branch_unavailable`, before anything is made; a call that then does not start leaves no branch. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
 | `voice` | One of the call's model's voices, by the vendor's name, in any case (`GET /v1/models` lists each realtime model's `voices`). Without it, the setup's own voice where the model has it, else the model's default (`marin` on OpenAI's, `Puck` on Gemini Live). Any other is **422** `voice_unavailable` (`param: "voice"`, the model's voices in `error.detail.available`), before anything is made. See [docs/voice-calls.md, "Voices"](voice-calls.md#voices). |
