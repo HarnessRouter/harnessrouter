@@ -9165,7 +9165,9 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "seed-2.1-turbo":     "bytedance-seed/seed-2-1-turbo",
         "seed-2.0-lite":      "seed-2-0-lite-260428",     # TokenRouter's name (BytePlus's own id)
         "seed-2.0-mini":      "seed-2-0-mini-260428",     # TokenRouter's name (BytePlus's own id)
-        "ling-3.2-flash":     "inclusionai/ling-3.2-flash",
+        # ling-3.2-flash: OpenRouter delisted inclusionai/ling-3.2-flash (its /api/v1/models, read 2026-12-02 05:02Z,
+        # lists ling-3.2-air and ling-3.1-flash, not 3.2-flash; Vercel never listed it). No vendor serves it, so it is
+        # removed from the catalog until a provider lists it again (the model sweep re-adds it then).
     },
     # LLMTR is a Turkey-hosted gateway: models running on its own infrastructure in Turkey
     # beside the global frontier catalogue, behind one base_url and one key. Ids are
@@ -9317,7 +9319,7 @@ _TOKENROUTER_NO_CHANNEL = {
     # key): Vercel and OpenRouter list each. The rest of that batch is on its list, which does not prove
     # a channel either; the real turns decide.
     "gpt-6.1-terra", "gemini-4-hydrogen", "gemini-4-carbon", "muse-ember-1.0", "mistral-large-4",
-    "qwen3.8-2.4t-a95b", "qwen3.8-omni-flash", "step-5-preview", "seed-2.1-turbo", "ling-3.2-flash",
+    "qwen3.8-2.4t-a95b", "qwen3.8-omni-flash", "step-5-preview", "seed-2.1-turbo",
     # 2026-12-01: its public /api/pricing does not list step-5 either; OpenRouter and Vercel do.
     "step-5",
 }
@@ -9563,7 +9565,7 @@ _VERCEL_RESLUG = {
 # Vercel does not list ByteDance's Seed 2.0 Lite and Mini or Ant's Ling 3.2 Flash (its /v1/models,
 # 2026-11-29); OpenRouter does.
 _VERCEL_NO_CHANNEL = {"llama-4-maverick", "llama-3.3-70b",
-                      "seed-2.0-lite", "seed-2.0-mini", "ling-3.2-flash"}
+                      "seed-2.0-lite", "seed-2.0-mini"}
 _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                             if c not in _VERCEL_NO_CHANNEL}
 # Google AI Studio serves the catalog's Gemini models by their own ids.
@@ -9629,7 +9631,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # NVIDIA
     "nemotron-3.5-lightning", "nemotron-3-ultra", "nemotron-3-super",
     # inclusionAI
-    "ling-3.2-flash", "ling-3.0-flash",
+    "ling-3.0-flash",
     # Xiaomi
     "mimo-v2.6-pro", "mimo-v2.6-flash",
     # ByteDance
@@ -9960,7 +9962,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
                           "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m3",
-                          "nemotron-3-ultra", "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash",
+                          "nemotron-3-ultra", "hunyuan-3", "ling-3.0-flash",
                           "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # pi (earendil-works pi coding agent) is multi-family the same way hermes is: the CLI's
@@ -10297,7 +10299,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-                         "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
+                         "hunyuan-3", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
 }
 _MODEL_CATALOG["omp"]["models"] = list(_MODEL_CATALOG["pi"]["models"])   # pi's reach, see the omp entry
