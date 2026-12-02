@@ -7,8 +7,8 @@ describe('the Settings layers', () => {
     expect(SET_LAYERS.map(([, label]) => label)).toEqual(['Instructions', 'Agent harness', 'Capabilities', 'Memory', 'Environment & limits']);
   });
 
-  it('keeps the model in the Agent harness layer, so its dot and Save cover both', () => {
-    expect(LAYER_KEYS.harness).toEqual(['name', 'model', 'thinking']);
+  it('keeps the model, and the voice beside it, in the Agent harness layer, so its dot and Save cover them', () => {
+    expect(LAYER_KEYS.harness).toEqual(['name', 'model', 'thinking', 'voice']);
     // every field belongs to exactly one layer
     const all = Object.values(LAYER_KEYS).flat();
     expect([...all].sort()).toEqual([...SET_KEYS].sort());
@@ -56,5 +56,10 @@ describe('a stored secret’s reference', () => {
     expect(cfgOf(h).vars).toEqual([
       { name: 'DEPLOY', value: 'secret:harness-mcp-deploy' }, { name: 'MODE', value: 'secret:rotate' }, { name: 'OLD', value: 'vault:rotate' },
     ]);
+  });
+
+  it('edits a setup’s own voice as its record keeps it, and none as the model’s default', () => {
+    expect(cfgOf({ name: 'h', voice: 'Kore' } as unknown as CustomHarness).voice).toBe('Kore');
+    expect(cfgOf({ name: 'h' } as unknown as CustomHarness).voice).toBe('');
   });
 });

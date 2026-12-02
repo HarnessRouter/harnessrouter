@@ -25,9 +25,17 @@ test('idle until a call starts; then the microphone, calling until it is answere
   expect(stateWords(s)).toBe('Muted');
 });
 
+test('a placed call says the voice it speaks in, and the next call starts without it', () => {
+  let s = run([{ type: 'local.start' }, { type: 'local.placed', sid: 's', maxMinutes: 10, model: 'gemini-3.8-live', voice: 'Kore' }]);
+  expect([s.model, s.voice]).toEqual(['gemini-3.8-live', 'Kore']);
+  s = callReducer(s, { type: 'local.start' });
+  expect(s.voice).toBeUndefined();
+});
+
 test('a placed call that does not say its limit or its model claims neither', () => {
   const s = run([{ type: 'local.start' }, { type: 'local.placed', sid: 's', maxMinutes: 0 }]);
   expect([s.maxMinutes, s.model]).toEqual([null, null]);
+  expect(s.voice).toBeUndefined();
 });
 
 test('a new call keeps the task the last one was held in, and nothing else of it', () => {

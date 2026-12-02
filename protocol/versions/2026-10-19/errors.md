@@ -84,6 +84,7 @@ Rules:
 | `file_too_large` | 413 | The upload exceeds the server's limit. `detail.max_bytes` states it. |
 | `model_unavailable` | 422 | The requested model cannot be served for this harness. |
 | `model_not_available` | 422 | A harness create or update named a `default_model` its base does not run ([Harnesses §5.1](harnesses.md#51-create)). |
+| `voice_unavailable` | 422 | A call or a harness write named a `voice` its model does not speak in, or a harness whose model does not speak named one ([Tasks §8](tasks.md#8-voice-calls), [Harnesses §5.1](harnesses.md#51-create)). `detail.model` is the model it was checked against and `detail.available` its voices. |
 | `unsupported_base` | 422 | The requested harness base is not supported by this server. |
 | `environment_not_found` | 404 | No such environment in the caller's scope, on a read, a harness write or a task ([Environments §8](environments.md#8-errors)). |
 | `environment_not_ready` | 409 | A task on an environment with no active version, or activating an unfinished build. |

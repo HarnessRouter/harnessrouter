@@ -1324,6 +1324,41 @@ paths:
               schema: { $ref: '#/components/schemas/HarnessModels' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/harnesses/{harness_id}/realtime/sessions:
+    parameters:
+      - $ref: '#/components/parameters/HarnessId'
+    post:
+      tags: [Tasks]
+      operationId: createRealtimeSession
+      summary: Place a voice call on a harness whose model speaks (optional; `voiceCalls` in GET /v1/bases)
+      description: |
+        A call is a task placed by voice: a session of the harness, each spoken exchange one of its
+        turns (Tasks §8). `model`, then `voice`, are checked before anything is made: a refused call
+        creates no session and changes none. The voice cascades from the model: the one asked for must
+        be the call's model's; without one, the harness's voice where the model has it, else the
+        model's default.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RealtimeSessionCreate' }
+      responses:
+        '201':
+          description: The call, and where the device connects
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RealtimeSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: |
+            `model_unavailable` (`param: model`) or `voice_unavailable` (`param: voice`, with
+            `detail.model` and `detail.available`, the model's voices)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
   /v1/responses:
     post:
       tags: [Tasks]
@@ -1918,6 +1953,11 @@ components:
         disabledTools: { type: array, items: { type: string } }
         maxStep: { type: [integer, 'null'] }
         timeoutSeconds: { type: [integer, 'null'] }
+        voice:
+          type: string
+          description: |
+            The voice the harness's voice calls speak in, for a harness whose model speaks: one of that
+            model's `voices` (`Voice.id`). Empty for the model's default (Tasks §8).
         createdAt: { type: integer, description: Unix milliseconds }
       additionalProperties: true
 
@@ -2206,6 +2246,12 @@ components:
         disabled_tools: { type: array, items: { type: string } }
         max_step: { type: [integer, 'null'] }
         timeout_seconds: { type: [integer, 'null'] }
+        voice:
+          type: string
+          description: |
+            One of the harness model's `voices` (its `default_model`, else its base's default), any case;
+            empty for the model's default. Any other, or one on a harness whose model does not speak, is
+            `422 voice_unavailable` (Harnesses §5.1).
       additionalProperties: true
 
     ModelCatalog:
@@ -2253,6 +2299,30 @@ components:
             now. Listing a model as available and then failing the task is the worst outcome for a
             client, because a user has already chosen it.
         default: { type: boolean }
+        voices:
+          type: array
+          items: { $ref: '#/components/schemas/Voice' }
+          description: |
+            For a model that speaks (one a voice call can be placed on), the voices it speaks in, in its
+            vendor's order, exactly one marked `default`. Absent for a model that does not speak
+            (Harnesses §3).
+      additionalProperties: true
+
+    Voice:
+      type: object
+      required: [id]
+      description: One voice a model that speaks can speak in (Harnesses §3).
+      properties:
+        id:
+          type: string
+          description: |
+            The value a call's and a harness's `voice` take, written as the model's vendor writes it
+            (`marin`, `Kore`).
+          examples: [marin, cedar, Puck, Kore]
+        label: { type: string, description: The name a person is shown. }
+        default:
+          type: boolean
+          description: The voice a call on this model speaks in when neither it nor its harness names one the model has.
       additionalProperties: true
 
     BaseCatalog:
@@ -2275,6 +2345,15 @@ components:
           properties:
             input_history: { type: boolean }
             input_requests: { type: boolean }
+          additionalProperties: true
+        voiceCalls:
+          type: [object, 'null']
+          description: |
+            Whether a harness here takes voice calls (Tasks §8): how a device carries one and the bases
+            whose harnesses take one, or null where this server places none.
+          properties:
+            transport: { type: string, examples: [websocket] }
+            bases: { type: array, items: { type: string } }
           additionalProperties: true
       additionalProperties: true
 
@@ -2321,6 +2400,58 @@ components:
           type: array
           items: { type: string }
           description: The reasoning levels the model takes, lowest first; empty when none is known.
+        voices:
+          type: array
+          items: { $ref: '#/components/schemas/Voice' }
+          description: For a model that speaks, its voices, as on `Model`. Absent for a model that does not speak.
+      additionalProperties: true
+
+    RealtimeSessionCreate:
+      type: object
+      description: |
+        Places a voice call on a harness whose model speaks (Tasks §8). Every field is optional.
+      properties:
+        session_id: { type: string, description: A session of this harness to continue; without it the call starts a new one. }
+        model:
+          type: string
+          description: |
+            One of the harness's models that speaks and is available; without it, the harness's own.
+            Anything else is `422 model_unavailable`.
+        voice:
+          type: string
+          description: |
+            One of the call's model's `voices` (`Voice.id`, any case). Without it, the harness's `voice`
+            where the call's model has it, else the model's default. Anything else is
+            `422 voice_unavailable`, checked before anything is made.
+        time_zone: { type: string, description: "The caller's IANA time zone; one the server does not know, or none, is UTC." }
+        max_minutes: { type: integer, minimum: 1, description: How long the call may last. }
+        max_cost_usd: { type: number, exclusiveMinimum: 0, description: Where the call stops once what it used reaches this figure. }
+        metadata: { type: object, additionalProperties: true }
+      additionalProperties: true
+
+    RealtimeSession:
+      type: object
+      required: [session_id, connect, model, voice]
+      description: A voice call, as placing it answers (Tasks §8).
+      properties:
+        session_id: { type: string, description: The session the call is a task of. }
+        call_id: { type: string, description: The call's own id. }
+        continued: { type: boolean, description: True when the call continues the session the request named. }
+        connect:
+          type: object
+          required: [transport, url, token]
+          description: |
+            Where the device connects, with a token good for one connection for a short time. How the
+            device carries the call's audio and events there is the server's own in this version.
+          properties:
+            transport: { type: string, examples: [websocket] }
+            url: { type: string }
+            token: { type: string }
+            expires_at: { type: string, format: date-time }
+          additionalProperties: true
+        model: { type: string, description: The model the call runs on. }
+        voice: { type: string, description: "The voice the call speaks in, after the cascade, as the model's vendor writes it." }
+        max_minutes: { type: integer }
       additionalProperties: true
 
     BaseTool:
@@ -2655,6 +2786,8 @@ components:
           description: |
             When the turn ended, in Unix seconds. `null` while the turn is running, and when the
             server does not know when it ended. An imported turn carries the time it was imported.
+        realtime: { type: boolean, description: "A spoken exchange of a voice call (Tasks §8)." }
+        voice: { type: string, description: "On a spoken exchange, the voice the call spoke in." }
       additionalProperties: true
 
     Environment:
@@ -2973,6 +3106,7 @@ components:
             - file_too_large
             - model_unavailable
             - model_not_available
+            - voice_unavailable
             - unsupported_base
             - plugin_invalid
             - unsupported_plugin_schema

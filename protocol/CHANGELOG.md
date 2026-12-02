@@ -16,6 +16,36 @@ as soon as the provider refuses the task's model in a way no retry changes. Unde
 `Error.detail` and `Event` already accept them, no code or event changes, and a client that ignores
 the new fields reads what it read before.
 
+## 2026-10-19, addition: a call's voice, chosen per model
+
+A model that speaks had no way to say which voices it has, and the reference server's route that
+places a voice call took a `voice` from one vendor's list for every model: a call on Gemini Live
+named an OpenAI voice and was silently given Google's default. The two vendors' lists share no name.
+Now:
+
+- a model that speaks lists its `voices` (`{id, label, default}` each) on its entry in
+  `GET /v1/models`, `GET /v1/harnesses/{id}/models` and `GET /v1/bases`
+  ([Harnesses §3](versions/2026-10-19/harnesses.md#3-models)), each model its own vendor's list,
+  exactly one marked `default`;
+- a harness may keep a `voice`, one of its model's ([Harnesses §2](versions/2026-10-19/harnesses.md#2-the-harness-object));
+- the optional route that places a call, `POST /v1/harnesses/{id}/realtime/sessions`, served where
+  `GET /v1/bases` reports `voiceCalls`, is described ([Tasks §8](versions/2026-10-19/tasks.md#8-voice-calls)):
+  its `voice` is one of the call's model's voices, and without one the call speaks in the harness's
+  voice where its model has it, else the model's default. The answer says the `model` and `voice`
+  the call runs on, and each of its turns says the `voice`
+  ([Sessions §3](versions/2026-10-19/sessions.md#3-inspecting-a-session));
+- a voice the model does not have, on a call or on a harness write, is `422` `voice_unavailable`,
+  `param: "voice"`, with the model's voices in `detail.available`, and a refused call makes nothing.
+
+Under [VERSIONING](VERSIONING.md) these fit within a version: new response fields, an optional
+request field, a route that was already served described as optional, and a new error code for a
+request this specification did not cover before (a harness write that named `voice` was refused as
+an unknown field; it is now accepted when the voice is the model's). The objects in the OpenAPI
+document and JSON Schema gain `Voice`, `RealtimeSessionCreate` and `RealtimeSession`. Not done here:
+how a device carries a call's audio and events over `connect`, which stays the server's own until
+the Realtime chapter is published as a version of its own; and a conformance check, since the suite
+has no realtime class yet.
+
 ## 2026-10-19, addition: `GET /v1/bases` is described (#737)
 
 The reference server has long served `GET /v1/bases`, but no published schema described it. A

@@ -54,6 +54,9 @@ export interface CustomHarness {
   maxStep?: number | null;        // default agent step budget per turn (blank = the server's runtime default)
   timeoutSeconds?: number | null; // default per-turn wall-clock cap (blank = the server's runtime default)
   reasoningEffort?: string;       // how much the model thinks on this harness's Tasks ('' = the model's default)
+  // The voice its calls speak in, for a setup whose model speaks (the Realtime base): one of its model's voices, as
+  // the model catalog lists them (modelVoices). '' = the model's default.
+  voice?: string;
   // The environment (henv_) every Task of this Harness reads at its mount path, read-only; '' for none.
   environment?: string;
   additionalHeaders?: string[]; // declared header NAMES callers pass per request (app-level auth)
@@ -322,7 +325,13 @@ export type ModelCatalog = Record<string, {
   /** Models the server has no provider configured for. Offering one is a promise the router
    *  then breaks — the picker accepts it and the turn fails at the point of no return. */
   unavailable: string[];
+  /** For each model that speaks (the Realtime base's), the voices it speaks in, as the server lists them. */
+  voices?: Record<string, Voice[]>;
 }>;
+
+/** One voice a model that speaks can speak in (GET /v1/models, a realtime model's `voices`): `id` is what a call and a
+ *  setup name, as the vendor writes it; `label` is its name as a person reads it; one per model is its `default`. */
+export interface Voice { id: string; label: string; default: boolean }
 
 let _catalog: ModelCatalog | null = null;
 let _catalogInflight: Promise<ModelCatalog> | null = null;
@@ -341,12 +350,15 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
+          const voices: Record<string, Voice[]> = {};
+          for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
           out[backend] = {
             default: String(c?.default || ''),
             models: rows.map((m) => String(m.id)),
             unavailable: rows.filter((m) => m.available === false).map((m) => String(m.id)),
+            ...(Object.keys(voices).length ? { voices } : {}),
           };
         }
         if (Object.keys(out).length) { _catalog = out; break; }
@@ -387,6 +399,30 @@ export function modelAvailability(backend: string | null | undefined, id: string
   if (!entry) return 'unknown';
   return entry.unavailable.includes(id) ? 'no' : 'yes';
 }
+/** A model's voices as the server lists them, well formed or left out. */
+function voicesOf(raw: unknown): Voice[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v) => v && typeof v === 'object' && typeof (v as Voice).id === 'string' && (v as Voice).id)
+    .map((v) => { const x = v as Partial<Voice>; return { id: String(x.id), label: String(x.label || voiceLabel(String(x.id))), default: x.default === true }; });
+}
+
+/** A voice by its name as a person reads it: the vendor's name, capitalised (marin is Marin; Kore stays Kore). */
+export const voiceLabel = (id: string): string => (id ? id[0].toUpperCase() + id.slice(1) : '');
+
+/** The voices a model speaks in (a Realtime model's, from the server's catalog), [] for a model that does not speak or
+ *  before the catalog has landed: nothing is offered that the server has not listed. */
+export function modelVoices(backend: string | null | undefined, model: string): Voice[] {
+  return (backend && model && _catalog?.[backend]?.voices?.[model]) || [];
+}
+
+/** The voice a call on a model speaks in, as the service chooses it (realtime_plane.voice_of): the one chosen for the
+ *  call when the model has it, else the setup's own when the model has it, else the model's default. Names are matched
+ *  in any case. null when the model lists no voices. */
+export function voiceFor(voices: Voice[], chosen?: string | null, setup?: string | null): Voice | null {
+  const find = (n?: string | null) => (n ? voices.find((v) => v.id.toLowerCase() === n.trim().toLowerCase()) : undefined);
+  return find(chosen) || find(setup) || voices.find((v) => v.default) || voices[0] || null;
+}
+
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */
 export function availabilityNote(state: ModelAvailability): string {
   return state === 'no' ? 'no provider' : state === 'unknown' ? 'checking providers' : '';
@@ -562,6 +598,8 @@ function harnessBody(input: Partial<CustomHarness> & { name: string; base: strin
     max_step: input.maxStep || null,
     timeout_seconds: input.timeoutSeconds || null,
     reasoning_effort: input.reasoningEffort || null,
+    // only when chosen: a setup on a base that does not speak has none, and '' is the model's default
+    ...(input.voice ? { voice: input.voice } : {}),
     additional_headers: input.additionalHeaders || [],
     env: input.env || {},
     environment: input.environment || '',

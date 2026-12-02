@@ -11004,14 +11004,22 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
     return servable
 
 
+def _model_voices(backend: str, model: str) -> dict:
+    """A model's voices, for a model that speaks (the realtime base's): {"voices": [{id, label, default}]}, the values
+    a call's and a setup's `voice` take (realtime_plane.voice_catalog); {} for every other model, which has none."""
+    return {"voices": realtime_plane.voice_catalog(model)} if backend == realtime_plane.KIND else {}
+
+
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
-    `servable` (from _servable_models) marks the ones a provider is actually configured for."""
+    `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
+    lists its voices (_model_voices)."""
     cat = _MODEL_CATALOG.get(backend, {})
     default = _harness_model_default(hv, backend)
     curated = cat.get("models", [])
     ok = (lambda m: True) if servable is None else (lambda m: m in servable)
-    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default}
+    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
+               **_model_voices(backend, m)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -11044,13 +11052,13 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
             continue
         if _integration_serves_backend(integ, backend):
             models.append({"id": canonical, "label": canonical, "backend": backend,
-                           "available": True, "default": canonical == default})
+                           "available": True, "default": canonical == default, **_model_voices(backend, canonical)})
             seen.add(canonical)
     # A custom model whose api_format this backend cannot speak is not listed here at all (it
     # was greyed once, as an explanation; read as the backend offering it: Richard, 2026-09-27).
     if default and default not in seen:
         models.insert(0, {"id": default, "label": default, "backend": backend,
-                          "available": ok(default), "default": True})
+                          "available": ok(default), "default": True, **_model_voices(backend, default)})
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
@@ -14179,8 +14187,11 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       # a turn the task was started with (Tasks §2.1): nothing ran, nothing was spent
                       "imported": bool(rec.get("_imported")),
                       **({"cost_usd": 0.0} if rec.get("_imported") else {}),
-                      # a spoken exchange of a call (what the caller said, and the model's spoken answer)
+                      # a spoken exchange of a call (what the caller said, and the model's spoken answer), and the
+                      # voice the call spoke in
                       **({"realtime": True} if rec.get("_realtime") else {}),
+                      **({"voice": str(rec["metadata"]["voice"])} if rec.get("_realtime") and isinstance(
+                          rec.get("metadata"), dict) and rec["metadata"].get("voice") else {}),
                       # a branch can be made from it (Sessions §1.1): the branch route's own test, on this record
                       **({"branchable": can_branch.get(rid, False)} if branchable else {}),
                       "_model": rec.get("model") or "",
@@ -22738,6 +22749,10 @@ class HarnessBody(BaseModel):
     max_step: int | None = _either("max_step")            # default agent step budget for this harness's turns
     timeout_seconds: int | None = _either("timeout_seconds")     # default per-turn wall-clock cap
     reasoning_effort: str | None = _either("reasoning_effort")   # how much the model thinks on this harness's turns; a turn's own level wins
+    # The voice its calls speak in, for a harness whose model speaks (the realtime base): one of its model's voices
+    # (GET /v1/models lists them). A call may name another of its own model's; a call on a model that does not have
+    # this one speaks in that model's default (realtime_plane.voice_of). Empty: the model's default.
+    voice: str | None = _either("voice")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -22873,6 +22888,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "maxStep": int(v.get("max_step")) if str(v.get("max_step") or "").isdigit() else None,
             "timeoutSeconds": int(v.get("timeout_seconds")) if str(v.get("timeout_seconds") or "").isdigit() else None,
             "reasoningEffort": _reasoning_level(v.get("reasoning_effort")),
+            # the voice its calls speak in, for a harness whose model speaks; "" for the model's default
+            "voice": str(v.get("voice") or ""),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -22955,7 +22972,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice")
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -23003,7 +23020,27 @@ def _harness_props(body: HarnessBody) -> dict:
             "environment": str(body.environment or "").strip(),
             "max_step": str(body.max_step) if body.max_step else "",
             "timeout_seconds": str(body.timeout_seconds) if body.timeout_seconds else "",
-            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort")}
+            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
+            "voice": _harness_voice(body.voice, base, body.default_model)}
+
+
+def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
+    """The voice a harness write stores (HarnessBody.voice), as its model's vendor writes it; "" for none. Only a
+    harness whose model speaks (the realtime base) takes one, and only one of that model's voices (its own model, else
+    the base's default): anything else is refused 422 `voice_unavailable` naming `voice`, and nothing is written."""
+    asked = str(voice or "").strip()
+    if not asked:
+        return ""
+    backend = _backend_of_harness({"base": base})
+    if backend != realtime_plane.KIND:
+        raise uhp_error(422, "voice_unavailable", f"A harness on {base} takes no voice: only one whose model speaks, on "
+                                                  "the realtime base, does.", "voice")
+    model = str(default_model or "").strip() or _MODEL_CATALOG.get(backend, {}).get("default", "")
+    named = realtime_plane.voice_named(asked, model)
+    if not named:
+        raise uhp_error(422, "voice_unavailable", realtime_plane.voice_unavailable(asked, model), "voice",
+                        {"model": model, "available": list(realtime_plane.voices(model))})
+    return named
 
 
 _WS_WRITE_MAX = 4 * 1024 * 1024   # an app writing its own state, not an upload path
@@ -27172,6 +27209,8 @@ async def _cloud_harness_body(org: str, hid: str, v: dict, plugins_ok: bool = Fa
             "disabled_tools": out.get("disabledTools") or [], "max_step": out.get("maxStep"),
             "timeout_seconds": out.get("timeoutSeconds"), "additional_headers": out.get("additionalHeaders") or [],
             "reasoning_effort": out.get("reasoningEffort") or None,
+            # only when set: a cloud from before voices would refuse the field it does not have
+            **({"voice": out["voice"]} if out.get("voice") else {}),
             "kit": out.get("kit") or None,
             "source": "selfhost", "source_instance": socket.gethostname()}
 
@@ -27621,8 +27660,10 @@ async def list_bases(request: Request) -> dict:
             "defaultModel": cat.get("default", ""),
             # `reasoning`: the thinking levels the model has, lowest first; empty where none was
             # measured, and the console offers no level there (runner/reasoning.py has the table).
+            # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
-                        "reasoning": list(reasoning.levels_for(m["id"]))}
+                        "reasoning": list(reasoning.levels_for(m["id"])),
+                        **({"voices": m["voices"]} if m.get("voices") else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
@@ -28501,6 +28542,8 @@ async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
                             if usage else None),
                   "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
                                "realtime_turn": str(turn.get("id") or "")[:80],
+                               # the voice the call spoke in (its record's)
+                               **({"voice": str(rec["rt_voice"])} if rec.get("rt_voice") else {}),
                                **({"notice": True} if turn.get("_notice") else {})},
                   "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
                   "_realtime": True, "_created_ms": int(at * 1000)}
@@ -28640,7 +28683,12 @@ async def realtime_session_create(harness_id: str, request: Request,
     `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
     each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
     a task on another model than the task's last call starts from what was said in it all the same: the
-    conversation reaches the model as the call's instructions, whatever model said it."""
+    conversation reaches the model as the call's instructions, whatever model said it.
+
+    `voice` is one of that model's voices (realtime_plane.voices: OpenAI's or Gemini Live's, by the vendor's names,
+    GET /v1/models lists them), checked with the model before anything is made: any other is 422
+    `voice_unavailable` naming `voice`. Without it, the setup's own voice where the model has it, else the model's
+    default (realtime_plane.voice_of)."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
@@ -28650,8 +28698,10 @@ async def realtime_session_create(harness_id: str, request: Request,
     if not REALTIME.relays():
         raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
     org, member = str(p.get("org") or ""), str(p.get("member") or "")
-    # the model first: a call refused for its model makes no task and takes no lock
+    # the model first, then its voice: a call refused for either makes no task and takes no lock
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
+    body = body.model_copy(update={"voice": realtime_plane.voice_of(
+        body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
     asked = str(body.session_id or "").strip()
     context, prev, fresh = "", None, not asked
     if asked:

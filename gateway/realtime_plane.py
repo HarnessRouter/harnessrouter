@@ -122,9 +122,31 @@ MAX_MINUTES = 30
 # The secret's lifetime bounds starting a call only loosely: one minted with expires_after 120 s still opened a
 # session at 135 s (Azure, 2026-10-27). Nothing may treat it as a hard window, a revocation among them.
 SECRET_TTL_S = int(min(max(_env_float("HR_REALTIME_SECRET_TTL_S", 120), 10), 7200))
-VOICES = ("alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar")
-DEFAULT_VOICE = os.environ.get("HR_REALTIME_VOICE", "marin").strip() or "marin"
-MAX_TOOLS = 128                  # the provider's ceiling on a session's tools
+# A CALL SPEAKS IN ONE OF ITS MODEL'S VOICES, named as the model's vendor names them. The two vendors' lists differ,
+# so a voice is chosen per model (voices, voice_of), never from one list for every model.
+#   OpenAI's realtime models (the instance's MODEL, on Azure OpenAI): "Current voice options are alloy, ash, ballad,
+#     coral, echo, sage, shimmer, verse, marin, and cedar. For best quality, we recommend using marin or cedar."
+#     (developers.openai.com/api/docs/guides/realtime-conversations, read 2026-12-01). The API's own default is alloy
+#     (the client-secret reference, audio.output.voice); a call here that names none speaks in marin, the first of the
+#     two it recommends.
+#   Gemini Live: native audio models "support any of the voices available for our Text-to-Speech (TTS) models"
+#     (aistudio.google.com/docs/live-api/capabilities), the thirty prebuilt voices of the speech generation guide
+#     (aistudio.google.com/docs/speech-generation#voices), in its order, read 2026-12-01, each passed to the session as
+#     speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName as written there. "If you don't specify a response voice,
+#     the default is Puck" (firebase.google.com/docs/ai-logic/live-api/configuration): a call here that names none
+#     speaks in Puck, named, so its record says which.
+OPENAI_VOICES = ("alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar")
+OPENAI_DEFAULT_VOICE = "marin"
+GEMINI_VOICES = ("Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe",
+                 "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi",
+                 "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi",
+                 "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat")
+GEMINI_DEFAULT_VOICE = "Puck"
+VOICES = OPENAI_VOICES               # the instance's own model's (MODEL is an OpenAI realtime model)
+# The voice of a call that names none, on a setup that names none its model has: where it is one of the model's voices
+# (default_voice). The voice an instance sets here that a model does not have leaves that model on its own default.
+DEFAULT_VOICE = os.environ.get("HR_REALTIME_VOICE", OPENAI_DEFAULT_VOICE).strip() or OPENAI_DEFAULT_VOICE
+MAX_TOOLS = 128                 # the provider's ceiling on a session's tools
 MAX_CLIENT_TOOLS = 8             # page tools a call may carry beside the harness's
 CLIENT_PARAMS_MAX = 8000         # characters of one page tool's parameters, as JSON
 DESC_MAX = 1024                  # characters of a tool's description handed to a speech model
@@ -250,7 +272,8 @@ def usd_per_min(model: str) -> float:
     return USD_PER_MIN_GEMINI if is_gemini(model) else USD_PER_MIN
 
 
-def _plain_error(status: int, code: str, message: str, param: str | None = None) -> HTTPException:
+def _plain_error(status: int, code: str, message: str, param: str | None = None,
+                 detail: dict | None = None) -> HTTPException:
     return HTTPException(status, message)
 
 
@@ -258,8 +281,63 @@ def _plain_error(status: int, code: str, message: str, param: str | None = None)
 error: typing.Callable[..., HTTPException] = _plain_error
 
 
-def _err(status: int, code: str, message: str, param: str | None = None) -> HTTPException:
-    return error(status, code, message, param)
+def _err(status: int, code: str, message: str, param: str | None = None, detail: dict | None = None) -> HTTPException:
+    return error(status, code, message, param, detail) if detail is not None else error(status, code, message, param)
+
+
+# ── voices ───────────────────────────────────────────────────────────────────────────────────────
+def voices(model: str) -> tuple[str, ...]:
+    """The voices a call on `model` can speak in, as its vendor names them, in the vendor's order: Gemini Live's for a
+    Gemini model, OpenAI's for every other (the realtime base's other models are OpenAI's)."""
+    return GEMINI_VOICES if is_gemini(model) else OPENAI_VOICES
+
+
+def voice_named(name: str | None, model: str) -> str:
+    """`name` as `model`'s vendor writes it ("Cedar" is cedar, "puck" is Puck) when it is one of that model's voices;
+    else ""."""
+    n = str(name or "").strip().lower()
+    return next((v for v in voices(model) if v.lower() == n), "") if n else ""
+
+
+def default_voice(model: str) -> str:
+    """The voice of a call on `model` that neither it nor its setup chose: the instance's (HR_REALTIME_VOICE) where
+    the model has it, else the vendor's own default for it (OpenAI: marin; Gemini Live: Puck)."""
+    return voice_named(DEFAULT_VOICE, model) or (GEMINI_DEFAULT_VOICE if is_gemini(model) else OPENAI_DEFAULT_VOICE)
+
+
+def voice_label(voice: str) -> str:
+    """A voice as a person reads it: its vendor's name, capitalised (marin is Marin; Puck stays Puck)."""
+    v = str(voice or "")
+    return v[:1].upper() + v[1:]
+
+
+def voice_catalog(model: str) -> list[dict]:
+    """`model`'s voices as the model catalog lists them (GET /v1/models, /v1/bases): {id, label, default} each, `id`
+    the value a call's and a setup's `voice` takes."""
+    d = default_voice(model)
+    return [{"id": v, "label": voice_label(v), "default": v == d} for v in voices(model)]
+
+
+def voice_unavailable(voice: str, model: str) -> str:
+    """What a voice the model does not have is told (422 voice_unavailable, `param: voice`)."""
+    return (f"'{str(voice)[:40]}' is not one of {str(model)[:80]}'s voices. It speaks in: "
+            + ", ".join(voices(model)) + ".")
+
+
+def voice_of(asked: str | None, model: str = "", setup: str | None = None) -> str:
+    """The voice a call on `model` speaks in: the one it asked for, which must be one of the model's voices (any case;
+    anything else is refused 422 `voice_unavailable` naming `voice`, with the model's voices in `detail.available`),
+    else the setup's own when the model has it, else default_voice(model). A setup's voice the model does not have
+    (one chosen for another model) is passed over, never refused: the call is on the model it asked for."""
+    m = model or MODEL
+    a = str(asked or "").strip()
+    if a:
+        v = voice_named(a, m)
+        if not v:
+            raise _err(422, "voice_unavailable", voice_unavailable(a, m), "voice",
+                       {"model": m, "available": list(voices(m))})
+        return v
+    return voice_named(setup, m) or default_voice(m)
 
 
 # ── the request bodies ───────────────────────────────────────────────────────────────────────────
@@ -273,6 +351,8 @@ class SessionBody(BaseModel):
     # the caller's IANA time zone ("America/Los_Angeles"), so the model is told the date and time where the caller
     # is (now_line); one this instance does not know, or none, is UTC
     time_zone: str | None = None
+    # the voice this call speaks in, one of its model's (voices; any case); none: the setup's own where the model has
+    # it, else the model's default (voice_of). One the model does not have is refused before anything is made
     voice: str | None = None
     max_minutes: int | None = None
     max_cost_usd: float | None = None
@@ -745,10 +825,10 @@ class HarnessRealtime:
         if is_gemini(model):
             if self._gemini is None:
                 raise ProviderError(503, GEMINI_NOT_SET_UP)
-            m = await self._gemini.mint(CallSpec("", [], voice or DEFAULT_VOICE, max(minutes, 1), model=model))
+            m = await self._gemini.mint(CallSpec("", [], voice or default_voice(model), max(minutes, 1), model=model))
             return {"provider": "gemini", "client_secret": m.client_secret, "url": m.webrtc_url, "model": m.model,
                     "deployment": m.deployment}
-        m = await self._inner.mint(CallSpec("", [], voice or DEFAULT_VOICE, 1))
+        m = await self._inner.mint(CallSpec("", [], voice or default_voice(self.model), 1))
         return {"client_secret": m.client_secret, "webrtc_url": m.webrtc_url, "deployment": m.deployment}
 
     async def _session(self, ref: dict) -> dict | None:
@@ -874,12 +954,14 @@ class CallStream:
     response.output_text.done and response.content_part.done, for a function call
     response.function_call_arguments.delta and .done, then response.output_item.done; and the turn's end,
     response.completed, or response.failed (status cancelled when the caller cut it off, or failed) or
-    response.incomplete. Each carries `response_id`, the turn's id in the session (turn_id).
+    response.incomplete. Each carries `response_id`, the turn's id in the session (turn_id), and each response's
+    `metadata.voice` the voice the call speaks in.
 
     What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
-    .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason}.
+    .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
+    realtime.session.live also says the call's `voice`.
 
     `sequence_number` counts this stream's events from 0, and is the same for every reader of the call."""
 
@@ -887,8 +969,9 @@ class CallStream:
             "realtime.session.provider_reconnected", "realtime.speech_started")
 
     def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None, notice: str = "",
-                 started: float = 0.0):
+                 started: float = 0.0, voice: str = ""):
         self.session_id, self.call_id, self.model, self.prev = session_id, call_id, model, prev or None
+        self.voice = voice or ""
         self.notice, self.started = notice or "", started
         self.seq = 0
         self.turns: dict[str, dict] = {}      # harness turn id: {gid, prev, created, opened, has_input, status, items}
@@ -912,7 +995,7 @@ class CallStream:
                 "output": [i for i in out if i], "store": True,
                 "usage": ({k: int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")} if u else None),
                 "connection": "", "served_model": self.model, "reasoning": None,
-                "metadata": {"session_id": self.session_id, "realtime": True}}
+                "metadata": {"session_id": self.session_id, "realtime": True, **({"voice": self.voice} if self.voice else {})}}
 
     @staticmethod
     def _item(i: dict) -> dict | None:
@@ -1081,6 +1164,8 @@ class CallStream:
                              message=str(err.get("message") or "The call could not continue."), param=None)]
         if kind in self.PASS:
             f = {k: v for k, v in ev.items() if k not in ("type", "sequence_number", "session_id")}
+            if kind == "realtime.session.live" and self.voice:
+                f["voice"] = self.voice                   # the voice the call speaks in, as this gateway placed it
             return [self._ev(kind, **f, session_id=self.session_id)]
         return []
 
@@ -1183,13 +1268,6 @@ def client_tools_of(raw: list | None) -> list[dict]:
         out.append({"type": "function", "name": name, "description": str(t.get("description") or "")[:DESC_MAX],
                     "parameters": {"type": "object", **params}})
     return out
-
-
-def voice_of(asked: str | None) -> str:
-    v = (asked or "").strip().lower() or DEFAULT_VOICE
-    if v not in VOICES:
-        raise _err(422, "invalid_input", "voice is one of: " + ", ".join(VOICES) + ".", "voice")
-    return v
 
 
 def minutes_of(asked: int | None) -> int:
@@ -1382,8 +1460,9 @@ class Service:
         session_id the call is a session of its own, under its own id (a direct call, as this plane placed them
         first)."""
         org = str(p.get("org") or "")
-        voice, minutes, cap = voice_of(body.voice), minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
         model = call_model(hv, body.model)
+        voice = voice_of(body.voice, model, str(hv.get("voice") or ""))
+        minutes, cap = minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
         rate = usd_per_min(model)
         # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
         limit = limit_minutes(minutes, rate, cap)
@@ -1947,7 +2026,8 @@ class Service:
         except ValueError:
             ref = {}
         cs = CallStream(session_id, v["id"], str(v.get("model") or MODEL), prev=str(v.get("rt_prev") or "") or None,
-                        notice=str(v.get("rt_notice") or ""), started=_f(v.get("created_at")))
+                        notice=str(v.get("rt_notice") or ""), started=_f(v.get("created_at")),
+                        voice=str(v.get("rt_voice") or ""))
         for out in cs.opening():
             yield out
         try:

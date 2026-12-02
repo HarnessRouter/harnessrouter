@@ -94,8 +94,10 @@ What differs on Gemini Live, measured on `gemini-3.8-live` (Realtime Harness des
 - **Tools are declared blocking**, so a tool call, its result and the answer are one turn.
 - **The served model is not reported**: the Live API names none. The token holds the session to
   the turn's model.
-- **Voices.** A call on Gemini uses the model's own voice; the call's `voice` names an OpenAI
-  voice and is not sent to Google.
+- **Voices.** Gemini Live has voices of its own, Google's thirty prebuilt voices (`Puck` by default),
+  and a call on it names one of them: `GET /v1/models` lists each realtime model's `voices`. The
+  harness passes it to Google as the session's prebuilt voice. See
+  [docs/voice-calls.md, "Voices"](voice-calls.md#voices).
 
 ## Installation
 
@@ -376,7 +378,7 @@ a typed turn on it). The body is optional:
 | `session_id` | A task of this setup to continue. Without it, the call starts a new task. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
-| `voice` | One of the model's voices (default `marin`). A call on Gemini Live uses the model's own voice. |
+| `voice` | One of the call's model's voices, by the vendor's name, in any case (`GET /v1/models` lists each realtime model's `voices`). Without it, the setup's own voice where the model has it, else the model's default (`marin` on OpenAI's, `Puck` on Gemini Live). Any other is **422** `voice_unavailable` (`param: "voice"`, the model's voices in `error.detail.available`), before anything is made. See [docs/voice-calls.md, "Voices"](voice-calls.md#voices). |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
 
@@ -391,6 +393,9 @@ a typed turn on it). The body is optional:
   what was said in it all the same, and its turns, its live events and its bill carry its own model.
   A `model` that is not one of the realtime base's models, or that no connection here serves, answers
   **422** `model_unavailable` (`param: "model"`) before anything is made.
+- **Each call picks its voice**, one of its own model's, and the voice cascades from the model: the console's
+  call bar has one picker whose menu lists the models and then the chosen model's voices; a model chosen that
+  lacks the voice goes back to that model's default. Its turns and its live events say the voice it spoke in.
 - A setup on another base answers **409** `realtime_base_only` ("Calls are for Realtime
   setups.").
 - A task with a call already live, or a typed turn running, answers **409** `session_busy`.
