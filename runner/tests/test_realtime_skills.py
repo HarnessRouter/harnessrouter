@@ -278,3 +278,15 @@ def test_a_turn_whose_shell_steps_aside_withdraws_the_skills_that_needed_it(tmp_
     t.without_shell()
     assert [s.name for s in t.skills] == ["review"] and t.not_offered == [{"name": "pdf", "reason": rs.HAS_SCRIPTS}]
     assert "folder" not in call(t, "load_skill", {"name": "review"})["output"]       # no shell: no folder to run from
+
+
+def test_a_built_in_is_listed_by_the_name_a_person_switched_on(tmp_path):
+    """The call's rule (gateway/call_skills.py): "officecli" is "Word, Excel and PowerPoint" to the person, and the
+    list names it both ways, so a typed turn on the base reads what a call reads."""
+    meta = put(tmp_path, "officecli", {"SKILL.md": "---\nname: officecli\n---\n# officecli\n\nRun officecli.\n"},
+               desc="Create and modify Office documents (.docx, .xlsx, .pptx).")
+    skills, _ = rs.read(tmp_path, [{**meta, "title": "Word, Excel and PowerPoint"}])
+    assert ("- officecli (Word, Excel and PowerPoint): Create and modify Office documents (.docx, .xlsx, .pptx).\n"
+            in rs.catalog(skills))
+    (load,) = rs.SkillTools(Inner(), skills).own_functions()
+    assert "whether or how" in load["description"] and "cannot" in load["description"]

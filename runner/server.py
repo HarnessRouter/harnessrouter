@@ -1948,8 +1948,10 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
                 except Exception:  # noqa: BLE001
                     continue
         if wrote:
+            # a built-in's title (the name Settings shows it by) rides along for the Realtime base's list
+            title = str((sk or {}).get("title") or "").strip()
             installed.append({"name": name, "desc": _skill_desc(files),
-                              "entry": f"{entryroot}/{name}/SKILL.md"})
+                              "entry": f"{entryroot}/{name}/SKILL.md", **({"title": title} if title else {})})
     # Skills this runner wrote on an earlier turn of the session that this turn does not name
     # (disabled, removed, or a plugin's that is now off) are removed, so the CLI cannot keep
     # offering them. Only what this runner wrote is touched: the record of that is its own.
