@@ -243,3 +243,18 @@ def test_a_reply_without_run_command_for_a_reason_says_why():
                                      "tools_unavailable": [{"name": "run_command", "reason": realtime_shell.NO_CONFINEMENT}]})
     assert out == [("text", "\n\n_Note: the run_command tool was not offered on this reply: this instance cannot keep "
                             "a command off the network, so it runs no commands._\n")]
+
+
+def test_a_built_in_skill_goes_to_a_turn_with_the_name_a_person_sees(monkeypatch):
+    """A typed turn on the base lists its skills as a call does (runner/realtime_skills.py): the image's built-in
+    under the title Settings shows, which the gateway alone knows, so it travels with the skill."""
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {"officecli": {
+        "title": "Word, Excel and PowerPoint", "description": "", "default_enabled": True, "origin": "image",
+        "files": [{"path": "SKILL.md", "content": "x"}]}})
+    _, skills, _, _, _ = asyncio.run(gw._harness_plugins("realtime", "local", None, hv=None))
+    assert [(s["name"], s.get("title")) for s in skills] == [("officecli", "Word, Excel and PowerPoint")]
+    # switched on by an entry of the setup's own that carries no files: the image's, with its title
+    hv = {"id": "chrn_x", "org": "local", "skills": __import__("json").dumps([{"name": "officecli", "enabled": True}])}
+    monkeypatch.setattr(gw, "_mcp_migrate", lambda org, hid, v: asyncio.sleep(0, result=v))
+    _, skills, _, _, _ = asyncio.run(gw._harness_plugins("chrn_x", "local", None, hv=hv))
+    assert [(s["name"], s.get("title")) for s in skills] == [("officecli", "Word, Excel and PowerPoint")]
