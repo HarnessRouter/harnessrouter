@@ -63,7 +63,7 @@ A provider not named in the last column does not carry the model: the gateway ho
 - gemini-4-neon, -hydrogen, -carbon: the 26 bases that reach gemini-4-argon, the Gemini CLI included (its pinned ids carry them), and Google AI Studio's own table.
 - gpt-6.1-terra: Responses-only, on the 8 bases that offer gpt-6-astra (codex, hermes, pi, dsh, opencode, omp, kilo, mimo). OpenAI's model page says tool calling needs the Responses API.
 - muse-ember-1.0: the 24 bases that offer Muse Spark and Wonder (cheetahclaws offers only Glimmer of that family).
-- ling-3.2-flash: hermes and goose, where ling-3.0-flash is.
+- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it.
 - mimo-v2.6-pro, mimo-v2.6-flash, seed-2.1-turbo, seed-2.0-lite, seed-2.0-mini: no sibling in the catalog, so the 25 bases that offer every cross-vendor family (those with step-3.7-flash), the mimo base among them.
 - every other one: the 25 bases of its sibling (grok-4.6, mistral-medium-3.5, kimi-k3, qwen3.8-27b, qwen3.8-flash, glm-5.3-flash, hunyuan-4-preview, step-3.7-flash).
 
