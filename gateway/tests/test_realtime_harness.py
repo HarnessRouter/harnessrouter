@@ -532,7 +532,34 @@ def test_tokens_are_priced_by_kind_and_cached_ones_are_counted_against_the_text_
                                        "output_tokens": 10, "output_audio_tokens": 50}}])
     assert usd == round((100 * 0.40 + 10 * 64.00) / 1_000_000, 6)
     assert rp.tokens_usd([{"usage": {"input_tokens": "x", "output_tokens": -5}}]) == (0.0, {
-        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "input_audio_tokens": 0, "output_audio_tokens": 0})
+        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "input_audio_tokens": 0, "output_audio_tokens": 0,
+        "input_image_tokens": 0, "cache_read_image_tokens": 0})
+
+
+def test_the_prices_are_the_vendors_published_ones():
+    assert rp.USD_PER_M == {"text_in": 4.00, "audio_in": 32.00, "image_in": 5.00, "cached_in": 0.40,
+                            "cached_image_in": 0.50, "text_out": 24.00, "audio_out": 64.00}
+    assert rp.USD_PER_M_GEMINI == {"text_in": 0.75, "audio_in": 3.00, "image_in": 1.00, "cached_in": 0.75,
+                                   "cached_image_in": 1.00, "text_out": 4.50, "audio_out": 12.00}
+
+
+def test_image_tokens_are_priced_at_the_image_rate_not_as_text():
+    u = {"input_tokens": 1000, "input_audio_tokens": 600, "input_image_tokens": 300, "cache_read_tokens": 200,
+         "cache_read_image_tokens": 100, "output_tokens": 500, "output_audio_tokens": 400}
+    # 100 text (all cached), 300 image (100 cached), 600 audio; out 100 text, 400 audio
+    want = (200 * 5.00 + 600 * 32.00 + 100 * 0.40 + 100 * 0.50 + 100 * 24.00 + 400 * 64.00) / 1_000_000
+    assert rp.tokens_usd([{"usage": u}])[0] == round(want, 6)
+    # a voice service before 0.2.2 reports no image tokens: the image is read as text, as before
+    old = {k: v for k, v in u.items() if "image" not in k}
+    assert rp.tokens_usd([{"usage": old}])[0] == round((200 * 4.00 + 600 * 32.00 + 200 * 0.40 + 100 * 24.00
+                                                         + 400 * 64.00) / 1_000_000, 6)
+    # cached tokens whose kind is not said go against the text, then the images, then the audio
+    u2 = {"input_tokens": 1000, "input_audio_tokens": 600, "input_image_tokens": 300, "cache_read_tokens": 250,
+          "output_tokens": 0}
+    assert rp.tokens_usd([{"usage": u2}])[0] == round((150 * 5.00 + 600 * 32.00 + 250 * 0.40) / 1_000_000, 6)
+    # Gemini Live: image/video in at 1.00
+    g = {"input_tokens": 1000, "input_image_tokens": 1000, "output_tokens": 0}
+    assert rp.tokens_usd([{"usage": g}], rp.USD_PER_M_GEMINI)[0] == round(1000 * 1.00 / 1_000_000, 6)
 
 
 def test_no_usage_reported_is_no_figure_not_zero():
