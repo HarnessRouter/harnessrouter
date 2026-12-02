@@ -646,6 +646,27 @@ def test_the_provider_key_is_in_neither_routes_answers(client, kit, provider):
         assert PROVIDER_KEY not in json.dumps(dict(r.headers))
 
 
+# ── what the session may still spend ──────────────────────────────────────────────────────────
+def test_list_capabilities_says_the_sessions_limit_and_what_it_has_spent(client, kit, provider, monkeypatch):
+    hid, a, b = _two_sessions(client, kit)
+    tok = _cred(hid, a)
+    first = _ok(_call(client, tok, "list_capabilities"))
+    assert first["session"] == {"budget_usd": media_plane.SESSION_BUDGET_USD, "spent_usd": 0}
+    made = _ok(_call(client, tok, "generate_image", {"prompt": "a harbour"}))
+
+    async def bill():
+        job = await app._media_job_get(made["job_id"])
+        job["usd"] = 1.25
+        await app._media_job_save(job)
+
+    asyncio.run(bill())
+    assert _ok(_call(client, tok, "list_capabilities"))["session"]["spent_usd"] == 1.25
+    assert _ok(_call(client, _cred(hid, b), "list_capabilities"))["session"]["spent_usd"] == 0   # its own sum
+    # a credential for no session is told nothing about one, and the list itself is what it was
+    bare = _ok(_call(client, _cred(hid, ""), "list_capabilities"))
+    assert "session" not in bare and bare["capabilities"] == first["capabilities"]
+
+
 # ── several input images ──────────────────────────────────────────────────────────────────────
 def _gemini_parts(call: dict) -> list:
     return call["body"]["contents"][0]["parts"]

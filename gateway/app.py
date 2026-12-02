@@ -18920,7 +18920,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if skipped:
                 row["skipped"] = [{"reason": s} for s in skipped[:6]]
             out.append(row)
-        return _media_json_text({"capabilities": out})
+        doc: dict = {"capabilities": out}
+        if sid:
+            # WHAT THIS SESSION MAY STILL SPEND, beside what things cost. An agent that plans a whole
+            # film before it renders one clip can only refuse to start what it cannot finish if it
+            # is told the limit; until now the limit was first heard of as the refusal that hit it.
+            # `spent_usd` is the same measured sum the limit itself is held against, so it is a
+            # floor: a render whose model reports no price adds nothing to it.
+            doc["session"] = {"budget_usd": media_plane.SESSION_BUDGET_USD,
+                              "spent_usd": await _media_spend(sid)}
+        return _media_json_text(doc)
 
     # ---- generation ----
     if name in ("generate_video", "generate_image", "generate_speech", "generate_music"):
