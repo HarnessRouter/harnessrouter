@@ -271,6 +271,20 @@ test('the call’s events reach the bar, its audio plays and is dropped when cut
   expect(w.actions).toHaveLength(5);
 });
 
+test('words typed during the call go out on it as the caller’s (realtime.input.text); nothing before it is open or after it ends', async () => {
+  const w = world();
+  await w.call.start();
+  const ws = FakeSocket.all[0];
+  expect(w.call.typeText('Can I move it to Friday?')).toBe(false);   // not open yet: kept by the box, not lost
+  ws.open();
+  expect(w.call.typeText('   ')).toBe(false);                         // nothing to say
+  expect(w.call.typeText('  Can I move it to Friday?  ')).toBe(true);
+  const typed = ws.sent.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d));
+  expect(typed).toEqual([{ type: 'realtime.input.text', text: 'Can I move it to Friday?' }]);
+  w.call.hangUp();
+  expect(w.call.typeText('one more')).toBe(false);
+});
+
 test('the microphone goes out on the open socket, and nothing goes while muted, which the call is told', async () => {
   const w = world();
   await w.call.start();

@@ -21,6 +21,10 @@
 #hrui .call-st{font-weight:600;white-space:nowrap}
 #hrui .call-clock{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 #hrui .call-top .dot{flex:none}
+/* during a call, the rest of the top line takes typed words, set as the text composer's box is */
+#hrui .call-type{flex:1 1 auto;min-width:0;margin-left:4px;padding:0;border:0;outline:0;background:transparent;
+  font:inherit;color:var(--fg)}
+#hrui .call-type::placeholder{color:var(--faint)}
 #hrui .call-err{flex:1 1 auto;min-width:0;color:var(--bad);text-wrap:pretty}
 /* the model a call is on: the picker's words in the picker's place, nothing to press while the call is on */
 #hrui .call-on-model .nw-pk,

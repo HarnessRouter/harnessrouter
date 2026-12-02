@@ -42,7 +42,8 @@ jest.mock('./AgentTurns', () => ({
 jest.mock('./TurnFiles', () => ({ FileCards: () => null, filesOf: () => [] }));
 jest.mock('reifyui/agent-chat', () => ({
   AgentConversation: ({ children, composer }: { children?: React.ReactNode; composer?: React.ReactNode }) => <div>{children}{composer}</div>,
-  AgentComposer: () => <div className="composer"><textarea aria-label="message" /></div>,
+  AgentComposer: ({ left, right, placeholder }: { left?: React.ReactNode; right?: React.ReactNode; placeholder?: string }) => (
+    <div className="composer"><textarea aria-label="message" placeholder={placeholder} />{left}{right}</div>),
 }), { virtual: true });
 const mockCalls = { on: true as boolean | null };
 jest.mock('../call/voiceCall', () => ({ ...jest.requireActual('../call/voiceCall'), useVoiceCalls: () => mockCalls.on }));
@@ -79,16 +80,15 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
-test('a voice setup’s new task has the call bar where the composer is, and no message box', async () => {
+test('a voice setup’s new task has the text composer, with Start call beside send (Richard 12-02: typed words too)', async () => {
   await open(H());
-  const start = el.querySelector('.tk-newp .ac-hero .call-bar [data-testid="call-start"]');
+  const start = el.querySelector('.tk-newp .ac-hero .composer [data-testid="call-start"]');
   expect(start?.getAttribute('aria-label')).toBe('Start call');
-  expect(el.querySelector('.call-bar .call-top')!.textContent).toBe('Call Front desk');
-  expect(el.querySelector('textarea')).toBeNull();
-  expect(el.querySelector('.composer')).toBeNull();
+  expect(el.querySelector('.composer textarea')?.getAttribute('placeholder')).toBe('Type a message, or call Front desk');
+  expect(el.querySelector('.call-bar')).toBeNull();                 // the call bar is for a call, placed or on
 });
 
-const picker = () => el.querySelector<HTMLButtonElement>('.call-bar .pg-opts.in-bar .nw-pk[aria-haspopup="listbox"]');
+const picker = () => el.querySelector<HTMLButtonElement>('.pg-opts .nw-pk[aria-haspopup="listbox"]');
 const options = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'));
 
 test('the bar has the text composer’s model picker at its left: the realtime models, each by its name, and the call goes on the one chosen', async () => {
@@ -96,7 +96,7 @@ test('the bar has the text composer’s model picker at its left: the realtime m
   const pk = picker()!;
   expect(pk.textContent).toBe('Harness default (gpt-realtime-2.1)');
   expect(pk.getAttribute('aria-label')).toBe('Model for this call: Harness default (gpt-realtime-2.1)');
-  expect(el.querySelectorAll('.call-bar .nw-pk')).toHaveLength(1);              // a call sends no headers: none offered
+  expect(el.querySelectorAll('.composer .nw-pk')).toHaveLength(1);              // a call sends no headers: none offered
   await act(async () => { pk.click(); });
   expect(options().map((o) => o.querySelector('b')!.textContent)).toEqual(['Harness default (gpt-realtime-2.1)', 'gpt-realtime-2.1', 'gemini-3.8-live']);
   expect(mockHook.opts!.model()).toBe('');                                      // the setup's own: the call names none
@@ -181,7 +181,7 @@ test('an open voice task keeps Start call at the conversation’s foot', async (
   mockConv.msgs = [{ role: 'user', text: 'Hi' }, { role: 'assistant', blocks: [{ kind: 'text', text: 'Hello.' }], files: [], status: 'done' }];
   await open(H(), { key: 'sess_1', resume: 'sess_1' });
   expect(el.querySelector('[data-testid="call-start"]')).not.toBeNull();
-  expect(el.querySelector('textarea')).toBeNull();
+  expect(el.querySelector('.composer textarea')).not.toBeNull();     // and takes typed words
   expect(mockHook.opts!.sid()).toBe('sess_1');                      // Start call goes on in this task
 });
 
@@ -205,10 +205,12 @@ test('a call placed on a new task makes the task; its turns fold into it; once o
   expect(mockRecord).toHaveBeenCalledWith('sess_new', undefined, expect.any(Function));
 });
 
-test('an instance that takes no calls says so in a voice task’s composer place', async () => {
+test('an instance that takes no calls says so above a voice task’s composer, which still takes typed words', async () => {
   mockCalls.on = false;
   await open(H());
   expect(el.querySelector('[data-testid="call-off"]')?.textContent).toBe('Calls are turned off on this instance.');
+  expect(el.querySelector('.composer textarea')).not.toBeNull();
+  expect(el.querySelector('[data-testid="call-start"]')).toBeNull();
 });
 
 test('a text setup keeps its composer, and has no Start call', async () => {
