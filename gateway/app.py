@@ -5254,8 +5254,10 @@ def _with_provider_base(conn: dict | None) -> dict | None:
     return conn
 
 
-_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
-                                  r"insufficient_quota|rate[ _-]?limit|quota|forbidden", re.IGNORECASE)
+_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|402|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
+                                  r"insufficient_quota|rate[ _-]?limit|quota|forbidden|payment required|"
+                                  r"credit balance is too low|insufficient (?:credits?|balance|funds)|out of credits?",
+                                  re.IGNORECASE)
 # ("too many requests" alone is not on it: Entra's own throttling answers a 502 with "AADSTS90055: Too many
 # requests.", which is the sign-in failing, not the provider turning the key down, and moves on as before.)
 # Of the provider's answers that match above, three are not the key being refused, and saying they were sends people
@@ -5266,6 +5268,13 @@ _PROVIDER_REFUSAL_RE = re.compile(r"\b(401|403|429)\b|unauthori[sz]ed|incorrect 
 # and passes in 41 seconds. So the signals are read strongest first (_provider_failure_kind).
 _PROVIDER_NO_CREDIT_RE = re.compile(r"insufficient_(?:\w+_)?quota|out of credits?|credit balance is too low|"
                                     r"insufficient (?:credits?|balance|funds)", re.I)
+# HTTP's own word for an account that has to pay first: read on the first line only (a status there is the answer's).
+_PROVIDER_PAYMENT_RE = re.compile(r"\b402\b|payment required", re.I)
+# How far past the first line a no-credit code is read: the runner's reason is often the CLI's "Error code: 429" (or 403)
+# line with the provider's JSON body on the lines under it, and TokenRouter's member cap (insufficient_user_quota) or
+# OpenAI's empty account (insufficient_quota) is only in that body. Only a no-credit code is read there,
+# and only when the first line is the provider refusing: a diagnostic further down never makes a refusal.
+_PROVIDER_NO_CREDIT_SPAN = 2000
 _PROVIDER_PLAN_QUOTA_RE = re.compile(r"exceeded your (?:current )?quota|check your plan and billing", re.I)
 _PROVIDER_NO_QUOTA_RE = re.compile(r"\bquota\b", re.I)
 _PROVIDER_RATE_LIMIT_RE = re.compile(r"\b429\b|rate[ _-]?limit|too many requests|throttl|resource[ _]exhausted", re.I)
@@ -5296,8 +5305,8 @@ def _provider_failure_kind(err: str) -> str:
     # '401 {"error": "unknown relay token"}' on a 127.0.0.1 address, which is never the provider and never the key.
     if "/hr-mcp-" in first or "unknown relay token" in first.lower() or not _PROVIDER_REFUSAL_RE.search(first):
         return ""
-    if _PROVIDER_NO_CREDIT_RE.search(first):          # a code or sentence that can only mean no credit
-        return "quota"
+    if _PROVIDER_PAYMENT_RE.search(first) or _PROVIDER_NO_CREDIT_RE.search((err or "")[:_PROVIDER_NO_CREDIT_SPAN]):
+        return "quota"                                 # a status or code that can only mean no credit
     if _PROVIDER_RETRY_AFTER_RE.search(first):        # a provider names a wait only when waiting helps
         return "rate_limit"
     if _PROVIDER_PLAN_QUOTA_RE.search(first):         # the plan's quota, with no wait named
@@ -5326,19 +5335,75 @@ def _provider_retry_after(err: str) -> float | None:
     return n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
 
 
-def _provider_failure_detail(err: str) -> dict:
+def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:
     """The error.detail fields that say why the provider turned the turn down and whether a retry can succeed,
     so a client with automatic retries stops on a refused key or an empty account instead of matching words
-    in the message. Empty when the provider's line is not one of the four. None of the provider's text."""
-    kind = _provider_failure_kind(err)
-    if not kind:
+    in the message. Empty when the provider's line is not one of the four. None of the provider's text.
+    `kind` is the model-call door's own reading of the provider's answer when it saw one (_relay_refusal_kind),
+    which wins over reading the runner's line; `extra` adds what that door knew of the call (_relay_refusal_extra):
+    the provider's name, the HTTP status it answered, the model it refused and the name of the connection."""
+    kind = kind or _provider_failure_kind(err)
+    if kind not in _PROVIDER_FAILURE_REASONS:
         return {}
     reason, retryable = _PROVIDER_FAILURE_REASONS[kind]
     out: dict = {"reason": reason, "retryable": retryable}
     wait = _provider_retry_after(err) if kind == "rate_limit" else None
     if wait is not None:
         out["retry_after_seconds"] = wait
+    out.update({k: val for k, val in (extra or {}).items() if val not in (None, "") and k not in out})
     return out
+
+
+# The key's own characters a provider's words may echo ("Incorrect API key provided: sk-…") are taken out before those
+# words are shown: the person who reads a failed task need not be one who may read the instance's keys (the
+# hosted twin's _without_key). Any run of _SCRUB_MIN or more of the key's characters is caught as the key is.
+_SCRUB_MIN = 8
+
+
+def _without_key(text: str, key: str) -> str:
+    """`text` with the connection's key, and any run of _SCRUB_MIN or more of its characters, replaced by "…". Every
+    _SCRUB_MIN-character window of the key is found and the runs they cover are replaced whole."""
+    text, key = str(text or ""), str(key or "")
+    if text and len(key) >= _SCRUB_MIN:
+        hit = bytearray(len(text))
+        for w in {key[i:i + _SCRUB_MIN] for i in range(len(key) - _SCRUB_MIN + 1)}:
+            at = text.find(w)
+            while at != -1:
+                hit[at:at + _SCRUB_MIN] = b"\x01" * _SCRUB_MIN
+                at = text.find(w, at + 1)
+        if any(hit):
+            out, i = [], 0
+            while i < len(text):
+                if hit[i]:
+                    while i < len(text) and hit[i]:
+                        i += 1
+                    out.append("…")
+                else:
+                    out.append(text[i])
+                    i += 1
+            text = "".join(out)
+    return text
+
+
+# The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
+# provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
+# hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
+_PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": "OpenAI", "google": "Google AI",
+                    "gemini": "Google AI", "typesafe": "TypeSafe AI", "qoder": "Qoder", "openrouter": "OpenRouter",
+                    "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
+                    "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
+                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek"}
+
+
+def _provider_brand(label: str) -> str:
+    """A provider's name as a person knows it (_PROVIDER_BRANDS), or the label as it is."""
+    return _PROVIDER_BRANDS.get(str(label or "").strip().lower(), str(label or "").strip() or "your provider")
+
+
+def _as_sentence(text: str) -> str:
+    """`text` ended as a sentence, so the next step reads as its own sentence after the provider's words."""
+    t = str(text or "").strip()
+    return t if t.endswith((".", "!", "?")) else f"{t}."
 
 
 # A Responses provider refusing a replayed history: OpenAI's encrypted reasoning items are opened
@@ -5365,34 +5430,42 @@ def _history_refusal(rec: dict, reason: str) -> str:
             f"produced under another route). Start a new task for {model}{keep}.")
 
 
-def _refusal_message(conn: dict | None, err: str) -> str:
-    """What a turn says when the provider refused the org's own connection. A connection that signs
-    in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
-    directory, id or secret) or by the resource (no role on it), and the provider's words say which."""
-    # The vendor the operator connected, not the name the runner speaks it as: an integration's
-    # connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
-    # custom endpoint on some bases) and keeps the vendor in `_vendor`.
+def _conn_vendor_label(conn: dict | None) -> str:
+    """The provider a person knows a connection by. The vendor the operator connected, not the name the runner speaks it
+    as: an integration's connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
+    custom endpoint on some bases) and keeps the vendor in `_vendor`. A custom endpoint has no vendor's name to give, and
+    "add credit with custom" names nobody: it is called by the name the person gave the connection."""
     provider = str((conn or {}).get("_vendor") or (conn or {}).get("provider") or "your provider")
-    # A custom endpoint has no vendor's name to give, and "add credit with custom" names nobody: it is called by the
-    # name the person gave the connection.
     if provider == "custom":
         cname = str((conn or {}).get("name") or "")
         provider = (cname.split(":", 1)[1] if cname.startswith("integration:") else cname).strip() or "custom endpoint"
+    return provider
+
+
+def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
+    """What a turn says when the provider refused the org's own connection. A connection that signs
+    in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
+    directory, id or secret) or by the resource (no role on it), and the provider's words say which.
+    It says what the provider answered, then what the person can do about it: a task that names its failure and not its
+    way out left a hosted customer's scheduled runs failing for a week (11-28). `kind` is the model-call door's
+    own reading of the provider's answer (_relay_refusal_kind) when it saw one."""
+    p = _provider_brand(_conn_vendor_label(conn))
     what = "connection" if str((conn or {}).get("auth") or "").strip().lower() == "entra" else "key"
-    said = err or "the provider returned an error"
-    kind = _provider_failure_kind(err)
+    said = _as_sentence(err or "the provider returned an error")
+    kind = kind or _provider_failure_kind(err)
     if kind == "rate_limit":
         wait = _provider_retry_after(err)
         when = (f"It asked to wait {wait:g} s before trying again." if wait is not None and wait < 120
                 else f"It asked to wait {wait / 60:.0f} min before trying again." if wait is not None
                 else "Wait a minute and try again.")
-        return f"{provider} rate-limited this task (too many requests for now; your {what} was not refused). {when} {said}"
+        return f"{p} rate-limited this task (too many requests for now; your {what} was not refused). {when} {said}"
     if kind == "quota":
-        return f"Your {provider} account has no quota or credit left for this {what}; add credit with {provider}, then try again: {said}"
+        return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
+                f"or replace or remove this {what} under Bring Your Own Key.")
     if kind == "model":
-        return (f"{provider} refused this model for your {what} (the {what} itself was accepted). Choose another model, "
-                f"or enable this one for your account with {provider}: {said}")
-    return f"Your {provider} {what} was refused: {said}"
+        return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
+                f"Choose another model, or enable this one for your account with {p}.")
+    return f"Your {p} {what} was refused: {said} Check this {what} with {p}, or replace or remove it under Bring Your Own Key."
 
 
 def _failure_detail(rec: dict) -> dict:
@@ -5719,6 +5792,178 @@ async def _broker_send(rc: httpx.AsyncClient, req: httpx.Request, org_supplied: 
         raise HTTPException(403, f"This connection's address can't be used: {why.removeprefix('that address cannot be used: ')}.") from None
 
 
+# ── a provider's refusal of the instance's own connection, read where the agent's model calls pass ──────────────────────
+# Every model call a sandbox makes passes this door, so here a provider's answer is known as it was given: its HTTP status
+# and its own error body. A turn's failure used to be read from the agent's account of it instead (the runner's line from
+# the CLI's output), so its reason was whatever each CLI printed, and an agent that retried, stopped quietly or answered
+# "I couldn't reach the model" left the task's top-level error saying nothing of the key. A hosted customer's scheduled
+# runs failed for a week on a TokenRouter key that answered 403, each reading only "the model provider refused the
+# request" (11-21..11-28). So a refusal no retry can change is recorded here, on the task, for the turn to stop on and
+# say (_turn_relay_refusal): the key refused (401, 403), no credit left (402, an empty account's code on 400/403/429), or
+# this model refused for the key (a model-not-found code). A rate limit is not recorded: it passes on its own, and the
+# agent's own backoff is the right answer to it. On a self-hosted install every key is the operator's own.
+_RELAY_REFUSAL_STATUSES = frozenset({400, 401, 402, 403, 404, 429})
+_relay_refusals: dict[str, dict] = {}       # sid -> the last refusal this process recorded for that task
+_RELAY_REFUSALS_KEEP = 5000
+_relay_refusal_counts = _OpsDrops("relay_refusals", 300, ("refused", "model", "quota", "unshared", "turn_stopped",
+                                                          "turn_said"))
+# A provider's own code for a model it does not serve this key (the hosted twin's save-time model check reads the same).
+_OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
+                                    r"does not exist or you do not have access", re.I)
+_VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
+
+
+def _same_model(asked: str, served: str) -> bool:
+    """Whether two names are one model, allowing the vendor prefix an aggregator adds or drops (google/gemini-3.8-flash
+    is gemini-3.8-flash) and a dated or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
+    def norm(m: str) -> str:
+        m = (m or "").strip().lower().split("/")[-1]
+        return m.replace(".", "-")
+    a, s = norm(asked), norm(served)
+    if not a or not s:
+        return False
+    if a == s:
+        return True
+    long, short = (s, a) if len(s) > len(a) else (a, s)
+    return long.startswith(short + "-") and _VERSION_SUFFIX_RE.match(long[len(short):]) is not None
+
+
+def _provider_error_said(body: bytes) -> str:
+    """The provider's own words for a refusal, from its error body: `error.message` with its code or type in front when
+    it names one (OpenAI, Anthropic, TokenRouter, OpenRouter, Google's `error.status`), a top-level `message`, `detail`
+    or `error` string, else the body's text. One line, at most 400 characters; the key is taken out by the caller."""
+    raw = (body or b"")[:20000].decode("utf-8", "replace")
+    text = ""
+    try:
+        doc = json.loads(raw)
+    except Exception:  # noqa: BLE001 — not JSON: the text itself
+        doc = None
+    if isinstance(doc, list) and doc and isinstance(doc[0], dict):     # Google answers some errors as a one-item list
+        doc = doc[0]
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        if isinstance(err, dict):
+            msg = str(err.get("message") or "").strip()
+            code = str(err.get("code") or err.get("type") or err.get("status") or "").strip()
+            text = f"{code}: {msg}" if code and msg and code not in msg else (msg or code)
+        elif isinstance(err, str):
+            text = err
+        if not text:
+            text = str(doc.get("message") or doc.get("detail") or doc.get("error_description") or "")
+    return " ".join((text or raw).split())[:400]
+
+
+def _relay_refusal_kind(status: int, said: str) -> str:
+    """What a provider's answer to a model call says no retry can change: "refused" (the key), "quota" (no credit or
+    quota left), "model" (this model, for this key), or "" (anything else, a rate limit among them). Read from the status
+    the provider answered and its own words (_provider_error_said), never a CLI's."""
+    line = f"{status} {said}"
+    if status == 402:
+        return "quota"
+    if status in (400, 404):
+        if _PROVIDER_NO_CREDIT_RE.search(line):           # Anthropic answers an empty account 400 "credit balance is too low"
+            return "quota"
+        return "model" if _OWN_KEY_MODEL_GONE_RE.search(line) else ""
+    kind = _provider_failure_kind(line)
+    if status == 429:
+        return "quota" if kind == "quota" else ""          # a rate limit passes; only an account with nothing left is final
+    if status in (401, 403):
+        return "" if kind == "rate_limit" else (kind or "refused")
+    return ""
+
+
+async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: str, native: str, status: int,
+                              body: bytes) -> dict | None:
+    """Record, for the task `sid`, a provider's refusal of a model call that no retry can change (_relay_refusal_kind);
+    None when the answer is not one. Kept in this process and in the control store, so the turn's own loop sees it on
+    whichever replica it runs (_turn_relay_refusal). The provider's words go without the connection's key
+    (_without_key). Never raises: the answer goes back to the agent as it came either way."""
+    try:
+        said = _provider_error_said(body)
+        kind = _relay_refusal_kind(int(status), said)
+        if not kind:
+            return None
+        rec = {"at": time.time(), "kind": kind, "status": int(status), "provider": str(provider or ""),
+               "conn": str(conn_name or ""), "model": str(native or ""),
+               "said": _without_key(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))[:400]}
+        if len(_relay_refusals) >= _RELAY_REFUSALS_KEEP:
+            _relay_refusals.clear()
+        _relay_refusals[sid] = rec
+        _relay_refusal_counts.bump(kind)
+        print(f"[broker] the provider refused the connection provider={provider} status={int(status)} kind={kind} "
+              f"model={native!r} sid={sid}", flush=True)
+        if control_store.enabled():
+            try:
+                await control_store.refusal_put(sid, rec)
+            except Exception as e:  # noqa: BLE001 — this process still has it; the turn's end reads the agent's own account
+                _relay_refusal_counts.bump("unshared")
+                print(f"[broker] refusal not shared ({type(e).__name__}) sid={sid}", flush=True)
+        return rec
+    except Exception as e:  # noqa: BLE001
+        print(f"[broker] refusal not recorded ({type(e).__name__}) sid={sid}", flush=True)
+        return None
+
+
+_FINAL_REFUSALS = ("refused", "model", "quota")
+
+
+async def _turn_relay_refusal(sid: str, conn_name: str, models: tuple[str, ...], since: float, *,
+                              check_store: bool = True) -> dict | None:
+    """The refusal (_note_relay_refusal) a turn stops on and says, or None: one made since the turn started, on the
+    connection the turn runs on, of the model it runs, by any name it goes by (the one asked for, the one the connection
+    calls it; _same_model allows an aggregator's vendor prefix). A refusal of another model (an agent's side call to a small
+    model the key may not reach) is not the turn's: it goes on. This process's record first, the control store's when
+    `check_store`; a store that can't be read is no refusal (the agent's own account stands, as before)."""
+    def fits(r) -> bool:
+        return (isinstance(r, dict) and str(r.get("kind") or "") in _FINAL_REFUSALS
+                and float(r.get("at") or 0) >= since and str(r.get("conn") or "") == conn_name
+                and any(_same_model(str(r.get("model") or ""), m) for m in models))
+    r = _relay_refusals.get(sid)
+    if fits(r):
+        return r
+    if check_store and control_store.enabled():
+        try:
+            r = await control_store.refusal_get(sid)
+        except Exception:  # noqa: BLE001
+            return None
+        if fits(r):
+            return r
+    return None
+
+
+def _turn_had_output(translator: "_RespTranslator") -> bool:
+    """Whether a turn that says it completed had anything from the model: output tokens when the agent reported its usage,
+    else any words of the agent's own. An agent that "completed" with neither, after the provider refused its model,
+    completed nothing. Words with no usage are taken as an answer: an answered turn is never overruled on a guess."""
+    usage = getattr(translator, "usage", None) or {}
+    if isinstance(usage, dict) and usage:
+        try:
+            return int(usage.get("output_tokens") or 0) > 0
+        except (TypeError, ValueError):
+            return True
+    return bool(getattr(translator, "any_text", False) or getattr(translator, "output", None))
+
+
+def _relay_refusal_extra(ref: dict, provider: str, conn_name: str) -> dict:
+    """error.detail's account of whose and which call it was, beside its reason: the provider by the name a person knows
+    it by, the connection's own name (an integration's, without its "integration:"), and, when the model-call door saw the
+    answer, the HTTP status the provider gave and the model it refused. None of its words."""
+    name = str(conn_name or "")
+    out: dict = {"provider": _provider_brand(provider), "connection": name.split(":", 1)[1] if name.startswith("integration:") else name}
+    if ref:
+        out["status"] = ref.get("status")
+        out["model"] = str(ref.get("model") or "")
+    return out
+
+
+def _unread(up: httpx.Response, data: bytes) -> httpx.Response:
+    """An answer whose body was read here, as if unread, so the pass-through below hands it on exactly as it came.
+    aread() returns the decoded body, so the encoding and length headers do not travel with it."""
+    headers = [(k, val) for k, val in up.headers.items() if k.lower() not in ("content-encoding", "content-length")]
+    return httpx.Response(up.status_code, headers=headers, stream=httpx.ByteStream(data), request=up.request,
+                          extensions=up.extensions)
+
+
 @app.api_route("/v1/llm/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def llm_broker(path: str, request: Request):
     if _broker_token(request).startswith(memory_relay.PREFIX):
@@ -5776,6 +6021,19 @@ async def llm_broker(path: str, request: Request):
     rc = _relay_checked_client() if org_supplied else _relay_client()
     req = rc.build_request(request.method, url, headers=headers, content=body or None)
     up = await _broker_send(rc, req, org_supplied, sid)
+    # a refusal no retry can change is recorded for the task's turn to stop on and say: every key here is the
+    # operator's own, and only a model call (a POST that names its model) is one
+    native = _body_model_name(body) if request.method == "POST" else ""
+    notes_refusal = bool(native)
+
+    async def handed_back(resp: httpx.Response, refused: bytes) -> Response:
+        """A provider's 400 handed back to the agent as read, recorded first when it is one no retry can change."""
+        if notes_refusal:
+            await _note_relay_refusal(sid, conn, conn_name, provider, native, resp.status_code, refused)
+        return Response(content=refused, status_code=400, media_type=resp.headers.get("content-type"),
+                        headers={k: val for k, val in resp.headers.items()
+                                 if k.lower() not in ("content-length", "transfer-encoding", "connection",
+                                                      "content-encoding")})
     if provider == "google" and up.status_code == 400:
         # Google's OpenAI-compatible endpoint refuses a request that names any field it does not
         # know ("Unknown name \"store\": Cannot find field."), and the harnesses send OpenAI's
@@ -5801,10 +6059,7 @@ async def llm_broker(path: str, request: Request):
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
             # to process error response") instead of reading the refusal, 2026-09-06.
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
     if up.status_code == 400 and body and b"reasoning_effort" in body:
         # An aggregator that turns `reasoning_effort` into Anthropic's legacy thinking block is
         # refused by the newer Claude models; the request goes again without the effort, at the
@@ -5818,10 +6073,12 @@ async def llm_broker(path: str, request: Request):
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
+    if notes_refusal and up.status_code in _RELAY_REFUSAL_STATUSES:
+        # the provider's own answer, read once and passed on unchanged (_unread), recorded when no retry can change it
+        refused = await up.aread()
+        up = _unread(up, refused)
+        await _note_relay_refusal(sid, conn, conn_name, provider, native, up.status_code, refused)
     # A Google answer's tool calls carry the signatures the next request must replay.
     tap = _GoogleSigTap(up.headers.get("content-type", "")) if (provider == "google" and up.status_code < 400) else None
 
@@ -6080,6 +6337,7 @@ async def readyz(response: Response) -> dict:
     checks["redis"] = {"configured": bool(REDIS_URL), **_redis_ok}   # reported, not gating
     checks["bus_drops"] = dict(_bus_drops.counts)   # cumulative live-event drops (HR-INF-018 visibility)
     checks["billing_drops"] = dict(_billing_drops.counts)   # lost usage reports (HR-INF-023 visibility)
+    checks["relay_refusals"] = dict(_relay_refusal_counts.counts)   # connections the provider refused, turns stopped on it
     checks["turns_reads"] = dict(_turns_reads.counts)   # conversation reads that failed; turns taken from their session
     checks["identity"] = {"mode": HR_IDENTITY_MODE, **_identity_obs.counts}   # LIVE-B rollout visibility
     checks["credit"] = {"mode": HR_CREDIT_GATE, **_credit_obs.counts}   # HR-INF-023 admission-gate rollout
@@ -8200,7 +8458,10 @@ class _RespTranslator:
         # 2026-08-20). The error EVENT mirrors error.code, so the two never disagree.
         self.error = error or {"type": "harness_error", "code": "turn_failed", "message": message}
         evs = self._close_cur()
-        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None))
+        # The error event carries the error's detail too (why, whether a retry can succeed, whose call): a client reading
+        # the stream knew only the code and the words, and had to wait for the response to know what to do.
+        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None,
+                            **({"detail": self.error["detail"]} if self.error.get("detail") else {})))
         evs.append(self._ev("response.failed", response=self._response_obj("failed")))
         return evs
 
@@ -11796,6 +12057,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["status"] = "cancelled"
             await _vertex_upsert(sid, {"status": "cancelled", "turn_status": "cancelled"})
             break
+        # The refusals this turn stops on and says (_turn_relay_refusal): on this connection (the name its credential
+        # carries), for the model the turn runs by any name it goes by, and made after this moment, so an earlier turn's
+        # refusal never stops this one (one made before a key was fixed). Every key here is the operator's own.
+        refusal_conn = str(conn.get("name") or "")      # what _auth_from_conn put in the turn's credential, exactly
+        refusal_models = tuple(str(m) for m in (body.get("model"), body.get("native_model"), model_req) if m)
+        refusal_since = time.time()
         try:
             started = await _sandbox_json("/turn", sid, body=body)   # retries cold-start / transient empties
         except _SandboxRefused as e:
@@ -11885,6 +12152,22 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 except Exception:  # noqa: BLE001
                     terminal = "cancelled"   # sandbox unreachable — settle the turn terminally anyway
                     break
+            # The provider refused this turn's own model, as its model-call door saw it: no retry the agent
+            # makes can change that, so the turn stops here and says it, at the top, in place of the agent's retries and
+            # its own account of them. This process's record at once; the control store's every third interval.
+            if (not kill_sent
+                    and (ref := await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since,
+                                                          check_store=every("refusal", 3)))):
+                kill_sent = True
+                try:
+                    await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                except Exception:  # noqa: BLE001 — the turn ends failed on the refusal whether or not the agent heard
+                    pass
+                rec["relay_refusal"] = ref
+                _relay_refusal_counts.bump("turn_stopped")
+                print(f"[turn] stopped on the provider's refusal sid={sid} status={ref.get('status')} "
+                      f"kind={ref.get('kind')}", flush=True)
+                break                        # terminal stays None: the turn fails, with the refusal as its reason
             try:
                 s = await _sandbox_json(f"/turn/{rt}", sid, "GET", attempts=3, base=2.0,
                                         params={"since": fed_upto, **({"wait": RESP_HOLD_S} if RESP_HOLD_S > 0 else {})})
@@ -11977,16 +12260,34 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 break
         if pending:   # the loop was left between two writes (a cancel, a poll that kept failing)
             await _trace_flush(tr, {"events": pending, "n_total": fed_upto})
+        # The model-call door's record of the provider's refusal is the turn's reason when there is one: the
+        # turn stopped on it above, or the agent ended first, failed in its own words or "completed" with nothing from the
+        # model (an apology the CLI wrote itself). Read once more here, the control store's included, before it settles.
+        if terminal in (None, "completed") and not rec.get("relay_refusal"):
+            ref = await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since, check_store=True)
+            if ref and (terminal is None or not _turn_had_output(translator)):
+                rec["relay_refusal"] = ref
+                terminal = None
+                _relay_refusal_counts.bump("turn_said")
+        _ref = rec.get("relay_refusal") or {}
+        if not terminal and _ref:
+            # what the provider answered, as the door read it, is the last word on this connection
+            rec["tried"].append({"connection": name, "status": f"refused {_ref.get('status')}",
+                                 "error": str(_ref.get("said") or "")})
         _last_err = str(rec["tried"][-1].get("error") or "") if rec["tried"] else ""
         if (not terminal and rec["tried"] and rec["tried"][-1].get("connection") == name
-                and rec["tried"][-1].get("status") and _provider_refused(_last_err)):
+                and rec["tried"][-1].get("status") and (_ref or _provider_refused(_last_err))):
             # The provider refused this key. That is configuration, not an outage to route around:
             # falling through to the next connection ran the task on another key while the user
             # believed this one worked. On a self-hosted install every key is the operator's own,
             # so the rule is the refusal itself, not which store the key came from. Other failures
             # (a transient error, a timeout) still move on to the next connection.
-            rec["error_message"] = _refusal_message(conn, _last_err)
-            rec["provider_failure"] = _provider_failure_detail(_last_err)
+            # The provider's words go without the key: some echo it in a refusal ("Incorrect API key provided: sk-…").
+            _last_err = _without_key(_last_err, str(conn.get("api_key") or ""))
+            _kind = str(_ref.get("kind") or "")     # the door's reading of the provider's answer, when it saw one
+            rec["error_message"] = _refusal_message(conn, _last_err, _kind)
+            rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
+                                                               _relay_refusal_extra(_ref, _conn_vendor_label(conn), name))
             status = "failed"
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})

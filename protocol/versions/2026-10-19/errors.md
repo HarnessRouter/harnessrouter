@@ -132,6 +132,33 @@ to fix the harness, the second to send the task with another model.
 | `preview_unavailable` | 501 | This server does not render previews. |
 | `preview_failed` | 502 | Conversion of this file failed. |
 
+### 3.4 A provider's refusal
+
+When a task fails because the model provider turned down the connection the harness ran on, a
+server SHOULD say why in `error.detail`, so that a client with automatic retries can stop on the
+failures no retry will change instead of matching words in `message`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `reason` | string | `provider_key_refused` (the key), `provider_quota_exhausted` (no credit or quota left on the provider's account), `provider_model_refused` (the key was accepted, this model was not) or `provider_rate_limited` |
+| `retryable` | boolean | `true` only for `provider_rate_limited`. The others fail again until the key, the account or the model changes |
+| `retry_after_seconds` | number | The wait the provider named, when it named one |
+| `provider` | string | The provider, by the name a person knows it by |
+| `status` | integer | The HTTP status the provider answered, when the server saw that answer itself |
+| `model` | string | The model the provider refused, by the provider's own name for it, when the server saw the answer itself |
+| `connection` | string | The connection that was refused, by the name it was given |
+
+Every field but `reason` and `retryable` is optional. `detail` carries none of the provider's own
+words. `message` may quote them, and then MUST NOT carry the credential: a server removes any part
+of the key a provider echoes back. A server MAY report these failures with `provider_error` (§3.3) or
+with the code it uses for any failed task, as the reference server does; either way the cause is
+`detail.reason`, so a client branches on that and not on `code`.
+
+A server that relays the harness's model calls sees the provider's answer before the harness does.
+It SHOULD end the task as soon as a refusal no retry can change arrives for the model the task runs,
+rather than wait for the harness to retry and give up, and SHOULD take the reason from that answer
+rather than from the harness's own account of it.
+
 ## 4. Retrying
 
 | Situation | Retry? |
@@ -146,6 +173,7 @@ to fix the harness, the second to send the task with another model.
 | `precondition_failed` | Yes, after reading the harness again and redoing the change on what was read |
 | Any other `invalid_request_error` | No — fix the request |
 | `authentication_error` | No — fix the credential |
+| A task that reached `failed` with `error.detail.retryable` `false` | No — fix the key, the provider account or the model first (§3.4) |
 | A task that reached `failed` | Only with the client's own judgment; it consumed real resources |
 
 **Retries of `POST /v1/responses` MUST carry an `Idempotency-Key`.** Without one, a retry after a

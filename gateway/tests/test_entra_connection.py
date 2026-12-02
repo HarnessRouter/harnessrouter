@@ -121,9 +121,15 @@ def test_a_turn_refused_on_an_entra_connection_does_not_speak_of_a_key():
     for err in (entra, role):
         assert gw._provider_refused(err)             # so the turn stops here and does not try another connection
         said = gw._refusal_message({"provider": "azure", "auth": "entra"}, err)
-        assert said == f"Your azure connection was refused: {err}" and " key " not in said
-    assert gw._refusal_message({"provider": "azure"}, role) == f"Your azure key was refused: {role}"
-    assert gw._refusal_message({"provider": "openai"}, "") == "Your openai key was refused: the provider returned an error"
+        assert said == (f"Your Azure OpenAI connection was refused: {gw._as_sentence(err)} "
+                        "Check this connection with Azure OpenAI, or replace or remove it under Bring Your Own Key.")
+        assert " key " not in said
+    assert gw._refusal_message({"provider": "azure"}, role) == (
+        f"Your Azure OpenAI key was refused: {role}. Check this key with Azure OpenAI, or replace or remove it under "
+        "Bring Your Own Key.")
+    assert gw._refusal_message({"provider": "openai"}, "") == (
+        "Your OpenAI key was refused: the provider returned an error. Check this key with OpenAI, or replace or remove it "
+        "under Bring Your Own Key.")
 
 
 def test_another_secret_or_scope_is_another_token(monkeypatch):
