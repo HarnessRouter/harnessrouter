@@ -344,6 +344,10 @@ def voice_of(asked: str | None, model: str = "", setup: str | None = None) -> st
 class SessionBody(BaseModel):
     # the session (task) of this setup the call continues; none: the call starts a new one
     session_id: str | None = None
+    # a reply (response id) of one of this setup's tasks: the call starts a new task branched from it, as a typed
+    # branch is made (the files as they stood when it ended, and the conversation up to it), and goes on from there.
+    # Not with session_id
+    branch_from: str | None = None
     # the realtime model this call runs on, one of the realtime base's that this instance serves; none: the setup's
     # own (call_model). Each call of a task may name its own, as each typed turn may: a call continuing a task on
     # another model starts from what was said in it all the same

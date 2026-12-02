@@ -221,7 +221,8 @@ skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.m
 by the gateway and run by the runner, never by the harness ([docs/realtime.md, "run_command"](realtime.md#run_command)).
 A command runs with the setup's environment, as a typed turn's does: its files and its installed packages, with
 no network and no credential added, and the call's instructions say where the project is. The files a command
-writes are the task's, kept when the call ends.
+writes are the task's: the spoken turn that ran it shows them as file cards with a download, as a typed turn does,
+and the turn can be branched ([docs/realtime.md, "Branching a call's turn"](realtime.md#run_command)).
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
