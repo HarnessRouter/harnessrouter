@@ -5813,11 +5813,26 @@ _OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_ac
 _VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
 
 
+# A regional inference-profile name for a model: <geo>.<vendor>.<model> (global.openai.gpt-6-luna). An aggregator can answer
+# with one for a call it served through such a profile; it is the asked model, so it must read as the same one, and any
+# other model under the prefix still reads as different.
+_GEO_PROFILE_RE = re.compile(r"^(?:global|us|eu|apac)\.([a-z0-9][a-z0-9-]*)\.(.+)$")
+
+
+def _served_canonical(m: str) -> str:
+    """<vendor>/<model> for a regional inference-profile name (global.openai.gpt-6-luna -> openai/gpt-6-luna); any other
+    name as it was."""
+    s = (m or "").strip()
+    hit = _GEO_PROFILE_RE.match(s.lower())
+    return f"{hit.group(1)}/{hit.group(2)}" if hit else s
+
+
 def _same_model(asked: str, served: str) -> bool:
     """Whether two names are one model, allowing the vendor prefix an aggregator adds or drops (google/gemini-3.8-flash
-    is gemini-3.8-flash) and a dated or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
+    is gemini-3.8-flash), a regional inference-profile prefix (global.openai.gpt-6-luna is openai/gpt-6-luna) and a dated
+    or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
     def norm(m: str) -> str:
-        m = (m or "").strip().lower().split("/")[-1]
+        m = _served_canonical((m or "").strip().lower()).split("/")[-1]
         return m.replace(".", "-")
     a, s = norm(asked), norm(served)
     if not a or not s:
