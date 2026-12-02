@@ -70,6 +70,9 @@ _KIT = {"id": "media", "title": "Videos", "app": {"route": "/kits/media"},
                     "recommended": [{"base": "claude-code", "model": "claude-opus-5"}]}}
 
 
+needs_ffmpeg = pytest.mark.skipif(not media_plane.have_ffmpeg(), reason="no ffmpeg on this box")
+
+
 def _png(seed: int, w: int = 2, h: int = 2) -> bytes:
     """A real PNG whose bytes differ with `seed`, so two pictures cannot be mistaken for one."""
     def chunk(tag: bytes, body: bytes) -> bytes:
@@ -488,6 +491,58 @@ def test_only_a_picture_is_kept_whatever_the_request_says_it_is(client, kit, pro
     assert r.status_code == status, (name, r.text)
     assert _blobs(sid) == []
     assert "media_upload_count" not in _session_vertex(sid)
+
+
+@pytest.mark.parametrize("width,height,status", [
+    (64, 64, 200), (8192, 8192, 200), (8193, 8192, 415), (100_000, 100_000, 415), (0, 0, 415), (64, 0, 415),
+])
+def test_where_a_picture_can_be_measured_its_frame_is_held_to_a_limit(client, kit, provider, monkeypatch,
+                                                                      width, height, status):
+    """The rule, with the measurement stood in for: a deployment that has ffmpeg refuses a picture
+    it could not measure and one whose frame is beyond what a render takes."""
+    data = _png(33)
+    monkeypatch.setattr(media_plane, "have_ffmpeg", lambda: True)
+    monkeypatch.setattr(media_plane, "verify", lambda kind, d: {
+        "mime": "image/png", "ext": "png", "bytes": len(d), "width": width, "height": height, "seconds": 0.0})
+    hid = _launch(client, kit)
+    sid = _session(hid)
+    r = _upload(client, _cred(hid, sid), data)
+    assert r.status_code == status, r.text
+    assert bool(_blobs(sid)) == (status == 200)
+
+
+def test_where_it_cannot_be_measured_a_picture_is_kept_on_what_its_bytes_say(client, kit, provider, monkeypatch):
+    monkeypatch.setattr(media_plane, "have_ffmpeg", lambda: False)
+    hid = _launch(client, kit)
+    sid = _session(hid)
+    r = _upload(client, _cred(hid, sid), _png(34))
+    assert r.status_code == 200 and r.json()["width"] == 0 and r.json()["height"] == 0
+
+
+@needs_ffmpeg
+def test_a_real_picture_is_measured_and_one_that_only_starts_like_a_picture_is_refused(client, kit, provider):
+    hid = _launch(client, kit)
+    sid = _session(hid)
+    tok = _cred(hid, sid)
+    good = _upload(client, tok, _png(35, w=8, h=4))
+    assert good.status_code == 200, good.text
+    assert (good.json()["width"], good.json()["height"]) == (8, 4)
+    before = _blobs(sid)
+    for broken in (b"\x89PNG\r\n\x1a\n" + bytes(64), _png(36)[:40], b"\xff\xd8\xff\xe0" + bytes(64),
+                   b"RIFF\x10\x00\x00\x00WEBP" + bytes(64)):
+        r = _upload(client, tok, broken)
+        assert r.status_code == 415, r.text
+    assert _blobs(sid) == before
+
+
+@needs_ffmpeg
+def test_a_small_file_that_declares_an_enormous_frame_is_refused(client, kit, provider):
+    hid = _launch(client, kit)
+    sid = _session(hid)
+    bomb = _png(37, w=2, h=2).replace(struct.pack(">II", 2, 2), struct.pack(">II", 60_000, 60_000), 1)
+    r = _upload(client, _cred(hid, sid), bomb)
+    assert r.status_code == 415, r.text
+    assert _blobs(sid) == []
 
 
 def test_a_picture_larger_than_the_limit_is_refused_by_its_declared_size(client, kit, provider, monkeypatch):
