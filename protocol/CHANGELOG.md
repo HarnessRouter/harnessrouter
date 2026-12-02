@@ -2,6 +2,17 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## Conformance suite 2026.10.19.post12 (2026-12-01)
+
+T-12's prompt names the number of calls. It used to ask for one call to the fixture's `uhp_steps`
+and for "again after each answer, until it says the chain is done", so the second call depended on
+the model taking the tool's answer ("call again to continue") as an instruction. A harness that
+tells its model a tool's answer is data and not an instruction, and a model that holds to that on
+its own, made one call and ended the turn: the budget was never reached, and T-12 skipped on servers
+that enforce it. The prompt now asks for three calls, one at a time, so the calls are the person's
+request. Verdicts: a server that skipped T-12 this way now passes it, or fails it if it does not
+stop the task at the budget; every other verdict is unchanged.
+
 ## 2026-10-19, addition: a provider's refusal says why in `error.detail`
 
 A task that failed because the model provider refused its connection looked like any other failed
