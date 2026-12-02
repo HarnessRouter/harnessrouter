@@ -96,6 +96,7 @@ import roder_backend   # Roder's app-server base: its builder, tool table and st
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
 import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
+import vimax_media     # the media server as the vimax driver reaches it: which entry it is, its two file routes
 
 app = FastAPI(title="harness-runner")
 
@@ -4945,7 +4946,9 @@ def _mcp_through_relay(servers: list[dict] | None, stable_for: tuple[str, str] |
                 _MCP_RELAY["server"], _MCP_RELAY["port"] = srv, srv.server_address[1]
             tok = (_mcp_session_token(stable_for, str(s.get("name") or ""), url) if stable_for
                    else "hr-mcp-" + uuid.uuid4().hex)
-            _MCP_RELAY["routes"][tok] = {"url": url, "headers": _mcp_headers(s), "endpoints": {}}
+            _MCP_RELAY["routes"][tok] = {"url": url, "headers": _mcp_headers(s), "endpoints": {},
+                                         # the gateway's media server: its two file routes pass too (_forward)
+                                         "media": vimax_media.is_media_server(s)}
             port = _MCP_RELAY["port"]
         sse = str(s.get("transport") or "").lower() == "sse" or parts.path.rstrip("/").endswith("/sse")
         out.append({k: v for k, v in s.items() if k not in ("url", "auth", "headers")}
@@ -5108,6 +5111,13 @@ class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
             target = route["url"]
         elif tail.startswith("/x/") and tail[3:] in route["endpoints"]:
             target = route["endpoints"][tail[3:]]
+        elif route.get("media") and tail.startswith("/mcp/") and vimax_media.file_route(tail[4:], self.command):
+            # The media server's file routes sit under its MCP address (<address>/files, <address>/files/<id>).
+            # A base whose driver edits what the media server made (ViMax) reads and adds files there, on
+            # the same credential, which stays here.
+            at = urllib.parse.urlsplit(route["url"])
+            target = urllib.parse.urlunsplit(at._replace(
+                path=at.path.rstrip("/") + vimax_media.file_route(tail[4:], self.command)))
         else:
             self._refuse(404, "this address is not part of this server")
             return

@@ -55,20 +55,53 @@ IMAGE_POLL_S = 3.0
 VIDEO_POLL_S = 10.0
 _SIZE_RE = re.compile(r"[0-9]{3,5}x[0-9]{3,5}")
 _MEDIA_PATH = "/mcp/media"
+PLATFORM = "media"                      # what the gateway writes on the entry of the media server it hosts
+_FILE_TAIL = re.compile(r"/files(/med_[0-9a-f]{16})?")
 
 
 class MediaStopped(RuntimeError):
     """The film was stopped: nothing more is asked of the media server in this turn."""
 
 
+def is_media_server(s) -> bool:
+    """Whether one entry of a harness's MCP servers is the gateway's media server. The gateway says so
+    on the entry (`platform: "media"`), which is the only thing left to go by once the runner has
+    given the server a relay address; an entry as the gateway sent it also says so by its address."""
+    if not isinstance(s, dict):
+        return False
+    if str(s.get("platform") or "") == PLATFORM:
+        return True
+    url = str(s.get("url") or "").strip()
+    try:
+        return bool(url) and urllib.parse.urlsplit(url).path.rstrip("/").endswith(_MEDIA_PATH)
+    except ValueError:
+        return False
+
+
+def file_route(tail: str, method: str) -> str:
+    """For the runner's MCP relay: what follows the media server's own address for a request to one of
+    its two file routes, "" for anything else. `tail` is what the session asked for after its relay
+    address (`/files` or `/files/med_…`).
+
+    The relay passes a session's MCP calls and nothing else of a server. These two routes are the
+    exception, for the media server only, and only in the two forms the server itself has: a GET of
+    one media id, and a POST of one file."""
+    m = _FILE_TAIL.fullmatch(tail or "")
+    if not m:
+        return ""
+    if m.group(1):
+        return tail if method == "GET" else ""
+    return tail if method == "POST" else ""
+
+
 def find_server(mcp_servers: list | None) -> dict | None:
-    """The gateway's media server among a harness's MCP servers, as {"url", "headers"}: the one whose
-    address ends in /mcp/media. None when the harness has none, or has it switched off."""
+    """The gateway's media server among a harness's MCP servers, as {"url", "headers"}. None when the
+    harness has none, or has it switched off."""
     for s in mcp_servers or []:
-        if not isinstance(s, dict) or s.get("enabled", True) is False:
+        if not is_media_server(s) or s.get("enabled", True) is False:
             continue
         url = str(s.get("url") or "").strip()
-        if not url or not urllib.parse.urlsplit(url).path.rstrip("/").endswith(_MEDIA_PATH):
+        if not url:
             continue
         headers: dict[str, str] = {}
         auth = s.get("auth")

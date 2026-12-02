@@ -135,6 +135,15 @@ class Fake:
         return [a for n, a in self.tools if n == name]
 
 
+@pytest.fixture(autouse=True)
+def no_settings_from_outside(monkeypatch):
+    """These tests say what an instance's settings do, so they start from none. Run in a container that
+    was started with a cap on clips, they inherited it, and one of them waited for ever for a clip the cap
+    refused (hr-verify run 2026-12-02-vimax-text-2)."""
+    for name in ("HR_VIMAX_MAX_CLIPS", "VIMAX_VIDEO_QUERY_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+
+
 async def no_sleep(_s):
     await asyncio.sleep(0)
 
@@ -167,6 +176,34 @@ def test_the_media_server_is_the_one_at_the_gateways_media_address_with_the_turn
     assert vm.find_server([{"url": URL, "auth": TOKEN, "enabled": False}]) is None
     assert vm.find_server([{"url": "https://gateway.example/v1/mcp/media-other", "auth": TOKEN}]) is None
     assert vm.find_server([{"command": "media"}, "media", {"url": ""}]) is None
+
+
+def test_after_the_runners_relay_the_media_server_is_known_by_what_the_gateway_wrote_on_it():
+    """The runner gives every remote server a relay address and takes its credential off the entry
+    (server.py _mcp_through_relay), so the address no longer says which server it is."""
+    relayed = {"name": "films", "url": "http://127.0.0.1:41231/hr-mcp-0123456789abcdef0123456789abcdef/mcp",
+               "transport": "http", "platform": "media"}
+    assert vm.is_media_server(relayed)
+    assert vm.find_server([{"name": "weather", "url": "http://127.0.0.1:41231/hr-mcp-ffff/mcp"}, relayed]) == {
+        "url": relayed["url"], "headers": {}}
+    assert vm.find_server([{**relayed, "enabled": False}]) is None
+    for other in ({**relayed, "platform": "memories"}, {**relayed, "platform": ""}, {"name": "media", "url": relayed["url"]},
+                  {"platform": "media", "url": ""}, "media", None, {"platform": "media"}):
+        assert vm.find_server([other]) is None, other
+    assert not vm.is_media_server({"url": "http://[bad"}) and not vm.is_media_server("media")
+
+
+@pytest.mark.parametrize("tail,method,passes", [
+    ("/files", "POST", True), ("/files/med_0123456789abcdef", "GET", True),
+    ("/files", "GET", False), ("/files", "PUT", False), ("/files", "DELETE", False),
+    ("/files/med_0123456789abcdef", "POST", False), ("/files/med_0123456789abcdef", "DELETE", False),
+    ("/files/", "POST", False), ("/files/med_0123456789abcde", "GET", False), ("/files/med_0123456789abcdef0", "GET", False),
+    ("/files/med_0123456789ABCDEF", "GET", False), ("/files/med_0123456789abcdef/x", "GET", False),
+    ("/files/../scene", "GET", False), ("/files/med_0123456789abcdef?x=1", "GET", False), ("/scene", "GET", False),
+    ("", "GET", False), ("/", "POST", False), ("files", "POST", False), ("/files" + chr(10), "POST", False),
+])
+def test_the_relay_passes_the_two_file_routes_in_their_own_forms_and_nothing_else(tail, method, passes):
+    assert vm.file_route(tail, method) == (tail if passes else "")
 
 
 # ── a still ───────────────────────────────────────────────────────────────────────────────────
@@ -349,8 +386,11 @@ def test_a_clip_already_started_is_still_collected_after_the_stop(tmp_path):
 
     async def both():
         clip = asyncio.ensure_future(f.video("the one already paid for", [frame]))
-        while not fake.called("generate_video"):
+        for _ in range(2000):                               # ten seconds at most: a wait with no end hides a failure
+            if fake.called("generate_video") or clip.done():
+                break
             await asyncio.sleep(0.005)
+        assert fake.called("generate_video"), f"the clip was never asked for: {clip.exception() if clip.done() else 'still waiting'}"
         with pytest.raises(vm.MediaStopped):
             await f.image("the one that meets the budget")
         return await clip

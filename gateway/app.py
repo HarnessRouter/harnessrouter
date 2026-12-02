@@ -4408,6 +4408,12 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
                 # person's own server never carries it.
                 entry["platform"] = _MEMORIES_SERVER
+            elif hosted == _HOSTED_MCP_PREFIX + _MEDIA_SERVER:
+                # The same word for the media server, for the same reason: after the relay the address
+                # no longer says which server this is. A base whose driver calls the media server
+                # itself (ViMax, runner/vimax_media.py) finds it by this, and the relay lets that
+                # entry's two file routes through beside its MCP endpoint.
+                entry["platform"] = _MEDIA_SERVER
             mcp_out.append(entry)
             continue
 

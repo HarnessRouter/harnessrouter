@@ -86,6 +86,11 @@ def test_what_a_turn_is_handed_is_what_the_vimax_backend_finds_and_the_media_ser
                                                        "harness_id": hid}))
     v = asyncio.run(app._harness_vertex(hid))
     mcp, *_ = asyncio.run(app._harness_plugins(hid, ORG, hv=v, sid=sid))
+    # the gateway says which server this is on the entry: after the runner's relay its address no longer does
+    assert [m.get("platform") for m in mcp if m.get("name") == "media"] == ["media"]
+    relayed = [{k: v for k, v in m.items() if k not in ("url", "auth", "headers")} | {"url": "http://127.0.0.1:1/hr-mcp-x/mcp"}
+               for m in mcp]
+    assert vimax_media.find_server(relayed) == {"url": "http://127.0.0.1:1/hr-mcp-x/mcp", "headers": {}}
     found = vimax_media.find_server(mcp)                     # the runner's own reading of a turn's servers
     assert found is not None and found["url"] == MEDIA_URL
     token = found["headers"]["Authorization"]
