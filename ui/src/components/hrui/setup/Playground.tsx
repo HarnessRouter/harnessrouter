@@ -65,7 +65,7 @@ import { AgentTurns, harnessMark } from './AgentTurns';
 import { InputRequestCard } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
-import { sec } from './fmt';
+import { doneLabel } from './fmt';
 import { Md } from './TaskThread';
 import Link from 'next/link';
 import { failedLine, recalledAtStartOf, recordHref, rememberedOf, type Remembered } from '@/lib/memories';
@@ -580,7 +580,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     const took = rec0 && recording ? recording.durMs : ms;
     // a turn read back from its record with no figure of its own: from when the record says it began to when it ended,
     // in the whole seconds the record keeps (conversation.ts turnSpan)
-    const end = m.status === 'done' ? (took != null && took >= 0 ? `Done in ${sec(took)}` : m.span ? `Done in ${m.span} s` : 'Done') : '';
+    const end = m.status === 'done' ? doneLabel(took, m.span) : '';
     const rid = turnIds[t] || '';
     const bits: React.ReactNode[] = [];
     if (rec0) bits.push(<span key="rec" className="replay-tag">Recorded</span>);

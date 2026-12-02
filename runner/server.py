@@ -3277,8 +3277,13 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
     # flag, and with no prompt argument Claude Code reads the prompt from stdin ("Input must be provided
     # either through stdin or as a prompt argument when using --print").
     _prompt_handover(cwd, prompt, stdin=True)
+    # max_turns is the step budget, the tool-call rounds the turn may make (UHP Tasks §1.1). Claude
+    # Code's --max-turns counts model responses, the final text-only one too, so a budget of N rounds
+    # is N + 1 of its turns; handed N, a turn that used its N rounds was stopped before it could answer.
+    # 0, which the other bases read as no budget, is passed on as it is.
     cmd = ["claude", "-p", "--output-format", "stream-json",
-           "--verbose", "--dangerously-skip-permissions", "--max-turns", str(max_turns)]
+           "--verbose", "--dangerously-skip-permissions",
+           "--max-turns", str(int(max_turns) + 1 if max_turns else max_turns)]
     if partial:   # token-level streaming: emit content_block_delta events (see _claude_passthrough)
         cmd.append("--include-partial-messages")
     if mcp_config:   # owner-attached MCP servers (.harness/mcp.json) — adds their tools this turn
@@ -17366,7 +17371,11 @@ def _hermes_msg_events(row: sqlite3.Row, state: dict) -> list[dict]:
         if content.strip():
             evs.append({"type": "assistant", "message": {"content": [{"type": "text", "text": content}]}})
             state["final"] = content   # last assistant text wins
-        for tc in json.loads(row["tool_calls"]) if row["tool_calls"] else []:
+        calls = json.loads(row["tool_calls"]) if row["tool_calls"] else []
+        if calls:
+            # One model call that asked for tools: one step of the turn's budget (_run_hermes_proc).
+            state["steps"] = state.get("steps", 0) + 1
+        for tc in calls:
             fn = (tc or {}).get("function") or {}
             try:
                 args = json.loads(fn.get("arguments") or "{}")
@@ -17385,7 +17394,8 @@ def _hermes_msg_events(row: sqlite3.Row, state: dict) -> list[dict]:
 
 def _run_hermes_bg(turn_id: str, cwd: str, env: dict, model: str, provider: str, prompt: str,
                    resume_session_id: str | None, timeout_seconds: int | None,
-                   mcp_toolsets: list[str] | None = None, prompt_io: dict | None = None) -> None:
+                   mcp_toolsets: list[str] | None = None, prompt_io: dict | None = None,
+                   max_turns: int | None = None) -> None:
     """A hermes turn. Its prompt file (_prompt_handover, made when the turn was built, or here when it was
     not) is removed once read, and in any case when the turn is over, however it ends."""
     try:
@@ -17397,14 +17407,14 @@ def _run_hermes_bg(turn_id: str, cwd: str, env: dict, model: str, provider: str,
             finally:
                 _TURN_PROMPT.reset(held)
         _run_hermes_proc(turn_id, cwd, env, model, provider, str(prompt_io["path"]), resume_session_id,
-                         timeout_seconds, mcp_toolsets)
+                         timeout_seconds, mcp_toolsets, max_turns)
     finally:
         _prompt_discard(prompt_io)
 
 
 def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: str, prompt_path: str,
                      resume_session_id: str | None, timeout_seconds: int | None,
-                     mcp_toolsets: list[str] | None = None) -> None:
+                     mcp_toolsets: list[str] | None = None, max_turns: int | None = None) -> None:
     rec = _turns[turn_id]
     state: dict = {"final": ""}
     db_path = os.path.join(env["HERMES_HOME"], "state.db")
@@ -17561,6 +17571,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     # session-id fallback when the DB was never seen.
     usage = {"input_tokens": 0, "output_tokens": 0}
     run_failed = False
+    budget_spent = False
     if sid:
         with _fs_as(suid):
             post = _hermes_session_row(db_path, sid) or {}
@@ -17571,6 +17582,9 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
             with _fs_as(_session_uid(cwd)), open(usage_path) as f:   # as its deletion below: the folder is the session's
                 u = json.load(f)
             run_failed = bool(u.get("failed"))
+            # Not completed and not failed: in 0.19.0 only a spent step budget leaves a run so
+            # (agent/turn_finalizer.py), and it still prints an answer and exits 0. See below.
+            budget_spent = u.get("completed") is False and not run_failed
             if not usage["input_tokens"] and u.get("input_tokens"):
                 usage = {"input_tokens": int(u.get("input_tokens") or 0),
                          "output_tokens": int(u.get("output_tokens") or 0)}
@@ -17592,6 +17606,13 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     if not use_chat:
         final = "\n".join(out_buf).strip() or final
     ok = rc == 0 and not run_failed and not rec.get("cancelled") and not rec.get("capped") and bool(final.strip())
+    # The step budget (agent.max_turns, _hermes_prepare_env). hermes counts one per model call, and when
+    # they run out it asks the model once more, tools taken away, to sum up, and exits 0 with that
+    # summary as its answer: by exit code and answer the turn finished, and it was reported done. It was
+    # stopped at its budget, so it is incomplete there, as every other base's is (UHP Tasks §1.1: never
+    # completed for work a budget truncated). hermes says so in the -z usage report; chat -q writes none,
+    # so there the turn's own record decides: as many tool-calling model calls as the budget allows.
+    stopped = ok and (budget_spent or bool(max_turns and state.get("steps", 0) >= int(max_turns)))
     refusal = next((str(f.get("last_refusal")) for f in reversed(rec.get("routes") or [])
                     if isinstance(f, dict) and f.get("last_refusal")), "")
     err_txt = _hermes_error_text(err_buf, rc, time.time() - last_msg, refusal)
@@ -17602,8 +17623,8 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
                    f"turn was stopped. The provider call hung before returning anything.\n{err_txt}"
                    )[:2000]
     res_txt = final if ok else ("\n\n".join(x for x in (final.strip(), err_txt) if x)[:4000] or err_txt)
-    ev = {"type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
-          "result": res_txt, "usage": usage}
+    ev = {"type": "result", "subtype": "error_max_turns" if stopped else "success" if ok else "error",
+          "is_error": not ok, "result": res_txt, "usage": usage}
     # What the relay saw the provider say: the served model, and the usage with its cache split.
     # hermes's session counters carry no cache figures, so a Claude turn through the relay read as
     # uncached and unlabelled on the result (hr-test, 2026-09-30) while the provider had cached it.
@@ -17613,7 +17634,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     _fill_relay_usage(ev, env)
     _stamp_thinking(ev, rec)
     status = ("cancelled" if rec.get("cancelled") else "timeout" if rec.get("capped")
-              else "done" if ok else "failed")
+              else "max_turns" if stopped else "done" if ok else "failed")
     if not ok and status in ("failed", "timeout"):
         # hermes's own account of the failure, kept whole (#504): the exception and the stack
         # frames it printed, and the tool that failed.
@@ -19306,7 +19327,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         threading.Thread(target=_routes_end_with_turn(_run_hermes_bg, _TURN_ROUTE_TOKENS.get()),
                          args=(turn_id, cwd, env, model, hermes_provider, req.prompt,
                                req.resume_session_id, req.timeout_seconds, hermes_mcp),
-                         kwargs={"prompt_io": _TURN_PROMPT.get()},
+                         kwargs={"prompt_io": _TURN_PROMPT.get(), "max_turns": req.max_turns},
                          daemon=True).start()
     else:
         threading.Thread(target=_routes_end_with_turn(_run_turn_bg, _TURN_ROUTE_TOKENS.get()),

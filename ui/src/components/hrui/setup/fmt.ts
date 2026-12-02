@@ -9,6 +9,17 @@ export function sec(ms: number): string {
   return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
 }
 
+/** Below this a turn's time was not really measured (its start and end arrived together, as a call's events
+ *  can when they are replayed): say plain "Done", never a time nobody measured. */
+export const MEASURED_MS = 50;
+
+/** How a finished turn says it ended: "Done in 1.2 s" when its time was measured, else the whole seconds its record
+ *  kept from start to end ("Done in 3 s"), else "Done". */
+export function doneLabel(tookMs: number | null | undefined, spanS?: number | null): string {
+  if (tookMs != null && Number.isFinite(tookMs) && tookMs >= MEASURED_MS) return `Done in ${sec(tookMs)}`;
+  return spanS ? `Done in ${spanS} s` : 'Done';
+}
+
 /** h:mm:ss */
 export function clock(ms: number): string {
   const x = Math.max(0, Math.round(ms / 1000));

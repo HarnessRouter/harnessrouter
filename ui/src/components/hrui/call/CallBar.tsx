@@ -193,16 +193,15 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
           {said ? <span data-testid="call-voice">{`·\u00a0${said}`}</span> : null}</span>
       </div>
     ) : null;
+    // until the call is answered the only action is Hang up: the top line says what is happening ("Calling…"), and
+    // no second button sits beside it (a green one by the red reads as answer or decline, a call coming in)
     right = (
       <>
         {answered ? (
           <button type="button" className="call-c neutral" data-testid="call-mute" aria-pressed={s.muted}
             aria-label={s.muted ? 'Unmute' : 'Mute'} title={s.muted ? 'Unmute' : 'Mute'} disabled={!live}
             onClick={() => v.setMuted(!s.muted)}>{s.muted ? MIC_OFF_IC : MIC_IC}</button>
-        ) : (
-          // ringing until the call is answered: the call button, not to be pressed again
-          <button type="button" className="call-c go ringing" data-testid="call-ringing" aria-label="Calling" title="Calling" disabled>{PHONE_IC}</button>
-        )}
+        ) : null}
         <button ref={hangRef} type="button" className="call-c end" data-testid="call-hangup" aria-label="Hang up" title="Hang up"
           onClick={() => { want.current = 'start'; v.hangUp(); }}>{HANG_IC}</button>
       </>
