@@ -41,6 +41,33 @@ def test_source_files_round_trip_and_the_tree_counts_them(store):
     assert {e["path"] for e in E.tree("henv_a")} == {"assets", "assets/brand", "config.yaml"}
 
 
+@pytest.mark.parametrize("change,path,detail", [
+    ("write", "a/b.txt", "a file is at `a`, so `a/b.txt` cannot be made"),
+    ("write", "a/b/c.txt", "a file is at `a`, so `a/b/c.txt` cannot be made"),
+    ("mkdir", "a", "a file is at `a`"),
+    ("mkdir", "a/b", "a file is at `a`, so `a/b` cannot be made"),
+])
+def test_source_change_refuses_a_file_in_the_needed_path_without_changing_source(store, change, path, detail):
+    env_id = "henv_file_conflict"
+    E.write_file(env_id, "a", b"kept bytes")
+    src = E.source_dir(env_id)
+    key = str(src)
+    paths_before = [entry["path"] for entry in E.tree(env_id)]
+    bytes_before = (src / "a").read_bytes()
+    total_before = E._source_totals[key]
+
+    with pytest.raises(HTTPException) as exc:
+        if change == "write":
+            E.write_file(env_id, path, b"new")
+        else:
+            E.make_dir(env_id, path)
+
+    assert exc.value.status_code == 400 and exc.value.detail == detail
+    assert [entry["path"] for entry in E.tree(env_id)] == paths_before
+    assert (src / "a").read_bytes() == bytes_before
+    assert E._source_totals[key] == total_before
+
+
 def test_a_path_out_of_the_source_is_refused(store):
     E.write_file("henv_a", "ok.txt", b"x")
     for bad in ("../x", "/etc/passwd", "a/../../x", ".", ""):
@@ -1468,9 +1495,17 @@ def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monk
     assert roots == [src]
     assert E._source_totals[key] == real_usage(src)
 
-    E.write_file(env_id, "a", b"file")
-    with pytest.raises(NotADirectoryError):
-        E.make_dir(env_id, "a/b")
+    real_mkdir = pathlib.Path.mkdir
+
+    def fail_target_mkdir(path, *args, **kwargs):
+        if path == src / "a/b":
+            raise OSError("mkdir failed")
+        return real_mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "mkdir", fail_target_mkdir)
+        with pytest.raises(OSError, match="mkdir failed"):
+            E.make_dir(env_id, "a/b")
     assert key not in E._source_totals
 
 
