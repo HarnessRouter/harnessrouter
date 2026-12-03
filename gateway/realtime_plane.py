@@ -342,6 +342,69 @@ def voice_of(asked: str | None, model: str = "", setup: str | None = None) -> st
     return voice_named(setup, m) or default_voice(m)
 
 
+# ── the languages the caller speaks ──────────────────────────────────────────────────────────────
+# What the caller says reaches the model as audio, and the model understands it in whatever language it is said. The
+# words on screen are another matter: they are Gemini Live's own transcript of the caller, and with nothing to go on it
+# guesses the language of each line, so a short one can come out in another language (measured on gemini-3.8-live: an
+# English caller's "Perfect, thanks for confirming everything" came out as "perfecto Gracias. Por confirmar todo.").
+# So a call may say the languages its caller speaks (SessionBody.languages: the console sends the device's, as it
+# sends its time zone), and a Realtime Harness (0.2.5 and later) hands them to Gemini Live as
+# inputAudioTranscription.languageCodes: a hint, which a caller speaking another language still overrides. An OpenAI
+# call is given none: its transcription takes one firm `language`, and a device's language is not always the one its
+# caller speaks. The rule for a code is the harness's own (realtime_harness.config.languages_of), so what is handed on
+# is what it takes.
+_LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
+MAX_LANGUAGES = 8                # a device may list many: the first ones, the likeliest, are kept
+# What a request may send at all, read before any code is: a device lists a handful of languages, so a list longer
+# than this, a string longer than this, or a code longer than any real one is refused whole. Without these bounds a
+# single request naming 100,000 distinct codes held the event loop for seconds (CAT and HR2, 2026-12-03).
+MAX_LANGUAGE_ITEMS = 32
+MAX_LANGUAGES_TEXT = 512
+MAX_LANGUAGE_CODE = 35
+
+
+def languages_of(value) -> list[str]:
+    """Languages as a list of BCP-47 codes, or one string of them separated by commas: each kept as written, once, in
+    order; an empty one skipped. A code that is not one raises ValueError naming it, so a typo is never handed on; so
+    do more than MAX_LANGUAGE_ITEMS of them, a string longer than MAX_LANGUAGES_TEXT, or a code longer than
+    MAX_LANGUAGE_CODE, each checked before the codes are read one by one."""
+    if isinstance(value, str):
+        if len(value) > MAX_LANGUAGES_TEXT:
+            raise ValueError(f"languages is at most {MAX_LANGUAGES_TEXT} characters.")
+        items = value.split(",")
+    else:
+        items = value or []
+    if not isinstance(items, (list, tuple)):
+        raise ValueError("languages is a list of language codes such as en-US.")
+    if len(items) > MAX_LANGUAGE_ITEMS:
+        raise ValueError(f"languages names at most {MAX_LANGUAGE_ITEMS} codes; this names {len(items)}.")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item is None:
+            continue
+        if not isinstance(item, str) or len(item) > MAX_LANGUAGE_CODE + 64:
+            raise ValueError("each language is a code such as en-US or es.")
+        code = item.strip()
+        if not code:
+            continue
+        if len(code) > MAX_LANGUAGE_CODE or not _LANGUAGE.fullmatch(code):
+            raise ValueError(f"'{code[:40]}' is not a language code such as en-US or es.")
+        if code not in seen:
+            seen.add(code)
+            out.append(code)
+    return out
+
+
+def call_languages(asked) -> list[str]:
+    """The languages a call says its caller speaks (SessionBody.languages), the first MAX_LANGUAGES of them; [] for
+    none. A code that is not one is refused 422 `invalid_input` naming `languages`, before anything is made."""
+    try:
+        return languages_of(asked)[:MAX_LANGUAGES]
+    except ValueError as e:
+        raise _err(422, "invalid_input", str(e), "languages") from None
+
+
 # ── the request bodies ───────────────────────────────────────────────────────────────────────────
 class SessionBody(BaseModel):
     # the session (task) of this setup the call continues; none: the call starts a new one
@@ -357,6 +420,10 @@ class SessionBody(BaseModel):
     # the caller's IANA time zone ("America/Los_Angeles"), so the model is told the date and time where the caller
     # is (now_line); one this instance does not know, or none, is UTC
     time_zone: str | None = None
+    # the languages the caller speaks, as their device lists them (BCP-47, the most likely first; a list or one
+    # comma-separated string), a hint for the transcript of what they say on a Gemini Live call (call_languages: the
+    # first 8, a code that is not one refused); none: each line's language is detected
+    languages: list | str | None = None
     # the voice this call speaks in, one of its model's (voices; any case); none: the setup's own where the model has
     # it, else the model's default (voice_of). One the model does not have is refused before anything is made
     voice: str | None = None
@@ -393,6 +460,9 @@ class CallSpec:
     # how long the harness waits for one of the call's tools, when the call needs longer than the harness's own
     # default: a call that offers run_command (Ports.shell). None leaves the harness's.
     tool_timeout_seconds: float | None = None
+    # the languages the caller speaks, the most likely first (call_languages); () leaves the language of each line to
+    # be detected
+    languages: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -811,6 +881,10 @@ class HarnessRealtime:
         if TRANSCRIBE:
             harness["transcription_model"] = TRANSCRIBE
         model = spec.model or self.model
+        # the caller's languages, a hint for Gemini Live's transcript of them; never on an OpenAI call, whose
+        # transcription would take the first as a firm setting (the languages the caller speaks, above)
+        if spec.languages and is_gemini(model):
+            harness["languages"] = list(spec.languages)
         # a Gemini call is refused here, before the harness is asked, when no token could be minted for it
         if is_gemini(model) and (self._gemini is None or not await self._gemini.configured(model)):
             raise ProviderError(503, GEMINI_NOT_SET_UP)
@@ -1488,6 +1562,7 @@ class Service:
         org = str(p.get("org") or "")
         model = call_model(hv, body.model)
         voice = voice_of(body.voice, model, str(hv.get("voice") or ""))
+        languages = tuple(call_languages(body.languages))
         minutes, cap = minutes_of(body.max_minutes), cap_of(body.max_cost_usd)
         rate = usd_per_min(model)
         # where the call stops: max_minutes, or sooner when max_cost_usd would be reached sooner at the clock's rate
@@ -1560,7 +1635,8 @@ class Service:
                                                        harness_name=str(hv.get("name") or ""), servers=tuple(servers),
                                                        model=model,
                                                        tool_timeout_seconds=(shell.get("tool_timeout_seconds")
-                                                                             if shell.get("server") else None)))
+                                                                             if shell.get("server") else None),
+                                                       languages=languages))
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None

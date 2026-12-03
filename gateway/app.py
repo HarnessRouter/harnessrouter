@@ -29252,7 +29252,11 @@ async def realtime_session_create(harness_id: str, request: Request,
     `voice` is one of that model's voices (realtime_plane.voices: OpenAI's or Gemini Live's, by the vendor's names,
     GET /v1/models lists them), checked with the model before anything is made: any other is 422
     `voice_unavailable` naming `voice`. Without it, the setup's own voice where the model has it, else the model's
-    default (realtime_plane.voice_of)."""
+    default (realtime_plane.voice_of).
+
+    `languages`, the caller's as their device lists them, are a hint for Gemini Live's transcript of what they say
+    (realtime_plane.call_languages): the first 8 are kept, and a code that is not one is 422 `invalid_input` naming
+    `languages`, before anything is made."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
@@ -29266,6 +29270,8 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
+    # the caller's languages, checked as the voice is: a call refused for one makes no task and takes no lock
+    body = body.model_copy(update={"languages": realtime_plane.call_languages(body.languages) or None})
     asked = str(body.session_id or "").strip()
     branch_from = str(body.branch_from or "").strip()
     if asked and branch_from:

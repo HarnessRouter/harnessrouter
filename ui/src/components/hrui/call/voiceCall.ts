@@ -2,11 +2,12 @@
 // where it stands). A call is held in a task of a Realtime setup, the way a text task's turns are:
 //
 //   1. the microphone, first: a call nobody can speak on is never placed (and so never metered)
-//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, branch_from?, model?, voice?, time_zone?}: the call, in
-//      a new task, or in the open task when it names one, or in a new task branched from a reply (a branch not made
+//   2. POST /v1/harnesses/{id}/realtime/sessions {session_id?, branch_from?, model?, voice?, time_zone?, languages?}:
+//      the call, in a new task, or in the open task when it names one, or in a new task branched from a reply (a branch not made
 //      yet: the call makes it, and starts from what was said up to the reply), on the realtime model the person chose for it (none: the setup's own), in
 //      the voice they chose of that model's (none: the setup's own where the model has it, else the model's default),
-//      told the date and time in the browser's time zone. The answer names the task (`session_id`), the call's `model`
+//      told the date and time in the browser's time zone, with the browser's languages as a hint for the transcript of
+//      what the caller says. The answer names the task (`session_id`), the call's `model`
 //      and `voice`, and where the device connects
 //      (`connect: {transport: "websocket", url, token, expires_at}`), with a token good for a short time
 //   3. GET /v1/sessions/{sid}/events, the task's live events: the call from its first event (each numbered,
@@ -81,20 +82,41 @@ export function callerTimeZone(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; }
 }
 
+// a language code as the service takes one (BCP-47: two or three letters, then subtags of two to eight)
+const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+
+/** The languages the caller speaks, as the browser lists them (its languages, most preferred first; else its one
+ *  language): trimmed, each once, the first four, and only codes the service takes, so a call is never refused for
+ *  how a browser writes one. [] where it lists none. A hint for the transcript of what the caller says, as the time
+ *  zone is for the date: nothing a person sets. */
+export function callerLanguages(): string[] {
+  try {
+    const nav = typeof navigator === 'undefined' ? undefined : navigator;
+    const listed: readonly string[] = nav?.languages?.length ? nav.languages : [nav?.language || ''];
+    const out: string[] = [];
+    for (const l of listed) {
+      const code = String(l || '').trim();
+      if (code && LANGUAGE.test(code) && !out.includes(code)) out.push(code);
+    }
+    return out.slice(0, 4);
+  } catch { return []; }
+}
+
 /** Places a call on a harness, with this instance's defaults: in a new task, or in `sessionId`'s, or in a new task
  *  branched from the reply `branchFrom`; on `model`, or on the setup's own model when none is named; in `voice`, one of
  *  that model's, or the setup's own for the model (else the model's default) when none is named; told the date and
- *  time in the caller's time zone. */
+ *  time in the caller's time zone, with the caller's languages as a hint for the transcript of what they say. */
 export async function placeCall(harnessId: string, sessionId?: string | null, model?: string | null, voice?: string | null,
   branchFrom?: string | null): Promise<Placed> {
   const tz = callerTimeZone();
+  const langs = callerLanguages();
   let r: Response;
   try {
     r = await harnessFetch(`/api/harness/v1/harnesses/${enc(harnessId)}/realtime/sessions`,
       { method: 'POST', headers: gwHeaders(),
         body: JSON.stringify({ ...(sessionId ? { session_id: sessionId } : {}), ...(branchFrom && !sessionId ? { branch_from: branchFrom } : {}),
           ...(model ? { model } : {}), ...(voice ? { voice } : {}),
-          ...(tz ? { time_zone: tz } : {}) }) });
+          ...(tz ? { time_zone: tz } : {}), ...(langs.length ? { languages: langs } : {}) }) });
   } catch { return { ok: false, error: NETWORK, retry: true }; }
   let d: Record<string, unknown> | null = null;
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }
