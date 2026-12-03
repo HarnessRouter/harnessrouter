@@ -2,6 +2,23 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## Conformance suite 2026.10.19.post13 (2026-12-03)
+
+P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require
+that `mcpServers` and `skills` be empty on a harness made with one plugin and nothing else, and P-05
+skipped when they were not. [Plugins §4.1](versions/2026-10-19/plugins.md#41-the-direct-fields-are-unchanged)
+says a plugin's components are never copied into the direct fields, for two reasons it gives: a
+client that sends back what it read would install them twice, and uninstalling the plugin would
+leave them behind. Neither follows from an entry the server wrote there itself. A server that hosts
+an MCP server and attaches it when a harness is made (the reference server does for a harness
+launched from a kit that makes media, for one built by New setup with media chosen, and for a
+package that requires plugs) reports that one entry, and such a harness failed P-02 with nothing of
+the plugin's in its fields. The checks now count an entry as absorbed when it has the name of one of
+the plugin's servers or skills, or the address of one of its servers. Verdicts: a server that copies
+a plugin's components still fails P-02, under the plugin's names or renamed at the same address; a
+server whose fields hold only its own entry now passes P-02, and P-05 measures its round trip where
+it skipped; every other verdict is unchanged.
+
 ## Conformance suite 2026.10.19.post12 (2026-12-01)
 
 T-12's prompt names the number of calls. It used to ask for one call to the fixture's `uhp_steps`
