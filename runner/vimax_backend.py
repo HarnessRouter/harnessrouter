@@ -50,7 +50,8 @@ _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "V
 
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
-          mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None):
+          mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None,
+          input_requests=False):
     """One ViMax turn's command line, its job in the environment (driver_cmd).
 
     `relay(base_url, api_key) -> (relay base, placeholder)` registers the turn's route. The harness's
@@ -77,10 +78,15 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     job = {"cwd": cwd, "src": SRC, "model": model, "prompt": prompt,
            "resume_session_id": resume_session_id or "",
            "media": media,
-           # ViMax has no MCP client. The driver names these in system/mcp_unavailable and the turn runs
-           # without them, the remote-runtime precedent: a parameter accepted and dropped in silence is
-           # the defect this repository has met before.
-           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp")} for s in others],
+           # The harness's other servers, whose tools the driver adds to ViMax's own (vimax_tools.py). The
+           # address is the runner's relay, which holds the credential, so `auth` and `headers` stay here.
+           # A server that runs as a command has no address: the driver names it in system/mcp_unavailable.
+           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp"), "url": str(s.get("url") or ""),
+                            "transport": str(s.get("transport") or ""), "enabled": s.get("enabled", True) is not False,
+                            "disabled_tools": [str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])]}
+                           for s in others],
+           # whether the turn takes a question for the person (ask_user, built into the driver)
+           "input_requests": bool(input_requests),
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
            "timeout_seconds": timeout_seconds, "agent_doc": agent_doc or "",
            "skills": [{"name": str(s.get("name") or "")} for s in (skills or []) if isinstance(s, dict)]}

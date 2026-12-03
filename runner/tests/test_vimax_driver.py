@@ -11,7 +11,7 @@ What these pin:
       package's whatever the workspace holds under prompts/
   a disabled tool is not offered and cannot be run; the shell tool is never offered
   image and video generators are refused, by the two functions ViMax's render tool builds them from
-  MCP servers and skills are named as unavailable and the turn runs
+  skills are named as unavailable and the turn runs (the tools the driver adds: test_vimax_tools.py)
   a turn ends itself before the runner's cap as incomplete, and the next turn knows the request was made
   a model call the provider refuses is a failed turn with ViMax's sentence
 
@@ -234,7 +234,7 @@ def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(
 
     events: list[dict] = []
     job = {"cwd": str(tmp_path), "src": SRC, "model": "m", "prompt": "hello", "media": MEDIA,
-           "mcp_servers": [{"name": "weather"}]}
+           "mcp_servers": [{"name": "local", "url": ""}]}
     result = drv.run_turn(job, emit=events.append, llm=Script("ok"), started=time.monotonic(), send=send)
     assert result["subtype"] == "success"
     from agent_runtime import vimax_adapters
@@ -249,7 +249,7 @@ def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(
     assert "hrs_turn" not in json.dumps(events)
     # what it learned is kept beside the conversation, in the session's own folder
     assert (tmp_path / ".harness" / "vimax" / result["session_id"] / "media.json").is_file()
-    assert next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"] == [{"name": "weather"}]
+    assert [s["name"] for s in next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"]] == ["local"]
 
 
 @pytest.mark.parametrize("media", [None, {}, {"url": ""}, "https://gateway.example/v1/mcp/media", {"headers": {}}])
@@ -278,7 +278,8 @@ def test_vimaxs_account_of_its_progress_reaches_the_film_and_nothing_else_of_it_
             yield {"type": "token", "delta": "done"}
 
     monkeypatch.setattr(drv, "film_for", lambda *a, **k: FilmStub())
-    monkeypatch.setattr(drv, "runtime_for", lambda job, cwd, llm=None, film=None: (Loop(), []))
+    monkeypatch.setattr(drv, "runtime_for", lambda job, cwd, llm=None, film=None, post=None: (
+        Loop(), [], {"mcp_unavailable": [], "asked": None}))
     events, result = turn(tmp_path, Script("ok"), media=MEDIA)
     assert seen == [("video_clips_start", {"shot_count": 4}), ("video_clip_exists", {}), ("", {})]
     assert result["result"] == "done" and not [e for e in events if "video_clips_start" in json.dumps(e)]
@@ -301,10 +302,11 @@ def test_a_vimax_without_the_two_builders_is_refused_by_name():
     assert "_build_video_generator" in str(e.value)
 
 
-def test_mcp_servers_and_skills_are_named_as_unavailable_and_the_turn_runs(tmp_path):
-    events, result = turn(tmp_path, Script("ok"), mcp_servers=[{"name": "weather"}], skills=[{"name": "pdf"}])
-    assert next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"] == [{"name": "weather"}]
+def test_skills_are_named_as_unavailable_and_the_turn_runs(tmp_path):
+    """The MCP servers a turn runs without are in test_vimax_tools.py, with the ones it runs with."""
+    events, result = turn(tmp_path, Script("ok"), skills=[{"name": "pdf"}])
     assert next(e for e in events if e.get("subtype") == "skills_unavailable")["skills"][0]["name"] == "pdf"
+    assert not [e for e in events if e.get("subtype") == "mcp_unavailable"]
     assert result["subtype"] == "success"
 
 

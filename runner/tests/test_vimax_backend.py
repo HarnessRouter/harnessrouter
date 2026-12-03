@@ -23,6 +23,9 @@ import vimax_backend as vb  # noqa: E402
 KEY = "sk-the-connections-real-key"
 
 
+WEATHER = {"name": "weather", "url": "https://mcp.example.com", "transport": "", "enabled": True, "disabled_tools": []}
+
+
 def build(env=None, **kw):
     env = {} if env is None else env
     seen = {}
@@ -58,15 +61,23 @@ def test_vimaxs_own_switches_and_second_keys_are_taken_out_of_the_environment():
     assert env["KEPT"] == "yes"
 
 
-def test_the_job_carries_an_mcp_servers_name_and_nothing_else_of_it():
+def test_the_job_carries_an_mcp_servers_address_and_never_its_credential():
+    """The address is the runner's relay by the time a job is built, and the relay holds the credential."""
     servers = [{"name": "weather", "url": "https://mcp.example.com", "auth": "Bearer secret-token",
                 "headers": {"authorization": "Bearer secret-token"}}, {"name": "no address"}, "not a server"]
     _, _, seen = build(mcp_servers=servers, tools_disabled=["memory_write", ""], skills=[{"name": "pdf", "entry": "/x"}],
                        resume_session_id="s1", timeout_seconds=600, agent_doc="Be brief.")
     job = seen["job"]
-    assert job["mcp_servers"] == [{"name": "weather"}]
+    assert job["mcp_servers"] == [WEATHER]
     assert "secret-token" not in json.dumps(job)
     assert job["tools_disabled"] == ["memory_write"] and job["skills"] == [{"name": "pdf"}]
+    assert job["input_requests"] is False and build(input_requests=True)[2]["job"]["input_requests"] is True
+    # a server that runs as a command has no address; one that is off, and a server's own disabled tools, are said
+    local = build(mcp_servers=[{"name": "local", "command": "node", "args": ["x.js"], "enabled": False,
+                                "disabledTools": ["drop"]}])[2]["job"]["mcp_servers"]
+    assert local == [{"name": "local", "url": "", "transport": "", "enabled": False, "disabled_tools": ["drop"]}]
+    assert build(mcp_servers=[{"name": "old", "url": "http://127.0.0.1:1/t/sse", "transport": "sse"}])[2]["job"][
+        "mcp_servers"][0]["transport"] == "sse"
     assert (job["resume_session_id"], job["timeout_seconds"], job["agent_doc"]) == ("s1", 600, "Be brief.")
     assert (job["cwd"], job["model"], job["prompt"], job["src"]) == ("/ws", "m1", "a film", vb.SRC)
 
@@ -78,12 +89,13 @@ def test_the_media_server_goes_to_the_driver_with_its_credential_and_is_not_one_
     job = seen["job"]
     assert job["media"] == {"url": "https://gateway.example/v1/mcp/media",
                             "headers": {"Authorization": "Bearer hrs_turn-credential"}}
-    assert job["mcp_servers"] == [{"name": "weather"}]
+    assert job["mcp_servers"] == [WEATHER]
     assert "secret-token" not in json.dumps(job)
     assert "hrs_turn-credential" not in " ".join(cmd)      # the job travels in the environment, not the command line
     assert build(mcp_servers=servers[:1])[2]["job"]["media"] is None
-    assert build(mcp_servers=[{**media, "enabled": False}])[2]["job"] == {
-        **build()[2]["job"], "mcp_servers": [{"name": "media"}]}     # switched off: not used, and named as not used
+    off = build(mcp_servers=[{**media, "enabled": False}])[2]["job"]     # switched off: not the driver's, and not a turn's
+    assert off["media"] is None and [(s["name"], s["enabled"]) for s in off["mcp_servers"]] == [("media", False)]
+    assert "hrs_turn-credential" not in json.dumps(off)
 
 
 @pytest.mark.parametrize("kw", [{"provider": "anthropic"}, {"api_key": ""}, {"base_url": ""}])

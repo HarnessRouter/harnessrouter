@@ -114,7 +114,8 @@ def test_after_the_relay_the_vimax_backend_still_knows_the_media_server_and_hold
                         driver_cmd=lambda py, drv, job, env: seen.setdefault("job", job) and [py, drv],
                         mcp_servers=[s, {"name": "weather", "url": "http://127.0.0.1:1/hr-mcp-x/mcp"}])
     assert seen["job"]["media"] == found
-    assert seen["job"]["mcp_servers"] == [{"name": "weather"}]   # the media server is not one the turn runs without
+    # the media server is the driver's own, not one whose tools the model is offered; the other is, at its relay address
+    assert [(m["name"], m["url"]) for m in seen["job"]["mcp_servers"]] == [("weather", "http://127.0.0.1:1/hr-mcp-x/mcp")]
 
 
 def test_the_driver_reads_a_file_and_adds_one_through_the_relay(gateway, tokens):

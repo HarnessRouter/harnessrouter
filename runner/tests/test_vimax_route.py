@@ -88,3 +88,31 @@ def test_the_placeholder_reaches_the_provider_with_the_key_and_the_usage_is_the_
     usage = rs._relay_usage(env)
     assert usage.get("input_tokens") == 11 and usage.get("output_tokens") == 4
     assert rs._relay_served_model(env) == "served-model"
+
+
+def test_a_turn_that_takes_a_question_is_told_so_and_ends_at_the_question(tmp_path):
+    """ask_user is built into the driver (vimax_tools.ask_spec): the job says whether the turn takes a question, the
+    runner ends the turn at the call's result, and an MCP server reaches the driver at its relay address."""
+    import inspect
+    seen = {}
+    servers = rs._mcp_through_relay([{"name": "weather", "url": "https://mcp.example.com/mcp", "auth": "Bearer server-key"}])
+    try:
+        for takes in (None, False, True):
+            vb.build("openai-api", rs.Auth(api_key=KEY, base_url="https://api.example/v1"), "m", "p", str(tmp_path), {},
+                     relay=lambda base, key: ("http://127.0.0.1:9/v1", "placeholder"),
+                     driver_cmd=lambda py, drv, job, env: seen.__setitem__("job", job) or [py, drv],
+                     mcp_servers=servers, **({} if takes is None else {"input_requests": takes}))
+            assert seen["job"]["input_requests"] is bool(takes)
+        entry = seen["job"]["mcp_servers"][0]
+        assert entry["name"] == "weather" and entry["url"].startswith("http://127.0.0.1:") and entry["url"].endswith("/mcp")
+        assert "server-key" not in json.dumps(seen["job"])
+    finally:
+        for s in servers:
+            rs._MCP_RELAY["routes"].pop(s["url"].split("/")[3], None)
+    src = inspect.getsource(rs._start_turn)
+    branch = src.split('backend == "vimax"')[1].split("elif backend")[0]
+    assert "input_requests=bool(req.input_requests)" in branch
+    assert "vimax" in rs._ASKING_BASES
+    import vimax_tools
+    assert rs._is_ask_tool(vimax_tools.ASK_SHOWN) and not rs._is_ask_tool(vimax_tools.ASK)
+

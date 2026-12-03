@@ -41,9 +41,15 @@ A DISABLED TOOL IS NOT OFFERED: it is taken out of ViMax's registry before the t
 never told it exists. ViMax's shell tool is off on this base whatever the harness says (ViMax's own
 switch for it is left unset).
 
-MCP SERVERS AND SKILLS ARE NOT USED YET, the media server apart. ViMax has no MCP client and reads
-no skills. A harness that carries either is told so in `system/mcp_unavailable` and `system/skills_unavailable`, and the turn
-runs without them.
+THREE KINDS OF TOOL ARE ADDED TO VIMAX'S OWN, through its registry and with no change to it
+(vimax_tools.py): the tools of the harness's MCP servers, `ask_user` when the gateway says the turn
+takes a question, and `write_file`. A server the turn runs without is named in
+`system/mcp_unavailable` with the reason. A turn ends at an accepted `ask_user`: its result is out,
+the question is written into the conversation as ViMax's answer, and the turn is `incomplete` with the
+reason `input_required`. The answer is the next turn's message.
+
+SKILLS ARE NOT USED. ViMax reads none. A harness that carries one is told so in
+`system/skills_unavailable`, and the turn runs without it.
 
 A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP, and a SIGTERM ends it the same way: the history is saved
 with a line that says the turn was stopped, and the result is out before the runner kills the
@@ -261,10 +267,15 @@ def film_for(job: dict, cwd: pathlib.Path, sid: str, emit, send=None):
                             notice=lambda text: emit({"type": "system", "subtype": "notice", "text": text}))
 
 
-def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None):
-    """ViMax's loop for this turn -> (loop, tools withheld). `llm` is injectable for tests, in place of
-    ViMax's client and the address it reads from the environment. `film` is the turn's media server
-    (film_for); without one a render is refused."""
+def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
+    """ViMax's loop for this turn -> (loop, tools withheld, what was added). `llm` is injectable for
+    tests, in place of ViMax's client and the address it reads from the environment. `film` is the
+    turn's media server (film_for); without one a render is refused. `post` stands in for the wire to
+    the harness's MCP servers in a test.
+
+    What was added: {"mcp_unavailable": the servers the turn runs without, "asked": the list an accepted
+    question lands in, or None on a turn that takes none}."""
+    import vimax_tools
     agent_runtime, prompts, adapters = load_vimax(str(job.get("src") or ""))
     if film is None:
         refuse_media(adapters)
@@ -276,8 +287,23 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None):
     # workspace is the task's, where its tools write: the package's are the ones this base runs on.
     loop.prompt_builder.prompt_dir = pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts"
     loop.prompt_builder = Instructions(loop.prompt_builder, str(job.get("agent_doc") or ""), prompts.PromptPart)
-    gone = withhold(loop.tool_registry, [*ALWAYS_WITHHELD, *[str(t) for t in job.get("tools_disabled") or []]])
-    return loop, gone
+    # Added before the harness's disabled tools are taken out, so a disable reaches these as it does ViMax's own.
+    from agent_runtime import models, tools
+    registry = loop.tool_registry
+    registry.register(vimax_tools.write_spec(tools.ToolSpec, tools.ToolArgumentSchema, models.ToolResult, cwd))
+    _added, unavailable = vimax_tools.connect_mcp(registry, job.get("mcp_servers"), tools.ToolSpec, models.ToolResult,
+                                                  *([post] if post else []))
+    asked = None
+    if job.get("input_requests"):
+        spec, asked = vimax_tools.ask_spec(tools.ToolSpec, models.ToolResult)
+        registry.register(spec)
+    off = [str(t) for t in job.get("tools_disabled") or []]
+    if asked is not None and vimax_tools.ASK_SHOWN in off:      # a disable names it as the trace does
+        off.append(vimax_tools.ASK)
+    gone = withhold(registry, [*ALWAYS_WITHHELD, *off])
+    if vimax_tools.ASK in gone:
+        asked = None
+    return loop, gone, {"mcp_unavailable": unavailable, "asked": asked}
 
 
 # ── one turn ──────────────────────────────────────────────────────────────────────────────────
@@ -293,7 +319,8 @@ def _result_text(result: dict) -> str:
     return str(result.get("content") if result.get("content") is not None else "")
 
 
-async def _run(job: dict, emit, llm=None, started: float | None = None, send=None) -> dict:
+async def _run(job: dict, emit, llm=None, started: float | None = None, send=None, post=None) -> dict:
+    import vimax_tools
     cwd = pathlib.Path(str(job.get("cwd") or ".")).resolve()
     os.chdir(cwd)          # ViMax's configuration and its tools resolve paths against the current directory
     asked = str(job.get("resume_session_id") or "")
@@ -302,16 +329,16 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     text = str(job.get("prompt") or "")
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
 
-    servers = [s for s in job.get("mcp_servers") or [] if isinstance(s, dict) and s.get("name")]
-    if servers:
-        emit({"type": "system", "subtype": "mcp_unavailable", "servers": [{"name": str(s["name"])} for s in servers]})
     skills = [s for s in job.get("skills") or [] if isinstance(s, dict) and s.get("name")]
     if skills:
         emit({"type": "system", "subtype": "skills_unavailable",
               "skills": [{"name": str(s["name"]), "reason": "this base does not read skills"} for s in skills]})
 
     film = film_for(job, cwd, sid, emit, send)
-    loop, _gone = runtime_for(job, cwd, llm, film)
+    loop, _gone, added = runtime_for(job, cwd, llm, film, post)
+    if added["mcp_unavailable"]:
+        emit({"type": "system", "subtype": "mcp_unavailable", "servers": added["mcp_unavailable"]})
+    asked = added["asked"]
     history, left_out = load_history(cwd, sid)
     if left_out:
         emit({"type": "system", "subtype": "notice",
@@ -340,8 +367,11 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
             if kind == "tool_start":
                 tool = ev.get("tool") or {}
                 args = tool.get("arguments")
+                name = str(tool.get("name") or "")
+                if asked is not None and name == vimax_tools.ASK:
+                    name = vimax_tools.ASK_SHOWN          # the name the runner ends a turn at
                 emit({"type": "assistant", "message": {"content": [
-                    {"type": "tool_use", "id": str(tool.get("id") or ""), "name": str(tool.get("name") or ""),
+                    {"type": "tool_use", "id": str(tool.get("id") or ""), "name": name,
                      "input": args if isinstance(args, dict) else {"arguments": args}}]}})
                 calls.append(str(tool.get("id") or ""))
             elif kind == "tool_result":
@@ -349,6 +379,11 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
                 emit({"type": "user", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": calls.pop(0) if calls else "",
                      "is_error": not bool(res.get("ok")), "content": _result_text(res)}]}})
+                if asked and res.get("name") == vimax_tools.ASK and res.get("ok"):
+                    # The question's result is out: the turn ends here, as the runner ends it for a CLI
+                    # base (server.py _stop == "input_required"). Nothing runs after it.
+                    halt("input_required")
+                    return
             elif kind == "token":
                 said = str(ev.get("delta") or "")
                 if said:
@@ -390,14 +425,20 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     crashed = turn.exception() if turn.done() and not turn.cancelled() else None
     out = {"type": "result", "session_id": sid, "usage": {}}
     answer = "".join(final)
-    if stopped and (not turn.done() or turn.cancelled()):
+    if stopped and (not turn.done() or turn.cancelled() or stopped[0] == "input_required"):
         # ViMax writes a turn into its history only when the turn ends, so a stopped one would leave no
         # trace: the next turn would not know the person had asked. The request is kept, with a line in
         # place of the answer.
         for call_id in calls:
             emit({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": call_id, "is_error": True, "content": "cancelled"}]}})
-        loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": STOPPED_NOTE}])
+        said = STOPPED_NOTE
+        if stopped[0] == "input_required" and asked:
+            said = str(asked[0].get("prompt") or "")       # the question, so the answer is read against it
+            if asked[0].get("options"):
+                said += "\n" + "\n".join(f"- {o.get('label')} ({o.get('id')})" for o in asked[0]["options"])
+            out["input_request"] = asked[0]
+        loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": said}])
         out.update(subtype="incomplete", is_error=False, result=answer, reason=stopped[0])
     elif crashed is not None:
         out.update(subtype="error", is_error=True, reason="harness_error",
@@ -413,10 +454,10 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     return out
 
 
-def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None, send=None) -> dict:
+def run_turn(job: dict, emit=_emit, llm=None, started: float | None = None, send=None, post=None) -> dict:
     """Run one turn and emit its events; returns the result event. `send` stands in for the media
-    server's wire in a test."""
-    return asyncio.run(_run(job, emit, llm, started, send))
+    server's wire in a test, and `post` for the wire to the harness's MCP servers."""
+    return asyncio.run(_run(job, emit, llm, started, send, post))
 
 
 def main(argv: list[str] | None = None) -> int:

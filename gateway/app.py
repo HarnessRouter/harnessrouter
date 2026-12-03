@@ -6218,9 +6218,10 @@ UHP_CAPABILITIES = {
 UHP_CONFORMANCE_CLASS = "full"
 # The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
 # (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
-# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
-# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
-_INPUT_REQUEST_BASES = {"claude", "realtime"}
+# AskTool; a voice call has none, the model asks aloud), vimax as a tool its driver adds to ViMax's
+# registry (runner/vimax_tools.py ask_spec). The others ask in prose until each gets its own wiring.
+# Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime", "vimax"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -22935,7 +22936,9 @@ _BASE_CATALOG: dict[str, dict] = {
         # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
         "tools": [("vimax_narrative_planning", "Plan a Story"),
                   ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
-                  ("write_json", "Write JSON"), ("list_files", "List Files"), ("glob_files", "Glob"),
+                  # write_file is the driver's (runner/vimax_tools.py): ViMax itself writes JSON only
+                  ("write_json", "Write JSON"), ("write_file", "File Write"),
+                  ("list_files", "List Files"), ("glob_files", "Glob"),
                   ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),
                   ("memory_write", "Memory Write"), ("todo_read", "Todo Read"), ("todo_write", "Todo Write"),
                   ("sleep", "Wait")],
@@ -22943,6 +22946,10 @@ _BASE_CATALOG: dict[str, dict] = {
         # of the tool list the model is sent and a call to it by name is answered "Unknown tool" and
         # runs nothing (pinned by runner/tests/test_vimax_driver.py).
         "tool_enforcement": "hard",
+        # A turn can end on a question for the person: `ask_user` is added to ViMax's registry by the
+        # driver (runner/vimax_tools.py ask_spec), since the stdio server the claude base is given
+        # cannot be started here.
+        "input_requests": True,
         # No environment layer: a layer is files and binaries mounted for a shell, and this base's
         # shell is withheld. A turn that names one is refused (_backend_takes_environments) rather
         # than run without it.

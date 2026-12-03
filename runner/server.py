@@ -16466,8 +16466,9 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # `input_request` item.
 _ASK_SERVER_NAME = "harnessrouter"
 # The bases served `ask_user` when the turn takes a question: claude as one more MCP server (_ask_user_server), the
-# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way.
-_ASKING_BASES = {"claude", "realtime"}
+# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way,
+# and vimax as a tool its driver adds to ViMax's registry (vimax_tools.ask_spec), named the same way too.
+_ASKING_BASES = {"claude", "realtime", "vimax"}
 
 
 def _ask_user_server() -> dict:
@@ -19253,7 +19254,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                       tools_disabled=req.tools_disabled,
                                       timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
-                                      skills=installed_skills)
+                                      skills=installed_skills,
+                                      # ask_user, built into the driver: no stdio server for this base
+                                      input_requests=bool(req.input_requests))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
