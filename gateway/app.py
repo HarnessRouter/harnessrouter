@@ -9877,8 +9877,11 @@ _OPENROUTER_RESLUG = {
 # and on Vercel seven of eight harnesses failed its artifact or recall scenario twice.)
 # 2026-11-20: OpenRouter's /v1/models no longer listed x-ai/grok-build-0.1 and it came off this
 # table alone; xAI ended the model on 2026-11-19 and it left the catalog on 2026-11-29 (see the
-# shared table), so the set is empty again.
-_OPENROUTER_NO_CHANNEL: set[str] = set()
+# shared table), so the set was empty again.
+# 2026-12-03: OpenRouter's /v1/models no longer lists stepfun/step-5-preview; it lists stepfun/step-5, StepFun's
+# general release of it (2026-11-30). Vercel still lists stepfun/step-5-preview, so the preview stays in the catalog
+# and only comes off OpenRouter's table (written without the annotation so the test's reader of this table finds it).
+_OPENROUTER_NO_CHANNEL = {"step-5-preview"}
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)

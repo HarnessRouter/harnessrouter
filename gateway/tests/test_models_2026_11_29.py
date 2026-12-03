@@ -58,7 +58,8 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                          "tokenrouter": "seed-2-0-lite-260428"}),
     "seed-2.0-mini": ("step-3.7-flash", {"openrouter": "bytedance-seed/seed-2.0-mini",
                                          "tokenrouter": "seed-2-0-mini-260428"}),
-    "step-5-preview": ("step-3.7-flash", {"openrouter": "stepfun/step-5-preview", "vercel": "stepfun/step-5-preview"}),
+    # OpenRouter listed stepfun/step-5-preview until 2026-12-03 (it lists stepfun/step-5 since); Vercel still does
+    "step-5-preview": ("step-3.7-flash", {"vercel": "stepfun/step-5-preview"}),
 }
 # Every provider with a table of its own here; harnessrouter's is the hosted list, read at run time.
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
@@ -172,8 +173,8 @@ def test_an_aggregator_that_does_not_list_one_holds_it_in_its_no_channel_set():
     for m, (_, slugs) in NEW.items():
         assert (m in gw._TOKENROUTER_NO_CHANNEL) == ("tokenrouter" not in slugs), m
         assert (m in gw._VERCEL_NO_CHANNEL) == ("vercel" not in slugs), m
-        assert m not in gw._OPENROUTER_NO_CHANNEL
-    assert not gw._OPENROUTER_NO_CHANNEL
+        assert (m in gw._OPENROUTER_NO_CHANNEL) == ("openrouter" not in slugs), m
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview"}
 
 
 def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
