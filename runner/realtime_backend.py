@@ -167,9 +167,11 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            "max_turns": max_turns, "timeout_seconds": timeout_seconds,
            "agent_doc": agent_doc or "", "partial": bool(partial),
            # what the runner wrote into the workspace for this turn (server.py _write_skills): each
-           # skill's name, its description and its SKILL.md's path. The files stay in the workspace.
+           # skill's name, description, SKILL.md path, and optional Settings title. The files stay in the workspace.
            "skills": [{"name": str(s.get("name") or ""), "desc": str(s.get("desc") or ""),
-                       "entry": str(s.get("entry") or "")} for s in (skills or []) if isinstance(s, dict)],
+                       "entry": str(s.get("entry") or ""),
+                       **({"title": t} if (t := str(s.get("title") or "").strip()) else {})}
+                      for s in (skills or []) if isinstance(s, dict)],
            # ask_user, which ends the turn on a question (realtime_driver.AskTool)
            "input_requests": bool(input_requests)}
     if shell is not None:
