@@ -96,6 +96,7 @@ takes no call.
 | Field | Default | |
 |---|---|---|
 | `voice` | the setup's own, else the model's default | One of the call's model's voices, by the vendor's name, in any case: `GET /v1/models` lists them on each realtime model (`voices`). OpenAI's realtime models: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` (default `marin`, or `HR_REALTIME_VOICE`). Gemini Live: Google's thirty prebuilt voices, `Zephyr` … `Sulafat` (default `Puck`). Any other is 422 `voice_unavailable`, `param: "voice"`, with the model's voices in `error.detail.available`, before anything is made. See [Voices](#voices). |
+| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). The first 8 are kept; a code that is not one is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
@@ -136,6 +137,22 @@ OpenAI it is the session's `audio.output.voice`, on Gemini Live the setup's `spe
 A typed turn on a Realtime setup answers in text, so it has no voice: on the OpenAI wire it asks for text output, and
 on Gemini Live, whose native audio models answer in audio only, the audio is dropped and the turn's text is Google's
 transcript of it.
+
+### The caller's language
+
+Nothing to set. The model understands the caller in whatever language they speak; only the words shown for what the
+caller said are a guess. They are Gemini Live's own transcript of the caller, and with nothing to go on it works out
+the language of each line as it is said, so a short line can come out in another language: on `gemini-3.8-live`, an
+English caller's "Perfect, thanks for confirming everything" was written down as "perfecto Gracias. Por confirmar
+todo."
+
+So the console sends the device's languages with every call (`languages`, the browser's list, the first four), as it
+sends its time zone. An app placing calls through the API may pass `languages` on the call the same way. On a Gemini
+Live call a Realtime Harness (0.2.5 or later) hands them to Google as the session's
+`inputAudioTranscription.languageCodes`: a hint, not a lock. Measured on a test instance with the same recorded
+English caller: with no hint the line ended "perfect Thanks.", with `en` "Perfect. Thanks.", and with `es` it was
+still written in English. An OpenAI call is given none: its transcription takes one language as a firm setting, and a
+device's language is not always the one its caller speaks.
 
 `client_secret` is returned once and is stored and logged nowhere. It starts a call for a short
 time only (`HR_REALTIME_SECRET_TTL_S`, default 120 seconds); the call then lasts until it is ended
