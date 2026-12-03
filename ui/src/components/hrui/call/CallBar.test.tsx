@@ -149,7 +149,7 @@ test('a call: calling, then live with its length and the microphone’s level, M
   expect(Array.from(el.querySelectorAll('.call-row button')).map((b) => b.getAttribute('data-testid'))).toEqual(['call-mute', 'call-hangup']);
   // live: the dot, Live and its length, and the level on the top line; the model, Mute and Hang up on the row
   expect(Array.from(el.querySelector('.call-top')!.children).map((c) => c.getAttribute('data-testid') || c.className))
-    .toEqual(['dot ok', 'call-state', 'call-clock', 'call-level']);
+    .toEqual(['dot ok', 'call-state', 'call-clock', 'call-level', 'call-type']);
   const row = el.querySelector('.call-bar .uac-composer-row')!;
   expect(Array.from(row.querySelectorAll('[data-testid]')).map((c) => c.getAttribute('data-testid'))).toEqual(['call-model', 'call-mute', 'call-hangup']);
   const mute = q('call-mute') as HTMLButtonElement;

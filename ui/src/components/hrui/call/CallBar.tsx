@@ -34,6 +34,8 @@ const PHONE_PATH = 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5
 // a round button's icon: a size up from the bar's 16, as a phone's call buttons carry theirs
 const RIC = { ...IC, width: 20, height: 20 } as const;
 const PHONE_IC = <svg {...RIC}><path d={PHONE_PATH} /></svg>;
+/** the phone at the size of the composer's send arrow, for Start call beside it */
+const PHONE_SM_IC = <svg {...IC}><path d={PHONE_PATH} /></svg>;
 // the receiver put down
 const HANG_IC = <svg {...RIC}><path d={PHONE_PATH} transform="rotate(135 12 12)" /></svg>;
 const MIC_IC = <svg {...RIC}><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" /></svg>;
@@ -54,6 +56,8 @@ export interface VoiceCallView {
   dismiss: () => void;
   /** the microphone's level now, 0 to 1 */
   level: () => number;
+  /** words typed during the live call, sent on it; false when there is no live call to take them */
+  typeText: (text: string) => boolean;
 }
 
 /** One task's calls, one at a time. `sid`, `model` and `voice` are read as a call starts (the open task's, or null for
@@ -106,6 +110,7 @@ export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlace
     setMuted: useCallback((m: boolean) => call.current?.setMuted(m), []),
     dismiss: useCallback(() => dispatch({ type: 'local.reset' }), []),
     level: useCallback(() => call.current?.level() ?? 0, []),
+    typeText: useCallback((text: string) => call.current?.typeText(text) ?? false, []),
   };
 }
 
@@ -136,10 +141,37 @@ function MicLevel({ level }: { level: () => number }) {
   return <span ref={el} className="call-lv" aria-hidden="true" data-testid="call-level"><i /><i /><i /><i /></span>;
 }
 
+/** While the call is live, the rest of its top line takes typed words: Enter sends them on the call, where the model
+ *  answers them aloud and the conversation shows them as the caller's (realtime.input.text). */
+function TypeLine({ v }: { v: VoiceCallView }) {
+  const [text, setText] = useState('');
+  const send = () => { if (v.typeText(text)) setText(''); };
+  return (
+    <input className="call-type" data-testid="call-type" type="text" value={text} placeholder="Type while you talk…"
+      aria-label="Type a message to the call" maxLength={4000} autoComplete="off"
+      onChange={(e) => setText(e.target.value)}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+  );
+}
+
 /** A call's ending the caller should know of, in a sentence: not their own hang-up, nor a lost connection (that is
  *  said in the bar, with Try again). '' for none. */
 export function callNotice(s: CallState): string {
   return s.phase === 'ended' && s.ending !== 'lost' ? endWords(s) : '';
+}
+
+/** Whether the call bar has something of the call's to show: a call placed or on, or one that failed and has not been
+ *  put away. Otherwise the task's place is the text composer, with Start call beside its send (StartCallButton). */
+export function callShowing(s: CallState): boolean {
+  return inCall(s) || s.phase === 'failed' || (s.phase === 'ended' && s.ending === 'lost');
+}
+
+/** Start call, for the text composer's row between calls: the same button the call bar has. */
+export function StartCallButton({ v, disabled }: { v: VoiceCallView; disabled?: boolean }) {
+  return (
+    <button id="call-start" type="button" className="uac-send call-go" data-testid="call-start" aria-label="Start call" title="Start call"
+      disabled={disabled} onClick={() => v.start()}>{PHONE_SM_IC}</button>
+  );
 }
 
 export function CallBar({ v, off, picker, model, voice, hint }: {
@@ -184,6 +216,7 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
         <span className="call-st" role="status" data-testid="call-state">{stateWords(s)}</span>
         {live ? <span className="call-clock" data-testid="call-clock">{clock(now - (s.liveAt ?? now))}</span> : null}
         {live && !s.muted ? <MicLevel level={v.level} /> : null}
+        {live ? <TypeLine v={v} /> : null}
       </>
     );
     // the model the call is on, where the picker is between calls: its words, in the picker's own place and type
