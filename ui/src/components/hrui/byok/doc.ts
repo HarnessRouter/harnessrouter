@@ -77,6 +77,10 @@ export const SECRET = '__secret__';
 /** The provider whose key comes from the HarnessRouter hand-off (POST /v1/admin/connect). */
 export const HOSTED = 'harnessrouter';
 export const isEntra = (i: Integration) => i.config?.auth === 'entra';
+/** Whether saving tries the key with its provider: every provider's key is (AWS Bedrock's and Qoder's too), but not a
+ *  Microsoft Entra sign-in or a custom endpoint in a format other than OpenAI Chat Completions, which save untested. */
+export const triedOnSave = (provider: string, entra: boolean, format?: string) =>
+  !entra && !(provider === 'custom' && (format || 'openai') !== 'openai');
 /** The request headers on a connection (set through the API), read back as names with each value the sentinel. */
 export const connHeaders = (i?: Integration): Record<string, string> | undefined => {
   const h: unknown = (i?.config as Record<string, unknown> | undefined)?.headers;
