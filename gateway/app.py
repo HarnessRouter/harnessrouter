@@ -5865,9 +5865,22 @@ def _provider_error_said(body: bytes) -> str:
             text = f"{code}: {msg}" if code and msg and code not in msg else (msg or code)
         elif isinstance(err, str):
             text = err
+        det = doc.get("detail")
+        if not text and isinstance(det, dict):                           # TypeSafe: {"detail": {"message": ...}}
+            text = str(det.get("message") or det.get("status") or "")
         if not text:
-            text = str(doc.get("message") or doc.get("detail") or doc.get("error_description") or "")
+            text = str(doc.get("message") or doc.get("Message") or (det if isinstance(det, str) else "")  # AWS: Message
+                       or doc.get("error_description") or "")
     return " ".join((text or raw).split())[:400]
+
+
+# A key refused with a 400. Google's Gemini API answers a key it does not know with 400 INVALID_ARGUMENT ("API key not
+# valid. Please pass a valid API key.", reason API_KEY_INVALID; "Invalid Auth key." for the newer AQ. keys), where every
+# other vendor answers 401 or 403 (a made-up key sent to each: OpenAI, Anthropic, Alibaba Cloud, OpenRouter, Vercel,
+# TokenRouter, LLMTR, TypeSafe and Qoder 401; Bedrock 403; Google 400). Read as anything else, a made-up Google key
+# saved untested.
+_KEY_REFUSED_400_RE = re.compile(r"API_KEY_INVALID|API key not valid|pass a valid API key|Invalid Auth key|"
+                                 r"invalid[_ -]api[_ -]?key|incorrect api key", re.I)
 
 
 def _relay_refusal_kind(status: int, said: str) -> str:
@@ -5880,6 +5893,8 @@ def _relay_refusal_kind(status: int, said: str) -> str:
     if status in (400, 404):
         if _PROVIDER_NO_CREDIT_RE.search(line):           # Anthropic answers an empty account 400 "credit balance is too low"
             return "quota"
+        if status == 400 and _KEY_REFUSED_400_RE.search(line):
+            return "refused"                               # Google refuses a key with a 400 (above)
         return "model" if _OWN_KEY_MODEL_GONE_RE.search(line) else ""
     kind = _provider_failure_kind(line)
     if status == 429:
@@ -7770,9 +7785,11 @@ class IntegrationsBody(BaseModel):
 # written. Only a clear answer stops the save: the key refused, the account with no credit or quota left, or a model
 # routed to a key that was already saved refused for it. A new key is never refused for a model (the account may never
 # use the one tried, so the next is tried, and a refused routed model is said in the answer). A timeout, a rate limit,
-# an answer this cannot read, or a connection this does not know how to try (Bedrock, Qoder, Microsoft Entra, a custom
-# endpoint in Anthropic's format) saves as before, and the answer says it was not tried. The key is in no message and
-# no log line. HR_KEY_TEST=off turns it off.
+# an answer this cannot read, or a connection this does not know how to try (Microsoft Entra, a custom endpoint in
+# Anthropic's format, Bedrock signed with access keys) saves as before, and the answer says it was not tried. Every
+# vendor a key can be added for is tried: the chat vendors with a one-token call, Bedrock's API key with a one-token
+# Converse call, TypeSafe and Qoder by an authenticated read that spends nothing (_KEY_TEST_READ), ElevenLabs by its
+# account (key_check). The key is in no message and no log line. HR_KEY_TEST=off turns it off.
 _KEY_TEST_OFF = os.environ.get("HR_KEY_TEST", "on").strip().lower() in ("0", "off", "false", "no")
 _KEY_TEST_TIMEOUT_S = float(os.environ.get("HR_KEY_TEST_TIMEOUT_S", "10"))
 _KEY_TEST_ROUTED_MAX = 3                 # routed models tried for one key in one save
@@ -7788,7 +7805,19 @@ _KEY_TEST_MODELS = {
     "vercel": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
     "llmtr": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
     "harnessrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "bedrock": ("claude-haiku-4.5", "claude-haiku-5.5"),
 }
+# Vendors whose key is tried by an authenticated read that spends nothing, their model calls not being chat completions:
+# TypeSafe's GET /v1/models, which answers 401 to a key it refuses, and Qoder's Managed API GET /agents (401
+# TOKEN_INVALID to a made-up token). TypeSafe's address when the connection names none.
+_KEY_TEST_READ = {"typesafe": "models", "qoder": "agents"}
+_KEY_TEST_READ_BASE = {"typesafe": "https://api.typesafe.ai/v1"}
+# An AWS region as AWS names one: the only part of a Bedrock key's address a person types, so nothing else can be in it.
+_AWS_REGION_RE = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-\d{1,2}")
+# A key the vendor took, refused for the model tried (Bedrock's 403 AccessDeniedException "You don't have access to the
+# model with the specified model ID."): the model's, never the key's, so a new key goes on to the next model.
+_KEY_TEST_MODEL_ACCESS_RE = re.compile(r"(?:do not|don't|don\u2019t) have access to the model|"
+                                       r"not authorized to (?:invoke|access) (?:this )?model", re.I)
 # A key scoped to some endpoints only (OpenAI's restricted keys) answers 401 "insufficient permissions ... Missing
 # scopes" on the one it lacks: the try's chat completions, while the turn's own endpoint may be granted. No refusal.
 _OWN_KEY_SCOPED_RE = re.compile(r"missing scopes?|insufficient permissions", re.I)
@@ -7907,6 +7936,8 @@ def _key_test_verdict(status: int, said: str) -> str:
         return "ok"
     if status in (401, 403) and _OWN_KEY_SCOPED_RE.search(f"{status} {said}"):
         return ""
+    if status in (400, 403, 404) and _KEY_TEST_MODEL_ACCESS_RE.search(said):
+        return "model"
     return _relay_refusal_kind(status, said)
 
 
@@ -7917,7 +7948,10 @@ def _key_test_client():
 async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tuple[str, int, str]:
     """One try of `cfg`'s key on `model` (`pid` on the wire): (verdict, status, the vendor's words without the key).
     Status 0 when nothing was asked or nothing answered in time."""
-    req = _own_key_check_request({**cfg, "provider": provider, "_integration_provider": provider, "model": pid}, model)
+    if provider == "bedrock":
+        req = _key_test_bedrock_request(cfg, pid)
+    else:
+        req = _own_key_check_request({**cfg, "provider": provider, "_integration_provider": provider, "model": pid}, model)
     if not req:
         return "", 0, ""
     url, headers, body = req
@@ -7927,8 +7961,44 @@ async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tupl
         r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
         return "", 0, ""
-    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), str(cfg.get("api_key") or ""))
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()),
+                        str(cfg.get("api_key") or cfg.get("aws_bearer_token") or ""))
     return _key_test_verdict(r.status_code, said), r.status_code, said
+
+
+def _key_test_bedrock_request(cfg: dict, pid: str) -> tuple[str, dict, dict] | None:
+    """A Bedrock API key (its bearer token) tried with a one-token Converse call in its own region; None for a
+    connection signed some other way (access keys), or a region that is not one (it is the only typed part of the
+    address)."""
+    token = str(cfg.get("aws_bearer_token") or "").strip()
+    region = str(cfg.get("aws_region") or "").strip().lower()
+    if not token or not pid or not _AWS_REGION_RE.fullmatch(region):
+        return None
+    return (f"https://bedrock-runtime.{region}.amazonaws.com/model/{urllib.parse.quote(pid, safe=':')}/converse",
+            {"authorization": f"Bearer {token}"},
+            {"messages": [{"role": "user", "content": [{"text": "ok"}]}], "inferenceConfig": {"maxTokens": 1}})
+
+
+async def _key_test_read(provider: str, cfg: dict) -> tuple[str, int, str]:
+    """A key tried by an authenticated read that spends nothing (_KEY_TEST_READ): (verdict, status, the vendor's words
+    without the key). A 2xx is the key working; a 401 or 403 the key refused; a 402 no credit; anything else unread."""
+    key = str(cfg.get("api_key") or "").strip()
+    base = str(cfg.get("base_url") or _PROVIDER_BASE.get(provider) or _KEY_TEST_READ_BASE.get(provider) or "").strip().rstrip("/")
+    if not key or not base.startswith("https://") or "?" in base or "#" in base:
+        return "", 0, ""
+    url = f"{base}/{_KEY_TEST_READ[provider]}"
+    if not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().get(url, headers={"authorization": f"Bearer {key}"}), _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 - no answer in time leaves the key untested, never refused
+        return "", 0, ""
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), key)
+    if 200 <= r.status_code < 300:
+        return "ok", r.status_code, ""
+    if r.status_code in (401, 403) and not _OWN_KEY_SCOPED_RE.search(said):
+        return "refused", r.status_code, said
+    return ("quota" if r.status_code == 402 else ""), r.status_code, said
 
 
 async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
@@ -7972,7 +8042,9 @@ def _key_test_candidates(provider: str, served: dict[str, str]) -> list[str]:
 
 def _key_test_refusal(name: str, brand: str, kind: str, said: str, model: str = "") -> str:
     """The refusal a person reads where they saved the key: what happened, the vendor's own words, and what to do."""
-    words = _as_sentence(said or "no reason given")
+    # the vendor's words without a bare status in front (Google's error code is the HTTP status: "400: Please pass a valid
+    # API key"), which tells a person nothing; only this message drops it, the readings above keep their input
+    words = _as_sentence(re.sub(r"^\d{3}:\s*", "", str(said or "")) or "no reason given")
     if kind == "quota":
         msg = (f"your {brand} key was accepted, but your {brand} account has no credit or quota left for it: {words} "
                f"Add credit with {brand}, then save the key again.")
@@ -8002,6 +8074,14 @@ async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
 
     if media_plane.provider_meta(provider).get("key_check"):
         v, st, said = await _key_test_account(provider, cfg)
+        note("account", v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+        elif v == "ok":
+            rec["result"] = "ok"
+        return rec
+    if provider in _KEY_TEST_READ:
+        v, st, said = await _key_test_read(provider, cfg)
         note("account", v, st)
         if v in ("refused", "quota"):
             rec["refuse"] = _key_test_refusal(name, brand, v, said)
