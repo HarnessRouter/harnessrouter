@@ -6,6 +6,36 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Models added 2026-12-03
+
+**What was read.** On 2026-12-03, each vendor's own model and pricing pages, and the aggregators' own lists: OpenRouter's and Vercel's `/v1/models`, TokenRouter's public `/api/pricing` (its `/v1/models` needs a key, and a price listing does not prove a channel) and LLMTR's `/v1/models`. Two models are new since 2026-12-01: `glm-5.4`, which Z.ai opened on its API on 2026-12-02 (on 2026-11-29 it was in Z.ai's GLM Coding Plan only, so it was not added then), and `minimax-m4`, which MiniMax launched on 2026-12-03. Every list that carries one lists tools for it. Prices are list prices per million tokens, no markup; the same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_03.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| glm-5.4 | `glm-5.4` | on Z.ai's API 2026-12-02 | $1.40 / $4.40, $0.26 (the same as GLM-5.3) | [Z.ai pricing](https://docs.z.ai/guides/overview/pricing), [GLM-5.4](https://docs.z.ai/guides/llm/glm-5.4) | OpenRouter, TokenRouter (`z-ai/glm-5.4`), Vercel, LLMTR (`zai/glm-5.4`) |
+| minimax-m4 | `MiniMax-M4` | 2026-12-03 | $0.80 / $3.10, $0.05 (one tier) | [MiniMax pricing](https://platform.minimax.io/docs/pricing/overview), [MiniMax models](https://platform.minimax.io/docs/guides/models-intro) | OpenRouter, TokenRouter, Vercel (`minimax/minimax-m4`) |
+
+Z.ai's pricing page had no GLM-5.4 row when it was first read on 2026-12-03, so the price was read from Z.ai's own endpoint on OpenRouter ($1.40 / $4.40, $0.26 cached), the same as GLM-5.3's row on that page; by 18:53 UTC the page carried a GLM-5.4 row with the same figures. Z.ai's model page gives `glm-5.4` 1M context, 128K output and function calling. MiniMax's gives MiniMax-M4 1M context, and now lists MiniMax-M3 among its legacy models, with no shutdown date.
+
+`glm-5.4` is offered on the 25 bases that offer `glm-5.3`, just before it. `minimax-m4` is offered on the 3 bases that offer `minimax-m3` (hermes, goose and minimax), first in the MiniMax family as its newest: just before `minimax-m3` on hermes and goose, and before `minimax-m3.1-flash` on the minimax base, the only base that offers that one. No no-channel set holds either: OpenRouter, Vercel and TokenRouter list both, and LLMTR lists `glm-5.4` but not `minimax-m4` (LLMTR's table names only what its list carries). `glm-5.3` and `minimax-m3` stay. No default changed; the minimax base's stays `minimax-m3`.
+
+**Not added.** ling-3.2-air (inclusionAI, open weights, 2026-11-25): OpenRouter serves it through a single host, and there is no vendor list price.
+
+**LLMTR's table, re-checked.** Every row was checked against LLMTR's `/v1/models` on 2026-12-03 (19:20 UTC). Two had moved: `glm-5.3` from `z-ai/glm-5.3` to `zai/glm-5.3`, and `glm-5.3-flash` from `z-ai/glm-5.3-flash` to `zai/glm-5.3-flash`. One had left: the list no longer carries `deepseek/deepseek-v4-flash` (DeepSeek retired the model on 2026-09-10; the list's `deepseek/deepseek-flash` is DeepSeek V4.1 Flash, another model), so `deepseek-v4-flash` is off LLMTR's table and runs through OpenRouter and Vercel. The other 40 rows are on the list as they were, with tools. Pinned by `gateway/tests/test_llmtr_list_2026_12_03.py`, which holds the list as read.
+
+**Live turns, measured 2026-12-03** on the test instance (its running build plus this change), the model measured alone, one hermes turn per connection that had to run its shell tool and repeat what it printed. Each turn completed with the right output, recorded the asked model, carried no `requested_model` or `model_fallback`, and was served as the model itself:
+
+| Model | Connection: bases | Result | Served as |
+|---|---|---|---|
+| glm-5.4 | OpenRouter: hermes | pass | `z-ai/glm-5.4` |
+| glm-5.4 | Vercel: hermes | pass | `zai/glm-5.4` |
+| glm-5.4 | TokenRouter: hermes | pass | `glm-5.4` |
+| minimax-m4 | OpenRouter: hermes | pass | `minimax/minimax-m4` |
+| minimax-m4 | Vercel: hermes | pass | `minimax/minimax-m4` |
+| minimax-m4 | TokenRouter: hermes | pass | `MiniMax-M4` |
+
+LLMTR's glm-5.4 was not measured here (the test instance has no LLMTR connection); its row follows LLMTR's own list, which names it with tools.
+
 ## OpenRouter stopped listing step-5-preview, 2026-12-03
 
 OpenRouter's `/v1/models` no longer lists `stepfun/step-5-preview`; it lists `stepfun/step-5`, StepFun's general release of it (2026-11-30). Vercel still lists `stepfun/step-5-preview`. So `step-5-preview` stays in the catalog and comes off OpenRouter's table only: a setup on it runs through a Vercel AI Gateway connection, and `step-5` runs through either.
