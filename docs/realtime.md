@@ -11,11 +11,13 @@ the MCP servers the harness configures, load the harness's skills, and run one s
 time in the task's sandbox with its one built-in tool, `run_command` (see [run_command](#run_command)),
 which has no network.
 
-A setup on this base also takes **voice calls**. In the console, a Realtime setup has a **Start
-call** button where other setups have the chat box: once the call is on, the person talks, and
-the conversation streams into the task as it happens, the steps and tool calls included, drawn
-the way a typed task is drawn. Hanging up ends the call. Calls exist only on this base. See
-[Voice calls](#voice-calls) below.
+A setup on this base also takes **voice calls**. In the console, a Realtime setup has the same
+message box as other setups, with a **Start call** button beside Send: a message typed there is a
+typed turn, and once a call is on, the person talks, and the conversation streams into the task as
+it happens (the caller's words while they speak, the steps and tool calls included), drawn the way
+a typed task is drawn. During a call the bar's top line also takes typed words, which go out on the
+call (`realtime.input.text`) and are answered aloud as speech is. Hanging up ends the call. Calls
+exist only on this base. See [Voice calls](#voice-calls) below.
 
 ## How a turn runs
 
@@ -112,7 +114,7 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.2.1, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.2.4, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs

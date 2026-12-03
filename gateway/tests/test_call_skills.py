@@ -134,3 +134,32 @@ def test_the_note_names_each_skill_left_out_with_its_reason_as_a_typed_reply_doe
     many = [{"name": f"s{i}", "reason": "r"} for i in range(14)]
     said = cs.note(many)
     assert said.startswith("_Note: the skills were not offered on this call: ") and said.endswith(", and 2 more._")
+
+
+OFFICE = ("---\nname: officecli\ndescription: Create, analyze, proofread, and modify Office documents (.docx, .xlsx, "
+          ".pptx) using the officecli CLI tool.\n---\n# officecli\n\nRun `officecli help`.\n")
+
+
+def test_a_built_in_is_listed_by_the_name_a_person_switched_on_beside_its_own():
+    """A built-in's id is its folder's name, not what a person sees or says: "officecli" is "Word, Excel and
+    PowerPoint" in Settings, and a caller asks for "a PPT". Listed by its id alone, a call with the skill on told the
+    caller it had no way to turn a PDF into a PowerPoint (gemini-3.8-live, 2026-12-02)."""
+    office = {"name": "officecli", "title": "Word, Excel and PowerPoint", "content": OFFICE}
+    offered, _ = cs.read([office, {"name": "codeword", "content": CODE}])
+    block = cs.catalog(offered)
+    assert ("- officecli (Word, Excel and PowerPoint): Create, analyze, proofread, and modify Office documents "
+            "(.docx, .xlsx, .pptx) using the officecli CLI tool.\n") in block
+    assert "- codeword: The desk's code word. Load it when someone asks for it.\n" in block      # no title: as before
+    assert "- officecli: Create" in cs.catalog(cs.read([{**office, "title": "officecli"}])[0])   # one that repeats it
+
+
+def test_the_list_and_load_skill_say_to_load_a_skill_before_telling_the_caller_it_cannot():
+    """The same call answered "I don't have a specific tool" to a question of HOW to do what a skill covers: the list
+    said to load a skill before DOING such a task, and load_skill's description, what a model reads when it looks over
+    its tools, said no more. Both now say: asked whether or how, load it first; never say you cannot before that."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "runner"))
+    import realtime_skills
+    (load, *_) = cs.tools(cs.read([{"name": "codeword", "content": CODE}])[0])
+    for text in (cs.INTRO, load["description"]):
+        assert "whether or how" in text and "cannot" in text
+    assert cs.INTRO == realtime_skills.INTRO                         # a typed turn on the base is told the same

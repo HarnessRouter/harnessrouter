@@ -271,6 +271,20 @@ test('the call’s events reach the bar, its audio plays and is dropped when cut
   expect(w.actions).toHaveLength(5);
 });
 
+test('words typed during the call go out on it as the caller’s (realtime.input.text); nothing before it is open or after it ends', async () => {
+  const w = world();
+  await w.call.start();
+  const ws = FakeSocket.all[0];
+  expect(w.call.typeText('Can I move it to Friday?')).toBe(false);   // not open yet: kept by the box, not lost
+  ws.open();
+  expect(w.call.typeText('   ')).toBe(false);                         // nothing to say
+  expect(w.call.typeText('  Can I move it to Friday?  ')).toBe(true);
+  const typed = ws.sent.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d));
+  expect(typed).toEqual([{ type: 'realtime.input.text', text: 'Can I move it to Friday?' }]);
+  w.call.hangUp();
+  expect(w.call.typeText('one more')).toBe(false);
+});
+
 test('the microphone goes out on the open socket, and nothing goes while muted, which the call is told', async () => {
   const w = world();
   await w.call.start();
@@ -521,9 +535,15 @@ test('a refusal is said in words by its status and code; a call this console can
   await expect(placeCall('h')).resolves.toMatchObject({ ok: false, retry: false });
 });
 
-test('the device connects only to a ws:// or wss:// address, with its token in the query', () => {
+test('the device connects only to a wss:// address, or ws:// on its own machine, with its token in the query', () => {
   expect(connectAddress('wss://v.example/v1/realtime/connect', 'a b')).toBe('wss://v.example/v1/realtime/connect?token=a+b');
   expect(connectAddress('ws://127.0.0.1:8790/v1/realtime/connect', 't')).toBe('ws://127.0.0.1:8790/v1/realtime/connect?token=t');
+  expect(connectAddress('ws://localhost:8790/v1/realtime/connect', 't')).toBe('ws://localhost:8790/v1/realtime/connect?token=t');
+  // plain ws:// anywhere else would carry the token and the audio unencrypted
+  expect(connectAddress('ws://v.example/v1/realtime/connect', 't')).toBeNull();
+  expect(connectAddress('ws://localhost.v.example/v1/realtime/connect', 't')).toBeNull();
+  expect(connectAddress('ws://127.0.0.1.v.example/v1/realtime/connect', 't')).toBeNull();
+  expect(connectAddress('ws://10.0.0.5:8790/v1/realtime/connect', 't')).toBeNull();
   expect(connectAddress('https://v.example/x', 't')).toBeNull();
   expect(connectAddress('javascript:alert(1)', 't')).toBeNull();
   expect(connectAddress('not a url', 't')).toBeNull();

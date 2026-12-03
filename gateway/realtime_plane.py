@@ -202,17 +202,19 @@ NOTICE_MAX = 2000
 # replacements when the provider drops (it makes at most two), with one to spare.
 MAX_UPSTREAM_MINTS = 4
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
-# Dollars per million tokens, OpenAI's published prices for gpt-realtime-2.1 (read 2026-11-27): what a
-# relayed call is billed by, from the usage the provider reports for each turn. Azure's own page listed no
-# figure that day. A cached token costs the same whether it was text or audio.
-USD_PER_M = {"text_in": 4.00, "audio_in": 32.00, "cached_in": 0.40, "text_out": 24.00, "audio_out": 64.00}
+# Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
+# relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
+# audio in 32.00, cached 0.40, out 64.00; image in 5.00, cached 0.50. Azure's Global meters are the same figures.
+USD_PER_M = {"text_in": 4.00, "audio_in": 32.00, "image_in": 5.00, "cached_in": 0.40, "cached_image_in": 0.50,
+             "text_out": 24.00, "audio_out": 64.00}
 # Gemini Live: Google's published paid-tier prices for gemini-3.8-live (aistudio.google.com/docs/pricing and the
-# model's page, read 2026-11-30): text in $0.75, audio in $3.00, text out $4.50 (thinking tokens included), audio
-# out $12.00 per million tokens. Google lists no cached price, and the model has no context caching: a cached
+# model's page, read 2026-11-30, re-read 2026-12-02): text in $0.75, audio in $3.00, image/video in $1.00, text out
+# $4.50 (thinking tokens included), audio out $12.00 per million tokens. Google lists no cached price, and the model has no context caching: a cached
 # token, should one be reported, is billed as a text token, never below what Google charges for it. Each turn's
 # input is the whole context the model re-read that turn, which Google bills, and so is billed here.
 GEMINI_MODEL = "gemini-3.8-live"
-USD_PER_M_GEMINI = {"text_in": 0.75, "audio_in": 3.00, "cached_in": 0.75, "text_out": 4.50, "audio_out": 12.00}
+USD_PER_M_GEMINI = {"text_in": 0.75, "audio_in": 3.00, "image_in": 1.00, "cached_in": 0.75, "cached_image_in": 1.00,
+                    "text_out": 4.50, "audio_out": 12.00}
 # Google's own per-minute equivalents for the same model: audio in $0.005 and audio out $0.018 a minute, both
 # directions full $0.023. The clock rate of a Gemini call (where no usage is read, and what a max_cost_usd's
 # limit is first set by); a relayed call is billed by its tokens.
@@ -714,15 +716,22 @@ class GeminiRealtime:
 
 
 # ── a Realtime Harness ───────────────────────────────────────────────────────────────────────────
+_COUNTED = ("input_tokens", "output_tokens", "cache_read_tokens", "input_audio_tokens", "output_audio_tokens",
+            "input_image_tokens", "cache_read_image_tokens")
+
+
 def tokens_usd(responses: list[dict], prices: dict | None = None) -> tuple[float, dict] | None:
     """What a call's turns cost at `prices` (the call's model's, PRICES; USD_PER_M when not given), and the tokens
     counted; None when no turn reported usage (the clock meters then: a figure is never made up from nothing).
 
-    A turn's usage says how many input tokens were audio and how many were cached, not how many of the
-    cached ones were audio. The cached ones are counted against the text first, the cheaper kind to lose,
-    so the figure is never under what the provider charges for the same tokens."""
+    Input tokens are text, audio or image (input_audio_tokens and input_image_tokens are counted inside
+    input_tokens; Realtime Harness 0.2.2 reports the image ones), each at its own rate: an image priced as text was
+    the gap this closes. A cached token is billed at the cached rate of its kind: a cached image at cached_image_in
+    where the voice service says how many cached ones were images (cache_read_image_tokens); the rest at cached_in,
+    counted against the text first, then images, then audio, so the figure is never under what the provider charges
+    for the same tokens."""
     seen = False
-    t = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "input_audio_tokens": 0, "output_audio_tokens": 0}
+    t = {k: 0 for k in _COUNTED}
     for r in responses or []:
         u = r.get("usage") if isinstance(r, dict) else None
         if not isinstance(u, dict):
@@ -735,16 +744,21 @@ def tokens_usd(responses: list[dict], prices: dict | None = None) -> tuple[float
                 pass
     if not seen:
         return None
-    audio_in = min(t["input_audio_tokens"], t["input_tokens"])
-    text_in = t["input_tokens"] - audio_in
-    cached = min(t["cache_read_tokens"], t["input_tokens"])
-    cached_text = min(cached, text_in)
-    cached_audio = cached - cached_text
+    p = {**USD_PER_M, **prices} if prices else USD_PER_M
+    inp = t["input_tokens"]
+    audio_in = min(t["input_audio_tokens"], inp)
+    image_in = min(t["input_image_tokens"], inp - audio_in)
+    text_in = inp - audio_in - image_in
+    cached = min(t["cache_read_tokens"], inp)
+    cached_image = min(t["cache_read_image_tokens"], cached, image_in)
+    rest = cached - cached_image                       # cached tokens whose kind was not said
+    on_text = min(rest, text_in)
+    on_image = min(rest - on_text, image_in - cached_image)
+    on_audio = rest - on_text - on_image
     audio_out = min(t["output_audio_tokens"], t["output_tokens"])
-    p = prices or USD_PER_M
-    usd = ((text_in - cached_text) * p["text_in"] + (audio_in - cached_audio) * p["audio_in"]
-           + cached * p["cached_in"] + (t["output_tokens"] - audio_out) * p["text_out"]
-           + audio_out * p["audio_out"]) / 1_000_000
+    usd = ((text_in - on_text) * p["text_in"] + (image_in - cached_image - on_image) * p["image_in"]
+           + (audio_in - on_audio) * p["audio_in"] + rest * p["cached_in"] + cached_image * p["cached_image_in"]
+           + (t["output_tokens"] - audio_out) * p["text_out"] + audio_out * p["audio_out"]) / 1_000_000
     return round(usd, 6), t
 
 
@@ -961,7 +975,9 @@ class CallStream:
     response.incomplete. Each carries `response_id`, the turn's id in the session (turn_id), and each response's
     `metadata.voice` the voice the call speaks in.
 
-    What the caller said: realtime.input_transcript.done {item_id, transcript, response_id}, where response_id
+    What the caller is saying, as it is transcribed: realtime.input_transcript.delta {item_id, delta}, on the message the
+    final words then are. What the caller said: realtime.input_transcript.done {item_id, transcript, response_id, and
+    typed: true for words they typed during the call}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
     .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
@@ -1078,6 +1094,10 @@ class CallStream:
                 self._turn(hid, resp)
                 self.current = hid
             return []
+        if kind == "realtime.input_transcript.delta":
+            # the caller's words while they speak (Realtime Harness 0.2.3, CallRecord.user_saying): shown, never kept
+            iid, piece = str(ev.get("item_id") or ""), str(ev.get("delta") or "")
+            return [self._ev("realtime.input_transcript.delta", item_id=iid, delta=piece)] if iid and piece else []
         if kind == "realtime.input_transcript.done":
             # as the harness gives the words a turn (realtime_harness CallRecord.user_said)
             target = None
@@ -1089,9 +1109,11 @@ class CallStream:
                 target = last
             if target is not None:
                 target["has_input"] = True
+            # words the caller typed during the call (Realtime Harness 0.2.4, realtime.input.text) say so
             return [self._ev("realtime.input_transcript.done", item_id=str(ev.get("item_id") or ""),
                              transcript=str(ev.get("transcript") or ""),
-                             response_id=target["gid"] if target is not None else None)]
+                             response_id=target["gid"] if target is not None else None,
+                             **({"typed": True} if ev.get("typed") is True else {}))]
         if kind in ("response.output_item.added", "response.output_item.done", "realtime.output_transcript.delta",
                     "realtime.output_transcript.done", "response.function_call_arguments.done"):
             hid = str(ev.get("response_id") or "")

@@ -56,9 +56,14 @@ NO_ROOM = "the list of skills this base can carry is full"
 NAME_TAKEN = "an MCP server has a tool named {name}"
 SWITCHED_OFF = "the load_skill tool is disabled on this harness"
 
+# The call's words (gateway/call_skills.py INTRO), held equal by its tests.
 INTRO = ("## Skills\n\n"
-         "A skill is a set of instructions for one kind of task. Before you do a task that one of these "
-         f"covers, call `{LOAD}` with its name and follow what it returns.\n")
+         "Each skill below is a kind of task you can do. When the caller asks for a task one of them may cover, or "
+         f"asks whether or how you could do one, call `{LOAD}` with its name first and follow what it returns. "
+         "Never say you cannot do something before you have loaded the skill that may cover it.\n")
+LOAD_DESCRIPTION = ("Load a skill's instructions: each skill listed under Skills is a kind of task you can do. Call it "
+                    "before such a task, when asked whether or how you could do one, and before saying you cannot.")
+TITLE_MAX = 80
 
 
 @dataclasses.dataclass(frozen=True)
@@ -71,6 +76,7 @@ class Skill:
     unreadable: tuple[str, ...] = ()        # files it holds that are not text, or are too large
     folder: str = ""                        # the folder in the workspace, relative to it, where the runner wrote it
     scripted: bool = False                  # it carries scripts, which run with run_command
+    title: str = ""                         # an image built-in's name as Settings shows it
 
 
 def _inside(root: pathlib.Path, path: pathlib.Path) -> bool:
@@ -145,19 +151,22 @@ def read(cwd: str | pathlib.Path, metas: list | None, scripts: bool = False) -> 
             left_out.append({"name": name, "reason": HAS_SCRIPTS})
             continue
         description = " ".join(str(m.get("desc") or "").split())[:DESCRIPTION_MAX]
-        cost = len(_line(name, description))
+        title = " ".join(str(m.get("title") or "").split())[:TITLE_MAX]
+        cost = len(_line(name, description, title))
         if cost > room:
             left_out.append({"name": name, "reason": NO_ROOM})
             continue
         room -= cost
         skills.append(Skill(name=name, description=description, root=root, body=body,
                             resources=tuple(resources), unreadable=tuple(unreadable),
-                            folder=str(pathlib.PurePosixPath(str(m.get("entry") or "")).parent), scripted=scripted))
+                            folder=str(pathlib.PurePosixPath(str(m.get("entry") or "")).parent), scripted=scripted,
+                            title=title))
     return skills, left_out
 
 
-def _line(name: str, description: str) -> str:
-    return f"- {name}: {description}\n" if description else f"- {name}\n"
+def _line(name: str, description: str, title: str = "") -> str:
+    label = f"{name} ({title})" if title and title.lower() != name.lower() else name
+    return f"- {label}: {description}\n" if description else f"- {label}\n"
 
 
 def catalog(skills: list[Skill]) -> str:
@@ -165,7 +174,7 @@ def catalog(skills: list[Skill]) -> str:
     told nothing about them."""
     if not skills:
         return ""
-    return INTRO + "\n" + "".join(_line(s.name, s.description) for s in skills)
+    return INTRO + "\n" + "".join(_line(s.name, s.description, s.title) for s in skills)
 
 
 def with_catalog(instructions: str, skills: list[Skill]) -> str:
@@ -250,7 +259,7 @@ class SkillTools:
             return []
         names = sorted(self._skills)
         out = [{"type": "function", "name": LOAD,
-                "description": "Load a skill's instructions. Call it before a task the skill covers.",
+                "description": LOAD_DESCRIPTION,
                 "parameters": {"type": "object", "additionalProperties": False, "required": ["name"],
                                "properties": {"name": {"type": "string", "enum": names},
                                               "part": {"type": "integer", "minimum": 1,

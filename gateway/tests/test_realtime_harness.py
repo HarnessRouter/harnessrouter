@@ -532,7 +532,34 @@ def test_tokens_are_priced_by_kind_and_cached_ones_are_counted_against_the_text_
                                        "output_tokens": 10, "output_audio_tokens": 50}}])
     assert usd == round((100 * 0.40 + 10 * 64.00) / 1_000_000, 6)
     assert rp.tokens_usd([{"usage": {"input_tokens": "x", "output_tokens": -5}}]) == (0.0, {
-        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "input_audio_tokens": 0, "output_audio_tokens": 0})
+        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "input_audio_tokens": 0, "output_audio_tokens": 0,
+        "input_image_tokens": 0, "cache_read_image_tokens": 0})
+
+
+def test_the_prices_are_the_vendors_published_ones():
+    assert rp.USD_PER_M == {"text_in": 4.00, "audio_in": 32.00, "image_in": 5.00, "cached_in": 0.40,
+                            "cached_image_in": 0.50, "text_out": 24.00, "audio_out": 64.00}
+    assert rp.USD_PER_M_GEMINI == {"text_in": 0.75, "audio_in": 3.00, "image_in": 1.00, "cached_in": 0.75,
+                                   "cached_image_in": 1.00, "text_out": 4.50, "audio_out": 12.00}
+
+
+def test_image_tokens_are_priced_at_the_image_rate_not_as_text():
+    u = {"input_tokens": 1000, "input_audio_tokens": 600, "input_image_tokens": 300, "cache_read_tokens": 200,
+         "cache_read_image_tokens": 100, "output_tokens": 500, "output_audio_tokens": 400}
+    # 100 text (all cached), 300 image (100 cached), 600 audio; out 100 text, 400 audio
+    want = (200 * 5.00 + 600 * 32.00 + 100 * 0.40 + 100 * 0.50 + 100 * 24.00 + 400 * 64.00) / 1_000_000
+    assert rp.tokens_usd([{"usage": u}])[0] == round(want, 6)
+    # a voice service before 0.2.2 reports no image tokens: the image is read as text, as before
+    old = {k: v for k, v in u.items() if "image" not in k}
+    assert rp.tokens_usd([{"usage": old}])[0] == round((200 * 4.00 + 600 * 32.00 + 200 * 0.40 + 100 * 24.00
+                                                         + 400 * 64.00) / 1_000_000, 6)
+    # cached tokens whose kind is not said go against the text, then the images, then the audio
+    u2 = {"input_tokens": 1000, "input_audio_tokens": 600, "input_image_tokens": 300, "cache_read_tokens": 250,
+          "output_tokens": 0}
+    assert rp.tokens_usd([{"usage": u2}])[0] == round((150 * 5.00 + 600 * 32.00 + 250 * 0.40) / 1_000_000, 6)
+    # Gemini Live: image/video in at 1.00
+    g = {"input_tokens": 1000, "input_image_tokens": 1000, "output_tokens": 0}
+    assert rp.tokens_usd([{"usage": g}], rp.USD_PER_M_GEMINI)[0] == round(1000 * 1.00 / 1_000_000, 6)
 
 
 def test_no_usage_reported_is_no_figure_not_zero():
@@ -630,6 +657,31 @@ def test_a_turn_cut_off_by_the_caller_ends_as_a_failed_response_with_status_canc
                    {"type": "response.failed", "response": {"id": "r2", "status": "failed", "output": [msg]}})
     assert failed[-1]["response"]["status"] == "failed" and failed[-1]["response"]["error"]["code"] == "turn_failed"
     assert failed[0]["response"]["previous_response_id"] == rp.turn_id("hrrt_c", "r1")
+
+
+def test_words_the_caller_typed_during_the_call_reach_the_tasks_stream_marked_typed():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    typed = cs.feed({"type": "realtime.input_transcript.done", "item_id": "t1", "transcript": "Move it to Friday.",
+                     "typed": True})
+    said = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u2", "transcript": "Thanks."})
+    assert typed[0]["transcript"] == "Move it to Friday." and typed[0]["typed"] is True
+    assert "typed" not in said[0]                                     # spoken words carry no mark
+    odd = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u3", "transcript": "x", "typed": "yes"})
+    assert "typed" not in odd[0]                                      # only a true boolean is passed on
+
+
+def test_the_callers_words_while_they_speak_pass_to_the_tasks_stream_as_they_come():
+    cs = rp.CallStream("hsess_s", "hrrt_c", rp.MODEL)
+    out = _feed(cs, {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": "Hello,"},
+                {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": " build it."},
+                {"type": "realtime.input_transcript.delta", "item_id": "", "delta": "no message"},
+                {"type": "realtime.input_transcript.delta", "item_id": "u1", "delta": ""})
+    assert [(e["type"], e["item_id"], e["delta"]) for e in out] == [
+        ("realtime.input_transcript.delta", "u1", "Hello,"), ("realtime.input_transcript.delta", "u1", " build it.")]
+    assert [e["sequence_number"] for e in out] == sorted(e["sequence_number"] for e in out)
+    # the words whole are on the same message, and only they name a turn
+    done = cs.feed({"type": "realtime.input_transcript.done", "item_id": "u1", "transcript": "Hello, build it."})
+    assert done[0]["item_id"] == "u1" and "response_id" in done[0] and "response_id" not in out[0]
 
 
 def test_what_the_caller_said_names_the_turn_it_is_the_input_of_as_the_harness_assigns_it():
