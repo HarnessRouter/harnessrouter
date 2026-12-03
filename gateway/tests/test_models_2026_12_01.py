@@ -37,7 +37,8 @@ def test_step_5_is_carried_by_the_providers_that_carry_the_preview_under_its_own
         table = gw._vendor_models(p)
         if p in SLUGS:
             assert table.get(NEW) == SLUGS[p], (p, table.get(NEW))
-            assert table.get(PREVIEW) == "stepfun/step-5-preview", p
+            # OpenRouter stopped listing the preview on 2026-12-03 (the general release replaced it there)
+            assert table.get(PREVIEW) == (None if p == "openrouter" else "stepfun/step-5-preview"), p
         else:
             assert NEW not in table, p
             assert PREVIEW not in table, p
