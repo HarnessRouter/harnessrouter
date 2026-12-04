@@ -5,7 +5,9 @@ requests made nothing. What these pin:
   vendor's listed price per image; the relay's Gemini 2.5 (billed empties) and Vercel's gone gpt-image-1-mini stand down;
   an edit from a starting picture goes to Vercel's chat completions as the picture plus the words;
   the provider's own figure for a render (usage.cost, else Vercel's providerMetadata.gateway.cost) is what is read;
-  a 200 with no picture in it is a failure, never a finished render.
+  a 200 with no picture in it is a failure, never a finished render;
+  Vercel's Gemini image models are told the picture's shape (a tall size asks for 9:16), and a job reads the catalog
+  entry of the provider it actually ran on.
 """
 from __future__ import annotations
 
@@ -80,3 +82,44 @@ def test_a_200_with_no_picture_is_a_failure_never_a_finished_render():
     with pytest.raises(media_plane.MediaEmpty):
         media_plane.read_submit(c, 200, {"choices": [{"message": {"content": "Here is your image!"}}],
                                          "usage": {"cost": 0.034}})
+
+
+# ── the shape of the picture (2026-12-04). Vercel's Gemini image routes answer in the shape they are TOLD by
+# providerOptions.google.imageConfig.aspectRatio, and in their own default (1376x768, landscape) when told nothing, so a
+# vertical film's stills came back wide. Measured on the hosted service: text-to-image told 9:16 -> 768x1376, an edit
+# told 9:16 -> 768x1344; an `image_config` field is ignored.
+def test_a_tall_size_tells_the_gemini_routes_nine_by_sixteen():
+    for cap in ("text_to_image", "image_to_image"):
+        c = _chain(cap)[0]
+        assert media_plane.image_aspect(c, {"size": "768x1344"}) == "9:16"
+        sub = media_plane.build_submit(c, VERCEL, {"prompt": "x", "size": "768x1344",
+                                                   "image": base64.b64encode(PNG).decode()})
+        assert sub.body["providerOptions"] == {"google": {"imageConfig": {"aspectRatio": "9:16"}}}
+        assert sub.tunables.get("aspect") == "9:16" and "size" not in sub.tunables
+
+
+def test_square_and_wide_sizes_are_told_too_and_an_odd_one_is_not():
+    c = _chain("text_to_image")[0]
+    assert media_plane.image_aspect(c, {"size": "1024x1024"}) == "1:1"
+    assert media_plane.image_aspect(c, {"size": "1920x1080"}) == "16:9"
+    assert media_plane.image_aspect(c, {"size": "1536x1024"}) == ""     # 3:2 is none of the three: nothing is claimed
+    assert "providerOptions" not in media_plane.build_submit(c, VERCEL, {"prompt": "x", "size": "1536x1024"}).body
+    assert media_plane.told_aspect(c, "9:16") and "9:16" in media_plane.aspects_of(c)
+
+
+def test_a_route_that_names_no_shapes_is_never_told_one():
+    relay = next(c for c in _chain("text_to_image") if c["provider"] == "tokenrouter" and c["shape"] == "openai")
+    assert media_plane.image_aspect(relay, {"size": "768x1344"}) == ""
+    body = media_plane.build_submit(relay, "https://relay.example/v1", {"prompt": "x", "size": "768x1344"}).body
+    assert "providerOptions" not in body
+
+
+def test_a_job_reads_the_entry_of_the_provider_it_ran_on():
+    """One model on two providers: the answer and the poll read the entry the job RAN on, so the relay's Gemini is never
+    described as told a shape it was never sent (test_media_mcp's test_a_size_the_model_cannot_be_told... runs there)."""
+    import app
+    m = "google/gemini-3.1-flash-lite-image"
+    assert app._media_candidate("text_to_image", m, "vercel")["provider"] == "vercel"
+    assert app._media_candidate("text_to_image", m, "tokenrouter")["provider"] == "tokenrouter"
+    assert app._media_candidate("text_to_image", m)["provider"] == "vercel"          # no provider: the first, as before
+    assert app._media_candidate("text_to_image", m, "nobody")["provider"] == "vercel"
