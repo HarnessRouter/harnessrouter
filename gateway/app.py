@@ -18324,10 +18324,15 @@ def _media_job_props(job: dict) -> dict:
 
     `attempts` and `params` are stored ONCE, as their _json siblings. Writing both would be two
     copies of the same fact, and the day they disagree is the day a job's history is a coin toss.
+
+    `element_id` is NEVER written by a save: the bind writes it alone (`_media_job_bind`). A save
+    writes every property its copy holds, so a copy read before the job was placed (a poll in
+    flight, a film's progress) saved its empty id over the placeholder's, and the render then
+    landed with no placeholder to swap.
     """
     out = {}
     for k, v in job.items():
-        if k in ("id", "attempts", "params"):
+        if k in ("id", "attempts", "params", "element_id"):
             continue
         out[k] = json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else str(v))
     return out
@@ -18357,6 +18362,12 @@ async def _media_job_save(job: dict) -> None:
     job["updated_at"] = int(time.time() * 1000)
     _media_meter_once(job)
     await _vg_upsert(_MEDIA_JOB_LABEL, job["id"], _media_job_props(job))
+
+
+async def _media_job_set(jid: str, props: dict) -> None:
+    """Write these properties of a job and no others. The store merges an upsert into the record
+    (it sets the properties named and keeps the rest), so nothing this call does not name changes."""
+    await _vg_upsert(_MEDIA_JOB_LABEL, jid, props)
 
 
 def _media_meter_once(job: dict) -> None:
@@ -18696,6 +18707,41 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
         return None
 
     await _media_scene_touch(sid, mutate)
+
+
+async def _media_job_bind(seen: dict, eid: str) -> None:
+    """Tie a placed element to its job: under the job's own lock, on a fresh read.
+
+    `place` used to save the copy of the job it had read, outside the lock. A poll of the same job
+    in flight under the lock then saved ITS older copy over that, element id empty, so the landing
+    had no placeholder to swap: a placeholder said "running" for good while its render sat
+    finished and paid for. And a job that landed, or failed, between `place`'s read and its save
+    was ended with no element id, so nothing would ever have touched the placeholder `place` had
+    just drawn.
+
+    Under the lock, a poll either ran before this (and the fresh read shows what it ended at) or
+    runs after (and reads the id). The swap the landing missed is done here, in the same lock
+    order as the landing: job, then scene.
+
+    The element id ALONE is written, never the whole job. A whole save from here would put a copy
+    over whatever the record holds by then, and a copy that says "running, not metered" over a
+    job that has just landed makes the next poll land and bill the same render again.
+    """
+    jid = str(seen.get("id") or "")
+    async with _media_job_lock(jid):
+        await _media_job_set(jid, {"element_id": eid})
+        job = await _media_job_get(jid) or dict(seen)
+        job["element_id"] = eid
+        status = str(job.get("status") or "")
+        if status == "succeeded" and job.get("media_id") and not seen.get("media_id"):
+            meta = await _media_meta(str(job["session"]), str(job["media_id"])) or {}
+            await _media_element_ready(job, {"media_id": job["media_id"],
+                                             "mime": meta.get("mime") or "image/png",
+                                             "seconds": job.get("seconds"),
+                                             "width": job.get("width"),
+                                             "height": job.get("height")})
+        elif status == "failed" and str(seen.get("status") or "") != "failed":
+            await _media_element_failed(job)
 
 
 async def _media_element_failed(job: dict) -> None:
@@ -20103,7 +20149,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         rev, _ = await _media_scene_touch(sid, mutate)
         for _it, job, _meta in prepared:
             if job and job.get("element_id"):
-                await _media_job_save(job)
+                await _media_job_bind(job, str(job["element_id"]))
         return _media_json_text({"scene_rev": rev, "placed": placed})
 
     if name == "move":
