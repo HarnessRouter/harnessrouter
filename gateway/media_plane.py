@@ -125,7 +125,7 @@ SESSION_BUDGET_USD = float(os.environ.get("HR_MEDIA_SESSION_BUDGET_USD", "25"))
 # forwarded" is true for every entry in the file, including one added later without a `params`.
 _SHAPE_TUNABLES = {
     "video-generation": ("prompt", "duration", "image", "mode", "size"),
-    "vercel-video": ("prompt", "duration", "image", "size"),
+    "vercel-video": ("prompt", "duration", "image", "size", "aspect"),
     "vercel-speech": ("prompt", "voice"),
     "image-generation": ("prompt", "n", "size", "image"),
     "openai": ("prompt", "image"),
@@ -276,11 +276,25 @@ def declared_params(cand: dict) -> set[str]:
     return ({p for p in own if p in tunables} or tunables) if own else tunables
 
 
-def estimated_usd(cand: dict) -> float | None:
+def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     """What one unit costs, or None. Present ONLY where it was measured — a guessed price is
-    worse than no price, because it is believed."""
+    worse than no price, because it is believed.
+
+    A video priced on its vendor's terms by length costs what THIS length costs: a listed length
+    (`usd_by_duration`, MiniMax's 6 s and 10 s are two prices), or a rate per rendered second
+    (`usd_per_second`). An unlisted or unknown length has no price: one clip's figure is never
+    another length's."""
     if not cand.get("quota_measured"):
         return None
+    secs = (params or {}).get("seconds")
+    by_len = cand.get("usd_by_duration")
+    if isinstance(by_len, dict):
+        hit = by_len.get(_fmt_s(float(secs))) if isinstance(secs, (int, float)) and not isinstance(secs, bool) else None
+        return float(hit) if isinstance(hit, (int, float)) else None
+    per_s = cand.get("usd_per_second")
+    if isinstance(per_s, (int, float)):
+        ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0
+        return round(float(per_s) * float(secs), 6) if ok else None
     usd = cand.get("usd")
     return float(usd) if isinstance(usd, (int, float)) else None
 
@@ -350,7 +364,7 @@ def limits_of(cand: dict) -> dict:
     candidate actually declares — an absent limit is absent, not a default someone invented."""
     out: dict = {}
     for k in ("durations_s", "duration_min_s", "duration_max_s", "durations_rejected_s",
-              "duration_ignored", "duration_observed_s", "resolution", "min_pixels",
+              "duration_ignored", "duration_observed_s", "resolution", "tier", "min_pixels",
               "sizes_verified", "format", "latency_s", "output_mime"):
         if cand.get(k) is not None:
             out[k] = cand[k]
@@ -455,7 +469,7 @@ def can_serve(cand: dict, params: dict) -> str:
                     f"{int(cand['min_pixels']):,} px and {size} is smaller")
 
     aspect = params.get("aspect")
-    if aspect and not aspect_size(cand, str(aspect)):
+    if aspect and not aspect_size(cand, str(aspect)) and not told_aspect(cand, str(aspect)):
         # A CANDIDATE THAT CANNOT HOLD THE SHAPE IS SKIPPED LIKE ANY OTHER, and never quietly
         # substituted: returning a landscape clip for a 9:16 ask is the same class of defect as a
         # dashboard printing a number the database never returned. If the whole chain skips, the
@@ -633,10 +647,17 @@ def aspect_size(cand: dict, aspect: str) -> str:
     return f"{rw * k}x{rh * k}"
 
 
+def told_aspect(cand: dict, aspect: str) -> bool:
+    """Whether this candidate is TOLD the shape by name (Vercel's aspectRatio) and lists this one:
+    an entry that declares `aspect` and names the shapes it takes (`aspects`). Nothing is derived
+    for it — the list is the entry's own, and a shape it does not list is skipped like any other."""
+    return aspect in _ASPECTS and "aspect" in declared_params(cand) and aspect in (cand.get("aspects") or [])
+
+
 def aspects_of(cand: dict) -> list[str]:
     """Every shape this candidate can actually deliver. What `list_capabilities` reports, so an
     agent planning a vertical film learns it cannot have one BEFORE it spends four minutes."""
-    return [a for a in _ASPECTS if aspect_size(cand, a) or aspect_fixed(cand) == a]
+    return [a for a in _ASPECTS if aspect_size(cand, a) or aspect_fixed(cand) == a or told_aspect(cand, a)]
 
 
 def size_for(cand: dict, params: dict) -> str:
@@ -778,7 +799,7 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             # has never heard of. A candidate that takes no `size` tunable therefore renders at
             # exactly the tier it was measured at, and one asked for a shape it cannot hold is
             # skipped upstream by can_serve rather than reframed here.
-            tier = _VERCEL_RES.get(str(cand.get("resolution") or ""))
+            tier = _VERCEL_RES.get(str(cand.get("resolution") or "")) or str(cand.get("tier") or "") or None
             asked = take("size", asked_size)          # only when the entry declares `size`
             if asked is not None:
                 tier = _VERCEL_RES.get(asked, tier)
@@ -786,7 +807,28 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
                 body["resolution"] = tier
             img = take("image", params.get("image"))
             if img is not None:
-                body["image"] = img
+                if cand.get("input_image_encoding") == "url":
+                    # Seedance takes its starting picture as a LINK it fetches, never as bytes in the
+                    # request: the start is capped at 300 KiB and Seedance refuses a buffer (Vercel's
+                    # image-to-video docs). The link is a short-lived signed one the gateway made for
+                    # this render (app: _media_input_link); without one nothing is sent.
+                    url = str(params.get("image_url") or "")
+                    if not url.startswith("https://"):
+                        raise MediaRefused(f"{model} needs a link to the starting picture that it can "
+                                           "fetch, and this deployment could not make one")
+                    body["image"] = {"type": "url", "url": url,
+                                     **({"mediaType": str(params["image_mime"])}
+                                        if params.get("image_mime") else {})}
+                else:
+                    body["image"] = img
+            # The frame's SHAPE, as the provider's own aspectRatio, only for an entry that declares
+            # `aspect` and only for a shape it lists. Starting from a picture with no shape asked,
+            # "adaptive": the clip keeps the picture's own shape, which is what a first frame means.
+            asp = params.get("aspect") or ("adaptive" if img is not None else None)
+            if asp is not None and (asp == "adaptive" or asp in (cand.get("aspects") or [])):
+                asp = take("aspect", asp)
+                if asp is not None:
+                    body["aspectRatio"] = asp
             # `/start`, NOT the plain endpoint. The plain one renders inside the request and a
             # seedance render is ~116 s, which is longer than a tool call will wait: the first run
             # through the kit reached this model and then timed out at the transport with no job
