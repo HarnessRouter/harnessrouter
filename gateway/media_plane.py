@@ -11,11 +11,12 @@ inside the gateway, at the moment of use. The runner never receives it (an agent
 capability, never a key), and neither does the browser. Same shape the database server already
 uses, for the same reason: a sandbox runs a customer's agent with real bash and egress.
 
-THE AGENT NEVER NAMES A MODEL. It names a capability; this module walks that capability's ordered
-candidate list and returns the first one that can actually serve the request — provider connected,
-parameters honourable, not watermarked unless asked, not quarantined by a recent billable failure —
-and the caller reports which one it was. Four video models are listed and two of them are broken;
-that is the whole reason this exists rather than a model id in a tool argument.
+Without an explicit model the caller walks the capability's ordered candidate list and returns
+the first one that can serve the request: provider connected, parameters honourable, not
+watermarked unless asked, not quarantined by a recent billable failure. A caller naming a model
+restricts that same walk to the named model. It runs or the caller reports a refusal; selection
+never bypasses the provider, parameter or policy checks, and a named model's failed render is
+never followed by another model's.
 
 SEVEN ENDPOINT SHAPES, all measured against the live accounts on 2026-08-15:
 

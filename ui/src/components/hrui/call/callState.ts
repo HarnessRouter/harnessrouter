@@ -5,6 +5,7 @@
 //
 // What was said is not here: the call's turns are the task's conversation, drawn as a text task's are
 // (lib/conversation callFeed, from the session's live events). This is only the call itself.
+import { BRANCH_REFUSED } from '@/lib/conversation';
 
 export type Phase = 'idle' | 'mic' | 'placing' | 'connecting' | 'live' | 'reconnecting' | 'ended' | 'failed';
 
@@ -181,6 +182,8 @@ export function placeError(status: number, code: string): { error: string; retry
   if (status === 422 && code === 'voice_unavailable') {
     return { error: 'This model doesn’t have that voice. Choose another voice, then try again.', retry: true };
   }
+  // the reply a new task was to be branched from can no longer be (deleted since, or its files not kept)
+  if (status === 409 && code === 'branch_unavailable') return { error: BRANCH_REFUSED, retry: false };
   if (status === 409 && code === 'session_busy') {
     return { error: 'This task is busy: a call or a task is already running in it. Try again once it ends.', retry: true };
   }

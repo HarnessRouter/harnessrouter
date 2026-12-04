@@ -124,6 +124,23 @@ def test_a_tool_named_with_the_servers_mcp_prefix_is_counted():
     assert _run("prefixed_tool")[ID] is Outcome.PASS
 
 
+def test_a_harness_that_reads_a_tools_answer_as_data_is_measured_all_the_same():
+    """The fixture's answer says "call again to continue", and a harness that tells its model a
+    tool's answer is data, not an instruction (Hermes does), made one call and ended the turn: the
+    budget was never reached and the check skipped on a server that enforces it. The prompt names
+    the number of calls, so the person asks for them, and the budget is measured."""
+    assert _run("follows_only_the_prompt")[ID] is Outcome.PASS
+
+
+def test_the_prompt_asks_for_the_calls_one_at_a_time():
+    """Three calls in one round are one round of the budget, and the check counts calls, so the
+    prompt asks for them one after another."""
+    import inspect
+    from uhp_conformance.fixture import STEP_COUNT
+    src = inspect.getsource(checks._t12_measure)
+    assert "{STEP_COUNT} times" in src and "one at a time" in src and STEP_COUNT > 1
+
+
 def test_a_task_that_never_called_the_tool_skips():
     """The agent never called the tool, so there was no work to truncate: the check measured
     nothing, and a model that ignores the prompt must not fail the suite."""
@@ -140,7 +157,8 @@ def test_a_task_that_never_started_skips():
 def test_no_check_errors_on_any_defect():
     for defect in ["none", "ignores_budget", "ignores_budget_two_calls", "model_ended_the_turn",
                    "no_reason", "wrong_reason", "rounds_reason", "reports_ignored",
-                   "no_tool_call", "incomplete_never_started", "failed_status", "prefixed_tool"]:
+                   "no_tool_call", "incomplete_never_started", "failed_status", "prefixed_tool",
+                   "follows_only_the_prompt"]:
         got = _run(defect)
         assert ID in got, f"the check {ID} is not registered, so the defect {defect!r} was never run"
         assert Outcome.ERROR not in got.values(), defect

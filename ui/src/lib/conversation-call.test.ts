@@ -200,3 +200,29 @@ test('a record that never catches up leaves the live drawing; one that cannot be
   await readCallRecord(sid, [0]);
   expect(said(getConvState(sid).msgs)).toEqual(['you: Hi', 'you: Again']);
 });
+
+test('the caller’s words are drawn as they are said, then whole where the record keeps them', () => {
+  const sid = fresh();
+  const f = callFeed(sid);
+  for (const e of turnEvents('resp_0', [...said_('Hello, how can I help?'), { type: 'response.completed', response: { id: 'resp_0' } }])) f.fold(e);
+  // while the caller speaks: one line at the end, growing with each piece
+  f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u1', delta: ' Hello,' });
+  expect(said(getConvState(sid).msgs)).toEqual(['agent(done): Hello, how can I help?', 'you: Hello,']);
+  f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u1', delta: ' build a' });
+  f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u1', delta: ' hello world.py file.' });
+  expect(said(getConvState(sid).msgs)).toEqual(['agent(done): Hello, how can I help?', 'you: Hello, build a hello world.py file.']);
+  // the answer begins before the words are final, and the final words name it: they go before its answer, once
+  for (const e of turnEvents('resp_1', [{ type: 'response.output_text.delta', output_index: 0, delta: 'Building it.' }])) f.fold(e);
+  f.fold({ type: 'realtime.input_transcript.done', item_id: 'u1', transcript: 'Hello, build a hello world.py file.', response_id: 'resp_1' });
+  expect(said(getConvState(sid).msgs)).toEqual([
+    'agent(done): Hello, how can I help?', 'you: Hello, build a hello world.py file.', 'agent(running): Building it.',
+  ]);
+  // a late piece of words already final changes nothing; nor does the same final words again
+  f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u1', delta: ' More.' });
+  f.fold({ type: 'realtime.input_transcript.done', item_id: 'u1', transcript: 'Hello, build a hello world.py file.' });
+  expect(said(getConvState(sid).msgs).filter((x) => x.startsWith('you:'))).toEqual(['you: Hello, build a hello world.py file.']);
+  // words that turn out empty take their line away
+  f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u2', delta: 'Um' });
+  f.fold({ type: 'realtime.input_transcript.done', item_id: 'u2', transcript: '  ' });
+  expect(said(getConvState(sid).msgs).filter((x) => x.startsWith('you:'))).toEqual(['you: Hello, build a hello world.py file.']);
+});

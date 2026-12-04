@@ -15,7 +15,8 @@
 // send to carry on the conversation from that reply. The conversation scrolls in its own column, the
 // composer pinned at its foot. Where the server branches sessions, a reply its turn says can be branched
 // has a fourth action, Branch: a new conversation with this one up to that reply, whose first message
-// makes the branch (branch.ts).
+// makes the branch (branch.ts). A call's reply is branched the same way; on a Realtime setup the branch's first call
+// makes it, and the call starts from what was said up to that reply.
 //
 // A new setup's first task (start/build.ts) starts with its save card (start/Assembly), and its first
 // request, the one the build wrote as an end user would send it, waits in the box until the person
@@ -64,7 +65,7 @@ import { AgentTurns, harnessMark } from './AgentTurns';
 import { InputRequestCard } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
-import { sec } from './fmt';
+import { doneLabel } from './fmt';
 import { Md } from './TaskThread';
 import Link from 'next/link';
 import { failedLine, recalledAtStartOf, recordHref, rememberedOf, type Remembered } from '@/lib/memories';
@@ -73,7 +74,7 @@ import { useAgentMemory } from '../memories/AgentMemory';
 import { useMemoryEvents } from '../memories/editor/useMemoryEvents';
 import { branchableTurns, branchMsgs, importedTurnCount, sessionBranching, type BranchDraft } from './branch';
 import { BRANCH_ICON, BranchMark } from './BranchMark';
-import { CallBar, useVoiceCall } from '../call/CallBar';
+import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
 import { inCall } from '../call/callState';
 import { useVoiceCalls } from '../call/voiceCall';
 const MAX_FILE = 25 * 1024 * 1024;
@@ -261,6 +262,8 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   const call = useVoiceCall({
     harnessId: r.h.id,
     sid: () => sid || conv.liveSessionId || null,
+    // a branch not made yet is made by its first call, as a text branch is by its first message
+    branchFrom: () => (branch && !sid && !conv.liveSessionId ? branch.responseId : ''),
     model: callModel,
     // the voice chosen for the call, or none: the setup's own for its model, else the model's default (server side)
     voice: () => callVoice,
@@ -520,9 +523,20 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     <div className="readonly" data-testid="ws-away"><span>{awayWords(away.name, voice)}</span>
       {away.switchTo ? <button type="button" className="btn small" aria-label={`Switch to ${away.name}`} onClick={away.switchTo}>Switch</button> : null}
     </div>
-  ) : voice ? (
+  ) : voice && callShowing(call.s) ? (
     <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
       model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown} />
+  ) : voice && !(recorded && !offerFork) ? (
+    // between calls a voice setup's task takes typed words too, as a typed turn the Realtime base answers in text,
+    // with Start call beside send (Richard 12-02: "the input box should also support text input")
+    <>{callsOn === false ? <div className="uac-notice" role="status" data-testid="call-off">Calls are turned off on this instance.</div>
+      : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
+      {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
+      running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
+      placeholder={callsOn === false ? ph : `Type a message, or call ${r.h.name}`} runningPlaceholder="Working on it. Write your next message here."
+      ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
+      right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
+      labels={{ send: 'Send' }} /></>
   ) : recorded && !offerFork ? (
     <div className="readonly"><span>Recorded task</span>
       {onFollowUp ? <button type="button" className="btn small" onClick={onFollowUp}>Follow up</button> : null}
@@ -577,7 +591,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     const took = rec0 && recording ? recording.durMs : ms;
     // a turn read back from its record with no figure of its own: from when the record says it began to when it ended,
     // in the whole seconds the record keeps (conversation.ts turnSpan)
-    const end = m.status === 'done' ? (took != null && took >= 0 ? `Done in ${sec(took)}` : m.span ? `Done in ${m.span} s` : 'Done') : '';
+    const end = m.status === 'done' ? doneLabel(took, m.span) : '';
     const rid = turnIds[t] || '';
     const bits: React.ReactNode[] = [];
     if (rec0) bits.push(<span key="rec" className="replay-tag">Recorded</span>);
@@ -624,7 +638,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
       // task brought with it). A reply deleted since this was read is still refused (conversation.ts
       // branchRefusal says so in words).
       const source = sid || conv.liveSessionId;
-      if (branching && !voice && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
+      if (branching && !calling && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
         acts.push(<button key="b" type="button" className="icon-btn xs" aria-label="Branch in a new task"
           title="Branch from here in a new task" onClick={() => {
             const firstAsked = conv.msgs.find((x) => x.role === 'user');

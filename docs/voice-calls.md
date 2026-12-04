@@ -96,6 +96,7 @@ takes no call.
 | Field | Default | |
 |---|---|---|
 | `voice` | the setup's own, else the model's default | One of the call's model's voices, by the vendor's name, in any case: `GET /v1/models` lists them on each realtime model (`voices`). OpenAI's realtime models: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` (default `marin`, or `HR_REALTIME_VOICE`). Gemini Live: Google's thirty prebuilt voices, `Zephyr` … `Sulafat` (default `Puck`). Any other is 422 `voice_unavailable`, `param: "voice"`, with the model's voices in `error.detail.available`, before anything is made. See [Voices](#voices). |
+| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). The first 8 are kept; a code that is not one is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
@@ -136,6 +137,22 @@ OpenAI it is the session's `audio.output.voice`, on Gemini Live the setup's `spe
 A typed turn on a Realtime setup answers in text, so it has no voice: on the OpenAI wire it asks for text output, and
 on Gemini Live, whose native audio models answer in audio only, the audio is dropped and the turn's text is Google's
 transcript of it.
+
+### The caller's language
+
+Nothing to set. The model understands the caller in whatever language they speak; only the words shown for what the
+caller said are a guess. They are Gemini Live's own transcript of the caller, and with nothing to go on it works out
+the language of each line as it is said, so a short line can come out in another language: on `gemini-3.8-live`, an
+English caller's "Perfect, thanks for confirming everything" was written down as "perfecto Gracias. Por confirmar
+todo."
+
+So the console sends the device's languages with every call (`languages`, the browser's list, the first four), as it
+sends its time zone. An app placing calls through the API may pass `languages` on the call the same way. On a Gemini
+Live call a Realtime Harness (0.2.5 or later) hands them to Google as the session's
+`inputAudioTranscription.languageCodes`: a hint, not a lock. Measured on a test instance with the same recorded
+English caller: with no hint the line ended "perfect Thanks.", with `en` "Perfect. Thanks.", and with `es` it was
+still written in English. An OpenAI call is given none: its transcription takes one language as a firm setting, and a
+device's language is not always the one its caller speaks.
 
 `client_secret` is returned once and is stored and logged nowhere. It starts a call for a short
 time only (`HR_REALTIME_SECRET_TTL_S`, default 120 seconds); the call then lasts until it is ended
@@ -221,7 +238,8 @@ skills, served by the gateway ([docs/realtime.md, "Skills in a call"](realtime.m
 by the gateway and run by the runner, never by the harness ([docs/realtime.md, "run_command"](realtime.md#run_command)).
 A command runs with the setup's environment, as a typed turn's does: its files and its installed packages, with
 no network and no credential added, and the call's instructions say where the project is. The files a command
-writes are the task's, kept when the call ends.
+writes are the task's: the spoken turn that ran it shows them as file cards with a download, as a typed turn does,
+and the turn can be branched ([docs/realtime.md, "Branching a call's turn"](realtime.md#run_command)).
 
 `client_tools` are tools of the caller's own page, for a page that lets a call act on it. They are
 put in the call's tools beside the harness's, and the gateway never runs one: the tool calls route
@@ -365,8 +383,8 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
 - the gateway reaches the harness at `HR_REALTIME_HARNESS_URL` (`http://127.0.0.1:8790` beside it);
 - the harness reaches the gateway where a runner beside it does, for the plugs server and the
   credential route;
-- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `ws://` or `wss://`
-  address. The console's own port carries no WebSocket, so the harness's port is published on its
+- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `wss://` address
+  (plain `ws://` only on `localhost` or `127.0.0.1`). The console's own port carries no WebSocket, so the harness's port is published on its
   own (`-p 8790:8790`), behind TLS wherever the console is.
 
 **The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER` unset or `harness` and no `HR_REALTIME_HARNESS_URL`,
@@ -411,7 +429,9 @@ What the browser needs:
   over https (or on `localhost`).
 - **The harness's address.** The socket goes to `HR_REALTIME_HARNESS_PUBLIC_URL`, another origin than
   the console's. The console sends no `connect-src`, so nothing there blocks it. A console on https
-  needs a `wss://` address: a browser refuses `ws://` from an https page.
+  needs a `wss://` address: a browser refuses `ws://` from an https page. The console itself connects over
+  plain `ws://` only to `localhost` or `127.0.0.1`; any other `ws://` address places no call, so the token
+  and the audio never cross a network unencrypted.
 
 ## Settings
 
@@ -426,7 +446,7 @@ What the browser needs:
 | `HR_REALTIME_USD_PER_MIN` | `0.10` | What a minute of call is metered at. |
 | `HR_REALTIME_PROVIDER` | `harness` | `harness` relays calls through a Realtime Harness. `azure` (the browser and Azure, directly) places no call of a Realtime setup. |
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
-| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `ws://` or `wss://`. |
+| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `wss://`, or `ws://` on `localhost` / `127.0.0.1`. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |

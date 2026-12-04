@@ -68,10 +68,19 @@ export interface Doc {
   hosted_console?: string;
 }
 
+/** What the server tried before it saved: each key typed now, and each key a model was routed to now, is tried once
+ *  with a tiny request to its vendor. "untested" when the vendor did not answer clearly or cannot be tried this way;
+ *  `limited` when too many keys were tried lately and this one was saved without a try. */
+export interface KeyTest { connection: string; provider: string; result: 'ok' | 'untested'; model: string; refused_models: string[]; limited?: boolean }
+
 export const SECRET = '__secret__';
 /** The provider whose key comes from the HarnessRouter hand-off (POST /v1/admin/connect). */
 export const HOSTED = 'harnessrouter';
 export const isEntra = (i: Integration) => i.config?.auth === 'entra';
+/** Whether saving tries the key with its provider: every provider's key is (AWS Bedrock's and Qoder's too), but not a
+ *  Microsoft Entra sign-in or a custom endpoint in a format other than OpenAI Chat Completions, which save untested. */
+export const triedOnSave = (provider: string, entra: boolean, format?: string) =>
+  !entra && !(provider === 'custom' && (format || 'openai') !== 'openai');
 /** The request headers on a connection (set through the API), read back as names with each value the sentinel. */
 export const connHeaders = (i?: Integration): Record<string, string> | undefined => {
   const h: unknown = (i?.config as Record<string, unknown> | undefined)?.headers;
@@ -131,14 +140,24 @@ export function claimsFor(doc: Doc, provider: string, name: string, models: stri
 export interface PutBody { integrations: Integration[]; model_map?: Routes; image_model_map?: Routes; media_policy?: MediaPolicy }
 
 /** Replace the document. A map left out stays as it was on the server. `detail` is the server's own
- *  reason when it refused (a connection's sign-in that failed names what is missing). */
-export async function putDoc(body: PutBody): Promise<{ ok: true } | { ok: false; detail: string }> {
+ *  reason when it refused (a connection's sign-in that failed names what is missing; a key its vendor refused when it
+ *  was tried says what to check). `tests` is what the server tried before it saved. */
+export async function putDoc(body: PutBody): Promise<{ ok: true; tests: KeyTest[] } | { ok: false; detail: string }> {
   try {
     const r = await harnessFetch('/api/harness/v1/admin/integrations', { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) });
-    if (r.ok) return { ok: true };
+    if (r.ok) {
+      const d = await r.json().catch(() => null) as { key_tests?: unknown } | null;
+      return { ok: true, tests: Array.isArray(d?.key_tests) ? d.key_tests as KeyTest[] : [] };
+    }
     const d = await r.json().catch(() => null) as { detail?: unknown } | null;
     return { ok: false, detail: typeof d?.detail === 'string' ? d.detail : '' };
   } catch { return { ok: false, detail: '' }; }
+}
+
+/** The server's reason as a person reads it: without its own prefix ("integration 'name': "), as a sentence. */
+export function reasonOf(detail: string): string {
+  const why = detail.replace(/^integration '[^']*':\s*/, '').trim();
+  return why ? why.charAt(0).toUpperCase() + why.slice(1) : '';
 }
 
 export async function getDoc(): Promise<Doc> {

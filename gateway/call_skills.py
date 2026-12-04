@@ -34,6 +34,7 @@ LOAD, READ = "load_skill", "read_skill_resource"
 # parts, each asked for by number, so nothing is cut in silence.
 PART_CHARS = 12000
 DESCRIPTION_MAX = 1024          # the format's own ceiling on a description
+TITLE_MAX = 80
 # The list rides in the call's instructions. A realtime session's instructions and tools share one ceiling
 # (16,384 tokens on gpt-realtime-2.1), which the setup's own instructions and its MCP tools also draw on.
 CATALOG_CHARS = 6000
@@ -55,9 +56,15 @@ SWITCHED_OFF = "the load_skill tool is disabled on this harness"
 SKILLS_ROOT = ".harness/skills"
 _DIR_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
+# What the list opens with: a skill is something the model can do, so a question of whether or how it could do a
+# task is answered from the skill, and never with "I have no tool for that" before the skill is loaded (a call with
+# the Office skill on told a caller it could not make a PowerPoint, gemini-3.8-live, 2026-12-02).
 INTRO = ("## Skills\n\n"
-         "A skill is a set of instructions for one kind of task. Before you do a task that one of these "
-         f"covers, call `{LOAD}` with its name and follow what it returns.\n")
+         "Each skill below is a kind of task you can do. When the caller asks for a task one of them may cover, or "
+         f"asks whether or how you could do one, call `{LOAD}` with its name first and follow what it returns. "
+         "Never say you cannot do something before you have loaded the skill that may cover it.\n")
+LOAD_DESCRIPTION = ("Load a skill's instructions: each skill listed under Skills is a kind of task you can do. Call it "
+                    "before such a task, when asked whether or how you could do one, and before saying you cannot.")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +76,7 @@ class Skill:
     unreadable: tuple[str, ...] = ()              # files it holds that are not text, or are too large
     folder: str = ""                              # where the runner writes it in the task's workspace
     scripted: bool = False                        # it carries scripts, which run with run_command
+    title: str = ""                               # an image built-in's name as Settings shows it ("Word, Excel and PowerPoint")
 
 
 def folder_of(name: str) -> str:
@@ -145,8 +153,15 @@ def _description(text: str, body: str, frontmatter) -> str:
     return ""
 
 
-def _line(name: str, description: str) -> str:
-    return f"- {name}: {description}\n" if description else f"- {name}\n"
+def _title(raw) -> str:
+    return " ".join(str(raw or "").split())[:TITLE_MAX]
+
+
+def _line(name: str, description: str, title: str = "") -> str:
+    """One skill on the list: its name, and a built-in's title beside it where the title says something the name does
+    not (officecli is "Word, Excel and PowerPoint" to the person, and "PPT" to a caller)."""
+    label = f"{name} ({title})" if title and title.lower() != name.lower() else name
+    return f"- {label}: {description}\n" if description else f"- {label}\n"
 
 
 def read(skills: list | None, disabled: list | None = None, frontmatter=None,
@@ -194,13 +209,14 @@ def read(skills: list | None, disabled: list | None = None, frontmatter=None,
             else:
                 resources.append((r, t))
         description = _description(text, body, frontmatter)
-        cost = len(_line(name, description))
+        title = _title(sk.get("title"))
+        cost = len(_line(name, description, title))
         if cost > room:
             left_out.append({"name": name, "reason": NO_ROOM})
             continue
         room -= cost
         out.append(Skill(name=name, description=description, body=body, resources=tuple(resources),
-                         unreadable=tuple(unreadable), folder=folder_of(name), scripted=scripted))
+                         unreadable=tuple(unreadable), folder=folder_of(name), scripted=scripted, title=title))
     if out and LOAD in {str(t) for t in disabled or []}:
         left_out += [{"name": s.name, "reason": SWITCHED_OFF} for s in out]
         out = []
@@ -211,7 +227,7 @@ def catalog(skills: list[Skill]) -> str:
     """The list that goes into the call's instructions; "" with no skills, so a setup without any is told nothing."""
     if not skills:
         return ""
-    return INTRO + "\n" + "".join(_line(s.name, s.description) for s in skills)
+    return INTRO + "\n" + "".join(_line(s.name, s.description, s.title) for s in skills)
 
 
 def with_catalog(instructions: str, skills: list[Skill]) -> str:
@@ -239,7 +255,7 @@ def tools(skills: list[Skill]) -> list[dict]:
     if not skills:
         return []
     names = sorted(s.name for s in skills)
-    out = [{"name": LOAD, "description": "Load a skill's instructions. Call it before a task the skill covers.",
+    out = [{"name": LOAD, "description": LOAD_DESCRIPTION,
             "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"],
                             "properties": {"name": {"type": "string", "enum": names},
                                            "part": {"type": "integer", "minimum": 1,
