@@ -1029,6 +1029,20 @@
           "type": "string",
           "description": "The caller's IANA time zone; one the server does not know, or none, is UTC."
         },
+        "languages": {
+          "description": "The languages the caller speaks, as their device lists them: BCP-47 codes, the most likely\nfirst (or one comma-separated string). A hint for the server's transcript of what the caller\nsays, which it may use in part or not at all. A code that is not one is `422 invalid_input`\nnaming `languages`, checked before anything is made.\n",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
         "max_minutes": {
           "type": "integer",
           "minimum": 1,

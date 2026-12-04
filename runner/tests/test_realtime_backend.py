@@ -94,6 +94,22 @@ def test_the_job_names_the_turns_skills_and_carries_none_of_their_files():
         {"name": "plain", "desc": "", "entry": ""}]
 
 
+def test_the_job_carries_a_skills_settings_title_when_present():
+    written = [
+        {"name": "officecli", "desc": "Word, Excel and PowerPoint files.",
+         "entry": ".harness/skills/officecli/SKILL.md", "title": "  Word, Excel and PowerPoint  "},
+        {"name": "blank", "desc": "No title.", "entry": ".harness/skills/blank/SKILL.md", "title": "   "},
+        {"name": "none", "desc": "Null title.", "entry": ".harness/skills/none/SKILL.md", "title": None},
+    ]
+    _cmd, calls, _env = build(skills=written)
+    assert calls["job"]["skills"] == [
+        {"name": "officecli", "desc": "Word, Excel and PowerPoint files.",
+         "entry": ".harness/skills/officecli/SKILL.md", "title": "Word, Excel and PowerPoint"},
+        {"name": "blank", "desc": "No title.", "entry": ".harness/skills/blank/SKILL.md"},
+        {"name": "none", "desc": "Null title.", "entry": ".harness/skills/none/SKILL.md"},
+    ]
+
+
 @pytest.mark.parametrize("kw, word", [
     ({"provider": "openrouter"}, "unknown realtime provider"),
     ({"auth": auth(api_key="")}, "base_url and an API key"),

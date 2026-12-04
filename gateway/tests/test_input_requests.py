@@ -375,8 +375,12 @@ def _items(body):
 
 # ── what the server says it does ─────────────────────────────────────────────────────────────────
 
-def test_the_capability_is_declared_and_the_base_that_has_it_is_named():
+def test_the_capability_is_declared_and_the_bases_that_have_it_are_named():
     assert gw.UHP_CAPABILITIES["input_requests"] is True
     assert gw._BASE_CATALOG["claude-code"]["input_requests"] is True
-    assert gw._INPUT_REQUEST_BASES == {"claude"}
-    assert all(not b.get("input_requests") for k, b in gw._BASE_CATALOG.items() if k != "claude-code")
+    assert gw._BASE_CATALOG["realtime"]["input_requests"] is True
+    assert gw._INPUT_REQUEST_BASES == {"claude", "realtime"}
+    # the catalog (GET /v1/bases) and the turn body (what the runner is told) name the same bases
+    asking = {k for k, b in gw._BASE_CATALOG.items() if b.get("input_requests")}
+    assert {gw._BASE_CATALOG[k]["backend"] for k in asking} == gw._INPUT_REQUEST_BASES
+    assert asking == {"claude-code", "realtime"}

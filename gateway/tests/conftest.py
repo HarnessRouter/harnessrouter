@@ -26,4 +26,7 @@ os.environ.update({
     "HR_MEMORY_DISCOVER": "0",
     # a connection check's probe memory is dropped once, not again minutes later in a test's closed loop
     "HR_MEMORY_PROBE_SWEEP_S": "0",
+    # a key saved is tried with a real call to its vendor; tests that save keys never reach a vendor, so it is off
+    # here, and test_key_test.py turns it on with a fake vendor
+    "HR_KEY_TEST": "off",
 })

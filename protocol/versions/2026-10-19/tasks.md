@@ -501,6 +501,7 @@ Every field is optional:
 | `model` | string | The model the call runs on: one of the harness's models that speaks and is `available`. Without it, the harness's own. Anything else is `422` `model_unavailable`, `param: "model"`. |
 | `voice` | string | The voice the call speaks in: one of **that model's** `voices`, by `id` (a server SHOULD accept any case). Without it, the harness's own `voice` where the call's model has it, else the model's default voice. Anything else is `422` `voice_unavailable`, `param: "voice"`. |
 | `time_zone` | string | The caller's IANA time zone, so the model is told the date and time where the caller is. One the server does not know, or none, is UTC. |
+| `languages` | string[] | The languages the caller speaks, as their device lists them: BCP-47 codes, the most likely first (a server SHOULD also accept one comma-separated string). A hint for the server's transcript of what the caller says; a server MAY use only some of them, or none. A code that is not one is `422` `invalid_input`, `param: "languages"`, before anything is made. |
 | `max_minutes` | integer | How long the call may last. |
 | `max_cost_usd` | number | Where the call stops once what it used reaches this figure. |
 | `metadata` | object | The caller's own, as on a task. A server MAY keep only the keys it knows. |

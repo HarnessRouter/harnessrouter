@@ -135,9 +135,9 @@ test('a call: calling, then live with its length and the microphone’s level, M
   await flush();
   expect(placed).toEqual(['sess_1 on gpt-realtime-2.1']);
   expect(q('call-state')!.textContent).toBe('Calling…');
-  // ringing: the green button pulses and takes no click, and the call can be let go before it is answered
-  const ring = q('call-ringing') as HTMLButtonElement;
-  expect([ring.disabled, ring.className, ring.getAttribute('aria-label')]).toEqual([true, 'call-c go ringing', 'Calling']);
+  // calling: Hang up is the only button, so nothing beside it reads as answer or decline; the call can be let go
+  // before it is answered
+  expect(Array.from(el.querySelectorAll('.call-row button')).map((b) => b.getAttribute('data-testid'))).toEqual(['call-hangup']);
   expect(q('call-mute')).toBeNull();
   expect(q('call-start')).toBeNull();
   expect([q('call-hangup')!.getAttribute('aria-label'), q('call-hangup')!.className]).toEqual(['Hang up', 'call-c end']);
@@ -146,10 +146,10 @@ test('a call: calling, then live with its length and the microphone’s level, M
   expect(q('call-state')!.textContent).toBe('Live');
   expect(q('call-clock')!.textContent).toBe('0:00');
   expect(q('call-level')).not.toBeNull();
-  expect(q('call-ringing')).toBeNull();
+  expect(Array.from(el.querySelectorAll('.call-row button')).map((b) => b.getAttribute('data-testid'))).toEqual(['call-mute', 'call-hangup']);
   // live: the dot, Live and its length, and the level on the top line; the model, Mute and Hang up on the row
   expect(Array.from(el.querySelector('.call-top')!.children).map((c) => c.getAttribute('data-testid') || c.className))
-    .toEqual(['dot ok', 'call-state', 'call-clock', 'call-level']);
+    .toEqual(['dot ok', 'call-state', 'call-clock', 'call-level', 'call-type']);
   const row = el.querySelector('.call-bar .uac-composer-row')!;
   expect(Array.from(row.querySelectorAll('[data-testid]')).map((c) => c.getAttribute('data-testid'))).toEqual(['call-model', 'call-mute', 'call-hangup']);
   const mute = q('call-mute') as HTMLButtonElement;

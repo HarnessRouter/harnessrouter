@@ -31,7 +31,7 @@ import { toast } from './toast';
 import { ConfirmSheet } from './Sheet';
 import { Skel, SkRows, SkLine } from './Skel';
 import {
-  HOSTED, claimsFor, getDoc, imageMapFor, isEntra, look, mapFor, nameFor, pollHandoff, putDoc, servable, servableImages, startHandoff,
+  HOSTED, claimsFor, getDoc, imageMapFor, isEntra, look, mapFor, nameFor, pollHandoff, putDoc, reasonOf, servable, servableImages, startHandoff, triedOnSave,
   type CatalogEntry, type Doc, type Integration, type MediaChain, type MediaCandidate, type PutBody,
 } from './byok/doc';
 import { KeyForm } from './byok/KeyForm';
@@ -197,7 +197,8 @@ export function ByokPage() {
   /** Write the document and read it again; false (and said) when the server refused. */
   const write = useCallback(async (body: PutBody, failed: string) => {
     const res = await putDoc(body);
-    if (!res.ok) { toast(failed); return res; }
+    // a key's vendor that refused a model routed to it when it was tried says why
+    if (!res.ok) { toast(reasonOf(res.detail) || failed); return res; }
     await reload();
     return res;
   }, [reload]);
@@ -214,7 +215,22 @@ export function ByokPage() {
         track('byok_key_added', { provider: meta.id });
         setForm(null);
         const moved = Object.keys(claims).length;
-        toast(said || `${look(meta).name} ${editing ? 'connection saved' : 'key saved'}${moved ? `. It now serves ${plural(moved, 'model')} another key was serving.` : ''}`);
+        // what the server tried before it saved: a key that answered is said as tested; a model its vendor refused for
+        // it is named, since tasks on that model would fail on this key
+        const t = res.tests.find((x) => x.connection === entry.name);
+        const name = look(meta).name;
+        const refused = t?.refused_models?.length
+          ? ` ${name} refused ${t.refused_models.join(', ')} for it, so tasks on ${t.refused_models.length > 1 ? 'those models' : 'that model'} fail on this key until you enable ${t.refused_models.length > 1 ? 'them' : 'it'} with ${name}.`
+          : '';
+        // every provider's key is tried: one saved untested is said so, never as if it had worked (its provider gave no
+        // clear answer in time, or too many keys were tried lately), and its first task says whether it works. A
+        // connection saving never tries (a Microsoft Entra sign-in, a custom endpoint in another format) is just saved.
+        const unclear = t?.result === 'untested' && !t.limited && !t.refused_models?.length
+          && triedOnSave(entry.provider, isEntra(entry), entry.config?.api_format);
+        const what = `${editing ? 'connection' : 'key'} ${t?.result === 'ok' ? 'tested and saved'
+          : t?.limited ? 'saved without a test (too many keys were tried lately)'
+            : unclear ? `saved, but ${name} gave no clear answer to the test just now, so it is not checked yet` : 'saved'}`;
+        toast(`${said || `${name} ${what}${moved ? `. It now serves ${plural(moved, 'model')} another key was serving` : ''}.`}${refused}`);
         await reload();
       }
       return res;

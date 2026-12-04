@@ -278,6 +278,36 @@ def test_the_skills_the_runner_writes_are_the_ones_the_driver_reads(tmp_path):
     assert "skills=installed_skills" in inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
 
 
+def test_a_builtin_skills_title_survives_from_write_skills_through_build_to_catalog(tmp_path):
+    """End-to-end skill title propagation: _write_skills -> realtime_backend.build -> realtime_skills.read -> catalog."""
+    import types
+    import realtime_skills
+
+    body = (
+        "---\nname: officecli\ndescription: Create and edit Office files.\n---\n\n"
+        "Use officecli to edit documents.\n"
+    )
+    written = rs._write_skills(str(tmp_path), [{
+        "name": "officecli",
+        "title": "Word, Excel and PowerPoint",
+        "files": [{"path": "SKILL.md", "content": body}],
+    }], "realtime")
+    assert written[0]["title"] == "Word, Excel and PowerPoint"
+
+    captured = {}
+    auth = types.SimpleNamespace(api_key=KEY, base_url="https://res.openai.azure.com/openai/v1")
+    rb.build(
+        "azure-foundry", auth, MODEL, "hi", str(tmp_path), {},
+        relay=lambda *a, **kw: ("http://127.0.0.1:40123/v1", "hr-relay-abc"),
+        driver_cmd=lambda python, driver, job, env_: captured.setdefault("job", job) or [python, driver],
+        skills=written,
+    )
+    skills, left = realtime_skills.read(tmp_path, captured["job"]["skills"])
+    assert left == []
+    assert len(skills) == 1 and skills[0].title == "Word, Excel and PowerPoint"
+    assert "- officecli (Word, Excel and PowerPoint): Create and edit Office files." in realtime_skills.catalog(skills)
+
+
 # ── the stop, the cap, the session's folder ──
 def test_a_stop_is_a_sigterm_with_a_grace_so_the_driver_says_its_result(tmp_path, monkeypatch):
     """The runner's own path, on a realtime turn: a cancel sends SIGTERM and keeps reading stdout
@@ -311,6 +341,69 @@ def test_a_stop_is_a_sigterm_with_a_grace_so_the_driver_says_its_result(tmp_path
     assert json.loads(p.stdout.readline())["subtype"] == "init"
     rs._stop_proc(p, {"backend": "realtime", "turn_id": ""})
     assert p.wait(timeout=5) == 0 and json.loads(p.stdout.readline())["reason"] == "cancelled"
+
+
+# ── a question for the person (UHP Tasks §3.2) ──
+def test_a_turn_that_takes_a_question_tells_the_driver_so(tmp_path):
+    """The gateway's word (TurnReq.input_requests) reaches the driver's job, which then offers ask_user; and the
+    turn's record says the runner ends it at that tool's answer, as for claude."""
+    auth = rs.Auth(api_key=KEY, base_url="https://res.openai.azure.com/openai/v1")
+    toks = []
+    try:
+        for takes in (None, False, True):
+            env: dict = {}
+            kw = {} if takes is None else {"input_requests": takes}
+            rb.build("azure-foundry", auth, MODEL, "hi", str(tmp_path), env,
+                     relay=rs._realtime_relay_route, driver_cmd=rs._driver_cmd, **kw)
+            job = json.loads(env["HR_DRIVER_JOB"])
+            toks.append(job["api_key"])
+            assert job["input_requests"] is bool(takes)
+    finally:
+        for tok in toks:
+            rs._HERMES_RELAY["routes"].pop(tok, None)
+    import inspect
+    src = inspect.getsource(rs._start_turn)
+    branch = src.split('backend == "realtime"')[1].split("elif backend")[0]
+    assert "input_requests=bool(req.input_requests)" in branch
+    assert '"asks": bool(req.input_requests) and backend in _ASKING_BASES' in src
+    assert rs._ASKING_BASES == {"claude", "realtime"}
+
+
+def test_the_runner_ends_a_realtime_turn_at_the_answer_to_ask_user(tmp_path, monkeypatch):
+    """The driver's own events for an asked question, as the runner reads them: the call under the name the runner
+    ends a turn at, then its answer. The runner stops the driver there (SIGTERM, with the grace), and the turn is
+    incomplete for `input_required`, with the question. The child stands in for the driver."""
+    import ask_user_mcp
+    import realtime_driver as drv
+    q = {"kind": "choice", "prompt": "Which colour?",
+         "options": [{"id": "red", "label": "Red"}, {"id": "blue", "label": "Blue"}]}
+    want = ask_user_mcp.validate_request(q)[0]
+    use = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "call_1", "name": drv.ASK_SHOWN,
+                                                         "input": q}]}}
+    answer = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "call_1",
+                                                       "is_error": False, "content": '{"status": "input_required"}'}]}}
+    done = {"type": "result", "subtype": "incomplete", "is_error": False, "result": "", "reason": "input_required",
+            "input_request": want, "usage": {"input_tokens": 60, "output_tokens": 30}}
+    child = ("import json, signal, sys, time\n"
+             f"DONE = {json.dumps(json.dumps(done))}\n"
+             "def h(*a):\n"
+             "    print(DONE, flush=True)\n"
+             "    sys.exit(0)\n"
+             "signal.signal(signal.SIGTERM, h)\n"
+             "print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 'rt_1'}), flush=True)\n"
+             f"print({json.dumps(json.dumps(use))}, flush=True)\n"
+             f"print({json.dumps(json.dumps(answer))}, flush=True)\n"
+             "time.sleep(30)\n")
+    rec = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
+           "backend": "realtime", "model": MODEL, "asks": True}
+    monkeypatch.setitem(rs._turns, "trq", rec)
+    started = time.monotonic()
+    rs._run_turn_bg("trq", [sys.executable, "-c", child], {}, str(tmp_path), rs._claude_passthrough, MODEL, 60)
+    assert time.monotonic() - started < 15          # stopped at the answer, not at the cap
+    assert rec["done"] and rec["reason"] == "input_required" and rec["input_request"] == want
+    assert rec["status"] not in ("failed", "error", "timeout", "cancelled")
+    res = [e for e in rec["events"] if e.get("type") == "result"]
+    assert res and res[-1]["usage"] == {"input_tokens": 60, "output_tokens": 30}
 
 
 def test_the_driver_is_told_the_cap_the_runner_enforces():

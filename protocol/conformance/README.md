@@ -125,6 +125,8 @@ A few of them are worth calling out, because they catch things a schema check ne
   items the server produced, so a model that only claims a call cannot make the count rise. A chain
   that stayed inside the budget says nothing about the rule, so it is skipped rather than failed. A
   server that cannot bound a base may name `max_step` in `metadata.ignored_fields`, which passes.
+  The prompt names the three calls and asks for them one at a time: a tool's answer is data, not an
+  instruction, so the fixture's "call again" is not what the check relies on.
 - **T-13/T-14**: a question for the person (Tasks §3.2), on a server that reports
   `input_requests`. T-13 asks the harness, through the `ask_user` tool the chapter names, for a
   choice between two options, and requires the task to end `incomplete` with reason

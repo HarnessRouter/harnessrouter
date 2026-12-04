@@ -921,3 +921,89 @@ def test_a_command_cannot_read_the_drivers_environment_or_reach_the_network(tmp_
         assert said["environ"] != "0" and said["mem"] != "0" and said["net"] != "0", out
     finally:
         ctypes.CDLL(None).prctl(4, 1, 0, 0, 0)           # this test process was the driver: dumpable again
+
+
+# ── ask_user: a question for the person ends the turn (UHP Tasks §3.2) ──
+import ask_user_mcp  # noqa: E402
+
+COLOUR = {"kind": "choice", "prompt": "Which colour?",
+          "options": [{"id": "red", "label": "Red"}, {"id": "blue", "label": "Blue"}]}
+
+
+def test_ask_user_ends_the_turn_on_the_question_and_the_answer_continues_it(tmp_path, mint):
+    """The call is answered `input_required` and the turn stops there: no response is asked for after it. The trace
+    names the call the way the runner ends a turn at it, the result is incomplete for `input_required` with the
+    question, and the call and its answer are kept, so the turn that carries the answer replays the question."""
+    with FakeRealtime([("call", "ask_user", COLOUR), ("say", "Never asked for.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True, prompt="Pick a colour for the logo.")
+        offered, left = fake.sessions[0]["tools"], list(fake.script)
+    assert "ask_user" in offered
+    assert left == [("say", "Never asked for.")]            # the model was not asked to go on after the call
+    assert kinds(events) == ["system/init", "tool_use", "tool_result", "result"]
+    (use,) = [c for e in events if e["type"] == "assistant" for c in e["message"]["content"]]
+    assert use["name"] == drv.ASK_SHOWN == "mcp__harnessrouter__ask_user" and use["input"] == COLOUR
+    (res,) = _result_of(events, drv.ASK_SHOWN)
+    assert res["is_error"] is False and json.loads(res["content"]) == {"status": "input_required"}
+    assert result["subtype"] == "incomplete" and result["is_error"] is False
+    assert result["reason"] == "input_required"
+    assert result["input_request"] == ask_user_mcp.validate_request(COLOUR)[0]
+    assert result["usage"]                                     # what the provider counted up to the question
+    sid = result["session_id"]
+    assert [(i["type"], i.get("name")) for i in _kept(tmp_path, sid)] == [
+        ("message", None), ("function_call", "ask_user"), ("function_call_output", None)]
+
+    # the answer, as the gateway words it (app.py _answer_prompt), is the next turn's message
+    answer = 'Answer to your question "Which colour?": "red"'
+    with FakeRealtime([lambda s: ("say", "ANSWERED red" if any(i.get("type") == "function_call" and
+                                                                i.get("name") == "ask_user" for i in s["items"])
+                                  else "What question?")]) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True, resume_session_id=sid, prompt=answer)
+        handed = fake.sessions[0]["items"]
+    assert [i["type"] for i in handed] == ["message", "function_call", "function_call_output", "message"]
+    assert handed[-1]["content"][0]["text"] == answer
+    assert result["subtype"] == "success" and result["result"] == "ANSWERED red" and "input_request" not in result
+
+
+def test_ask_user_is_offered_only_on_the_jobs_word_and_not_when_disabled(tmp_path, mint):
+    for job in ({}, {"input_requests": False}, {"input_requests": True, "tools_disabled": ["ask_user"]},
+                {"input_requests": True, "tools_disabled": [drv.ASK_SHOWN]}):
+        with FakeRealtime() as fake:
+            events, result = turn(tmp_path, fake, mint, **job)
+            offered = fake.sessions[0]["tools"]
+        assert "ask_user" not in offered and result["subtype"] == "success", job
+        assert not [e for e in events if e["type"] == "system" and e["subtype"] == "notice"]
+
+
+def test_a_question_that_cannot_be_asked_goes_back_to_the_model_and_ends_nothing(tmp_path, mint):
+    one = {"kind": "choice", "prompt": "Which colour?", "options": [{"id": "red", "label": "Red"}]}
+    with FakeRealtime([("call", "ask_user", one), ("say", "Red, then.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True)
+    assert kinds(events) == ["system/init", "tool_use", "tool_result", "text", "result"]
+    (res,) = _result_of(events, drv.ASK_SHOWN)
+    assert res["is_error"] is True and "two options" in res["content"]
+    assert result["subtype"] == "success" and "input_request" not in result and result.get("reason") != "input_required"
+
+
+def test_a_secret_answer_stays_out_of_the_record_and_out_of_a_commands_reach(tmp_path, mint, unconfined_off_linux,
+                                                                             monkeypatch):
+    """Tasks §3.2: a secret never enters the conversation. The gateway puts it in the turn's environment and names the
+    variable in the answer (app.py _answer_prompt); the runner names it in the job's shell.withhold. A model that
+    tries to print it anyway gets nothing, so neither the trace nor the session's record ever holds it."""
+    with FakeRealtime([("call", "ask_user", {"kind": "secret", "prompt": "The deploy token?"})]) as fake:
+        _events, first = turn(tmp_path, fake, mint, input_requests=True, shell=SHELL_ON)
+    assert first["input_request"] == {"kind": "secret", "prompt": "The deploy token?"}
+    secret, name = "uhp-secret-0f3c9a7e5d1b4c2a", "HR_INPUT_INREQ_0F3C9A7E5D1B"
+    monkeypatch.setenv(name, secret)                         # the turn's environment, as the runner hands it on
+    answer = (f'Answer to your question "The deploy token?": a secret, in the environment variable {name}. '
+              "Read it from there when you need it; never print, repeat or store it.")
+    script = [("call", "run_command", {"command": f'printf "v=%s" "${name}"'}), ("say", "RECEIVED")]
+    with FakeRealtime(script) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True, resume_session_id=first["session_id"],
+                              prompt=answer, shell={**SHELL_ON, "withhold": [name]})
+        handed = json.dumps(fake.sessions[0]["items"])
+    (ran,) = _result_of(events, "run_command")
+    assert json.loads(ran["content"])["stdout"] == "v="
+    assert result["subtype"] == "success" and result["result"] == "RECEIVED"
+    kept = (tmp_path / ".harness" / "realtime" / first["session_id"] / "items.json").read_text(encoding="utf-8")
+    assert secret not in json.dumps(events) and secret not in kept and secret not in handed
+    assert name in kept                                      # the reference is what the conversation holds
