@@ -47,6 +47,10 @@ copy is deleted with the task.
 Seedance is skipped for image-to-video before anything is sent, so nothing is bought, and a request that names it is
 refused in words.
 
+The starting picture is handed to the vendor as a link that works for 30 minutes. The gateway's own access log masks it
+(it keeps only a digest of the link), but a reverse proxy in front of the gateway (Caddy, nginx) keeps its own access log:
+drop or mask `/v1/media-input/` there too.
+
 `image_to_video` lists Seedance after the Kling models, so automatic selection is unchanged. Name it with `model` to use
 it. A named Seedance request with `from_image` runs on Seedance or is refused; it never becomes a Kling render or a
 text-only clip, and a named render that fails after it was billed is not retried on another model.

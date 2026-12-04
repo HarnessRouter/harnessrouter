@@ -223,3 +223,45 @@ def test_automatic_selection_still_starts_at_kling_and_makes_no_link(monkeypatch
         return LINK
     (cand, *_rest), calls, _ = _walk(monkeypatch, link, only="")
     assert cand["model"] == "kling-v3" and made == [] and "image_url" not in calls[0][1]
+
+
+# ── the access log ─────────────────────────────────────────────────────────────────────────────────────────────────────
+def _access_record(path: str):
+    import logging
+    # the record uvicorn's access logger makes for one request: (client, method, path, http version, status)
+    return logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+                             ("203.0.113.7:51234", "GET", path, "1.1", 200), None)
+
+
+def test_the_access_log_keeps_a_links_digest_never_the_link(monkeypatch):
+    """The image runs the gateway at warning, so uvicorn's access log is off by default; at info it would print every
+    request path raw, and this one opens the picture for 30 minutes."""
+    import hashlib
+    import logging
+    name = _link(monkeypatch).rsplit("/", 1)[1]
+    rec = _access_record(f"/v1/media-input/{name}")
+    assert logging.getLogger("uvicorn.access").filter(rec)          # the line still goes
+    line = rec.getMessage()
+    digest = hashlib.sha256(name.encode()).hexdigest()[:12]
+    assert name[:-4] not in line and name[:20] not in line
+    assert f"GET /v1/media-input/{digest}.png HTTP/1.1" in line and line.endswith(" 200")
+    query = _access_record(f"/v1/media-input/{name}?x=1")
+    logging.getLogger("uvicorn.access").filter(query)
+    assert name[:-4] not in query.getMessage()
+
+
+def test_every_other_path_in_the_access_log_is_left_as_it_came():
+    import logging
+    masking = app._MediaInputAccessFilter()
+    for path in ("/v1/harnesses/h1/servers/mcp.media/sessions/s1/media/med_1", "/v1/mcp/media", "/v1/media-inputs/x.png",
+                 "/v1/media-input"):
+        for passes in (masking.filter, logging.getLogger("uvicorn.access").filter):
+            rec = _access_record(path)
+            assert passes(rec) and rec.args == ("203.0.113.7:51234", "GET", path, "1.1", 200)
+    odd = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, "%s", ("not an access line",), None)
+    assert masking.filter(odd) and odd.args == ("not an access line",)
+
+
+def test_the_filter_is_on_uvicorns_access_logger_from_import():
+    import logging
+    assert any(isinstance(f, app._MediaInputAccessFilter) for f in logging.getLogger("uvicorn.access").filters)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import json
 import posixpath
 import os
@@ -19482,6 +19483,38 @@ def _media_input_open(name: str) -> dict | None:
             and _MEDIA_INPUT_ID_RE.fullmatch(str(rec.get("m") or ""))):
         return None
     return rec
+
+
+def _media_input_masked(path: str) -> str:
+    """An access-log path with a starting picture's link written as its digest: /v1/media-input/<token>.<ext> becomes
+    /v1/media-input/<first 12 hex of the segment's sha256>.<ext>, the query dropped. Every other path as it came."""
+    if not path.startswith("/v1/media-input/"):
+        return path
+    seg = path[len("/v1/media-input/"):].split("?", 1)[0]
+    ext = seg.rpartition(".")[2] if "." in seg else ""
+    digest = hashlib.sha256(seg.encode()).hexdigest()[:12]
+    return f"/v1/media-input/{digest}" + (f".{ext}" if ext in _MEDIA_INPUT_MIME else "")
+
+
+class _MediaInputAccessFilter(logging.Filter):
+    """uvicorn's access log prints the request path as received ("GET /v1/media-input/<token>.png HTTP/1.1" 200). The
+    image runs the gateway at --log-level warning, so that log is off by default; an operator who runs it at info (or
+    uvicorn's default) would keep a link that opens a starting picture for 30 minutes. This rewrites that one path in
+    the record before it is formatted. A filter that raised would reach uvicorn's own call, so any error withholds the
+    path ("-"), never prints it raw, and the line still goes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and a[2].startswith("/v1/media-input/"):
+            try:
+                path = _media_input_masked(a[2])
+            except Exception:  # noqa: BLE001
+                path = "-"
+            record.args = (*a[:2], path, *a[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_MediaInputAccessFilter())
 
 
 async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]:
