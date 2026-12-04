@@ -701,6 +701,227 @@ def test_an_unknown_tool_and_an_unknown_method_are_answered_not_crashed(client, 
 
 # ══ the chain ════════════════════════════════════════════════════════════════════
 
+# ── a named video model (hosted PR 418) ───────────────────────────────────────────
+
+@pytest.mark.parametrize("named", ["kling-v2-6", " KLING-V2-6 "])
+def test_video_named_model_bypasses_the_preferred_chain(client, harness, session, provider, named):
+    out = _ok(_call(client, _cred(harness, session), "generate_video",
+                    {"model": named, "prompt": "rain", "seconds": 6}))
+    assert out["model"] == out["requested_model"] == "kling-v2-6"
+    assert out["provider"] == "tokenrouter"
+    submits = [c["body"] for c in _calls if c["url"].endswith("/video/generations")]
+    assert [c["model"] for c in submits] == ["kling-v2-6"]
+    assert "requested_model" not in submits[0]
+    saved = asyncio.run(app._media_job_get(out["job_id"]))
+    assert saved["params"]["requested_model"] == "kling-v2-6" and saved["provider"] == "tokenrouter"
+
+
+@pytest.mark.parametrize("named", ["unknown-video-model", "wrong-vendor/kling-v2-6", "", "  "])
+def test_video_unknown_model_never_buys_an_automatic_substitute(client, harness, session, provider, named):
+    said = _err(_call(client, _cred(harness, session), "generate_video",
+                      {"model": named, "prompt": "rain", "seconds": 6}))
+    assert "not listed for text_to_video" in said and "nothing was charged" in said
+    # the capability's own choices are named, and what the caller sent is never echoed back
+    assert "The models listed for text_to_video are bytedance/seedance-2.5," in said
+    assert "wrong-vendor" not in said and "unknown-video-model" not in said
+    assert _calls == []
+
+
+def test_video_named_submit_failure_is_a_refusal_not_another_model(client, harness, session, provider):
+    provider.fail["kling-v2-6"] = (400, {"message": "named model unavailable"})
+    said = _err(_call(client, _cred(harness, session), "generate_video",
+                      {"model": "kling-v2-6", "prompt": "rain", "seconds": 6}))
+    assert "named model unavailable" in said
+    assert [c["body"]["model"] for c in _calls] == ["kling-v2-6"]
+
+
+@pytest.mark.parametrize("model,extra,reason", [
+    ("bytedance/seedance-2.5", {}, "needs a provider"),
+    ("dreamina-seedance-2-5-hc", {"aspect": "9:16"}, "only renders"),
+])
+def test_video_named_model_still_requires_a_connected_compatible_route(
+        client, harness, session, provider, model, extra, reason):
+    said = _err(_call(client, _cred(harness, session), "generate_video",
+                      {"model": model, "prompt": "rain", "seconds": 6, **extra}))
+    assert model in said and reason in said
+    assert _calls == []
+
+
+def test_video_named_image_route_is_checked_after_the_input_is_resolved(client, harness, session, provider):
+    med = asyncio.run(app._media_store(session, "image", PNG_1PX, {}))
+    tok = _cred(harness, session)
+    said = _err(_call(client, tok, "generate_video",
+                      {"model": "bytedance/seedance-2.5", "prompt": "animate", "seconds": 6,
+                       "from_image": med["media_id"]}))
+    # the mistake is said as what it is: a text-only model asked to start from a picture
+    assert "bytedance/seedance-2.5 makes video from text only here; it cannot start from an image." in said
+    assert "The models listed for image_to_video are kling-v3, kling-v2-6;" in said
+    assert "nothing was charged" in said and _calls == []
+    out = _ok(_call(client, tok, "generate_video",
+                    {"model": "kling-v2-6", "prompt": "animate", "seconds": 6,
+                     "from_image": med["media_id"]}))
+    assert out["model"] == "kling-v2-6" and out["capability"] == "image_to_video"
+    body = _calls[-1]["body"]
+    assert body["model"] == "kling-v2-6" and body["image"] == base64.b64encode(PNG_1PX).decode()
+
+
+def test_video_named_model_survives_reload_and_a_failed_poll(client, harness, session, provider):
+    tok = _cred(harness, session)
+    out = _ok(_call(client, tok, "generate_video",
+                    {"model": "kling-v2-6", "prompt": "rain", "seconds": 6}))
+    jid = out["job_id"]
+    tid = next(iter(provider.tasks))
+    provider.queue_poll(tid, httpx.Response(200, json={"data": {"status": "FAILURE", "message": "render failed"}}))
+    _due(jid)
+    failed = _ok(_call(client, tok, "check_jobs", {"job_ids": [jid]}))["jobs"][0]
+    assert failed["status"] == "failed"
+    assert failed["model"] == failed["requested_model"] == "kling-v2-6"
+    assert failed["provider"] == "tokenrouter"
+    assert len([c for c in _calls if c["url"].endswith("/video/generations")]) == 1
+
+
+def test_a_named_models_billed_failure_never_advances_the_chain(client, harness, session, provider):
+    """The open-source chain advances ONCE after a billed failure (_media_job_resubmit). A job whose
+    request named its model must not: the next model would be the silent substitution the caller
+    ruled out. The same failure on an unnamed job still advances, so the name is what stops it."""
+    tok = _cred(harness, session)
+    named = _ok(_call(client, tok, "generate_video", {"model": "kling-v2-6", "prompt": "rain", "seconds": 6}))
+    tid = next(iter(provider.tasks))
+    provider.queue_poll(tid, httpx.Response(200, json={"data": {"status": "FAILURE", "message": "render failed"}}))
+    _due(named["job_id"])
+    row = _ok(_call(client, tok, "check_jobs", {"job_ids": [named["job_id"]]}))["jobs"][0]
+    submits = [c["body"]["model"] for c in _calls if c["url"].endswith("/video/generations")]
+    assert submits == ["kling-v2-6"] and row["status"] == "failed" and row["model"] == "kling-v2-6"
+    assert "kling-v2-6 was the model this request named, so no other model was tried" in row["error"]
+    assert "1 model has now billed" in row["error"]
+    job = asyncio.run(app._media_job_get(named["job_id"]))
+    assert job["model"] == "kling-v2-6" and [a.get("billed") for a in job["attempts"]] == [True]
+    # the contrast: the same billed failure on a job that named nothing takes the chain's next model once
+    app._media_quarantine.clear()
+    _calls.clear()
+    auto = _ok(_call(client, tok, "generate_video", {"prompt": "rain", "seconds": 6}))
+    first = auto["model"]
+    tid2 = [t for t in provider.tasks if t != tid][-1]
+    provider.queue_poll(tid2, httpx.Response(200, json={"data": {"status": "FAILURE", "message": "render failed"}}))
+    _due(auto["job_id"])
+    _ok(_call(client, tok, "check_jobs", {"job_ids": [auto["job_id"]]}))
+    models = [c["body"]["model"] for c in _calls if c["url"].endswith("/video/generations")]
+    assert len(models) == 2 and models[0] == first and models[1] != first
+
+
+@needs_ffmpeg
+def test_video_named_model_completes_through_the_provider_and_job_store(client, harness, session, provider):
+    provider.video_bytes = _mp4(1.0)
+    tok = _cred(harness, session)
+    out = _ok(_call(client, tok, "generate_video",
+                    {"model": "kling-v2-6", "prompt": "rain", "seconds": 6}))
+    _due(out["job_id"])
+    done = _ok(_call(client, tok, "check_jobs", {"job_ids": [out["job_id"]]}))["jobs"][0]
+    assert done["status"] == "succeeded" and done["bytes"] == len(provider.video_bytes)
+    assert done["model"] == done["requested_model"] == "kling-v2-6"
+    assert done["provider"] == "tokenrouter"
+    assert len([c for c in _calls if c["url"].endswith("/video/generations")]) == 1
+
+
+def test_video_discovery_lists_models_and_parameter_specific_refusals(client, harness, provider):
+    caps = {c["name"]: c for c in _ok(_call(client, _cred(harness), "list_capabilities",
+                                          {"seconds": 1, "aspect": "9:16"}))["capabilities"]}
+    video = caps["image_to_video"]
+    assert video["checked_parameters"] == {"seconds": 1, "aspect": "9:16"}
+    assert not video["available"]
+    models = {m["model"]: m for m in video["models"]}
+    assert set(models) == {"kling-v3", "kling-v2-6"}
+    for row in models.values():
+        assert not row["available"] and "refuses a 1 s render" in row["reason"]
+        assert row["provider"] == "tokenrouter" and row["limits"]["accepts_input_image"]
+        assert row["verification"]
+    seedance = next(m for m in caps["text_to_video"]["models"] if m["model"] == "bytedance/seedance-2.5")
+    assert not seedance["available"] and "needs a provider" in seedance["reason"]
+    assert _calls == []
+
+
+@pytest.mark.parametrize("blocked", ["disabled", "quarantined"])
+def test_video_discovery_and_named_submit_agree_on_policy_and_health(
+        client, harness, session, provider, monkeypatch, blocked):
+    if blocked == "disabled":
+        monkeypatch.setattr(media_plane, "_policy", {"text_to_video": {"disabled": ["kling-v2-6"]}})
+    else:
+        app._media_quarantine["kling-v2-6"] = time.time() + 900
+    tok = _cred(harness, session)
+    caps = _ok(_call(client, tok, "list_capabilities"))["capabilities"]
+    models = next(c for c in caps if c["name"] == "text_to_video")["models"]
+    choice = next(m for m in models if m["model"] == "kling-v2-6")
+    assert not choice["available"]
+    said = _err(_call(client, tok, "generate_video",
+                      {"model": "kling-v2-6", "prompt": "rain", "seconds": 6}))
+    assert choice["reason"] in said and _calls == []
+
+
+@pytest.mark.parametrize("named", ["claude-sonnet-5-5", "openai/gpt-image-1-mini", "gpt-image-1-mini"])
+def test_a_video_model_name_reaches_only_video_candidates_never_another_model(
+        client, harness, session, provider, named):
+    """A video request can name only its capability's own candidates: a chat model, or another
+    capability's model, is refused like any unknown name, with nothing bought, nothing substituted
+    and the name that was sent never repeated."""
+    said = _err(_call(client, _cred(harness, session), "generate_video",
+                      {"model": named, "prompt": "rain", "seconds": 6}))
+    assert said.startswith("The requested video model is not listed for text_to_video.")
+    assert named not in said and "nothing was charged" in said and _calls == []
+
+
+@pytest.mark.parametrize("how", ["policy", "excluded", "unavailable"])
+def test_a_video_model_switched_off_or_stood_down_is_refused_by_name_without_echo(
+        client, harness, session, provider, monkeypatch, how):
+    """A model the operator switched off (policy) or the catalog stood down (excluded, unavailable) is
+    still a listed id, so a request naming it resolves to the id and is refused by the same walk an
+    automatic request takes: the walk's own reason, no render bought, no other model tried, and the
+    caller's spelling never echoed, only the catalog's id."""
+    if how == "policy":
+        monkeypatch.setattr(media_plane, "_policy", {"text_to_video": {"disabled": ["kling-v2-6"]}})
+        reason = "kling-v2-6 is switched off on this instance"
+    else:
+        doc = copy.deepcopy(json.loads(Path(media_plane._CATALOG_PATH).read_text()))
+        for c in doc["capabilities"]["text_to_video"]["candidates"]:
+            if c["model"] == "kling-v2-6":
+                c.update({"status": how, "reason": "measured: it renders nothing"})
+        monkeypatch.setattr(media_plane, "catalog", lambda: doc)
+        reason = ("kling-v2-6 is excluded: measured: it renders nothing" if how == "excluded"
+                  else "measured: it renders nothing")
+    tok = _cred(harness, session)
+    said = _err(_call(client, tok, "generate_video",
+                      {"model": " KLING-V2-6 ", "prompt": "rain", "seconds": 6}))
+    assert reason in said and "KLING" not in said and _calls == []
+    choice = next(m for m in next(c for c in _ok(_call(client, tok, "list_capabilities"))["capabilities"]
+                                  if c["name"] == "text_to_video")["models"] if m["model"] == "kling-v2-6")
+    assert not choice["available"] and reason in choice["reason"]
+
+
+def test_named_model_aliases_are_unique_and_qualified_ids_are_exact(monkeypatch):
+    monkeypatch.setattr(media_plane, "capability", lambda cap: {"candidates": [
+        {"model": "vendor-a/video"}, {"model": "vendor-b/video"}, {"model": "vendor-c/unique"}]})
+    assert app._media_named_model("text_to_video", "video") == ""
+    assert app._media_named_model("text_to_video", "wrong/unique") == ""
+    assert app._media_named_model("text_to_video", "unique") == "vendor-c/unique"
+    assert app._media_named_model("text_to_video", " VENDOR-A/VIDEO ") == "vendor-a/video"
+
+
+def test_an_unlisted_video_model_is_refused_with_the_input_it_takes(monkeypatch):
+    caps = {"text_to_video": [{"model": "vendor-a/text-only"}, {"model": "both"}],
+            "image_to_video": [{"model": "vendor-b/image-only"}, {"model": "both"}]}
+    monkeypatch.setattr(media_plane, "capability", lambda cap: {"candidates": caps.get(cap, [])})
+    said = app._media_unlisted_video_model("text_to_video", "image-only")
+    assert said.startswith("vendor-b/image-only makes video only from an image here; pass from_image")
+    assert "The models listed for text_to_video are vendor-a/text-only, both;" in said
+    said = app._media_unlisted_video_model("image_to_video", "VENDOR-A/TEXT-ONLY")
+    assert said.startswith("vendor-a/text-only makes video from text only here; it cannot start from an image.")
+    said = app._media_unlisted_video_model("image_to_video", "<script>")
+    assert said.startswith("The requested video model is not listed for image_to_video.") and "<script>" not in said
+    assert said.endswith("Nothing was generated and nothing was charged.")
+    caps.clear()
+    assert "No model is listed for image_to_video on this deployment." in app._media_unlisted_video_model(
+        "image_to_video", "kling-v3")
+
+
 def test_the_chain_reports_the_model_that_actually_ran(client, harness, session, provider):
     """The owner's preferred model is rank 1 and broken. It is tried, it fails at submit, and the
     model reported is the one that took the job."""

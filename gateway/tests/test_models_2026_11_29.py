@@ -3,7 +3,8 @@ aggregators' own lists (OpenRouter's and Vercel's /v1/models, TokenRouter's publ
 models join, each a candidate placed beside its closest sibling, to be measured; grok-build-0.1 leaves
 (xAI ended it on 2026-11-19); OpenRouter's names for grok-4.20, muse-wonder-1.0 and qwen3.8-max are the
 ones it lists; the retiring models stay, with their announced dates beside the catalog. GLM-5.4 is not
-added: Z.ai has no API for it yet. No default changed."""
+added: Z.ai has no API for it yet (it was added on 2026-12-03, once Z.ai opened one: test_models_2026_12_03.py).
+No default changed."""
 from __future__ import annotations
 
 import re
@@ -58,7 +59,8 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                          "tokenrouter": "seed-2-0-lite-260428"}),
     "seed-2.0-mini": ("step-3.7-flash", {"openrouter": "bytedance-seed/seed-2.0-mini",
                                          "tokenrouter": "seed-2-0-mini-260428"}),
-    "step-5-preview": ("step-3.7-flash", {"openrouter": "stepfun/step-5-preview", "vercel": "stepfun/step-5-preview"}),
+    # OpenRouter listed stepfun/step-5-preview until 2026-12-03 (it lists stepfun/step-5 since); Vercel still does
+    "step-5-preview": ("step-3.7-flash", {"vercel": "stepfun/step-5-preview"}),
 }
 # Every provider with a table of its own here; harnessrouter's is the hosted list, read at run time.
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
@@ -173,8 +175,8 @@ def test_an_aggregator_that_does_not_list_one_holds_it_in_its_no_channel_set():
     for m, (_, slugs) in NEW.items():
         assert (m in gw._TOKENROUTER_NO_CHANNEL) == ("tokenrouter" not in slugs), m
         assert (m in gw._VERCEL_NO_CHANNEL) == ("vercel" not in slugs), m
-        assert m not in gw._OPENROUTER_NO_CHANNEL
-    assert not gw._OPENROUTER_NO_CHANNEL
+        assert (m in gw._OPENROUTER_NO_CHANNEL) == ("openrouter" not in slugs), m
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview"}
 
 
 def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
@@ -256,12 +258,14 @@ def test_the_retiring_models_stay_with_their_dates_beside_the_catalog():
         assert m in gw._MODEL_ORDER and _bases(m), m
 
 
-def test_glm_5_4_is_not_added_and_the_note_says_why():
-    assert not any("glm-5.4" in t for t in gw._VENDOR_MODELS.values())
-    assert "glm-5.4" not in gw._MODEL_ORDER
+def test_glm_5_4_was_not_added_that_day_and_the_note_says_why():
+    """Not on 2026-11-29: Z.ai served it in its GLM Coding Plan only. Z.ai opened it on its API on 2026-12-02 and
+    it joined on 2026-12-03 (test_models_2026_12_03.py); the day's note stays, with that date after it."""
     src = _src()
     assert "GLM-5.4 (Z.ai, 2026-11-23) is not added: Z.ai serves it in its GLM Coding Plan only" in src
     assert "(https://docs.z.ai/guides/llm/glm-5.4, read 2026-11-29)" in src
+    assert "It was added on 2026-12-03, once Z.ai opened it on its API" in src
+    assert "glm-5.4" not in NEW
 
 
 def test_grok_build_0_1_is_gone_everywhere():
