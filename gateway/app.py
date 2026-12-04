@@ -18865,6 +18865,13 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     providers = await _media_providers()
     prov = providers.get(str(job.get("provider") or ""))
     if not cand or not prov:
+        # NOTHING TO CHECK IT WITH: the model it was started on left the catalog, or the connection
+        # it was started on was removed or lost its key. Put off a minute, as before, in case that is
+        # a blip. But this exit never asked the job's age, so such a job stayed "running" for good,
+        # re-saved every minute by the sweeper, its placeholder rendering forever (on the hosted
+        # service, four videos for 16 hours). Past the age every job gets, it ends.
+        if (now * 1000 - float(job.get("created_at") or 0)) / 1000.0 > media_plane.JOB_MAX_S:
+            return await _media_job_unreadable(job, "model" if not cand else "key")
         job["next_poll_at"] = int((now + 60) * 1000)
         await _media_job_save(job)
         return job
@@ -18960,6 +18967,35 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
     return job
 
 
+#: Why a render that could no longer be checked was ended (`_media_job_unreadable`), as the agent reads it.
+_MEDIA_UNREADABLE = {
+    "model": "the model it was started with is no longer offered",
+    "key": "the connection it was started with is no longer available",
+}
+
+
+async def _media_job_unreadable(job: dict, why: str) -> dict:
+    """End a job that nothing can check any more, once it is past the age every job gets.
+
+    `why` is "model" (the model it ran on left the catalog) or "key" (the connection it was started
+    on was removed or lost its key). Like an age-out, this is a render the provider took: a submit
+    that answered 200 is the only evidence there is that it billed, so the attempt is written down as
+    billed, on the provider it ran on, and its cost is banked. The words are the ones every billed
+    failure ends in (`_media_billed_out`), so they name whose account may have been charged.
+
+    Unlike an age-out, the model is NOT stood down: nothing says it failed, only that this deployment
+    lost the means to ask. Its placeholder is failed, so the canvas and the agent stop waiting.
+    """
+    reason = f"This render could no longer be checked, because {_MEDIA_UNREADABLE[why]}"
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), reason,
+                  str(job.get("provider") or ""), stand_down=False)
+    job.update({"status": "failed", "error": _media_billed_out(reason, job["attempts"])})
+    print(f"[media] ended {job.get('id')}: it could no longer be checked ({why})", flush=True)
+    await _media_job_save(job)
+    await _media_element_failed(job)
+    return job
+
+
 def _media_candidate(cap: str, model: str, provider: str = "") -> dict | None:
     """The catalog entry a job ran on. One model can be served by two providers (the Gemini image models through
     Vercel and through the relay), so the job's own provider decides between them; without one, the first entry, as
@@ -19037,7 +19073,8 @@ async def _media_land_payload(job: dict, payload) -> bool:
         return False
 
 
-def _media_billed(job: dict, model: str, usd: float, err: str, provider: str) -> None:
+def _media_billed(job: dict, model: str, usd: float, err: str, provider: str,
+                  stand_down: bool = True) -> None:
     """Write down that a candidate BILLED and gave us nothing: the attempt, the stand-down, and
     the money.
 
@@ -19049,11 +19086,16 @@ def _media_billed(job: dict, model: str, usd: float, err: str, provider: str) ->
     `provider` is the one the render ran on, written on the attempt here, where it is known: the
     sentence that ends the request names whose account each billed attempt may have charged
     (`_media_billed_out`), and by then the job may have moved on to another provider's model.
+
+    `stand_down=False` is for the one render that billed and that nothing says FAILED: a job ended
+    because it could no longer be checked (`_media_job_unreadable`). Its model did nothing wrong,
+    so it is not switched off for every other request.
     """
     job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True,
                                            "provider": provider})
     job["attempts_json"] = json.dumps(job["attempts"])
-    _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
+    if stand_down:
+        _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
     # Banked BEFORE the next candidate overwrites `usd`. A render that billed and failed is money
     # the session spent, and the job ends at `failed`, so the succeeded-sum never sees it.
     job["billed_usd"] = round(float(job.get("billed_usd") or 0.0) + float(usd or 0.0), 6)
