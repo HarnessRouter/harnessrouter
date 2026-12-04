@@ -830,8 +830,9 @@ def test_v38_a_200_with_no_task_id_does_not_walk_the_whole_video_chain(client, k
     assert res.get("isError") is True, res
     assert len(submits) <= app._MEDIA_MAX_ADVANCES + 1, (
         f"ONE generate_video CALL BOUGHT {len(submits)} 200-ANSWERS: {submits}")
-    assert "charged" not in _text(res) or "billed" in _text(res).lower(), (
+    assert "nothing was charged" not in _text(res).lower(), (
         f"models billed and the agent was told nothing was charged: {_text(res)}")
+    assert "may have charged your TokenRouter account for both attempts" in _text(res), _text(res)
 
 
 def test_v38b_a_200_whose_body_is_not_an_object_does_not_walk_the_image_chain(client, kit,

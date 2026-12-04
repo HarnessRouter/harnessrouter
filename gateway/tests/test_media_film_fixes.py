@@ -243,8 +243,10 @@ def test_a_paid_render_whose_file_never_came_down_ends_at_its_age_limit_as_bille
     assert job["status"] == "failed" and job["last_poll"] == "fetch_failed"
     assert "never finished" not in job["error"], job["error"]
     assert job["error"].startswith("the finished file could not be fetched")
-    assert "1 model has now billed" in job["error"]
-    assert job["attempts"] == [{"model": "kling-v3", "error": "the finished file could not be fetched", "billed": True}]
+    assert job["error"].endswith("— the render failed. TokenRouter may have charged your TokenRouter account for "
+                                 "the attempt. Nothing further was bought; ask again if you want another attempt.")
+    assert job["attempts"] == [{"model": "kling-v3", "error": "the finished file could not be fetched", "billed": True,
+                                "provider": "tokenrouter"}]
     assert job["billed_usd"] == 0.56
     job = ended["finished_never"]
     assert job["status"] == "failed" and job["error"] == "The provider never finished this render."

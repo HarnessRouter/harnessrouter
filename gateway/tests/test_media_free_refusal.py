@@ -155,7 +155,8 @@ def test_a_vercel_error_that_reports_a_cost_is_billed_as_before(monkeypatch):
     a cost is billed, stood down, banked, and the chain buys its one next model."""
     assert media_plane.refused_unbilled(_cand("image_to_video", SEEDANCE, "vercel"), _error(cost=0.51)) is False
     out, seen = _poll(monkeypatch, _error(cost=0.51), stub_billable=False)
-    assert out["attempts"][0] == {"model": SEEDANCE, "error": out["attempts"][0]["error"], "billed": True}
+    assert out["attempts"][0] == {"model": SEEDANCE, "error": out["attempts"][0]["error"], "billed": True,
+                                  "provider": "vercel"}
     assert "may contain real person" in out["attempts"][0]["error"]
     assert SEEDANCE in app._media_quarantine and out["billed_usd"] == 0.51254
     submits = [u for _m, u in seen["requests"][1:]]
