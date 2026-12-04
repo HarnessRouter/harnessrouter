@@ -1806,14 +1806,16 @@ def test_a_duration_a_model_measurably_refuses_is_not_offered_to_it(cap):
         assert media_plane.can_serve(cand, {"seconds": 6}) == ""
 
 
-def test_music_is_one_candidate_that_holds_no_credential_to_be_one():
-    """The music chain is ONE candidate — the model the owner chose — and the key that reaches it
+def test_music_is_the_owners_model_first_and_holds_no_credential_to_be_one():
+    """The music chain starts with the model the owner chose, and the key that reaches it
     is not in this file. It never was: when this candidate was stood down for a free-tier plan the
     same assertion held, and it is the one that must survive the candidate becoming available."""
     cap = media_plane.capability("text_to_music")
-    assert len(cap["candidates"]) == 1
+    # TWO candidates now: a deployment's own ElevenLabs first, then ElevenLabs Music through Vercel, so a film has a
+    # score without anyone connecting ElevenLabs (test_media_film_fixes).
+    assert [(c["model"], c["provider"]) for c in cap["candidates"]] == [("elevenlabs/music-v1", "elevenlabs"),
+                                                                         ("elevenlabs/music-v2", "vercel")]
     only = cap["candidates"][0]
-    assert only["model"] == "elevenlabs/music-v1" and only["provider"] == "elevenlabs"
     assert not only.get("status"), "the music candidate is stood down again"
     # Nothing that looks like a credential, for EITHER provider's key shape.
     blob = json.dumps(media_plane.catalog()).lower()
@@ -2031,6 +2033,16 @@ def test_music_is_made_by_a_music_model_and_never_by_a_speech_one(client, harnes
     assert [c["url"] for c in _calls] == [f"{EL}/music"]
     assert media_plane.capability("text_to_music")["instead"], \
         "the substitution warning was deleted with the refusal it used to be attached to"
+
+
+def test_music_asked_for_with_no_length_is_thirty_seconds_long(client, harness, session, provider):
+    """A music model told no length chooses its own (ElevenLabs Music through Vercel made 180 s, priced by the second),
+    so generate_music always names one: thirty seconds, a short film's score, unless the caller says."""
+    _calls.clear()
+    out = _ok(_call(client, _cred(harness, session), "generate_music", {"prompt": "a warm score"}))
+    assert out["status"] == "succeeded"
+    assert [c["body"] for c in _calls if c["url"] == f"{EL}/music"] == [{"prompt": "a warm score",
+                                                                       "music_length_ms": 30000}]
 
 
 def test_speech_reads_the_line_it_was_given_and_says_so(client, harness, session, provider):
@@ -3202,29 +3214,47 @@ def test_switching_the_media_server_off_stops_its_jobs_and_switching_it_on_resum
     assert asyncio.run(app._media_job_get(jid))["status"] == "succeeded"
 
 
-def test_one_tool_call_buys_at_most_one_fallback_render(client, harness, session, provider):
-    """A transient failure fetching the FINISHED file is not a reason to render the whole chain.
+def test_one_tool_call_buys_one_render_while_its_finished_file_will_not_come_down(
+        client, harness, session, provider, monkeypatch):
+    """A transient failure fetching the FINISHED file is not a reason to render anything again.
 
     `_media_job_billable_failure` promised to advance EXACTLY ONCE; it advanced once per POLL, and
     there is a poll after every advance. Measured with the CDN 503ing on an otherwise-fine render:
     one generate_video walked all six models, $1.96 of list price, and the agent was told nothing.
+
+    The render is finished and paid for, so it is not failed at all while its file is being fetched:
+    the job stays open, check_jobs says so ("do not order it again"), and nothing else is bought.
+    Its own age limit ends it, and then the money is counted.
     """
-    provider.video_bytes = _mp4(1.0)
+    monkeypatch.setattr(app, "_MEDIA_FETCH_PAUSE_S", 0, raising=False)
+    # Refused at submit, which is free, so the render lands on a model with a measured price.
+    provider.fail["dreamina-seedance-2-5-hc"] = (400, {"message": "no"})
     provider.cdn_status = 503
     tok = _cred(harness, session)
     jid = _ok(_call(client, tok, "generate_video", {"prompt": "one shot", "seconds": 6}))["job_id"]
-    for _ in range(10):
-        if asyncio.run(app._media_job_get(jid))["status"] != "running":
-            break
+    for _ in range(5):
         _due(jid)
         asyncio.run(app._media_sweep())
-    submits = [c for c in _calls if c["url"].endswith("/video/generations")]
-    assert len(submits) <= 2, ("one call bought "
-                               f"{len(submits)} renders: {[c['body'].get('model') for c in submits]}")
+
+    def paid() -> list[str]:
+        return [c["body"].get("model") for c in _calls if c["url"].endswith("/video/generations")
+                and c["body"].get("model") != "dreamina-seedance-2-5-hc"]
+
     job = asyncio.run(app._media_job_get(jid))
-    assert job["status"] == "failed"
-    # And the money is counted. The budget guard summed only SUCCEEDED jobs, so a session that
-    # burned the whole chain read as $0.00 and the cap never fired.
+    assert paid() == [job["model"]], f"one call bought {paid()}"
+    assert job["status"] == "running" and job["last_poll"] == "fetch_failed"
+    assert job["next_poll_at"] > time.time() * 1000, "due later, never polled again at once"
+    row = _ok(_call(client, tok, "check_jobs", {"job_ids": [jid]}))["jobs"][0]
+    assert row["status"] == "running" and "Do not order it again" in row["note"]
+
+    # Past its age limit it ends, and the money is counted. The budget guard summed only SUCCEEDED
+    # jobs, so a session that burned the whole chain read as $0.00 and the cap never fired.
+    monkeypatch.setattr(media_plane, "JOB_MAX_S", 0)
+    _due(jid)
+    asyncio.run(app._media_sweep())
+    job = asyncio.run(app._media_job_get(jid))
+    assert job["status"] == "failed" and "never finished" in job["error"]
+    assert paid() == [job["model"]]
     assert asyncio.run(app._media_spend(session)) >= 0.28
 
 

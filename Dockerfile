@@ -94,10 +94,14 @@ RUN set -eux; \
 # the gateway learns a clip's real duration and how the assembled film's length is checked against
 # the timeline it was cut from. Built without it, the media server reports export unavailable and
 # refuses honestly — every clip is still downloadable on its own — rather than degrading silently.
+# The fonts draw a film's words (a title, an end line): DejaVu Sans Bold for Latin text, which
+# ffmpeg already pulls in and is named so it cannot drop out, and Noto Sans CJK Bold for Chinese,
+# Japanese and Korean (about 93 MB). Without them an export with words in it refuses and says why.
 ARG WITH_MEDIA=1
 RUN set -eux; \
     if [ "$WITH_MEDIA" = "1" ]; then \
       apt-get update -y && apt-get install -y --no-install-recommends ffmpeg \
+        fonts-dejavu-core fonts-noto-cjk \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
