@@ -19289,6 +19289,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             # driver adds them to it, so nothing on this box reads a workspace file for them.
             # stream_usage: the planning pipelines inside ViMax's tools call the model through a client
             # of their own, and a streamed call of theirs would otherwise carry no usage to count.
+            _git_exclude(cwd, vimax_backend.OWN_FILES, "ViMax's own working tree and state, never the task's output")
             cmd = vimax_backend.build(req.provider, auth, model, req.prompt, cwd, env,
                                       relay=lambda base, key: _hermes_relay_route(base, key, stream_usage=True),
                                       driver_cmd=_driver_cmd,

@@ -454,6 +454,12 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     else:
         out.update(subtype="success", is_error=False, result=answer)
     save_history(cwd, sid, loop.history)
+    # However the turn ended: a film stopped half way has pictures and clips that were paid for.
+    try:
+        import vimax_products
+        vimax_products.publish(cwd)
+    except Exception:  # noqa: BLE001 — a copy that failed costs the person a file in a list, never the turn's result
+        pass
     emit(out)
     return out
 

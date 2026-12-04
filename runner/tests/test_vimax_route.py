@@ -112,6 +112,9 @@ def test_a_turn_that_takes_a_question_is_told_so_and_ends_at_the_question(tmp_pa
     src = inspect.getsource(rs._start_turn)
     branch = src.split('backend == "vimax"')[1].split("elif backend")[0]
     assert "input_requests=bool(req.input_requests)" in branch
+    # ViMax's own trees are kept off what a turn produced, before the turn is built
+    assert "_git_exclude(cwd, vimax_backend.OWN_FILES" in branch
+    assert branch.index("_git_exclude(") < branch.index("vimax_backend.build(")
     assert "vimax" in rs._ASKING_BASES
     import vimax_tools
     assert rs._is_ask_tool(vimax_tools.ASK_SHOWN) and not rs._is_ask_tool(vimax_tools.ASK)

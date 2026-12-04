@@ -145,6 +145,41 @@ def test_a_tool_call_is_one_tool_use_and_one_tool_result_with_its_id(tmp_path):
     assert json.loads((tmp_path / ".vimax" / "todo.json").read_text(encoding="utf-8"))   # ViMax's own tool ran
 
 
+def test_what_a_film_has_for_the_person_is_in_films_when_the_turn_ends(tmp_path):
+    """Whatever ViMax's working tree holds for a person is copied out (vimax_products.py), and ViMax's
+    own records are not. The tree is written here as a render leaves it."""
+    session = tmp_path / ".working_dir" / "20261204-a-film" / "idea2video"
+    session.mkdir(parents=True)
+    (session / "final_video.mp4").write_bytes(b"the film")
+    (session / "story.txt").write_text("a story", encoding="utf-8")
+    (session.parent / "render_status.json").write_text("{}", encoding="utf-8")
+    _, result = turn(tmp_path, Script("Here it is."))
+    assert result["subtype"] == "success"
+    out = tmp_path / "films" / "20261204-a-film"
+    assert (out / "idea2video" / "final_video.mp4").read_bytes() == b"the film"
+    assert (out / "idea2video" / "story.txt").is_file() and not (out / "render_status.json").exists()
+
+
+def test_a_turn_that_was_stopped_still_hands_over_what_was_made(tmp_path):
+    shot = tmp_path / ".working_dir" / "20261204-a-film" / "idea2video" / "scene_0" / "shots" / "0"
+    shot.mkdir(parents=True)
+    (shot / "first_frame.png").write_bytes(b"a frame that was paid for")
+    _, result = turn(tmp_path, Script(30.0, "never said"), timeout_seconds=1.2)
+    assert result["subtype"] == "incomplete" and result["reason"] == "timeout"
+    assert (tmp_path / "films" / "20261204-a-film" / "idea2video" / "scene_0" / "shots" / "0" / "first_frame.png").is_file()
+
+
+def test_a_copy_that_fails_never_costs_the_turn_its_result(tmp_path, monkeypatch):
+    import vimax_products
+
+    def broken(_cwd):
+        raise RuntimeError("the disk is full")
+
+    monkeypatch.setattr(vimax_products, "publish", broken)
+    _, result = turn(tmp_path, Script("Done."))
+    assert result["subtype"] == "success" and result["result"] == "Done."
+
+
 def test_a_failed_tool_call_is_an_error_result_and_the_turn_goes_on(tmp_path):
     llm = Script(("call", "read_file", {"path": "../outside.txt"}), "I could not read it.")
     events, result = turn(tmp_path, llm)

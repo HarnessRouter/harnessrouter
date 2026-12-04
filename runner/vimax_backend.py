@@ -45,6 +45,12 @@ DRIVER = str(pathlib.Path(__file__).with_name("vimax_driver.py"))
 _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let a trailing newline through
 # ViMax's own switches a harness's environment must not carry into the turn: its shell tool is off on
 # this base, and a second key would be sent to whatever address a workspace file names.
+# ViMax's own trees in the workspace, which the runner keeps off the list of what a turn produced
+# (server.py _git_exclude): its working tree, where a film's files lie among the records ViMax keeps
+# for itself, and its session index, plan and memory. They stay in the session and ride its
+# checkpoint. What of a film is for the person is copied out to `films/` by the driver
+# (vimax_products.py), and that is what a turn hands back.
+OWN_FILES = [".working_dir/", ".vimax/"]
 _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "VIMAX_VIDEO_API_KEY",
             "VIMAX_EMBEDDING_API_KEY", "VIMAX_RERANKER_API_KEY")
 

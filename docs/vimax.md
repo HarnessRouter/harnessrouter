@@ -90,7 +90,20 @@ default for an idea is 3 to 5 shots.
 
 - **Sessions.** ViMax keeps its own state (its session index, its plan, what it rendered) in
   the task's workspace, under `.vimax/` and `.working_dir/`. It rides the normal checkpoint, so
-  a second turn remembers the first and a film can be changed in a later turn.
+  a second turn remembers the first and a film can be changed in a later turn. Those two folders
+  are ViMax's own and are not among the files a turn hands back.
+- **What a film leaves.** When a turn ends, however it ended, the driver copies what a person
+  would look at into `films/<ViMax's session name>/`, in ViMax's own layout
+  (`runner/vimax_products.py`):
+  - the film (`final_video.mp4`), every clip, every picture (portraits, the candidates a frame
+    was chosen among, the frames), and any transition video;
+  - what was written on the way: `story.txt`, `script.json`, `storyboard.json`,
+    `characters.json` and each shot's `shot_description.json`.
+
+  ViMax's records of its own run stay where they are (`render_status.json`, `selection.json`,
+  the selector's output, the camera tree, the portraits' registry). A scene's own cut of a
+  one-scene film is left out, since the film is the same thing. A turn that renders nothing
+  copies nothing, and a file ViMax writes again is copied again.
 - **Instructions.** The harness's instructions are added to the system prompt ViMax builds, as
   one more part of it.
 - **ViMax's own tools** are offered as they ship, apart from the shell tool and the novel
@@ -122,8 +135,9 @@ default for an idea is 3 to 5 shots.
   the 15 pictures of the measured film.
 - A render shows in the trace as one tool call until it ends. The measured film's turn took 531
   seconds, most of it inside that one call.
-- The film and the pictures and clips it was cut from are in the workspace under
-  `.working_dir/`, with ViMax's own state beside them.
+- A turn hands back at most 25 files (`HARNESS_RESP_MAX_FILES`), the newest first. The measured
+  film of two shots leaves 24. A longer film leaves more: the film itself is always among those
+  handed back, and the rest are in the workspace under `films/`.
 
 ## Verification
 
@@ -131,7 +145,7 @@ The base's tests:
 
 ```sh
 python -m pytest runner/tests/test_vimax_route.py runner/tests/test_vimax_backend.py \
-  runner/tests/test_vimax_media_relay.py
+  runner/tests/test_vimax_media_relay.py runner/tests/test_vimax_products.py
 python -m pytest gateway/tests/test_vimax_catalog.py gateway/tests/test_vimax_media_attach.py
 ```
 
