@@ -17719,9 +17719,8 @@ def _uhp_message(e: HTTPException) -> str:
 # `harness-hosted-` prefix is still what makes the entry offerable, and `rec["harness"] == hid` is
 # still what stops one harness addressing another's canvas.
 #
-# THE AGENT NEVER NAMES A MODEL. It asks for a capability; media_plane walks that capability's
-# ordered candidate list and the tool reports which model actually ran. Four video models are
-# listed and two are broken, which is exactly why.
+# Without a named model the capability's ordered chain chooses. Video callers may instead name
+# a model from list_capabilities; that model runs or the request is refused, never substituted.
 #
 # THE CANVAS IS OWNED BY THIS SERVER, not by the session workspace. Hosted, the gateway cannot
 # durably write a live sandbox's workspace mid-turn — `_checkpoint` replaces the whole tarball from
@@ -18135,10 +18134,15 @@ def _media_billed_out(err: str, billed: int) -> str:
 
 
 def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
-                     turn_billed: int) -> str:
+                     turn_billed: int, instead: str = "") -> str:
     """What the agent is told when a walk ended with no media. One builder for every way it can
     end, so "nothing was charged" — the one sentence an agent must never be told wrongly —
     survives on exactly the paths where it is true, and so does the advice that follows it.
+
+    `instead`: the model this request would use had it named none, when it named one that cannot
+    run. The named model is still never swapped for it (a named model is the model that runs, or a
+    refusal), but the agent is told how to get the render without asking a person to connect
+    anything when leaving the model out is enough.
     """
     if billed:
         return _media_billed_out("; ".join(reasons), billed)
@@ -18155,11 +18159,47 @@ def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
         return (f"{'; '.join(reasons)} — this request has made the {_MEDIA_MAX_SUBMITS} attempts "
                 f"it is allowed and none of them produced anything. Nothing was generated and "
                 f"nothing was charged. Ask again if you want the remaining models tried.")
+    if instead:
+        return (f"{'; '.join(reasons)}.\nNothing was generated and nothing was charged.\n"
+                f"The model this request named can't be used here. Leave the model out and {instead} "
+                f"makes it.")
     return media_plane.refusal(cap, reasons)
 
 
+def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
+    """Video choices for these parameters, checked by the same resolver as a real submit.
+
+    This is a read: no provider calls or renders. Availability is parameter-specific, and a
+    named model still goes through the resolver again when submitted because health can change.
+    """
+    candidates = [c for c in media_plane.capability(cap).get("candidates") or []
+                  if isinstance(c, dict) and c.get("model")]
+    models = {str(c["model"]) for c in candidates}
+    rows = []
+    seen: set[str] = set()
+    for entry in candidates:
+        model = str(entry["model"])
+        if model in seen:
+            continue
+        seen.add(model)
+        chosen, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
+                                              exclude=models - {model})
+        cand = chosen or entry
+        row = {"model": model, "provider": str(cand.get("provider") or ""),
+               "available": bool(chosen), "limits": media_plane.limits_of(cand),
+               "verification": str(cand.get("verification") or "unverified")}
+        if chosen:
+            usd = media_plane.estimated_usd(chosen)
+            if usd is not None:
+                row["estimated_usd_per_unit"] = usd
+        else:
+            row["reason"] = "; ".join(skipped) or "This model is not available for this request."
+        rows.append(row)
+    return rows
+
+
 async def _media_chain(cap: str, params: dict, providers: dict,
-                       budget: _MediaBudget) -> tuple[dict, str, object, dict, dict]:
+                       budget: _MediaBudget, only: str = "") -> tuple[dict, str, object, dict, dict]:
     """Walk the capability's chain until one candidate actually runs. Returns the tally of what
     the walk cost along with what it produced, because the job that comes out of it has to carry
     the spend forward.
@@ -18178,7 +18218,10 @@ async def _media_chain(cap: str, params: dict, providers: dict,
     change and no cost. The money that goes with either answer is the budget's, in `_media_call`.
     """
     tally: dict = {"attempts": [], "billed_usd": 0.0}
-    tried: set[str] = set()
+    # `only`: a caller that named its model gets that model or a refusal, never another one in its
+    # place; every other candidate of the capability is left out of the walk.
+    tried: set[str] = ({str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+                        if isinstance(c, dict)} - {only}) if only else set()
     while True:
         cand, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
                                             exclude=tried)
@@ -18202,7 +18245,12 @@ async def _media_chain(cap: str, params: dict, providers: dict,
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
     billed = sum(1 for a in tally["attempts"] if a.get("billed"))
-    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed),
+    instead = ""
+    if only and not billed and stopped == "chain":
+        # what the task would have used with no model named: offered in words, never run in its place
+        alt, _skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine, exclude={only})
+        instead = str((alt or {}).get("model") or "")
+    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed, instead),
                         tally["attempts"], float(tally["billed_usd"]))
 
 
@@ -18722,6 +18770,47 @@ def _media_candidate(cap: str, model: str) -> dict | None:
     return None
 
 
+def _media_named_model(cap: str, model: str) -> str:
+    """The catalog's id for a model a request names for this capability, by its full id or its bare
+    one (after the vendor's prefix); "" when the capability has no such candidate."""
+    want = str(model or "").strip().lower()
+    bare = want.rsplit("/", 1)[-1]
+    models = {str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+              if isinstance(c, dict) and c.get("model")}
+    exact = [mid for mid in models if mid.lower() == want]
+    if len(exact) == 1:
+        return exact[0]
+    # Only an unqualified name may abbreviate a vendor prefix, and only without ambiguity.
+    # A misspelled qualified id must never resolve to a different vendor's same bare name.
+    matches = [mid for mid in models if mid.lower().rsplit("/", 1)[-1] == bare] if "/" not in want else []
+    return matches[0] if len(matches) == 1 else ""
+
+
+def _media_unlisted_video_model(cap: str, model: str) -> str:
+    """The refusal for a video model a request names that `cap` does not list. Nothing has run.
+
+    When the name is the OTHER video capability's model, the refusal says which input that model
+    takes, because that is the mistake being made (a text-only model asked to start from a
+    picture). It names the capability's own models so the agent can choose without another call.
+    What the caller sent is never echoed back: only a catalog id is, and only once one matched."""
+    other = "text_to_video" if cap == "image_to_video" else "image_to_video"
+    known = _media_named_model(other, model)
+    if known and cap == "image_to_video":
+        head = f"{known} makes video from text only here; it cannot start from an image."
+    elif known:
+        head = f"{known} makes video only from an image here; pass from_image to use it."
+    else:
+        head = f"The requested video model is not listed for {cap}."
+    choices = list(dict.fromkeys(
+        str(c.get("model")) for c in media_plane.capability(cap).get("candidates") or []
+        if isinstance(c, dict) and c.get("model")))
+    listed = (f" The models listed for {cap} are {', '.join(choices)}; list_capabilities says which of "
+              "them can take this request." if choices
+              else f" No model is listed for {cap} on this deployment.")
+    return (head + listed + " Leave model out for automatic selection. "
+            "Nothing was generated and nothing was charged.")
+
+
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
     return {k: v for k, v in params.items() if k not in ("image", "image_mime")}
@@ -18783,7 +18872,15 @@ async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget)
     `_media_call`; this only decides whether one is worth trying.
     """
     _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err)
-    if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
+    named = str((job.get("params") or {}).get("requested_model") or "")
+    if named:
+        # A NAMED model is the model that runs, or the job fails. The chain never advances to
+        # another model in its place, here any more than at submit: a fallback render here would be
+        # exactly the silent substitution the caller ruled out by naming it (hosted PR 418).
+        err = _media_billed_out(f"{err or 'the render failed upstream'}; {named} was the model "
+                                f"this request named, so no other model was tried",
+                                int(job.get("advances") or 0) + 1)
+    elif int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
         job["advances"] = int(job.get("advances") or 0) + 1
         if await _media_job_resubmit(job, budget):
             return True
@@ -18858,7 +18955,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
 
 
 async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
-                          entry_id: str, budget: _MediaBudget, shot: str = "") -> dict:
+                          entry_id: str, budget: _MediaBudget, shot: str = "", only: str = "") -> dict:
     """Resolve the chain, start the work, and record a job. A refusal leaves no vertex behind when
     nothing ran — but a walk that BOUGHT renders and delivered none of them is not nothing, and
     what it spent is written down before the refusal goes back.
@@ -18869,11 +18966,15 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
     """
     providers = await _media_providers()
     try:
-        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget)
+        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only)
     except _MediaNoModel as e:
         await _media_walk_spend(cap, params, hid, sid, org, entry_id, e)
         raise
     attempts = tally["attempts"]
+    if only:
+        # Kept with the job's parameters, AFTER the walk: it belongs to the job (a reload, check_jobs and
+        # the billed-failure rule read it), never to the provider's request.
+        params = {**params, "requested_model": only}
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
            "entry": entry_id, "capability": cap,
@@ -19001,19 +19102,30 @@ async def _start_media_sweep() -> None:
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
-                     "to, and roughly what a unit costs. CALL THIS FIRST, before planning "
+                     "to, its limits and roughly what a unit costs. Video capabilities also list "
+                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
-     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+     "inputSchema": {"type": "object", "properties": {
+                         "seconds": {"type": "number", "minimum": 1, "maximum": 15},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                     "additionalProperties": False}},
 
     {"name": "generate_video",
      "description": ("Start one shot rendering. Returns a job id immediately — a clip takes about "
-                     "four minutes. Submit every shot you have planned, place them all straight "
+                     "four minutes. Optionally name a model from list_capabilities: that model "
+                     "runs or the tool refuses; it never substitutes another model. Submit every "
+                     "shot you have planned, place them all straight "
                      "away, then call check_jobs once. Never submit one clip and wait for it."),
      "inputSchema": {"type": "object", "required": ["prompt", "seconds"],
                      "additionalProperties": False,
                      "properties": {
+                         "model": {"type": "string", "minLength": 1, "maxLength": 200,
+                                   "description": ("A model id from list_capabilities for this "
+                                                   "capability. With from_image, choose from "
+                                                   "image_to_video. Omit for automatic selection.")},
                          "prompt": {"type": "string", "maxLength": 2000,
                                     "description": "What the shot shows. One shot, not a script."},
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15,
@@ -19348,7 +19460,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                             **({} if ok else {"reason": "This deployment cannot assemble video — "
                                                         "ffmpeg is not installed."})})
                 continue
-            probe = {"seconds": 6} if cap_name.endswith("_video") else {}
+            video = cap_name in ("text_to_video", "image_to_video")
+            probe = {"seconds": float(args.get("seconds", 6))} if video else {}
+            if video and args.get("aspect"):
+                probe["aspect"] = str(args["aspect"])
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
@@ -19356,6 +19471,9 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             row = {"name": cap_name, "available": bool(cand),
                    "model": str(cand.get("model")) if cand else None,
                    "limits": media_plane.limits_of(cand) if cand else {}}
+            if video:
+                row["models"] = _media_video_models(cap_name, probe, providers)
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
             usd = media_plane.estimated_usd(cand) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
@@ -19426,12 +19544,19 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 return _tool_text(str(e), True)
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
+        only = ""
+        if name == "generate_video" and "model" in args:
+            # Resolved AFTER the input, so a model is checked against the capability the request
+            # actually is (a picture makes it image_to_video).
+            only = _media_named_model(cap, str(args["model"]))
+            if not only:
+                return _tool_text(_media_unlisted_video_model(cap, str(args["model"])), True)
         try:
             # The budget is opened HERE, around the whole generation, because it belongs to the
             # call and not to the walk: the synchronous shapes bill inside `_media_generate` too.
             async with _media_budget_for(sid) as budget:
                 job = await _media_generate(cap, params, hid, sid, org, entry_id, budget,
-                                            shot=str(args.get("shot") or ""))
+                                            shot=str(args.get("shot") or ""), only=only)
         except _MediaNoModel as e:
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
@@ -19440,6 +19565,9 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
         if name == "generate_video":
+            out["provider"] = str(job.get("provider") or "")
+            if only:
+                out["requested_model"] = only
             out["seconds"] = params["seconds"]
             allowed = cand.get("durations_s")
             if allowed:
@@ -19525,6 +19653,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     print(f"[media] advance {jid}: {type(e).__name__}", flush=True)
                 row = {"job_id": jid, "status": job.get("status"),
                        "capability": job.get("capability"), "model": job.get("model")}
+                if job.get("capability") in ("text_to_video", "image_to_video"):
+                    row["provider"] = str(job.get("provider") or "")
+                    if (job.get("params") or {}).get("requested_model"):
+                        row["requested_model"] = job["params"]["requested_model"]
                 if job.get("status") == "running" and job.get("last_poll") == "unknown":
                     # The known background-response race. Said plainly, because a model
                     # that reads an empty record as failure throws away a render that is
