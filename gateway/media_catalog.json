@@ -387,6 +387,74 @@
       "$order": "Ordered by latency, not by prestige: an image here is almost always a FRAME on the way to a video, so a 91-second model at the head of the chain turns a four-shot storyboard into six minutes of waiting.",
       "candidates": [
         {
+          "model": "google/gemini-3.1-flash-lite-image",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": false,
+          "quota_measured": true,
+          "usd": 0.034,
+          "price": "Google's list through Vercel AI Gateway: $0.034 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
+          "measured": "verified end to end 2026-12-04 on the hosted service through Vercel AI Gateway: chat/completions answered 200 with one image in message.images and usage.cost ($0.0340045 for one text-to-image, a 1024px JPEG).",
+          "verification": "verified"
+        },
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": false,
+          "quota_measured": true,
+          "usd": 0.039,
+          "price": "Google's list through Vercel AI Gateway: $0.039 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
+          "measured": "Same route as its edit, verified 2026-12-04 on the hosted service (image_to_image); text alone not rendered separately.",
+          "verification": "inferred"
+        },
+        {
+          "model": "bytedance/seedream-5.5",
+          "provider": "vercel",
+          "shape": "image-generation",
+          "params": [
+            "prompt",
+            "n",
+            "size"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image"
+          ],
+          "accepts_input_image": false,
+          "resolution": "1152x2048",
+          "sizes_verified": [
+            "1152x2048"
+          ],
+          "quota_measured": true,
+          "usd": 0.035,
+          "price": "Vercel lists $0.02 up to 2.6 MP and $0.035 above; quoted at $0.035 before the call. Vercel reports the render's own cost as providerMetadata.gateway.cost.",
+          "measured": "verified end to end 2026-12-04 on the hosted service: images/generations 1152x2048 answered 200 with b64_json (4.5 MB).",
+          "verification": "verified"
+        },
+        {
           "model": "openai/gpt-image-1-mini",
           "provider": "vercel",
           "shape": "image-generation",
@@ -404,7 +472,9 @@
           "resolution": "1024x1024",
           "latency_s": 20.0,
           "measured": "verified e2e 2026-08-16 against the live gateway on the Future HR key: the EXISTING image-generation shape works unchanged here, because /v1/images/generations is what it already posts. Returned b64_json which decoded to a 1,286,643 byte PNG, 1024x1024.",
-          "verification": "verified"
+          "verification": "verified",
+          "status": "excluded",
+          "reason": "Vercel AI Gateway answers model_not_found for openai/gpt-image-1-mini (probed 2026-12-04); its image list no longer carries it"
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
@@ -556,7 +626,9 @@
           ],
           "output_mime": "image/png",
           "accepts_input_image": true,
-          "verification": "verified"
+          "verification": "verified",
+          "status": "excluded",
+          "reason": "TokenRouter answers 200 with no image and bills for it since 2026-12-03, and a billed empty ends the request, so it stands down; served through Vercel AI Gateway instead (2026-12-04)"
         },
         {
           "model": "openai/gpt-5-image-mini",
@@ -639,6 +711,52 @@
       "unit": "image",
       "$warning": "NOTHING IN THIS CAPABILITY WAS VERIFIED \u2014 no image-input call was ever made. Ordering mirrors text_to_image. The build task for this tool is: verify each candidate with one call before the tool is enabled.",
       "candidates": [
+        {
+          "model": "google/gemini-2.5-flash-image",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "image"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": true,
+          "quota_measured": true,
+          "usd": 0.039,
+          "price": "Google's list through Vercel AI Gateway: $0.039 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
+          "measured": "verified end to end 2026-12-04 on the hosted service through Vercel AI Gateway: chat/completions answered 200 with one image in message.images and usage.cost for an edit from a starting picture ($0.0395457, the picture kept).",
+          "verification": "verified"
+        },
+        {
+          "model": "google/gemini-3.1-flash-lite-image",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "image"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": true,
+          "quota_measured": true,
+          "usd": 0.034,
+          "price": "Google's list through Vercel AI Gateway: $0.034 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
+          "measured": "Its text-to-image verified 2026-12-04 on the same route; an edit not rendered separately.",
+          "verification": "inferred"
+        },
         {
           "model": "google/gemini-3.1-flash-lite-image",
           "provider": "tokenrouter",

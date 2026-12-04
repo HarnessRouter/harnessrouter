@@ -1437,14 +1437,24 @@ def provider_said(doc) -> str:
 
 
 def usage_usd(doc) -> float | None:
-    """A cost the provider reported inline (mai-image-2.5 does). Measured, so it may be believed;
-    absent otherwise, and never estimated."""
+    """A cost the provider reported inline: usage.cost (mai-image-2.5; Vercel's chat completions, which carry the Gemini
+    image models), else Vercel's providerMetadata.gateway.cost (its images API, Seedream). Measured, so it may be
+    believed; absent otherwise, and never estimated. A bool, a negative or a non-number is no figure."""
     if not isinstance(doc, dict):
         return None
     u = doc.get("usage")
-    if isinstance(u, dict) and isinstance(u.get("cost"), (int, float)):
+    if isinstance(u, dict) and isinstance(u.get("cost"), (int, float)) and not isinstance(u.get("cost"), bool):
         return float(u["cost"])
-    return None
+    meta = doc.get("providerMetadata")
+    gw = meta.get("gateway") if isinstance(meta, dict) else None
+    cost = gw.get("cost") if isinstance(gw, dict) else None
+    if cost is None or isinstance(cost, bool):
+        return None
+    try:
+        v = float(cost)
+    except (TypeError, ValueError):
+        return None
+    return v if v >= 0 and math.isfinite(v) else None
 
 
 # ── verifying what came back is media ─────────────────────────────────────────────
