@@ -18675,15 +18675,21 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
 
     Server-side is the point: the scene is mutated in the store, not in a browser reacting to a
     stream, so a clip cannot go missing because nobody had the canvas tab open when it landed.
+
+    The placeholder is found by the element id the job names OR by the job id the placeholder
+    carries (`_media_holds_job`). The copy of the job that lands is not always one that holds the
+    element id: a film is cut from the copy its export started with, whose element id is empty,
+    so a film placed while it was being cut said "running" for good after it landed.
     """
     eid = str(job.get("element_id") or "")
-    if not eid:
-        return
-    sid = str(job["session"])
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
+        return                  # no canvas to look in, or nothing to look for on it
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") != eid:
+            if not _media_holds_job(el, eid, jid):
                 continue
             m = media_plane.media_of(el)
             m.update({"status": "ready", "mediaId": rec["media_id"], "model": job.get("model"),
@@ -18703,10 +18709,10 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
                 el["link"] = _media_url(str(job.get("harness") or ""),
                                         str(job.get("entry") or "mcp.media"), sid,
                                         rec["media_id"])
-            return None
         return None
 
-    await _media_scene_touch(sid, mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
 
 
 async def _media_job_bind(seen: dict, eid: str) -> None:
@@ -18744,18 +18750,44 @@ async def _media_job_bind(seen: dict, eid: str) -> None:
             await _media_element_failed(job)
 
 
+def _media_holds_job(el: dict, eid: str, jid: str) -> bool:
+    """Is this element the job's placeholder: the one the job names, or one that names the job.
+
+    Both, because the copy of a job that lands or fails may not hold the element id the bind
+    wrote: a film is cut from its export's own copy, whose element id is empty. The placeholder
+    itself always carries its job's id (`media_plane.media_element` writes `jobId`)."""
+    if eid and el.get("id") == eid:
+        return True
+    return bool(jid) and str(media_plane.media_of(el).get("jobId") or "") == jid
+
+
+async def _media_scene_holds(sid: str, eid: str, jid: str) -> bool:
+    """Does the scene hold this job's placeholder? Read before the locked write, so a render
+    nobody placed (or whose placeholder was taken off the canvas) never writes the scene: a write
+    is one more revision and one more chance to cross an edit the agent is making. A read that
+    fails answers yes, so the locked write reads again and decides."""
+    try:
+        scene = await _media_scene_read(sid)
+    except Exception:  # noqa: BLE001
+        return True
+    return any(_media_holds_job(el, eid, jid) for el in (scene or {}).get("elements") or [])
+
+
 async def _media_element_failed(job: dict) -> None:
     eid = str(job.get("element_id") or "")
-    if not eid:
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
         return
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") == eid:
+            if _media_holds_job(el, eid, jid):
                 media_plane.media_of(el).update({"status": "failed"})
         return None
 
-    await _media_scene_touch(str(job["session"]), mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
 
 
 async def _media_job_live(job: dict) -> bool:
