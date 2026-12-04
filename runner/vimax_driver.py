@@ -88,6 +88,15 @@ def _emit(ev: dict) -> None:
     print(json.dumps(ev, default=str), flush=True)
 
 
+def _emitter(out):
+    """An emit that writes to `out` whatever sys.stdout is when it is called. ViMax points sys.stdout
+    at a sink for as long as a pipeline runs (vimax_adapters._suppress_pipeline_output), and that is
+    when a film's pictures and clips are asked for: their rows, printed to sys.stdout, were never seen."""
+    def emit(ev: dict) -> None:
+        print(json.dumps(ev, default=str), file=out, flush=True)
+    return emit
+
+
 # ── the conversation, between turns ───────────────────────────────────────────────────────────
 def history_path(cwd: pathlib.Path, sid: str) -> pathlib.Path:
     return cwd / ".harness" / "vimax" / sid / "history.json"
@@ -503,9 +512,10 @@ def main(argv: list[str] | None = None) -> int:
 async def _run_and_leave(job: dict) -> dict:
     """The turn, and then out: a pipeline still running in a thread would hold the interpreter until
     it finished, long after the result was written and the runner's grace had passed."""
-    result = await _run(job, _emit, started=_STARTED)
+    out = sys.stdout                    # the turn's own, taken before ViMax can point the name elsewhere
+    result = await _run(job, _emitter(out), started=_STARTED)
     if result.get("subtype") == "incomplete":
-        sys.stdout.flush()
+        out.flush()
         os._exit(0)
     return result
 

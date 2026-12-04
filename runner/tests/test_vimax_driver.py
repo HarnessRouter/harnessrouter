@@ -430,6 +430,25 @@ def test_the_job_comes_from_the_environment_and_a_crash_is_a_failed_turn(tmp_pat
     assert last["type"] == "result" and last["is_error"] is True and last["reason"] == "harness_error"
 
 
+def test_what_is_emitted_while_vimax_has_stdout_pointed_at_a_sink_still_reaches_the_turn(monkeypatch, capsys):
+    """ViMax redirects sys.stdout for as long as a pipeline runs, which is when a film's pictures and
+    clips are asked for. Measured 2026-12-04: none of their rows was in the trace."""
+    import contextlib
+    import io
+
+    async def run(job, emit, started=None):
+        emit({"type": "system", "subtype": "before"})
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "media_1"}]}})
+        return {"type": "result", "subtype": "success"}
+
+    monkeypatch.setattr(drv, "_run", run)
+    assert asyncio.run(drv._run_and_leave({}))["subtype"] == "success"
+    lines = [json.loads(x) for x in capsys.readouterr().out.strip().splitlines()]
+    assert [x["type"] for x in lines] == ["system", "assistant"]
+    assert lines[1]["message"]["content"][0]["id"] == "media_1"
+
+
 # ── the driver as the runner starts it: a process, ViMax's own client, a provider that is a stub ──
 class Provider:
     """OpenAI chat completions, as much as ViMax's client uses: answers each call from a script.
