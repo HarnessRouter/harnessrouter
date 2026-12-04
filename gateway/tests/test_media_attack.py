@@ -1027,14 +1027,20 @@ def test_v38g_a_walk_that_billed_and_delivered_nothing_is_in_the_session_spend(c
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 
 @needs_ffmpeg
-def test_v39_a_dead_socket_on_a_resolvable_cdn_does_not_poll_for_ever(client, kit, hostile):
+def test_v39_a_dead_socket_on_a_resolvable_cdn_does_not_poll_for_ever(client, kit, hostile,
+                                                                     monkeypatch):
     """THE FETCH, not the resolver. Only the resolver-failure INPUT was closed last round; the
     mechanism was never touched. `_media_fetch` is wrapped in `except media_plane.MediaError` and
     httpx raises its own class, so any CDN host that resolves and then refuses the socket escapes
     the poll BEFORE next_poll_at is bumped and before the age check — and every caller swallows
     it. Production polls every ten seconds: one provider poll CARRYING THE KEY plus one CDN fetch,
     for ever, presenting to the person as a placeholder that never resolves and never errors.
+
+    A refused socket may pass, and the render behind it is finished and paid for, so the job is
+    not failed on it: each poll asks a bounded number of times, the job is due LATER (backed off),
+    and its own age limit ends it with a sentence.
     """
+    monkeypatch.setattr(app, "_MEDIA_FETCH_PAUSE_S", 0, raising=False)
     hid = _launch(client, kit)
     sid = _session(hid)
     hostile.video_bytes = _mp4()
@@ -1055,9 +1061,14 @@ def test_v39_a_dead_socket_on_a_resolvable_cdn_does_not_poll_for_ever(client, ki
         fetches.append(len([c for c in hostile.calls if c["host"] == "cdn.provider.example"])
                        - before)
     job = asyncio.run(app._media_job_get(jid))
-    assert job["status"] != "running", (
-        f"five sweeps and the job is still running; fetches per sweep {fetches}, "
+    assert all(n <= app._MEDIA_FETCH_TRIES for n in fetches), f"fetches per sweep {fetches}"
+    assert job["status"] != "running" or job["next_poll_at"] > time.time() * 1000, (
+        f"five sweeps and the job is due again at once; fetches per sweep {fetches}, "
         f"next_poll_at {job['next_poll_at']}, backoff {job['poll_backoff_s']}")
+    monkeypatch.setattr(media_plane, "JOB_MAX_S", 0)
+    _sweep(jid)
+    job = asyncio.run(app._media_job_get(jid))
+    assert job["status"] == "failed", f"past its age limit the job is still {job['status']}"
     assert job.get("error"), "the job ended with no sentence for the person"
 
 

@@ -18455,9 +18455,49 @@ async def _media_fetch(url: str) -> bytes:
     refused = await _provider_url_check(url)
     if refused:
         raise media_plane.MediaEmpty(refused)
+    host = urllib.parse.urlsplit(url).hostname or "-"
+    for attempt in range(1, _MEDIA_FETCH_TRIES + 1):
+        try:
+            return await _media_fetch_once(url)
+        except MediaFetchTransient as e:
+            # THE FILE IS FINISHED AND PAID FOR: a connection that broke on the way is asked again,
+            # on a fresh one. Measured on the hosted service: three of six clips of one film failed
+            # for good on one RuntimeError each (the event loop raises it on a pooled connection
+            # the file host has already closed), and the film was cut with three stills. The reason
+            # is logged, scrubbed: never the address, which is signed.
+            print(f"[media] fetch try {attempt}/{_MEDIA_FETCH_TRIES} host={host}: "
+                  f"{_media_fetch_why(e.__cause__ or e)}", flush=True)
+            if attempt == _MEDIA_FETCH_TRIES:
+                raise
+            await asyncio.sleep(_MEDIA_FETCH_PAUSE_S * attempt)
+    raise MediaFetchTransient("the finished file could not be fetched")
+
+
+_MEDIA_FETCH_TRIES = 3
+_MEDIA_FETCH_PAUSE_S = 2.0
+
+
+class MediaFetchTransient(media_plane.MediaEmpty):
+    """The finished file could not be fetched for a reason that may pass: a broken or refused
+    connection, or the file host's 5xx, 408 or 429. The render is done and paid for, so the job
+    stays open and the next poll fetches it again, until the job's own age limit. A 4xx otherwise
+    (an expired or refused address) is not one of these and is not retried."""
+
+
+def _media_fetch_why(e: BaseException) -> str:
+    """A fetch failure's reason for the log: its type and its words, with any address taken out
+    (a file address carries a signature, which is a credential like any other)."""
+    words = re.sub(r"\S*://\S+", "<address>", str(e))[:200]
+    return f"{type(e).__name__}: {words}" if words else type(e).__name__
+
+
+async def _media_fetch_once(url: str) -> bytes:
     buf = bytearray()
     try:
         async with _media_fetch_client().stream("GET", url, timeout=300) as r:
+            if r.status_code >= 500 or r.status_code in (408, 429):
+                raise MediaFetchTransient(f"the finished file could not be fetched "
+                                          f"(HTTP {r.status_code})")
             if r.status_code >= 400:
                 raise media_plane.MediaEmpty(f"the finished file could not be fetched "
                                              f"(HTTP {r.status_code})")
@@ -18478,8 +18518,9 @@ async def _media_fetch(url: str) -> bytes:
         # one provider poll CARRYING THE KEY plus one CDN fetch every ten seconds, presenting to
         # the person as a placeholder that never resolves and never errors. The same rule
         # `_media_call` already holds for the submit — a network failure is a failure with a
-        # sentence, not a crash.
-        raise media_plane.MediaEmpty(
+        # sentence, not a crash. A TRANSIENT one: `_media_fetch` asks again, and a poll that still
+        # has no file leaves the job open for the next poll rather than failing a paid render.
+        raise MediaFetchTransient(
             f"the finished file could not be fetched ({type(e).__name__})") from e
     return bytes(buf)
 
@@ -18727,6 +18768,12 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
         try:
             data = await _media_fetch(payload.url)
             return await _media_job_land(job, data)
+        except MediaFetchTransient:
+            # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
+            # provider again and fetches again, until the job's own age limit; failing it here threw
+            # away a clip that existed, and the next model in the chain was bought in its place.
+            job["last_poll"] = "fetch_failed"
+            return await _media_job_stalled(job, back_off=True)
         except media_plane.MediaError as e:
             status, err = "failed", str(e)
 
@@ -19122,6 +19169,8 @@ async def _start_media_sweep() -> None:
 # Thirteen. Not eighteen: there is no concatenate_audio, no select_background_music and no
 # mix_audio_with_bgm, because set_timeline + export_timeline express all three — and a matcher that
 # cannot report "no match" is how a silent-substitution bug ships.
+_MEDIA_MUSIC_DEFAULT_S = 30
+
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
@@ -19201,8 +19250,9 @@ _MEDIA_MCP_TOOLS = [
                                     "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_music",
-     "description": ("Scored music for a film. Says plainly what is missing if it cannot be made "
-                     "— a speech model is not a substitute and will not be used."),
+     "description": ("Scored music for a film, `seconds` long (30 when not given). Says plainly what "
+                     "is missing if it cannot be made — a speech model is not a substitute and will "
+                     "not be used."),
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False,
                      "properties": {"prompt": {"type": "string", "maxLength": 2000},
                                     "seconds": {"type": "number", "minimum": 1, "maximum": 300}}}},
@@ -19281,7 +19331,10 @@ _MEDIA_MCP_TOOLS = [
                      "`overlays` are layers above the cut: each names the second of the film it "
                      "appears at, so adding one never moves the shots underneath. A layer fills "
                      "the frame unless given a smaller `scale`, and the film stays as long as "
-                     "its shots — a layer running past the end is trimmed."),
+                     "its shots — a layer running past the end is trimmed. A text element on a layer "
+                     "is drawn on the film as white words, centred: at the top (`tl`, `tr`), the middle "
+                     "(`full`, `center`) or the bottom (`bl`, `br`), for its `out_s` seconds (3 when "
+                     "not given)."),
      "inputSchema": {"type": "object", "required": ["shots"], "additionalProperties": False,
                      "properties": {
                          "shots": {"type": "array", "minItems": 1, "maxItems": 40,
@@ -19637,9 +19690,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             # rather than a second sentence kept in step by hand. It exists as a tool at all so
             # that "no music model" is a stated fact and not a missing tool a model works around
             # by reaching for speech.
-            params = {"prompt": str(args.get("prompt") or "")}
-            if args.get("seconds"):
-                params["seconds"] = float(args["seconds"])
+            # ALWAYS A LENGTH: a model told none chooses its own (ElevenLabs Music through Vercel
+            # made 180 s, priced by the second). Thirty seconds, a short film's length, unless the
+            # caller says.
+            params = {"prompt": str(args.get("prompt") or ""),
+                      "seconds": float(args.get("seconds") or _MEDIA_MUSIC_DEFAULT_S)}
             cap = "text_to_music"
         else:
             # THE LINE, AS ASKED FOR. What each model has to be TOLD to make it read that line is
@@ -19794,6 +19849,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     row["status"] = "unknown"
                     row["note"] = ("The provider returned an empty record. This is transient "
                                    "— ask again.")
+                elif job.get("status") == "running" and job.get("last_poll") == "fetch_failed":
+                    # Rendered and paid for; the file did not come down this time. Said, so a
+                    # model does not order the shot again and buy a second render of it.
+                    row["note"] = ("This render is finished; its file is being fetched again. Do not "
+                                   "order it again — ask again in a minute.")
                 if job.get("status") == "succeeded":
                     row.update({"media_id": job.get("media_id"),
                                 "kind": _MEDIA_KIND.get(str(job.get("capability")), "image"),
@@ -20236,25 +20296,7 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                            "start_s": float(a.get("startS") or 0.0),
                            "gain_db": float(a.get("gainDb") or 0.0)})
 
-    # The layers above the cut. A layer whose clip has not landed is refused for the same reason
-    # a shot is: half a film is not a film, and the alternative is exporting it silently missing.
-    overlay_plan: list[dict] = []
-    for i, o in enumerate(tl.get("overlays") or [], 1):
-        m = media_plane.media_of(by_id.get(o.get("elementId")) or {})
-        if not m:
-            continue                       # the layer names something that is not a clip
-        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
-        # yet — the export ran, succeeded, and quietly did not contain them.
-        if m.get("status") != "ready" or not m.get("mediaId"):
-            raise media_plane.ExportRefused(
-                f"Layer {i} is still rendering. Every layer has to have landed before the film "
-                f"can be cut.")
-        o_in, o_out, still = media_plane.shot_window(o, m)
-        overlay_plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out,
-                             "still": still, "start_s": max(0.0, float(o.get("startS") or 0.0)),
-                             "layer": max(1, int(o.get("layer") or 1)),
-                             "pos": str(o.get("position") or "full"),
-                             "scale": float(o.get("scale") or 1.0)})
+    overlay_plan = _media_overlay_plan(scene)
 
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
@@ -20270,6 +20312,43 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                                           int(tl.get("fps") or 30),
                                           str(tl.get("resolution") or "1920x1080")))
     return job
+
+
+def _media_overlay_plan(scene: dict) -> list[dict]:
+    """The layers above the cut, as the export draws them. A layer whose clip has not landed is
+    refused for the same reason a shot is: half a film is not a film, and the alternative is
+    exporting it silently missing.
+
+    WORDS ARE A LAYER TOO. A text element on the timeline is drawn on the film
+    (media_plane.text_layer_filters); it used to be skipped as "not a clip", so a film's title and
+    end line were placed, put on the timeline, and never seen. A layer that is neither a clip nor
+    words is still skipped."""
+    tl = scene.get("timeline") or {}
+    by_id = {e.get("id"): e for e in scene.get("elements") or []}
+    plan: list[dict] = []
+    for i, o in enumerate(tl.get("overlays") or [], 1):
+        el = by_id.get(o.get("elementId")) or {}
+        m = media_plane.media_of(el)
+        common = {"start_s": max(0.0, float(o.get("startS") or 0.0)),
+                  "layer": max(1, int(o.get("layer") or 1)),
+                  "pos": str(o.get("position") or "full"),
+                  "scale": float(o.get("scale") or 1.0)}
+        if not m:
+            words = " ".join(str(el.get("text") or "").split()) if el.get("type") == "text" else ""
+            if words:
+                o_in, o_out, still = media_plane.shot_window(o, {})
+                plan.append({"text": words, "in_s": o_in, "out_s": o_out, "still": still, **common})
+            continue
+        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
+        # yet — the export ran, succeeded, and quietly did not contain them.
+        if m.get("status") != "ready" or not m.get("mediaId"):
+            raise media_plane.ExportRefused(
+                f"Layer {i} is still rendering. Every layer has to have landed before the film "
+                f"can be cut.")
+        o_in, o_out, still = media_plane.shot_window(o, m)
+        plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out, "still": still,
+                     **common})
+    return plan
 
 
 async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
@@ -20302,6 +20381,9 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
+            if o.get("text"):
+                layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
+                continue
             meta = await _media_meta(sid, o["media_id"]) or {}
             data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
                                    kb=BLOB_KB)

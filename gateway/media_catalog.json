@@ -376,7 +376,7 @@
           "usd_per_second": 0.102508,
           "price": "Per rendered second (above), the price quoted before the call.",
           "latency_s": 144.0,
-          "note": "2026-12-04. The starting picture goes as a LINK Seedance fetches, never as bytes: Vercel's image-to-video docs say Seedance requires image URLs, and the start request is capped at 300 KiB. The gateway hands over a signed, encrypted link to a copy of the picture, alive 30 minutes (the gateway's _media_input_link); with no public https address there is no link and the candidate is skipped before any paid call. Wire format as the AI SDK gateway sends it: image {type:url,url,mediaType}, aspectRatio (adaptive = the picture's own shape, sent when no aspect is asked), resolution 480p, duration. Model limits (Vercel docs): 4-30 s, aspects 16:9 4:3 1:1 3:4 9:16 21:9 adaptive, 480p/720p/1080p; this entry offers 4-15 s (the tool's own maximum), 480p and the tool's three aspects. Price: Vercel lists $10.70 per 1M generated tokens, tokens = output s x W x H x fps / 1024 (no tokens for an input picture); the text-to-video entry measured $0.5182759 for a 5.056 s 480p clip, $0.102508/s, which is this entry's rate. Ranked after Kling so automatic selection is unchanged; a request that names the model reaches it.",
+          "note": "2026-12-04. The starting picture goes as a LINK Seedance fetches, never as bytes: Vercel's image-to-video docs say Seedance requires image URLs, and the start request is capped at 300 KiB. The gateway hands over a signed, encrypted link to a copy of the picture, alive 30 minutes (the gateway's _media_input_link); with no public https address there is no link and the candidate is skipped before any paid call. Wire format as the AI SDK gateway sends it: image {type:url,url,mediaType}, aspectRatio adaptive (the picture's own shape, always: asked 9:16 from a first frame, Seedance refused with \"the output ratio follows the first-frame image\"), resolution 480p, duration. Model limits (Vercel docs): 4-30 s, aspects 16:9 4:3 1:1 3:4 9:16 21:9 adaptive, 480p/720p/1080p; this entry offers 4-15 s (the tool's own maximum), 480p and the tool's three aspects. Price: Vercel lists $10.70 per 1M generated tokens, tokens = output s x W x H x fps / 1024 (no tokens for an input picture); the text-to-video entry measured $0.5182759 for a 5.056 s 480p clip, $0.102508/s, which is this entry's rate. Ranked after Kling so automatic selection is unchanged; a request that names the model reaches it.",
           "measured": "verified e2e 2026-12-04 on the hosted service, through an agent's own generate_video calls: a 3 s ask was refused before any call (nothing bought); a 5 s ask from an imported 854x480 PNG ran on bytedance/seedance-2.5 (requested = resolved, provider vercel), Seedance fetched the signed link (1 HEAD + 2 GET), and 273 s later landed a 933,234-byte 5.042 s clip, h264 854x480 24 fps with an aac track; its first frame is the picture (mean absolute difference 2.9/255 at 64x36). Vercel's own cost for that request: $0.5182759.",
           "verification": "verified"
         }
@@ -1041,7 +1041,7 @@
     "text_to_music": {
       "unit": "track",
       "instead": "Do not use generate_speech instead \u2014 it produces conversation, not music.",
-      "$comment": "All 125 TokenRouter entries were searched by name (suno|udio|lyria|musicgen|music|song|melody) and by tag: the only audio-capable models there are the two conversational speech ones. The owner chose ElevenLabs Music direct. ONE candidate, and no key is stored here: it lives in the integrations document as an ordinary provider entry, like every other. This candidate spent a day stood down with `paid_plan_required` and no adapter behind it; both facts are gone because both were fixed, and the entry is otherwise the same entry \u2014 which is the point of leaving a preferred-but-blocked model ranked in place.",
+      "$comment": "All 125 TokenRouter entries were searched by name (suno|udio|lyria|musicgen|music|song|melody) and by tag: the only audio-capable models there are the two conversational speech ones. The owner chose ElevenLabs Music direct, and it is first. ElevenLabs Music v2 through Vercel's AI Gateway follows it, so a deployment with Vercel connected and no ElevenLabs account still has a score. No key is stored here: it lives in the integrations document as an ordinary provider entry, like every other. This candidate spent a day stood down with `paid_plan_required` and no adapter behind it; both facts are gone because both were fixed, and the entry is otherwise the same entry \u2014 which is the point of leaving a preferred-but-blocked model ranked in place.",
       "candidates": [
         {
           "model": "elevenlabs/music-v1",
@@ -1063,6 +1063,32 @@
           "duration_min_s": 3,
           "note": "The endpoint takes NO model id \u2014 `elevenlabs/music-v1` is our name for the candidate, which is what the chain reports, quarantines and prices on. Length is `music_length_ms`, in MILLISECONDS, where every other duration in this file is seconds.",
           "measured": "e2e run 2026-08-15 against the live account, through the ordinary chain: the earlier 402 paid_plan_required is gone (tier `payg`) and POST /v1/music answered 200 with 160541 raw bytes of audio/mpeg \u2014 a 10.031 s mp3 in 5.588 s, for music_length_ms 10000. It HONOURS the length asked for; 10.031 against 10.000 is the encoder's frame alignment, not a model ignoring an argument, so no duration_ignored here. Cost 69 characters of the 64945 budget (provider's own /v1/usage/character-stats, breakdown_type=product_type). The FLOOR is measured too, and by the provider itself: music_length_ms 1000 answers HTTP 422 `Input should be greater than or equal to 3000`, so duration_min_s is 3 and a shorter ask is refused here rather than paid for there. No ceiling is recorded \u2014 nobody has asked for one, and a duration nobody measured is worse than no duration on an endpoint that bills. No `usd`: this account is metered in characters and a dollar figure would be one somebody invented.",
+          "verification": "verified"
+        },
+        {
+          "model": "elevenlabs/music-v2",
+          "provider": "vercel",
+          "shape": "vercel-music",
+          "params": [
+            "prompt",
+            "duration"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "audio"
+          ],
+          "format": "mp3",
+          "output_mime": "audio/mpeg",
+          "latency_s": 40,
+          "duration_min_s": 3,
+          "duration_max_s": 300,
+          "quota_measured": true,
+          "usd_per_second": 0.0025,
+          "price": "Per generated second (above), Vercel's list for ElevenLabs Music v2, the price quoted before the call. Measured 2026-12-04: 15.05 s cost $0.0376, 10.03 s $0.0251, 180.04 s $0.4501.",
+          "note": "Through Vercel's speech endpoint, not ElevenLabs' own: POST /v4/ai/speech-model with the model in the ai-model-id header. The length is providerOptions.elevenlabs.musicLengthMs, in MILLISECONDS; `music_length_ms` (the direct endpoint's spelling) is ignored. Told no length it makes 180 s, so the length is always sent and a call without one is refused before anything is paid for; generate_music asks for 30 s when not told.",
+          "measured": "verified 2026-12-04 on the hosted service through Vercel's AI Gateway: {text, outputFormat mp3, providerOptions.elevenlabs.musicLengthMs 15000} answered 200 with base64 audio, an ID3-tagged mp3 that ffprobe reads as 15.046 s. Asked with no length, it made 180.04 s.",
           "verification": "verified"
         }
       ]
