@@ -63,7 +63,8 @@ reason.
 
 ## Limits on spending
 
-A film is paid for by the shot. A clip is priced by its length ([Video models](video-models.md)):
+A film is paid for by the shot, and a turn that rendered says what it asked for and what that was
+estimated at. A clip is priced by its length ([Video models](video-models.md)):
 a `kling-v3` clip of 5 seconds is estimated at 0.56 USD (0.112 USD a second). The one measured film
 had two such clips, so 1.12 USD by that estimate. Its run recorded 3.36 USD, at the 1.68 USD a clip
 the catalogue then gave every length. Its pictures and its model calls were not measured. ViMax's own
@@ -121,6 +122,19 @@ default for an idea is 3 to 5 shots.
     `mcp__harnessrouter__ask_user`.
   - **`write_file`** (File Write in the console). UTF-8 text, inside the workspace only, 1 MiB
     at most. ViMax itself writes JSON files only.
+- **A render's requests are shown.** Each picture and clip asked of the media server is a tool
+  call in the trace, `mcp__media__generate_image` or `mcp__media__generate_video`, opened when the
+  request is sent and closed with the media server's answer (its model, its estimate, the id of
+  what landed) or with the reason it failed. A video's row says what ViMax wanted it for: its
+  scene, its shot, and whether it is a clip or a transition. Asking after a job is not shown.
+  - These rows count against the harness's step budget like any tool call. By ViMax's code, a
+    film asks for three portraits for each character, two candidate frames for each shot and a
+    clip for each shot: 15 requests for the measured film of two shots, which was rendered
+    before the rows existed, so the count on a live film is not measured yet. The default
+    budget is 400 steps; a budget set below what a film needs stops the render part way, with
+    what was already made kept and paid for.
+  - When the turn ends it says how many pictures and videos it asked for and the sum of the media
+    server's estimates for them. An estimate is the catalogue's, not a bill.
 - **Skills are not used.** ViMax reads none, and a turn names the skills it ran without.
 - **Environments are not mounted.** The base says so (`environment_unsupported`).
 
@@ -133,8 +147,11 @@ default for an idea is 3 to 5 shots.
   not been looked at.
 - ViMax draws three portraits for everything it takes for a character, objects included: 9 of
   the 15 pictures of the measured film.
-- A render shows in the trace as one tool call until it ends. The measured film's turn took 531
-  seconds, most of it inside that one call.
+- A render is one tool call of ViMax's loop, and the measured film's turn took 531 seconds, most
+  of it inside that call. What the trace shows meanwhile is every picture and clip the driver asks
+  the media server for, each as a tool call of its own: see
+  [Sessions, tools and skills](#sessions-tools-and-skills). The steps between them (the script,
+  the storyboard, choosing a frame) are model calls and are not shown.
 - A turn hands back at most 25 files (`HARNESS_RESP_MAX_FILES`), the newest first. The measured
   film of two shots leaves 24. A longer film leaves more: the film itself is always among those
   handed back, and the rest are in the workspace under `films/`.
@@ -180,3 +197,7 @@ Measured on a self-hosted instance (2026-12-02 and 2026-12-03):
 - `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
   fewer clips than the cap.
 - A film of more than two shots, and what its pictures and model calls cost.
+- The files a film's turn hands back, the rows a render shows and the account a turn gives of
+  what it asked for, on a live film. They are covered by tests.
+- A film of more than one scene, a transition video, and a turn stopped by its step budget part
+  way through a render.

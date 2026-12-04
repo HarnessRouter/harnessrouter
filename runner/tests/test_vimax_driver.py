@@ -282,6 +282,11 @@ def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(
     assert (tmp_path / "still.png").read_bytes() == b"\x89PNG picture"
     assert sent[0] == ("POST", MEDIA["url"], "Bearer hrs_turn") and sent[1][:2] == ("GET", MEDIA["url"] + "/files/med_" + "0" * 16)
     assert "hrs_turn" not in json.dumps(events)
+    # the request is a tool call of the turn, in the stream the runner reads, named as the media server's tools are
+    rows = [e["message"]["content"][0] for e in events if e["type"] in ("assistant", "user")
+            and e["message"]["content"][0]["type"] in ("tool_use", "tool_result")]
+    assert rows[0] == {"type": "tool_use", "id": "media_1", "name": "mcp__media__generate_image", "input": {"prompt": "a lighthouse"}}
+    assert rows[1]["tool_use_id"] == "media_1" and rows[1]["is_error"] is False and len(rows) == 2
     # what it learned is kept beside the conversation, in the session's own folder
     assert (tmp_path / ".harness" / "vimax" / result["session_id"] / "media.json").is_file()
     assert [s["name"] for s in next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"]] == ["local"]
@@ -318,6 +323,58 @@ def test_vimaxs_account_of_its_progress_reaches_the_film_and_nothing_else_of_it_
     events, result = turn(tmp_path, Script("ok"), media=MEDIA)
     assert seen == [("video_clips_start", {"shot_count": 4}), ("video_clip_exists", {}), ("", {})]
     assert result["result"] == "done" and not [e for e in events if "video_clips_start" in json.dumps(e)]
+
+
+def test_a_turn_that_asked_the_media_server_for_anything_says_so_before_its_result(tmp_path, monkeypatch):
+    class Asked:
+        open_rows = ["media_3"]
+
+        def progress(self, stage, metadata):
+            pass
+
+        def account(self):
+            return "This turn asked the media server for 13 pictures and 2 videos."
+
+        def close_open(self):
+            raise AssertionError("the turn was not stopped")
+
+    monkeypatch.setattr(drv, "film_for", lambda *a, **k: Asked())
+    events, result = turn(tmp_path, Script("Here it is."), media=MEDIA)
+    said = [e["text"] for e in events if e.get("subtype") == "notice"]
+    assert said == ["This turn asked the media server for 13 pictures and 2 videos."]
+    assert events[-1] is result or events[-1] == result      # the result is still the last thing said
+
+
+def test_a_turn_that_asked_for_nothing_says_nothing_of_it(tmp_path):
+    events, _ = turn(tmp_path, Script("Hello."), media=MEDIA)
+    assert not [e for e in events if e.get("subtype") == "notice"]
+
+
+def test_a_stopped_turn_closes_the_media_requests_it_had_open(tmp_path, monkeypatch):
+    order: list[str] = []
+
+    class Rendering:
+        def progress(self, stage, metadata):
+            pass
+
+        def account(self):
+            return ""
+
+        def close_open(self):
+            order.append("media rows")
+
+    monkeypatch.setattr(drv, "film_for", lambda *a, **k: Rendering())
+    events: list[dict] = []
+
+    def emit(ev):
+        if ev.get("type") == "user":
+            order.append("the call")
+        events.append(ev)
+
+    job = {"cwd": str(tmp_path), "src": SRC, "model": "m", "prompt": "a film", "media": MEDIA, "timeout_seconds": 1.2}
+    llm = Script(("call", "todo_write", {"items": [{"content": "x", "status": "pending"}]}), 30.0, "never said")
+    result = drv.run_turn(job, emit=emit, llm=llm, started=time.monotonic())
+    assert result["subtype"] == "incomplete" and order == ["the call", "media rows"]     # once, after the tool that had ended
 
 
 def test_image_and_video_generators_are_refused(tmp_path):

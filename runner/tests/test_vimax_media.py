@@ -17,6 +17,8 @@ classes back to its own adapter module, are skipped where ViMax is not installed
       scenes is held against what is left scene by scene
   a clip's price is asked for at the length the clip is asked for
   a transition video is counted by the cap and told apart from the film's clips
+  every picture and clip asked of the media server is a tool call of the turn, opened when it is sent
+      and closed once; a turn that asked for any says how many and what they were estimated at
 """
 import asyncio
 import hashlib
@@ -59,6 +61,7 @@ class Fake:
         self.polls_until_ready = 2
         self.fail_job = ""                           # an error for every clip
         self.usd_per_second: float | None = None     # when set, a video's price is by the length asked about
+        self.says: dict[str, dict] = {}              # what a generation's answer carries besides its job
         self.caps = {"capabilities": [
             {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10], "aspects": ["16:9", "9:16"]}},
             {"name": "image_to_video", "available": True, "limits": {"durations_s": [5, 10]},
@@ -124,13 +127,14 @@ class Fake:
                 if args["aspect"] not in (row["limits"].get("aspects") or []):
                     return self._result(error=f"No model is available for {cap} right now. Nothing was generated and nothing was charged.")
             jid = self._id("mjob_")
+            said = dict(self.says.get(name) or {})                         # what the server adds: its model, its estimate
             if name == "generate_image":
                 med = self._id("med_")
                 self.files[med] = png(self._n) + b"made by the server"     # never the bytes of a test's own picture
                 self.jobs[jid] = {"status": "succeeded", "media_id": med}
-                return self._result({"job_id": jid, "status": "succeeded", "media_id": med})
+                return self._result({"job_id": jid, "status": "succeeded", "media_id": med, **said})
             self.jobs[jid] = {"status": "running", "polls": 0}
-            return self._result({"job_id": jid, "status": "running"})
+            return self._result({"job_id": jid, "status": "running", **said})
         if name == "check_jobs":
             rows = []
             for jid in args["job_ids"]:
@@ -638,6 +642,137 @@ def test_what_was_made_names_no_transition_when_there_was_none(tmp_path):
     with pytest.raises(vm.MediaStopped) as e:
         run(f.image("one more"))
     assert "1 pictures and 0 clips, which are kept" in str(e.value) and "transition" not in str(e.value)
+
+
+# ── what the turn shows of it ─────────────────────────────────────────────────────────────────
+def traced(tmp_path, fake=None):
+    fake = fake or Fake()
+    rows: list[dict] = []
+    f = vm.Film(vm.MediaServer(URL, {"Authorization": f"Bearer {TOKEN}"}, fake.send), tmp_path / "media.json",
+                sleep=no_sleep, trace=rows.append)
+    return f, fake, rows
+
+
+def blocks(rows: list[dict]) -> list[dict]:
+    return [e["message"]["content"][0] for e in rows]
+
+
+def test_a_still_is_shown_as_the_media_servers_tool_call_with_what_was_sent_and_what_came_back(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.says["generate_image"] = {"model": "an-image-model", "estimated_usd": 0.034}
+    run(f.image("a lighthouse at dusk", size="1600x900"))
+    assert [e["type"] for e in rows] == ["assistant", "user"]                # claude's stream-json, as the runner reads it
+    use, got = blocks(rows)
+    assert use == {"type": "tool_use", "id": "media_1", "name": "mcp__media__generate_image",
+                   "input": {"prompt": "a lighthouse at dusk", "size": "1600x900"}}
+    assert got["type"] == "tool_result" and got["tool_use_id"] == "media_1" and got["is_error"] is False
+    said = json.loads(got["content"])
+    assert said["status"] == "succeeded" and said["media_id"] in fake.files
+    assert said["model"] == "an-image-model" and said["estimated_usd"] == 0.034
+    assert TOKEN not in json.dumps(rows)
+
+
+def test_a_clip_is_shown_from_the_request_to_the_landing_and_asking_after_it_is_not(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.polls_until_ready = 4
+    heard = lambda *a: None  # noqa: E731
+    run(f.video("she turns", [saved(tmp_path, "f.png", png(1))],
+                scoped(scoped(heard, scene_idx=0), shot_idx=3, artifact="video_clip")))
+    assert len(fake.called("check_jobs")) == 4 and len(rows) == 2            # no row for a poll, a look at the limits or an upload
+    use, got = blocks(rows)
+    assert use["name"] == "mcp__media__generate_video"
+    sent = fake.called("generate_video")[0]
+    assert use["input"] == {**sent, "for": {"scene_idx": 0, "shot_idx": 3, "artifact": "video_clip"}}
+    assert json.loads(got["content"])["status"] == "succeeded" and got["tool_use_id"] == use["id"]
+
+
+def test_a_row_is_opened_when_its_request_is_sent_and_never_for_one_that_is_not(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.refuse_from = 1
+
+    async def three_at_once():
+        return await asyncio.gather(*[f.image(f"still {i}") for i in range(3)], return_exceptions=True)
+
+    out = run(three_at_once())
+    assert sum(isinstance(o, bytes) for o in out) == 1 and sum(isinstance(o, vm.MediaStopped) for o in out) == 2
+    uses = [b for b in blocks(rows) if b["type"] == "tool_use"]
+    results = [b for b in blocks(rows) if b["type"] == "tool_result"]
+    assert [u["id"] for u in uses] == ["media_1", "media_2"]                 # the third was never sent, so never shown
+    assert {r["tool_use_id"]: r["is_error"] for r in results} == {"media_1": False, "media_2": True}
+    refused = next(r for r in results if r["is_error"])
+    assert "media budget was reached" in refused["content"] and f.open_rows == []
+    for u in uses:                                                           # opened before it was closed, each once
+        at = [i for i, b in enumerate(blocks(rows)) if b.get("id") == u["id"] or b.get("tool_use_id") == u["id"]]
+        assert len(at) == 2 and blocks(rows)[at[0]]["type"] == "tool_use"
+
+
+def test_a_clip_that_could_not_be_made_is_closed_with_the_reason(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.fail_job = "the provider refused the prompt"
+    with pytest.raises(RuntimeError):
+        run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    got = blocks(rows)[-1]
+    assert got["is_error"] is True and "the provider refused the prompt" in got["content"] and f.open_rows == []
+
+
+def test_a_turn_that_is_stopped_closes_what_it_had_shown_as_open(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.polls_until_ready = 10 ** 6                         # a clip that does not land while the test looks
+
+    async def stopped_while_rendering():
+        clip = asyncio.ensure_future(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+        while not fake.called("check_jobs"):
+            await asyncio.sleep(0)
+        clip.cancel()
+        await asyncio.wait({clip})
+        return clip.cancelled()
+
+    assert run(stopped_while_rendering()) is True
+    assert f.open_rows == ["media_1"] and len(rows) == 1     # a cancel is not a failure the row hears of
+    f.close_open()
+    assert blocks(rows)[-1] == {"type": "tool_result", "tool_use_id": "media_1", "is_error": True, "content": "cancelled"}
+    f.close_open()
+    assert len(rows) == 2 and f.open_rows == []              # once
+
+
+def test_the_turn_says_what_it_asked_for_and_what_that_was_estimated_at(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    assert f.account() == ""                                 # a turn that asked for nothing says nothing
+    fake.says = {"generate_image": {"estimated_usd": 0.034}, "generate_video": {"estimated_usd": 0.56}}
+    frame = saved(tmp_path, "f.png", png(1))
+    heard = lambda *a: None  # noqa: E731
+    for i in range(3):
+        run(f.image(f"still {i}"))
+    run(f.video("two shots", [frame], scoped(heard, artifact=vm.TRANSITION)))
+    run(f.video("shot 0", [frame], scoped(heard, artifact="video_clip")))
+    assert f.asked == {"generate_image": 3, "generate_video": 2}
+    assert f.account() == ("This turn asked the media server for 3 pictures and 2 videos (1 of the videos was a "
+                           "transition ViMax drew a frame from). The media server's estimate for them is $1.22.")
+
+
+def test_an_estimate_is_never_made_up_for_what_the_media_server_gave_none_for(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    run(f.image("a still"))
+    assert f.account() == ("This turn asked the media server for 1 picture and 0 videos. "
+                           "The media server gave no estimate of their cost.")
+    fake.says = {"generate_video": {"estimated_usd": 0.56}}
+    run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert f.account() == ("This turn asked the media server for 1 picture and 1 video. The media server's estimate "
+                           "for 1 of them is $0.56; it gave none for the other 1.")
+
+
+def test_a_request_the_media_server_refused_is_not_counted_as_asked(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    fake.refuse_from = 0
+    with pytest.raises(vm.MediaStopped):
+        run(f.image("a still"))
+    assert f.asked == {"generate_image": 0, "generate_video": 0} and f.account() == ""
+
+
+def test_without_a_trace_nothing_is_shown_and_nothing_else_changes(tmp_path):
+    f, fake = film(tmp_path)
+    run(f.image("a still"))
+    assert f.made["images"] == 1 and f.open_rows == []
 
 
 @pytest.mark.parametrize("change", ["no price", "no session", "no count", "odd session"])
