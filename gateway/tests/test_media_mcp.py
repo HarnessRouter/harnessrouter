@@ -753,9 +753,10 @@ def test_video_named_image_route_is_checked_after_the_input_is_resolved(client, 
     said = _err(_call(client, tok, "generate_video",
                       {"model": "bytedance/seedance-2.5", "prompt": "animate", "seconds": 6,
                        "from_image": med["media_id"]}))
-    # the mistake is said as what it is: a text-only model asked to start from a picture
-    assert "bytedance/seedance-2.5 makes video from text only here; it cannot start from an image." in said
-    assert "The models listed for image_to_video are kling-v3, kling-v2-6;" in said
+    # Seedance now starts from a picture (through Vercel). Not connected here, so it is refused by name
+    # before any call, and what automatic selection would use is offered in words, never run.
+    assert "bytedance/seedance-2.5 needs a provider nobody has connected." in said
+    assert "Leave the model out and kling-v3 makes it." in said
     assert "nothing was charged" in said and _calls == []
     out = _ok(_call(client, tok, "generate_video",
                     {"model": "kling-v2-6", "prompt": "animate", "seconds": 6,
@@ -830,11 +831,15 @@ def test_video_discovery_lists_models_and_parameter_specific_refusals(client, ha
     assert video["checked_parameters"] == {"seconds": 1, "aspect": "9:16"}
     assert not video["available"]
     models = {m["model"]: m for m in video["models"]}
-    assert set(models) == {"kling-v3", "kling-v2-6"}
-    for row in models.values():
+    assert set(models) == {"kling-v3", "kling-v2-6", "bytedance/seedance-2.5"}
+    for name in ("kling-v3", "kling-v2-6"):
+        row = models[name]
         assert not row["available"] and "refuses a 1 s render" in row["reason"]
         assert row["provider"] == "tokenrouter" and row["limits"]["accepts_input_image"]
         assert row["verification"]
+    i2v = models["bytedance/seedance-2.5"]          # listed, and said why not here (no Vercel connected)
+    assert not i2v["available"] and i2v["provider"] == "vercel" and i2v["limits"]["accepts_input_image"]
+    assert "needs a provider" in i2v["reason"] and i2v["limits"]["aspects"] == ["16:9", "9:16", "1:1"]
     seedance = next(m for m in caps["text_to_video"]["models"] if m["model"] == "bytedance/seedance-2.5")
     assert not seedance["available"] and "needs a provider" in seedance["reason"]
     assert _calls == []
@@ -1770,10 +1775,11 @@ def test_the_model_that_rejects_an_input_image_is_not_in_the_image_chain():
     rank-1 slot of a capability with NO substitute on a model that cannot do it at all.
 
     Both seedance entries are checked, not just the top one: the Vercel model that now leads
-    text_to_video is text-only too, so the rule has two subjects rather than one.
+    text_to_video is text-only too, so the rule has two subjects rather than one. Its image-to-video
+    entry is a separate one (last in the chain), which takes the picture as a link.
     """
     assert [c["model"] for c in media_plane.capability("image_to_video")["candidates"]] == [
-        "kling-v3", "kling-v2-6"]
+        "kling-v3", "kling-v2-6", "bytedance/seedance-2.5"]
     t2v = media_plane.capability("text_to_video")["candidates"]
     textonly = [c for c in t2v if c["model"] in ("dreamina-seedance-2-5-hc",
                                                  "bytedance/seedance-2.5")]
