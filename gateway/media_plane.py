@@ -1516,6 +1516,24 @@ def usage_usd(doc) -> float | None:
     return v if v >= 0 and math.isfinite(v) else None
 
 
+def refused_unbilled(cand: dict, doc) -> bool:
+    """Whether this poll answer is a render the provider REFUSED before making it, and charged nothing for.
+
+    Vercel ends a video render its provider turned away as `status: error`, with the provider's own sentence beside it
+    (Seedance's "the input image may contain real person", or "the output ratio follows the first-frame image"), and
+    its usage log carries those requests at $0 or not at all. Read as a render that billed, each one stood the model
+    down for every caller of this gateway, banked an estimate nobody spent and told the agent it had been charged.
+
+    True only for the Vercel video shape, only for `error` (the one ending measured free: `failed`, `cancelled` and
+    the rest keep the billed path until one is measured), and only when the answer reports no cost above nothing. A
+    reported cost means it billed, whatever the status says."""
+    if str(cand.get("shape")) != "vercel-video" or not isinstance(doc, dict):
+        return False
+    if str(doc.get("status") or "").lower() != "error":
+        return False
+    return not usage_usd(doc)
+
+
 # ── verifying what came back is media ─────────────────────────────────────────────
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png", "png"),

@@ -18762,10 +18762,13 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             headers={**poll.headers, **media_plane.auth_headers(prov)},
             json=poll.body if poll.body is not None else None,
             timeout=media_plane.POLL_TIMEOUT_S)
-        status, payload, err, progress = media_plane.read_poll(cand, r.status_code,
-                                                               _media_doc(r, r.content))
+        doc = _media_doc(r, r.content)
+        status, payload, err, progress = media_plane.read_poll(cand, r.status_code, doc)
+        # A render the provider turned away before making it, and charged nothing for. Decided off
+        # the same answer the status came from, so the two cannot disagree about one poll.
+        refused = status == "failed" and media_plane.refused_unbilled(cand, doc)
     except Exception:  # noqa: BLE001 — a poll that did not answer is unknown, never failed
-        status, payload, err, progress = "unknown", None, "", ""
+        status, payload, err, progress, refused = "unknown", None, "", "", False
 
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
@@ -18782,7 +18785,10 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             status, err = "failed", str(e)
 
     if status == "failed":
-        await _media_job_billable_failure(job, err, budget.for_job(job))
+        if refused:
+            await _media_job_refused(job, err)
+        else:
+            await _media_job_billable_failure(job, err, budget.for_job(job))
         return job
 
     # WHAT THE LAST POLL SAID, kept beside the status rather than in it. `unknown` is never a
@@ -18930,6 +18936,40 @@ def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
     # Banked BEFORE the next candidate overwrites `usd`. A render that billed and failed is money
     # the session spent, and the job ends at `failed`, so the succeeded-sum never sees it.
     job["billed_usd"] = round(float(job.get("billed_usd") or 0.0) + float(usd or 0.0), 6)
+
+
+async def _media_job_refused(job: dict, err: str) -> None:
+    """The provider refused this render before making it and charged nothing for it
+    (`media_plane.refused_unbilled`). The job ends here, failed, with the provider's reason.
+
+    NOT `_media_billed`, because none of its three facts is true: the attempt is written down as one
+    that did NOT bill, nothing is added to `billed_usd`, and the model is not stood down — it
+    refused this request, not every request, and one person's picture must not switch a model off
+    for everybody else's shots.
+
+    AND NO ADVANCE. The chain moves on only after a render that billed, and this one did not; but it
+    does not move on for a free refusal either, because what was refused is the request (the
+    picture, the shape asked for), and buying the next model's render of the same request is a
+    decision the agent has not made. A named model stays the model that runs, and an unnamed one
+    stops here too. `advances` is left as it was, and no submit is made from here. The agent reads
+    the reason, and that nothing was charged (which here is true), and asks again as it sees fit."""
+    job.setdefault("attempts", []).append({"model": str(job.get("model") or ""), "error": err,
+                                           "billed": False})
+    job["attempts_json"] = json.dumps(job["attempts"])
+    job.update({"status": "failed", "error": _media_refused_out(err)})
+    await _media_job_save(job)
+    await _media_element_failed(job)
+
+
+def _media_refused_out(err: str) -> str:
+    """What an agent is told about a render the provider refused for free: that it was refused
+    before anything was made, that nothing was charged, what the provider said, and what to do."""
+    said = (err or "").strip()
+    if said and said[-1] not in ".!?":
+        said += "."
+    return ("The provider refused this render before making it, and nothing was charged."
+            + (f" It said: {said}" if said else "")
+            + " Change what you asked for and ask again, or ask for another model.")
 
 
 async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget) -> bool:
