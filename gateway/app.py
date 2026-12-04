@@ -18126,19 +18126,56 @@ async def _media_budget_for(sid: str):
             _media_budgets.pop(sid, None)
 
 
-def _media_billed_out(err: str, billed: int) -> str:
+_MEDIA_ORDINALS = ("first", "second", "third", "fourth", "fifth")
+
+
+def _media_billed_out(err: str, attempts: list[dict]) -> str:
     """What an agent is told when its request has spent the whole billable budget. ONE sentence
-    for both walks, because a second one would drift and only one of them would be true."""
-    what = "1 model has" if billed == 1 else f"{billed} models have"
-    return (f"{err} — {what} now billed for this one request and nothing further was bought. "
-            f"Ask again if you want another attempt.")
+    for both walks, because a second one would drift and only one of them would be true.
+
+    `attempts` is the request's own record; the ones marked `billed` are what it bought, in order.
+
+    WHOSE MONEY, said every time. This read "1 model has now billed for this one request": a charge
+    with no subject, and agents repeated it to the person as a charge to THEM. Every key a render
+    runs on is the deployment's own, so what a billed attempt may have cost is on that provider's
+    account, and the sentence names the provider as a person knows it
+    (`_provider_brand`), never by the catalog's id. The chain advances once after a billed failure,
+    so one request can bill on two models from two providers: each attempt carries the provider it
+    billed on (`_media_billed`), and an attempt written down without one is said as "the provider"
+    rather than guessed. The provider's own sentence stays in `err` and on the attempts.
+    """
+    billed = [a for a in attempts or [] if a.get("billed")]
+    who = [_provider_brand(a["provider"]) if a.get("provider") else "" for a in billed] or [""]
+
+    def account(name: str) -> str:
+        return f"your {name} account" if name else "your account"
+
+    def subject(name: str) -> str:
+        return name or "the provider"
+
+    if len(set(who)) == 1:
+        n = len(who)
+        what = "the attempt" if n == 1 else "both attempts" if n == 2 else f"all {n} attempts"
+        said = f"{subject(who[0])} may have charged {account(who[0])} for {what}."
+    else:
+        ords = [_MEDIA_ORDINALS[i] if i < len(_MEDIA_ORDINALS) else f"number {i + 1}"
+                for i in range(len(who))]
+        parts = [f"{subject(who[0])} may have charged {account(who[0])} for the {ords[0]} attempt"]
+        parts += [f"{subject(w)} {account(w)} for the {o}" for w, o in zip(who[1:], ords[1:])]
+        said = ", ".join(parts[:-1]) + f", and {parts[-1]}."
+    said = said[:1].upper() + said[1:]
+    failed = "the render failed" if len(who) == 1 else f"the render failed on {len(who)} models"
+    head = f"{err} — {failed}" if err else failed[:1].upper() + failed[1:]
+    return f"{head}. {said} Nothing further was bought; ask again if you want another attempt."
 
 
-def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
+def _media_walk_over(cap: str, reasons: list[str], billed: list[dict], stopped: str,
                      turn_billed: int, instead: str = "") -> str:
     """What the agent is told when a walk ended with no media. One builder for every way it can
     end, so "nothing was charged" — the one sentence an agent must never be told wrongly —
     survives on exactly the paths where it is true, and so does the advice that follows it.
+
+    `billed`: the walk's attempts that billed, each with the provider it billed on.
 
     `instead`: the model this request would use had it named none, when it named one that cannot
     run. The named model is still never swapped for it (a named model is the model that runs, or a
@@ -18252,13 +18289,14 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         except media_plane.MediaError as e:
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e))
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e),
+                              str(cand.get("provider") or ""))
             else:
                 tally["attempts"].append({"model": model, "error": str(e)})
             continue
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
-    billed = sum(1 for a in tally["attempts"] if a.get("billed"))
+    billed = [a for a in tally["attempts"] if a.get("billed")]
     instead = ""
     if only and not billed and stopped == "chain":
         # what the task would have used with no model named: offered in words, never run in its place
@@ -18829,12 +18867,12 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
         # delivered nothing, and it ends in the sentence that failure gets when it ends a request.
         if job.get("last_poll") == "fetch_failed":
             why = "the finished file could not be fetched"
-            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), why)
-            job.update({"status": "failed",
-                        "error": _media_billed_out(why, int(job.get("advances") or 0) + 1)})
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), why,
+                          str(job.get("provider") or ""))
+            job.update({"status": "failed", "error": _media_billed_out(why, job["attempts"])})
         else:
             _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
-                          "the provider never finished this render")
+                          "the provider never finished this render", str(job.get("provider") or ""))
             job.update({"status": "failed", "error": "The provider never finished this render."})
         await _media_job_save(job)
         await _media_element_failed(job)
@@ -18921,7 +18959,7 @@ async def _media_land_payload(job: dict, payload) -> bool:
         return False
 
 
-def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
+def _media_billed(job: dict, model: str, usd: float, err: str, provider: str) -> None:
     """Write down that a candidate BILLED and gave us nothing: the attempt, the stand-down, and
     the money.
 
@@ -18929,8 +18967,13 @@ def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
     got a different subset right. The advance that a chain then makes is NOT here: whether this
     request may buy another render is the caller's decision, and keeping it there is what keeps
     the count at one per request rather than one per place that noticed.
+
+    `provider` is the one the render ran on, written on the attempt here, where it is known: the
+    sentence that ends the request names whose account each billed attempt may have charged
+    (`_media_billed_out`), and by then the job may have moved on to another provider's model.
     """
-    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True})
+    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True,
+                                           "provider": provider})
     job["attempts_json"] = json.dumps(job["attempts"])
     _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
     # Banked BEFORE the next candidate overwrites `usd`. A render that billed and failed is money
@@ -18992,24 +19035,28 @@ async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget)
     job carries (`budget.for_job`). Either way the submit itself is claimed in
     `_media_call`; this only decides whether one is worth trying.
     """
-    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err)
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err,
+                  str(job.get("provider") or ""))
     named = str((job.get("params") or {}).get("requested_model") or "")
     if named:
         # A NAMED model is the model that runs, or the job fails. The chain never advances to
         # another model in its place, here any more than at submit: a fallback render here would be
         # exactly the silent substitution the caller ruled out by naming it (hosted PR 418).
         err = _media_billed_out(f"{err or 'the render failed upstream'}; {named} was the model "
-                                f"this request named, so no other model was tried",
-                                int(job.get("advances") or 0) + 1)
-    elif int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
-        job["advances"] = int(job.get("advances") or 0) + 1
-        if await _media_job_resubmit(job, budget):
-            return True
+                                f"this request named, so no other model was tried", job["attempts"])
     else:
-        # advances + this one. NOT len(attempts): that also counts candidates that were refused
-        # at submit, which cost nothing — a count of what was spent has to be a count of what
-        # actually billed.
-        err = _media_billed_out(err, int(job.get("advances") or 0) + 1)
+        if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
+            job["advances"] = int(job.get("advances") or 0) + 1
+            if await _media_job_resubmit(job, budget):
+                return True
+            # The one advance did not take the job: the next model billed and gave nothing too, or
+            # the budget refused its submit, or it was refused for free, or there was none. The
+            # request ends here either way, so it ends in the same sentence as when the advance is
+            # already spent, over whatever billed so far.
+        # The attempts that BILLED, each with its provider, never all of them: the record also
+        # holds candidates that were refused at submit, which cost nothing — a count of what was
+        # spent has to be a count of what actually billed.
+        err = _media_billed_out(err, job["attempts"])
     job.update({"status": "failed", "error": err or "the render failed upstream"})
     await _media_job_save(job)
     await _media_element_failed(job)
@@ -19056,7 +19103,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         # a copy that gets a different subset of it right: a second render that answered 200 with
         # nothing was neither banked nor stood down here, so the next request bought it again.
         if isinstance(e, media_plane.MediaEmpty):
-            _media_billed(job, model, usd, str(e))
+            _media_billed(job, model, usd, str(e), str(cand.get("provider") or ""))
         else:
             job.setdefault("attempts", []).append({"model": model, "error": str(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
@@ -19071,7 +19118,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         return False
     if await _media_land_payload(job, payload):
         return True
-    _media_billed(job, model, usd, str(job.get("error") or ""))
+    _media_billed(job, model, usd, str(job.get("error") or ""), str(cand.get("provider") or ""))
     return False
 
 
