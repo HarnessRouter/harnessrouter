@@ -128,7 +128,7 @@ _SHAPE_TUNABLES = {
     "vercel-video": ("prompt", "duration", "image", "size", "aspect"),
     "vercel-speech": ("prompt", "voice"),
     "image-generation": ("prompt", "n", "size", "image"),
-    "openai": ("prompt", "image"),
+    "openai": ("prompt", "image", "aspect"),
     "gemini": ("prompt", "image"),
     "audio-chat": ("messages", "modalities", "audio", "stream"),
     # Two endpoints, two lists, neither a subset of the other — and each is EXACTLY what its
@@ -654,6 +654,29 @@ def told_aspect(cand: dict, aspect: str) -> bool:
     return aspect in _ASPECTS and "aspect" in declared_params(cand) and aspect in (cand.get("aspects") or [])
 
 
+# How far an asked picture SIZE may sit from a shape and still be told as that shape, on a route that takes a shape and
+# no size (Vercel's Gemini image models). 768x1344 is 1.6% from 9:16; 1536x1024 (3:2) is 16% from 16:9 and is told
+# nothing rather than something it did not ask for.
+_IMAGE_ASPECT_TOL = 0.12
+
+
+def image_aspect(cand: dict, params: dict) -> str:
+    """The shape a picture route is TOLD, or "": the caller's own aspect, else the shape its asked size wears within
+    _IMAGE_ASPECT_TOL, and only when the entry declares `aspect` and lists that shape (`aspects`). Measured 2026-12-04:
+    told nothing, Gemini 3.1 Flash Lite answers 1376x768 to any ask."""
+    if "aspect" not in declared_params(cand) or not cand.get("aspects"):
+        return ""
+    asked = str(params.get("aspect") or "")
+    if not asked:
+        w, h = parse_size(str(params.get("size") or ""))
+        if w and h:
+            r = float(w) / float(h)
+            best = min(_ASPECTS.items(), key=lambda kv: abs(r - kv[1][0] / kv[1][1]) / (kv[1][0] / kv[1][1]))
+            want = best[1][0] / best[1][1]
+            asked = best[0] if abs(r - want) <= _IMAGE_ASPECT_TOL * want else ""
+    return asked if asked in (cand.get("aspects") or []) else ""
+
+
 def aspects_of(cand: dict) -> list[str]:
     """Every shape this candidate can actually deliver. What `list_capabilities` reports, so an
     agent planning a vertical film learns it cannot have one BEFORE it spends four minutes."""
@@ -880,6 +903,10 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             content.append({"type": "image_url",
                             "image_url": {"url": _data_uri(img, params.get("image_mime"))}})
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
+        asp = take("aspect", image_aspect(cand, params) or None)
+        if asp is not None:
+            # Vercel's own field for Google's image shape (measured: 9:16 -> 768x1376; `image_config` is ignored)
+            body["providerOptions"] = {"google": {"imageConfig": {"aspectRatio": asp}}}
         return Submit("POST", f"{base}/chat/completions", body, tun, timeout=_timeout_for(cand))
 
     if shape == "gemini":

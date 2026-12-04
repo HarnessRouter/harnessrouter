@@ -18700,7 +18700,7 @@ async def _media_job_advance(job: dict, budget: _MediaBudget) -> dict:
 async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     """One poll of one job, under its lock. Split out so the locking above reads as one thought."""
     now = time.time()
-    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""))
+    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""), str(job.get("provider") or ""))
     providers = await _media_providers()
     prov = providers.get(str(job.get("provider") or ""))
     if not cand or not prov:
@@ -18777,11 +18777,17 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
     return job
 
 
-def _media_candidate(cap: str, model: str) -> dict | None:
+def _media_candidate(cap: str, model: str, provider: str = "") -> dict | None:
+    """The catalog entry a job ran on. One model can be served by two providers (the Gemini image models through
+    Vercel and through the relay), so the job's own provider decides between them; without one, the first entry, as
+    before."""
+    first = None
     for c in media_plane.capability(cap).get("candidates") or []:
         if isinstance(c, dict) and str(c.get("model") or "") == model:
-            return c
-    return None
+            if not provider or str(c.get("provider") or "") == provider:
+                return c
+            first = first or c
+    return first
 
 
 def _media_named_model(cap: str, model: str) -> str:
@@ -19673,7 +19679,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
             return _tool_text(str(e), True)
-        cand = _media_candidate(cap, str(job["model"])) or {}
+        cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
         if name == "generate_video":
@@ -19719,6 +19725,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.size_for(cand, params)
             if told:
                 out["size"] = told
+            elif media_plane.image_aspect(cand, params):
+                # told the SHAPE and not the size (Vercel's Gemini image models): said as what was sent
+                out["aspect"] = media_plane.image_aspect(cand, params)
+                notes.append(f"{cand['model']} takes a shape, not a size: it was asked for {out['aspect']}. "
+                             "check_jobs reports the size that actually landed.")
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")

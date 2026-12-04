@@ -391,7 +391,8 @@
           "provider": "vercel",
           "shape": "openai",
           "params": [
-            "prompt"
+            "prompt",
+            "aspect"
           ],
           "in": [
             "text"
@@ -405,14 +406,21 @@
           "usd": 0.034,
           "price": "Google's list through Vercel AI Gateway: $0.034 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
           "measured": "verified end to end 2026-12-04 on the hosted service through Vercel AI Gateway: chat/completions answered 200 with one image in message.images and usage.cost ($0.0340045 for one text-to-image, a 1024px JPEG).",
-          "verification": "verified"
+          "verification": "verified",
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
         },
         {
           "model": "google/gemini-2.5-flash-image",
           "provider": "vercel",
           "shape": "openai",
           "params": [
-            "prompt"
+            "prompt",
+            "aspect"
           ],
           "in": [
             "text"
@@ -426,7 +434,13 @@
           "usd": 0.039,
           "price": "Google's list through Vercel AI Gateway: $0.039 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
           "measured": "Same route as its edit, verified 2026-12-04 on the hosted service (image_to_image); text alone not rendered separately.",
-          "verification": "inferred"
+          "verification": "inferred",
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
         },
         {
           "model": "bytedance/seedream-5.5",
@@ -717,7 +731,8 @@
           "shape": "openai",
           "params": [
             "prompt",
-            "image"
+            "image",
+            "aspect"
           ],
           "in": [
             "text",
@@ -732,7 +747,13 @@
           "usd": 0.039,
           "price": "Google's list through Vercel AI Gateway: $0.039 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
           "measured": "verified end to end 2026-12-04 on the hosted service through Vercel AI Gateway: chat/completions answered 200 with one image in message.images and usage.cost for an edit from a starting picture ($0.0395457, the picture kept).",
-          "verification": "verified"
+          "verification": "verified",
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
@@ -740,7 +761,8 @@
           "shape": "openai",
           "params": [
             "prompt",
-            "image"
+            "image",
+            "aspect"
           ],
           "in": [
             "text",
@@ -755,7 +777,13 @@
           "usd": 0.034,
           "price": "Google's list through Vercel AI Gateway: $0.034 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
           "measured": "Its text-to-image verified 2026-12-04 on the same route; an edit not rendered separately.",
-          "verification": "inferred"
+          "verification": "inferred",
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ],
+          "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
