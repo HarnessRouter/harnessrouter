@@ -44,6 +44,10 @@ two, which is a whitelist that has stopped describing what it guards. Merging wo
 one branch to pick a path from some new catalog field, which is two shapes wearing one name. What
 they genuinely share is shared rather than copied: one auth entry, one raw-response branch.
 
+Vercel's AI Gateway adds three more, on /v4/ai with the model named in a header (see `build_submit`):
+vercel-video (a start, then status polls), vercel-speech, and vercel-music (ElevenLabs Music through
+the speech endpoint -> base64 audio, its length always named).
+
 "200 OK" IS NOT SUCCESS. A candidate has only run once its response carries an actual media
 payload. google/gemini-3-pro-image-preview answers 200 with `parts: []` and bills ~1356 tokens;
 it is excluded from every chain, and this rule exists so its siblings cannot do the same quietly.
@@ -127,8 +131,9 @@ _SHAPE_TUNABLES = {
     "video-generation": ("prompt", "duration", "image", "mode", "size"),
     "vercel-video": ("prompt", "duration", "image", "size", "aspect"),
     "vercel-speech": ("prompt", "voice"),
+    "vercel-music": ("prompt", "duration"),
     "image-generation": ("prompt", "n", "size", "image"),
-    "openai": ("prompt", "image"),
+    "openai": ("prompt", "image", "aspect"),
     "gemini": ("prompt", "image"),
     "audio-chat": ("messages", "modalities", "audio", "stream"),
     # Two endpoints, two lists, neither a subset of the other — and each is EXACTLY what its
@@ -654,6 +659,29 @@ def told_aspect(cand: dict, aspect: str) -> bool:
     return aspect in _ASPECTS and "aspect" in declared_params(cand) and aspect in (cand.get("aspects") or [])
 
 
+# How far an asked picture SIZE may sit from a shape and still be told as that shape, on a route that takes a shape and
+# no size (Vercel's Gemini image models). 768x1344 is 1.6% from 9:16; 1536x1024 (3:2) is 16% from 16:9 and is told
+# nothing rather than something it did not ask for.
+_IMAGE_ASPECT_TOL = 0.12
+
+
+def image_aspect(cand: dict, params: dict) -> str:
+    """The shape a picture route is TOLD, or "": the caller's own aspect, else the shape its asked size wears within
+    _IMAGE_ASPECT_TOL, and only when the entry declares `aspect` and lists that shape (`aspects`). Measured 2026-12-04:
+    told nothing, Gemini 3.1 Flash Lite answers 1376x768 to any ask."""
+    if "aspect" not in declared_params(cand) or not cand.get("aspects"):
+        return ""
+    asked = str(params.get("aspect") or "")
+    if not asked:
+        w, h = parse_size(str(params.get("size") or ""))
+        if w and h:
+            r = float(w) / float(h)
+            best = min(_ASPECTS.items(), key=lambda kv: abs(r - kv[1][0] / kv[1][1]) / (kv[1][0] / kv[1][1]))
+            want = best[1][0] / best[1][1]
+            asked = best[0] if abs(r - want) <= _IMAGE_ASPECT_TOL * want else ""
+    return asked if asked in (cand.get("aspects") or []) else ""
+
+
 def aspects_of(cand: dict) -> list[str]:
     """Every shape this candidate can actually deliver. What `list_capabilities` reports, so an
     agent planning a vertical film learns it cannot have one BEFORE it spends four minutes."""
@@ -781,6 +809,22 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
     # `0.0.1`; v2/v3/v4 and bare 1/2/3 are all rejected, so it is a protocol version and NOT the
     # model's `supported_specifications`, which say v2/v3/v4 for the very models these calls land
     # on. Pinned here because a wrong guess is indistinguishable from an outage.
+    if shape == "vercel-music":
+        # ElevenLabs Music through Vercel's speech endpoint. The length goes in
+        # providerOptions.elevenlabs.musicLengthMs, in MILLISECONDS: 15000 made a 15.05 s track.
+        # (`music_length_ms`, the direct endpoint's spelling, is ignored here.) TOLD NO LENGTH IT
+        # MAKES 180 s, six times a short film's score at six times the price, so a call that names
+        # none is refused here rather than paid for there.
+        secs = take("duration", params.get("seconds"))
+        if secs is None:
+            raise MediaRefused(f"{model} needs to be told how many seconds of music to make")
+        prompt = take("prompt", params.get("prompt"))
+        body = {"text": prompt or "", "outputFormat": str(cand.get("format") or "mp3"),
+                "providerOptions": {"elevenlabs": {"musicLengthMs": int(round(float(secs) * 1000))}}}
+        return Submit("POST", f"{_api_root(base)}/v4/ai/speech-model", body, tun,
+                      timeout=_timeout_for(cand),
+                      headers={"ai-model-id": model, "ai-gateway-protocol-version": _VERCEL_PROTOCOL})
+
     if shape in ("vercel-video", "vercel-speech"):
         hdr = {"ai-model-id": model, "ai-gateway-protocol-version": _VERCEL_PROTOCOL}
         root = _api_root(base)                     # the /v4 lives on the root, not under /v1
@@ -822,9 +866,11 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
                 else:
                     body["image"] = img
             # The frame's SHAPE, as the provider's own aspectRatio, only for an entry that declares
-            # `aspect` and only for a shape it lists. Starting from a picture with no shape asked,
-            # "adaptive": the clip keeps the picture's own shape, which is what a first frame means.
-            asp = params.get("aspect") or ("adaptive" if img is not None else None)
+            # `aspect` and only for a shape it lists. FROM A PICTURE THE SHAPE IS THE PICTURE'S,
+            # whatever was asked: "adaptive", which is what a first frame means. Seedance refuses
+            # any other ratio for a first frame ("the output ratio follows the first-frame image"):
+            # three renders asked 9:16 from a picture all failed upstream.
+            asp = "adaptive" if img is not None else params.get("aspect")
             if asp is not None and (asp == "adaptive" or asp in (cand.get("aspects") or [])):
                 asp = take("aspect", asp)
                 if asp is not None:
@@ -880,6 +926,10 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             content.append({"type": "image_url",
                             "image_url": {"url": _data_uri(img, params.get("image_mime"))}})
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
+        asp = take("aspect", image_aspect(cand, params) or None)
+        if asp is not None:
+            # Vercel's own field for Google's image shape (measured: 9:16 -> 768x1376; `image_config` is ignored)
+            body["providerOptions"] = {"google": {"imageConfig": {"aspectRatio": asp}}}
         return Submit("POST", f"{base}/chat/completions", body, tun, timeout=_timeout_for(cand))
 
     if shape == "gemini":
@@ -1167,6 +1217,12 @@ def _read_submit(cand: dict, status: int, doc) -> tuple[str, Payload | None]:
         raise MediaEmpty(provider_said(doc) or
                          "the provider accepted the request but returned no job handle")
 
+    if shape == "vercel-music":
+        if doc.get("audio"):
+            return "", Payload(data=_b64(str(doc["audio"])),
+                               mime=str(cand.get("output_mime") or "audio/mpeg"))
+        raise MediaEmpty(provider_said(doc) or "the provider answered with no music")
+
     if shape == "vercel-speech":
         if doc.get("audio"):
             fmt = str(cand.get("format") or "mp3")
@@ -1258,7 +1314,10 @@ def _read_poll(cand: dict, status: int, doc) -> tuple[str, Payload | None, str, 
                     mime=str(first.get("mediaType") or "video/mp4")), "", ""
             # Completed with nothing in it billed and delivered nothing. Same rule as everywhere.
             return "failed", None, "the provider reported completed and returned no video", ""
-        if st in ("failed", "cancelled", "canceled"):
+        if st in ("failed", "error", "cancelled", "canceled"):
+            # `error` IS HOW VERCEL ENDS A RENDER THE PROVIDER REFUSED, with the provider's own
+            # sentence beside it. Read as `unknown`, three refused renders were polled for twenty
+            # minutes and then aged out as never finished.
             return "failed", None, scrub(provider_said(doc)
                                          or f"the render ended as {st}"), ""
         if st == "pending" or not st:
@@ -1457,6 +1516,24 @@ def usage_usd(doc) -> float | None:
     return v if v >= 0 and math.isfinite(v) else None
 
 
+def refused_unbilled(cand: dict, doc) -> bool:
+    """Whether this poll answer is a render the provider REFUSED before making it, and charged nothing for.
+
+    Vercel ends a video render its provider turned away as `status: error`, with the provider's own sentence beside it
+    (Seedance's "the input image may contain real person", or "the output ratio follows the first-frame image"), and
+    its usage log carries those requests at $0 or not at all. Read as a render that billed, each one stood the model
+    down for every caller of this gateway, banked an estimate nobody spent and told the agent it had been charged.
+
+    True only for the Vercel video shape, only for `error` (the one ending measured free: `failed`, `cancelled` and
+    the rest keep the billed path until one is measured), and only when the answer reports no cost above nothing. A
+    reported cost means it billed, whatever the status says."""
+    if str(cand.get("shape")) != "vercel-video" or not isinstance(doc, dict):
+        return False
+    if str(doc.get("status") or "").lower() != "error":
+        return False
+    return not usage_usd(doc)
+
+
 # ── verifying what came back is media ─────────────────────────────────────────────
 _MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png", "png"),
@@ -1465,9 +1542,18 @@ _MAGIC = (
     (b"RIFF", "", ""),                    # wav or webp — decided below
     (b"OggS", "audio/ogg", "ogg"),
     (b"ID3", "audio/mpeg", "mp3"),
-    (b"\xff\xfb", "audio/mpeg", "mp3"),   # a bare MPEG frame, no ID3 tag in front of it
     (b"\x1a\x45\xdf\xa3", "video/webm", "webm"),
 )
+
+
+def _mpeg_audio_frame(head: bytes) -> bool:
+    """A bare MPEG audio layer III frame, no ID3 tag in front of it: 11 sync bits, a version that
+    is not the reserved one, layer III. MPEG-1 (ff fb / ff fa) was the only one known, and Vercel's
+    tts-1 answers MPEG-2 (ff f3, 24 kHz): the line was made, paid for and thrown away as "cannot
+    identify as audio". An AAC (ADTS) frame is layer 00 and is not taken for one."""
+    if len(head) < 2 or head[0] != 0xFF or (head[1] & 0xE0) != 0xE0:
+        return False
+    return ((head[1] >> 3) & 0x3) != 0x1 and ((head[1] >> 1) & 0x3) == 0x1
 
 
 def sniff(data: bytes) -> tuple[str, str]:
@@ -1481,6 +1567,8 @@ def sniff(data: bytes) -> tuple[str, str]:
     if head[4:8] == b"ftyp":
         brand = bytes(head[8:12])
         return ("video/quicktime", "mov") if brand.startswith(b"qt") else ("video/mp4", "mp4")
+    if _mpeg_audio_frame(head):
+        return "audio/mpeg", "mp3"
     for magic, mime, ext in _MAGIC:
         if not head.startswith(magic):
             continue
@@ -1630,6 +1718,95 @@ OVERLAY_POS = {"full": None, "tl": (0.0, 0.0), "tr": (1.0, 0.0), "bl": (0.0, 1.0
 OVERLAY_INSET = 0.03
 
 
+# ── words on the film: a text element on a layer ─────────────────────────────────
+# A title and an end line placed on the canvas and put on the timeline as layers used to be
+# skipped by the export as "not a clip", without a word. They are drawn now: white with a dark
+# edge, centred, one drawtext per line (drawtext centres a block, not each line, so every line is
+# centred on its own). The words reach ffmpeg in a FILE, never in the filter string, and are drawn
+# with expansion off: nothing a person wrote can break or reach into the filter graph, and a `%`
+# or a backslash in a title is drawn as written rather than read as a format code.
+TEXT_FONTS = {"latin": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              "cjk": "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"}
+TEXT_SIZE = 0.045          # of the frame's height (86 px on a 1080x1920 film)
+TEXT_LINE = 1.3            # line height, in font sizes
+
+
+def _text_font_key(text: str) -> str:
+    return "cjk" if any(ord(ch) >= 0x2E80 for ch in text) else "latin"
+
+
+def text_font(text: str) -> str:
+    """The font file the export draws these words with."""
+    return TEXT_FONTS[_text_font_key(str(text))]
+
+
+def text_chars_per_line(W: int, H: int, cjk: bool = False) -> int:
+    size = max(12, int(H * TEXT_SIZE))
+    return max(4, int(W * 0.88 / (size * (1.0 if cjk else 0.6))))
+
+
+def _wrap_text(text: str, width: int, cjk: bool) -> list[str]:
+    if cjk:
+        flat = " ".join(text.split())
+        return [flat[i:i + width] for i in range(0, len(flat), width)] or [""]
+    lines: list[str] = []
+    cur = ""
+    for word in text.split():
+        while len(word) > width:          # a word longer than a line is cut, never run off the frame
+            if cur:
+                lines.append(cur)
+                cur = ""
+            lines.append(word[:width])
+            word = word[width:]
+        if not cur:
+            cur = word
+        elif len(cur) + 1 + len(word) <= width:
+            cur += " " + word
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
+def text_layer_filters(text: str, W: int, H: int, at: float, span: float, pos: str, workdir: str,
+                       last: str, j: int) -> tuple[list[str], str]:
+    """(filters, output label) drawing `text` on [last] between `at` and `at + span`: at the top
+    (tl, tr), the middle (full, center) or the bottom (bl, br) of the frame, every line centred.
+    Each line's words are written to a file in `workdir`."""
+    key = _text_font_key(text)
+    font = TEXT_FONTS[key]
+    size = max(12, int(H * TEXT_SIZE))
+    lines = _wrap_text(" ".join(str(text).split()), text_chars_per_line(W, H, key == "cjk"),
+                       key == "cjk")
+    step = size * TEXT_LINE
+    block = step * len(lines)
+    if pos in ("tl", "tr"):
+        top = H * 0.10
+    elif pos in ("bl", "br"):
+        top = H * 0.86 - block
+    else:
+        top = (H - block) / 2.0
+    edge = max(2, size // 18)
+    filters: list[str] = []
+    src = last
+    for n, line in enumerate(lines):
+        path = os.path.join(workdir, f"text{j}_{n}.txt")
+        if not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+            raise ExportRefused("The film's working folder has a name the words cannot be drawn "
+                                "from; nothing was cut.")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(line)
+        out = f"vtx{j}" if n == len(lines) - 1 else f"vtx{j}_{n}"
+        filters.append(f"[{src}]drawtext=fontfile={font}:textfile={path}:expansion=none:"
+                       f"fontsize={size}:fontcolor=white:borderw={edge}:bordercolor=black@0.6:"
+                       f"x=(w-text_w)/2:y={top + n * step:.1f}:"
+                       f"enable='between(t,{at:.3f},{at + span:.3f})'[{out}]")
+        src = out
+    return filters, f"vtx{j}"
+
+
 def _overlay_xy(pos: str, scale: float) -> tuple[str, str]:
     """ffmpeg x:y for an overlay of `scale` of the frame, in one of the named places."""
     at = OVERLAY_POS.get(pos) or OVERLAY_POS["center"]
@@ -1739,6 +1916,16 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
         if span <= 0 or at >= planned:
             continue                      # nothing to draw, or entirely past the end of the film
         span = min(span, planned - at)    # the spine is the film; a layer cannot extend it
+        if ov.get("text"):
+            if not os.path.exists(text_font(str(ov["text"]))):
+                raise ExportRefused("This deployment has no font to draw the film's words with "
+                                    "(fonts-dejavu-core, and fonts-noto-cjk for Chinese, Japanese "
+                                    "or Korean); nothing was cut.")
+            drawn, last_video = text_layer_filters(str(ov["text"]), W, H, at, span,
+                                                   str(ov.get("pos") or "center"),
+                                                   os.path.dirname(out_path) or ".", last_video, j)
+            filters.extend(drawn)
+            continue
         k, n_in = n_in, n_in + 1
         if ov.get("still"):
             inputs += ["-loop", "1", "-t", f"{span:.3f}", "-i", ov["path"]]
@@ -1775,8 +1962,15 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
             filters.append(f"[{tr['input']}:a]adelay={delay}|{delay},"
                            f"volume={float(tr['gain_db'])}dB[mo{j}]")
             mix_in += f"[mo{j}]"
+        # SUMMED, then mastered to the loudness short-video apps play at. amix divides every input
+        # by the number of inputs, so a score asked at -6 dB beside a spoken line came out at a
+        # mean of -49 dB: a silent film on a phone. normalize=0 sums; loudnorm sets the finished
+        # film to -14 LUFS (true peak -1.5 dB) and resamples to 192 kHz, so the rate is set back to
+        # 48 kHz; the limiter still catches what is left. Only a film that mixes something in is
+        # touched: a film of shots alone keeps its own sound as it was.
         filters.append(f"{mix_in}amix=inputs={len(beds) + len(over_audio) + 1}:duration=first:"
-                       f"dropout_transition=0,alimiter=limit=0.95[aout]")
+                       f"dropout_transition=0:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,"
+                       f"aresample=48000,alimiter=limit=0.95[aout]")
         last_audio = "aout"
 
     cmd = (["ffmpeg", "-nostdin", "-y"] + inputs +

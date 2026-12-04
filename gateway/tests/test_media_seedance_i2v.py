@@ -5,8 +5,8 @@ request is capped at 300 KiB. So the picture is copied beside the task's media a
 short-lived link. What these pin:
   the catalog lists bytedance/seedance-2.5 (Vercel) for image_to_video, after Kling (automatic selection unchanged), with
   the limits it declares; the relay's dreamina-seedance entry is not added;
-  the start carries the picture as {type: url, url, mediaType}, its shape as aspectRatio (adaptive when none is asked),
-  the 480p tier and the duration, and never the picture's bytes; with no link, nothing is sent;
+  the start carries the picture as {type: url, url, mediaType}, its shape as aspectRatio (always adaptive, the
+  picture's own), the 480p tier and the duration, and never the picture's bytes; with no link, nothing is sent;
   the link opens only the one copy, only until it expires, says no task id, and anything else is the same 404;
   the link is made only when Seedance is the candidate about to be asked, once; a named Seedance job that cannot get one
   (a self-hosted deployment with no public https address) is refused in words before any paid call, and never becomes
@@ -77,7 +77,9 @@ def test_the_start_carries_a_link_the_shape_the_tier_and_the_length_never_the_by
     assert B64 not in wire and len(wire.encode()) < 300 * 1024
     asked = media_plane.build_submit(_i2v(), VERCEL, {"prompt": "p", "seconds": 6, "image": B64, "image_mime": "image/png",
                                                       "image_url": LINK, "aspect": "9:16"})
-    assert asked.body["aspectRatio"] == "9:16"
+    # From a picture the shape is the picture's, whatever was asked. Seedance refused every render of a film asked 9:16
+    # from a first frame: "the output ratio follows the first-frame image".
+    assert asked.body["aspectRatio"] == "adaptive"
 
 
 @pytest.mark.parametrize("url", ["", "http://gateway.example/x.png", None])
