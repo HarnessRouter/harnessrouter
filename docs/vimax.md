@@ -63,15 +63,24 @@ reason.
 
 ## Limits on spending
 
-A film is paid for by the shot. In the one measured film, two shots cost 3.36 USD for their two
-clips (1.68 USD a `kling-v3` clip of 5 seconds, by the media catalogue's measured price); its 15
-pictures and its model calls were not measured. ViMax's own default for an idea is 3 to 5 shots.
+A film is paid for by the shot. A clip is priced by its length ([Video models](video-models.md)):
+a `kling-v3` clip of 5 seconds is estimated at 0.56 USD (0.112 USD a second). The one measured film
+had two such clips, so 1.12 USD by that estimate. Its run recorded 3.36 USD, at the 1.68 USD a clip
+the catalogue then gave every length. Its pictures and its model calls were not measured. ViMax's own
+default for an idea is 3 to 5 shots.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `HR_MEDIA_SESSION_BUDGET_USD` | `25` | What one session may spend on media. The driver also looks before it starts: if the clips a film needs cost more than what is left, it starts none. |
-| `HR_VIMAX_MAX_CLIPS` | unset, no cap | The most clips one turn may start. |
+| `HR_MEDIA_SESSION_BUDGET_USD` | `25` | What one session may spend on media. The driver also looks before it starts: if the clips a scene needs cost more than what is left, it starts none of them. |
+| `HR_VIMAX_MAX_CLIPS` | unset, no cap | The most video renders one turn may start: clips and transition videos. |
 
+- The look before the start is by the scene. ViMax renders a film of several scenes one after
+  another and counts a scene's shots when it reaches it, so each scene is held against what is left
+  then. A later scene that does not fit is not started, and the scenes before it are kept.
+- Where one camera follows another's shot, ViMax renders a transition video and cuts a frame out of
+  it to draw from. It costs what a clip costs and is no clip of the film. `HR_VIMAX_MAX_CLIPS` counts
+  it; the look before the start does not, because how many a film needs is not known beforehand.
+- The price the driver holds a scene against is asked for at the length it asks clips at.
 - One call at a time goes to the media server, so the calls of one session never share a budget
   window.
 - A clip is started from its first frame only.

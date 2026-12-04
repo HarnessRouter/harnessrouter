@@ -233,6 +233,10 @@ def check(src: str = "") -> str:
             ("ImageOutput.save_b64 and VideoOutput.save_bytes", outputs),
             ("the render pipeline's video_clips_start and video_clip_exists stages",
              '"video_clips_start"' in stages and '"video_clip_exists"' in stages),
+            # what vimax_media.scope_of reads a call's scene and kind from
+            ("the render pipeline's scoped progress (_scoped_progress, with a transition video's artifact)",
+             "def _scoped_progress(progress, **scope):" in stages and "payload = dict(scope)" in stages
+             and f'artifact="{vimax_media.TRANSITION}"' in stages),
             ("AgentLoop.history", isinstance(getattr(loop, "history", None), list)),
             ("AgentLoop.stream_events", callable(getattr(loop, "stream_events", None))),
             ("PromptBuilder.prompt_dir", hasattr(loop.prompt_builder, "prompt_dir")),

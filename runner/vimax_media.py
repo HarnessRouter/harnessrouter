@@ -23,7 +23,14 @@ What the media server works in is ids, and what ViMax works in is files. Three t
 When the session's media budget is reached, the film stops: the first refusal is remembered and
 every later request is refused here, with no call made. Before the first clip, the storyboard's
 shot count is held against what the session has left, and a film that cannot be finished is not
-started.
+started. ViMax renders a film of several scenes one scene after another and counts each scene's
+shots as it reaches it, so each scene is held against what is left when its turn comes.
+
+ViMax also renders video that is not a clip of the film: where one camera follows another's shot it
+makes a transition video and cuts a frame out of it to draw from. It is asked of the media server
+like a clip and paid for like one, so the operator's cap counts it, and it is counted apart from the
+clips in what the turn says it made. The storyboard's count does not include it: how many a film
+needs is known only as its cameras are worked through.
 
 An operator can also cap how many clips one turn may start (HR_VIMAX_MAX_CLIPS, no cap when it is
 unset): a clip is the expensive thing, its count is the model's choice when it writes the storyboard,
@@ -50,6 +57,7 @@ MAX_REFERENCES = 6                      # generate_image's from_images takes thi
 BUDGET_MARK = "limit for one session"   # the media server's own words when the session budget is reached
 CLIP_SECONDS = 5.0
 ASPECT = "16:9"                         # ViMax draws its frames in this shape
+TRANSITION = "transition_video"         # ViMax's own word, in a call's scope, for video that is not a clip of the film
 IMAGE_WAIT_S = 300.0
 VIDEO_WAIT_S = 900.0
 IMAGE_POLL_S = 3.0
@@ -187,6 +195,30 @@ class MediaServer:
         return med
 
 
+def scope_of(progress) -> dict:
+    """What ViMax's pipeline says a call is for. It hands a generator a progress function it has
+    scoped (`_scoped_progress(progress, scene_idx=…, shot_idx=…, artifact=…)`), one scope wrapped in
+    another, and the scope is the only place the call's scene and kind are written. Read here, at the
+    call, because the same facts arrive as progress events only a tenth of a second later. {} for
+    anything that is not such a function; the nearest scope wins where two name one thing."""
+    out: dict = {}
+    fn = progress
+    for _ in range(8):
+        code, cells = getattr(fn, "__code__", None), getattr(fn, "__closure__", None)
+        if code is None or not cells:
+            break
+        held = dict(zip(code.co_freevars, cells))
+        try:
+            scope = held["scope"].cell_contents if "scope" in held else None
+            fn = held["progress"].cell_contents if "progress" in held else None
+        except ValueError:              # an empty cell
+            break
+        if isinstance(scope, dict):
+            for k, v in scope.items():
+                out.setdefault(str(k), v)
+    return out
+
+
 def clip_seconds(limits: dict, wanted: float = CLIP_SECONDS) -> float:
     """The length to ask for, from what the model that would run says it renders: the shortest it
     offers that is at least `wanted`, else its longest; inside its range when it gives one."""
@@ -212,12 +244,13 @@ class Film:
         self.sleep = sleep
         self.stopped = ""               # why, once the film was stopped
         self.shots: int | None = None   # clips still to render, as ViMax's pipeline counted them
-        self.made = {"images": 0, "clips": 0}
+        self.made = {"images": 0, "clips": 0, "transitions": 0}
         self.started_clips = 0          # clips asked of the media server in this turn, landed or not
         self.max_clips = max_clips()
         self._said: set[str] = set()
-        self._caps: dict | None = None
+        self._caps: dict[float, dict] = {}
         self._checked = False
+        self._checked_scene = None      # the scene the budget was last held against (None: a film of one)
         self._check_lock: asyncio.Lock | None = None
         self._lock: asyncio.Lock | None = None
         # A clip that was let through the operator's cap is still asked for after the cap stops the
@@ -276,15 +309,35 @@ class Film:
                 if BUDGET_MARK in str(e):
                     self._capped_only = False
                     self.stopped = (f"The session's media budget was reached, so the film was stopped: {e} "
-                                    f"Made in this turn before that: {self.made['images']} pictures and "
-                                    f"{self.made['clips']} clips, which are kept.")
+                                    f"Made in this turn before that: {self.made_words()}, which are kept.")
                     raise MediaStopped(self.stopped) from None
                 raise
 
-    async def _capabilities(self) -> dict:
-        if self._caps is None:
-            self._caps = await self._call("list_capabilities", {})
-        return self._caps
+    def made_words(self) -> str:
+        said = f"{self.made['images']} pictures and {self.made['clips']} clips"
+        n = self.made["transitions"]
+        return said + (f", and {n} transition video{'' if n == 1 else 's'} ViMax drew a frame from" if n else "")
+
+    async def _capabilities(self, seconds: float = CLIP_SECONDS) -> dict:
+        """What the media server can make, asked about a clip of `seconds`: the model it names, that
+        model's limits and the price are all for that length (a video is priced by its length, and
+        asked about no length the server answers for one of its own choosing)."""
+        if seconds not in self._caps:
+            self._caps[seconds] = await self._call("list_capabilities", {"seconds": seconds})
+        return self._caps[seconds]
+
+    async def _clip_offer(self, cap: str) -> tuple[dict, dict, float]:
+        """(what the server said, the capability's row, the length to ask for). Asked again at that
+        length when it is not the one first asked about, so the price is the price of this clip."""
+        caps = await self._capabilities()
+        for _ in range(2):
+            row = next((c for c in caps.get("capabilities") or [] if isinstance(c, dict) and c.get("name") == cap), {})
+            limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+            secs = clip_seconds(limits)
+            if secs in self._caps and self._caps[secs] is caps:
+                break
+            caps = await self._capabilities(secs)
+        return caps, row, secs
 
     async def _media_id(self, path: str) -> str:
         data = await asyncio.to_thread(pathlib.Path(path).read_bytes)
@@ -342,26 +395,28 @@ class Film:
         return data
 
     # ── a clip ──
-    async def _can_finish(self) -> None:
-        """Before the first clip: the storyboard's clips against what the session has left. Checked once,
-        and only when both the price of a clip and the session's limit are known."""
+    async def _can_finish(self, scene=None) -> None:
+        """Before a scene's first video: its storyboard's clips against what the session has left. Checked
+        once for a scene, and only when both the price of a clip and the session's limit are known."""
         # ViMax starts its clips together. Every one of them waits here for the one answer, so none is
         # asked of the media server while the film is still being held against the budget.
         if self._check_lock is None:
             self._check_lock = asyncio.Lock()
         async with self._check_lock:
-            if self._checked:
+            if self.stopped:
+                raise MediaStopped(f"Not sent. {self.stopped}")
+            if self._checked and scene == self._checked_scene:
                 return
+            self._checked = False
             await self._hold_against_budget()
-            self._checked = True
+            self._checked, self._checked_scene = True, scene
 
     async def _hold_against_budget(self) -> None:
         # ViMax hands its progress on every tenth of a second, and it counts its clips in the moment
         # before it starts them: long enough for that count to have arrived before it is read.
         await self.sleep(0.3)
-        caps = await self._capabilities()
-        row = next((c for c in caps.get("capabilities") or []
-                    if isinstance(c, dict) and c.get("name") == "image_to_video"), {})
+        self._caps.clear()              # what the session has spent is read now, not as an earlier scene found it
+        caps, row, _secs = await self._clip_offer("image_to_video")
         unit, session = row.get("estimated_usd_per_unit"), caps.get("session")
         if not self.shots or not isinstance(unit, (int, float)) or unit <= 0 or not isinstance(session, dict):
             return
@@ -374,21 +429,23 @@ class Film:
             fit = int(left // float(unit))
             self.stopped = (f"The film was not started. Its storyboard has {self.shots} clips still to render, about "
                             f"${need:.2f} at ${float(unit):.2f} a clip, and this session has ${left:.2f} of its "
-                            f"${budget:.2f} media budget left, which covers {fit}. No clip was rendered. "
-                            f"A storyboard of {fit} clips or fewer would fit.")
-            self._checked = True
+                            f"${budget:.2f} media budget left, which covers {fit}. "
+                            + ("No clip was rendered. " if not self.made["clips"] else
+                               f"The {self.made['clips']} clip{'' if self.made['clips'] == 1 else 's'} of the "
+                               f"scenes before it are kept. ")
+                            + f"A storyboard of {fit} clips or fewer would fit.")
             raise MediaStopped(self.stopped)
 
     async def video(self, prompt: str, reference_image_paths: list | None = None, progress=None) -> bytes:
         refs = [str(p) for p in (reference_image_paths or []) if p]
         if self.stopped:
             raise MediaStopped(f"Not sent. {self.stopped}")
-        await self._can_finish()
-        caps = await self._capabilities()
-        cap = "image_to_video" if refs else "text_to_video"
-        row = next((c for c in caps.get("capabilities") or [] if isinstance(c, dict) and c.get("name") == cap), {})
+        scope = scope_of(progress)
+        transition = scope.get("artifact") == TRANSITION
+        await self._can_finish(scope.get("scene_idx"))
+        _caps, row, secs = await self._clip_offer("image_to_video" if refs else "text_to_video")
         limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
-        args: dict = {"prompt": str(prompt or ""), "seconds": clip_seconds(limits)}
+        args: dict = {"prompt": str(prompt or ""), "seconds": secs}
         # A shape is asked for only of a model that says it can be told one. The media server refuses a
         # shape nothing it has can honour rather than return another, and the models that start a clip
         # from a picture take the picture's shape and no word about it (hr-verify run
@@ -415,7 +472,7 @@ class Film:
         job = await self._call("generate_video", args, admitted=True)
         med = await self._wait(job, VIDEO_POLL_S, _video_wait(), "this clip", progress)
         data = await asyncio.to_thread(self.server.fetch, med)
-        self.made["clips"] += 1
+        self.made["transitions" if transition else "clips"] += 1
         return data
 
 
