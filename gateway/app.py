@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import json
 import posixpath
 import os
@@ -18220,7 +18221,7 @@ def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
                "available": bool(chosen), "limits": media_plane.limits_of(cand),
                "verification": str(cand.get("verification") or "unverified")}
         if chosen:
-            usd = media_plane.estimated_usd(chosen)
+            usd = media_plane.estimated_usd(chosen, params)
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
         else:
@@ -18230,7 +18231,8 @@ def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
 
 
 async def _media_chain(cap: str, params: dict, providers: dict,
-                       budget: _MediaBudget, only: str = "") -> tuple[dict, str, object, dict, dict]:
+                       budget: _MediaBudget, only: str = "",
+                       link=None) -> tuple[dict, str, object, dict, dict]:
     """Walk the capability's chain until one candidate actually runs. Returns the tally of what
     the walk cost along with what it produced, because the job that comes out of it has to carry
     the spend forward.
@@ -18261,6 +18263,18 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         model = str(cand.get("model") or "")
         tried.add(model)
+        if cand.get("input_image_encoding") == "url" and params.get("image") is not None:
+            # The starting picture as a link this provider fetches (Seedance), made only now that this
+            # candidate is the one about to be asked, and once per walk. No link (no public https address
+            # here): nothing is sent, so nothing is bought, and the walk goes on as for any refusal.
+            try:
+                if not params.get("image_url"):
+                    if link is None:
+                        raise media_plane.MediaRefused("no link to the starting picture can be made here")
+                    params["image_url"] = await link()
+            except media_plane.MediaError as e:
+                tally["attempts"].append({"model": model, "error": str(e)})
+                continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                       budget)
@@ -18269,7 +18283,7 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         except media_plane.MediaError as e:
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand) or 0.0, str(e))
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e))
             else:
                 tally["attempts"].append({"model": model, "error": str(e)})
             continue
@@ -18844,7 +18858,7 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
-    return {k: v for k, v in params.items() if k not in ("image", "image_mime")}
+    return {k: v for k, v in params.items() if k not in ("image", "image_mime", "image_url")}
 
 
 async def _media_land_payload(job: dict, payload) -> bool:
@@ -18952,7 +18966,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
     if not cand:
         return False
     model = str(cand.get("model") or "")
-    usd = media_plane.estimated_usd(cand) or 0.0
+    usd = media_plane.estimated_usd(cand, params) or 0.0
     try:
         task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                   budget)
@@ -18997,7 +19011,10 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
     """
     providers = await _media_providers()
     try:
-        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only)
+        link = ((lambda: _media_input_link(sid, str(params["image"]), str(params.get("image_mime") or "")))
+                if params.get("image") is not None else None)
+        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only,
+                                                                link=link)
     except _MediaNoModel as e:
         await _media_walk_spend(cap, params, hid, sid, org, entry_id, e)
         raise
@@ -19018,7 +19035,7 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
            "provider_task_id": task_id, "attempts_json": json.dumps(attempts),
            "attempts": attempts, "next_poll_at": now + 20_000, "poll_backoff_s": 20,
            "media_id": "", "bytes": 0, "width": 0, "height": 0, "seconds": 0.0,
-           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand) or 0.0,
+           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand, params) or 0.0,
            # WHAT THE SUBMIT WALK ALREADY SPENT, carried onto the job so the poll walk reads the
            # same budget rather than opening a second one. Without this, a request that billed
            # getting here bills again on its first failed poll — the two walks are one request.
@@ -19436,6 +19453,101 @@ async def _media_read_image(sid: str, med: str) -> tuple[str, str]:
     return base64.b64encode(data).decode(), str(meta.get("mime") or "image/png")
 
 
+# ── the starting picture as a link the provider fetches ─────────────────────────────────────────
+# Seedance takes its first frame only as a link it fetches itself: Vercel's start request is capped
+# at 300 KiB and Seedance refuses a buffer. So for a candidate that says so (input_image_encoding
+# "url") the picture is copied beside the task's media and handed over as a signed, encrypted,
+# short-lived link to that one copy. The token is Fernet under a key derived from the gateway's own
+# signing key: it names the copy and nothing else (no task id in the clear), it cannot be altered or
+# made, and it is dead after _MEDIA_INPUT_TTL_S. Every failure to open one answers the same 404. The
+# copy lives under media/<task>/, so deleting the task deletes it (_media_session_purge).
+#
+# A deployment with no public https address (HARNESS_PUBLIC_BASE_URL, the usual self-hosted case) has
+# no link to give: the candidate is skipped before anything is sent, and a request that named it is
+# refused in words, with nothing bought.
+_MEDIA_INPUT_TTL_S = int(os.environ.get("HR_MEDIA_INPUT_TTL_S", "1800"))
+_MEDIA_INPUT_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_INPUT_MIME = {v: k for k, v in _MEDIA_INPUT_EXT.items()}
+_MEDIA_INPUT_MAX_BYTES = 20 * 1024 * 1024
+_MEDIA_INPUT_SID_RE = re.compile(r"hsess[0-9a-f]{32}")
+_MEDIA_INPUT_ID_RE = re.compile(r"in_[0-9a-f]{16}")
+
+
+def _media_input_fernet():
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(hmac.new(_signing_key(), b"hr-media-input-v1", hashlib.sha256).digest()))
+
+
+async def _media_input_link(sid: str, b64: str, mime: str) -> str:
+    """A link a provider can fetch the starting picture from for the next _MEDIA_INPUT_TTL_S seconds.
+    Raises MediaRefused when it cannot be made (no public https address, not a png/jpeg/webp, too
+    large, the store refused): nothing is sent to the provider then, so nothing is bought."""
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        raise media_plane.MediaRefused("this deployment has no public https address to hand the starting picture over by")
+    ext = _MEDIA_INPUT_EXT.get(str(mime or "").lower())
+    if not ext or not _MEDIA_INPUT_SID_RE.fullmatch(sid or ""):
+        raise media_plane.MediaRefused("the starting picture must be a PNG, JPEG or WebP image")
+    try:
+        data = base64.b64decode(b64 or "", validate=True)
+    except Exception as e:  # noqa: BLE001
+        raise media_plane.MediaRefused("the starting picture could not be read") from e
+    if not data or len(data) > _MEDIA_INPUT_MAX_BYTES:
+        raise media_plane.MediaRefused("the starting picture is empty or larger than 20 MB")
+    mid = "in_" + uuid.uuid4().hex[:16]
+    if not await _blob_put(_media_blob(sid, mid, ext), data, kb=BLOB_KB):
+        raise media_plane.MediaRefused("the starting picture could not be stored for the provider to fetch")
+    tok = _media_input_fernet().encrypt(json.dumps({"s": sid, "m": mid, "e": ext}, separators=(",", ":")).encode())
+    return f"{PUBLIC_BASE_URL}/v1/media-input/{tok.decode()}.{ext}"
+
+
+def _media_input_open(name: str) -> dict | None:
+    """The copy a link names, or None for anything else (malformed, altered, expired, a key change)."""
+    from cryptography.fernet import InvalidToken
+    tok, _, ext = str(name or "").rpartition(".")
+    if not tok or ext not in _MEDIA_INPUT_MIME or len(tok) > 1024:
+        return None
+    try:
+        rec = json.loads(_media_input_fernet().decrypt(tok.encode(), ttl=_MEDIA_INPUT_TTL_S))
+    except (InvalidToken, ValueError, TypeError, RuntimeError):
+        return None
+    if not (isinstance(rec, dict) and rec.get("e") == ext and _MEDIA_INPUT_SID_RE.fullmatch(str(rec.get("s") or ""))
+            and _MEDIA_INPUT_ID_RE.fullmatch(str(rec.get("m") or ""))):
+        return None
+    return rec
+
+
+def _media_input_masked(path: str) -> str:
+    """An access-log path with a starting picture's link written as its digest: /v1/media-input/<token>.<ext> becomes
+    /v1/media-input/<first 12 hex of the segment's sha256>.<ext>, the query dropped. Every other path as it came."""
+    if not path.startswith("/v1/media-input/"):
+        return path
+    seg = path[len("/v1/media-input/"):].split("?", 1)[0]
+    ext = seg.rpartition(".")[2] if "." in seg else ""
+    digest = hashlib.sha256(seg.encode()).hexdigest()[:12]
+    return f"/v1/media-input/{digest}" + (f".{ext}" if ext in _MEDIA_INPUT_MIME else "")
+
+
+class _MediaInputAccessFilter(logging.Filter):
+    """uvicorn's access log prints the request path as received ("GET /v1/media-input/<token>.png HTTP/1.1" 200). The
+    image runs the gateway at --log-level warning, so that log is off by default; an operator who runs it at info (or
+    uvicorn's default) would keep a link that opens a starting picture for 30 minutes. This rewrites that one path in
+    the record before it is formatted. A filter that raised would reach uvicorn's own call, so any error withholds the
+    path ("-"), never prints it raw, and the line still goes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and a[2].startswith("/v1/media-input/"):
+            try:
+                path = _media_input_masked(a[2])
+            except Exception:  # noqa: BLE001
+                path = "-"
+            record.args = (*a[:2], path, *a[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_MediaInputAccessFilter())
+
+
 async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]:
     """(media id, base64, mime) for a media id or job id the agent named as the input to a render.
 
@@ -19505,7 +19617,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
                 row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
-            usd = media_plane.estimated_usd(cand) if cand else None
+            usd = media_plane.estimated_usd(cand, probe) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
             if not cand:
@@ -19621,9 +19733,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.aspect_size(cand, params["aspect"])
             if told:
                 notes.append(f"{cand['model']} was asked for a {told} frame.")
+            elif media_plane.told_aspect(cand, str(params["aspect"])):
+                notes.append(f"{cand['model']} was asked for {params['aspect']}"
+                             + (f" at {cand['tier']}." if cand.get("tier") else "."))
             elif cand.get("resolution"):
                 notes.append(f"{cand['model']} renders {cand['resolution']} and nothing else, "
                              f"which is {params['aspect']}.")
+        elif (name == "generate_video" and params.get("image") is not None
+              and "aspect" in media_plane.declared_params(cand)):
+            notes.append(f"{cand['model']} keeps the starting picture's own shape"
+                         + (f", at {cand['tier']}." if cand.get("tier") else "."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which
@@ -20326,7 +20445,7 @@ async def _media_server_out() -> dict:
         cand, _sk = media_plane.resolve(cap_name, probe, set(providers), _media_quarantine)
         row = {"name": cap_name, "available": bool(cand),
                "model": str(cand.get("model")) if cand else None}
-        usd = media_plane.estimated_usd(cand) if cand else None
+        usd = media_plane.estimated_usd(cand, probe) if cand else None
         if usd is not None:
             row["estimatedUsdPerUnit"] = usd
         caps.append(row)
@@ -20561,6 +20680,22 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
             "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"],
             "seconds": rec["seconds"], "element_id": element_id or None}
+
+
+@app.api_route("/v1/media-input/{token}", methods=["GET", "HEAD"], include_in_schema=False)
+async def media_input_get(token: str, request: Request):
+    """The starting picture a provider was handed a link to (_media_input_link). No sign-in: the link IS
+    the permission, for one copy, until it expires. Anything else is the same 404, so a guess learns
+    nothing. Served as an inert file, never as a page (public_artifact_headers). The log line names the
+    copy, never the token."""
+    rec = _media_input_open(token)
+    data = await _blob_get(_media_blob(rec["s"], rec["m"], rec["e"]), kb=BLOB_KB) if rec else None
+    if not data:
+        raise HTTPException(404, "not found")
+    print(f"[media-input] served id={rec['m']} bytes={len(data)} method={request.method}", flush=True)
+    return Response(data, media_type=_MEDIA_INPUT_MIME[rec["e"]],
+                    headers={**public_artifact_headers(),
+                             "Content-Disposition": _content_disposition("inline", f"{rec['m']}.{rec['e']}")})
 
 
 @app.get("/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}", include_in_schema=False)

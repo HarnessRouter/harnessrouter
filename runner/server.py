@@ -74,6 +74,7 @@ import hmac
 import pwd
 import stat
 import struct
+import collections
 import threading
 import time
 import urllib.error
@@ -18441,6 +18442,16 @@ def _realtime_doc(agent_doc: str, environment: dict | None, tools_disabled: list
     return ((agent_doc.rstrip() + "\n\n") if (agent_doc or "").strip() else "") + section
 
 
+EXEC_TURN_BUSY = "a turn is running in this task"
+EXEC_COMMAND_BUSY = "a command is already running in this task"
+TURN_COMMAND_BUSY = "a command is running in this task; a turn can start once it ends"
+# One thing works in a task's workspace at a time: the tasks with a command running here (POST /exec), and those with a
+# turn being started here (POST /turn, before its record is in _turns). A command is refused while either holds its
+# task, and a turn while a command does, whichever asked first.
+_EXEC_RUNNING: set[str] = set()
+_TURN_STARTING: "collections.Counter[str]" = collections.Counter()
+
+
 class ExecReq(BaseModel):
     command: str
     timeout_seconds: float | None = None
@@ -18493,15 +18504,28 @@ def exec_command(req: ExecReq, identifier: str = "") -> dict:
     ident = (identifier or "").strip()
     if not ident:
         raise HTTPException(400, "identifier required")
-    with _turns_lock:
-        busy = any(r.get("identifier") == ident and not r.get("done") for r in _turns.values())
-    if busy:
-        raise HTTPException(409, "a turn is running in this task")
     got = realtime_shell.parse({"command": req.command, "timeout_seconds": req.timeout_seconds},
                                ceiling=realtime_shell.MAX_TIMEOUT_S)
     if isinstance(got, str):
         raise HTTPException(400, got)
     command, seconds = got
+    with _turns_lock:
+        busy = (EXEC_TURN_BUSY if _TURN_STARTING.get(ident) or any(
+                    r.get("identifier") == ident and not r.get("done") for r in _turns.values())
+                else EXEC_COMMAND_BUSY if ident in _EXEC_RUNNING else "")
+        if not busy:
+            _EXEC_RUNNING.add(ident)
+    if busy:
+        raise HTTPException(409, busy)
+    try:
+        return _exec_run(req, ident, command, seconds)
+    finally:
+        with _turns_lock:
+            _EXEC_RUNNING.discard(ident)
+
+
+def _exec_run(req: ExecReq, ident: str, command: str, seconds: float) -> dict:
+    """exec_command's work, once the task is held for it."""
     # The setup's environment, resolved as a turn's is (_start_turn), before anything is written: 409 when it has
     # nothing built, so the command is refused in words rather than run without it. Read here, outside the session's
     # own scopes, since its folders are its group's to read.
@@ -18841,6 +18865,19 @@ def turn(req: TurnReq, identifier: str = "") -> dict:
     """Start a turn. Its routes leave when its runner thread returns (_routes_end_with_turn), or here
     when none started: a builder that refused the turn, or a retry answered by the turn already
     running, may have registered routes that nothing would ever use."""
+    # One thing works in a task's workspace at a time: no turn starts while a call's command runs in the task (/exec, the
+    # mirror of its refusal while a turn runs), and no command starts while this turn is being set up (_TURN_STARTING)
+    # or runs (_turns). A retry of a turn already started (its idempotency key) is answered as before.
+    ident = (identifier or "").strip()
+    key = (req.idempotency_key or "").strip()
+    with _turns_lock:
+        retry = bool(key) and _turn_by_key.get(f"{identifier}\x00{key}") in _turns
+        busy = not retry and ident in _EXEC_RUNNING
+        if not busy:
+            _TURN_STARTING[ident] += 1
+    if busy:
+        print(f"[turn] {identifier}: refused, a command is running in this task", flush=True)
+        raise HTTPException(409, TURN_COMMAND_BUSY)
     tokens: list[str] = []
     _TURN_ROUTE_TOKENS.set(tokens)
     prompt_io: dict = {}
@@ -18862,6 +18899,10 @@ def turn(req: TurnReq, identifier: str = "") -> dict:
         if not started:
             _relay_forget(tokens)
             _prompt_discard(prompt_io)
+        with _turns_lock:
+            _TURN_STARTING[ident] -= 1
+            if _TURN_STARTING[ident] <= 0:
+                del _TURN_STARTING[ident]
 
 
 def _start_turn(req: TurnReq, identifier: str = "") -> dict:
