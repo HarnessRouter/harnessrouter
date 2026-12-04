@@ -495,6 +495,63 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     asyncio.run(gw._browser_close(sid, "turn_end"))
 
 
+def test_whole_number_tool_arguments_are_validated_before_the_browser_acts(client, world):
+    reg, _, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+    tok = gw._mint_hosted_cred(hid, sid, _key(hid))
+    assert _call(client, tok, "navigate", url="https://example.com/")["isError"] is False
+    context = browsers[-1].contexts[0]
+    page = context.pages[0]
+    other = asyncio.run(context.new_page())
+    asyncio.run(other.goto("https://www.iana.org/domains/example"))
+
+    def error(tool, message, **args):
+        out = _call(client, tok, tool, **args)
+        assert out["isError"] and out["content"][0]["text"] == message
+
+    for index in (True, 1.9, "abc"):
+        error("switch_tab", "index must be a whole number", index=index)
+        tabs = _call(client, tok, "list_tabs")["content"][0]["text"]
+        assert tabs.splitlines()[0] == "0 * https://example.com/ (Example Domain)"
+
+    for pixels in ("abc", [300], True):
+        error("scroll", "pixels must be a whole number", pixels=pixels)
+    for pixels in ("300", 300.0):
+        assert _call(client, tok, "scroll", pixels=pixels)["content"][0]["text"] == "Scrolled down 300 pixels."
+    assert _call(client, tok, "scroll", pixels="0")["content"][0]["text"] == "Scrolled down 50 pixels."
+    assert _call(client, tok, "scroll", pixels=0)["content"][0]["text"] == "Scrolled down 600 pixels."
+    assert _call(client, tok, "scroll")["content"][0]["text"] == "Scrolled down 600 pixels."
+    assert page.mouse.wheels == [(0, 300), (0, 300), (0, 50), (0, 600), (0, 600)]
+
+    for ms in ("soon", 1.5):
+        error("wait_for", "ms must be a whole number", ms=ms)
+    assert _call(client, tok, "wait_for", ms="10")["content"][0]["text"] == "Waited 10 ms."
+    # ms is read only when there is no text or selector to wait for
+    assert _call(client, tok, "wait_for", text="examples", ms=1.5)["content"][0]["text"] == '"examples" is on the page.'
+
+    error("extract_text", "max_chars must be a whole number", max_chars="lots")
+    error("snapshot", "max_elements must be a whole number", max_elements="all")
+    snapshot = _call(client, tok, "snapshot", max_elements="5")
+    assert snapshot["isError"] is False and snapshot["content"][0]["text"].startswith("https://example.com/")
+    # "0" is read as 0 and clamped to one element; a numeric 0 or no value is the default
+    assert "\ne2 " not in _call(client, tok, "snapshot", max_elements="0")["content"][0]["text"]
+    assert "\ne2 " in _call(client, tok, "snapshot", max_elements=0)["content"][0]["text"]
+    assert "\ne2 " in _call(client, tok, "snapshot")["content"][0]["text"]
+
+    assert browser_plane._whole({"n": ""}, "n", 11) == 11
+    assert browser_plane._whole({"n": "   "}, "n", 11) == 11
+    assert browser_plane._whole({"n": None}, "n", 11) == 11
+    assert browser_plane._whole({"n": "+7"}, "n", 11) == 7
+    assert browser_plane._whole({"n": " 7 "}, "n", 11) == 7
+    assert browser_plane._whole({"n": "0"}, "n", 11) == 0
+    assert browser_plane._whole({"n": 0}, "n", 11) == 11
+    assert browser_plane._whole({"n": 0.0}, "n", 11) == 11
+    asyncio.run(gw._browser_close(sid, "turn_end"))
+
+
 @pytest.mark.parametrize("tool,value,expected", [
     ("type", False, False),
     ("type", True, True),
