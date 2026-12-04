@@ -1047,29 +1047,32 @@ def test_v39_a_dead_socket_on_a_resolvable_cdn_does_not_poll_for_ever(client, ki
     jid = _ok(_call(client, _cred(hid, sid), "generate_video",
                     {"prompt": "r", "seconds": 6}))["job_id"]
     real = hostile.handle
+    refused: list[str] = []      # a refused socket is never answered, so hostile.calls never records it
 
     def dead_socket(req):
         if req.url.host == "cdn.provider.example":
+            refused.append(str(req.url.host))
             raise httpx.ConnectError("connection refused", request=req)
         return real(req)
 
     hostile.handle = dead_socket
     fetches: list[int] = []
     for _ in range(5):
-        before = len([c for c in hostile.calls if c["host"] == "cdn.provider.example"])
+        before = len(refused)
         _sweep(jid)
-        fetches.append(len([c for c in hostile.calls if c["host"] == "cdn.provider.example"])
-                       - before)
+        fetches.append(len(refused) - before)
     job = asyncio.run(app._media_job_get(jid))
-    assert all(n <= app._MEDIA_FETCH_TRIES for n in fetches), f"fetches per sweep {fetches}"
-    assert job["status"] != "running" or job["next_poll_at"] > time.time() * 1000, (
+    assert all(1 <= n <= app._MEDIA_FETCH_TRIES for n in fetches), f"fetches per sweep {fetches}"
+    assert job["status"] == "running" and job.get("last_poll") == "fetch_failed", job["status"]
+    assert job["next_poll_at"] > time.time() * 1000, (
         f"five sweeps and the job is due again at once; fetches per sweep {fetches}, "
         f"next_poll_at {job['next_poll_at']}, backoff {job['poll_backoff_s']}")
     monkeypatch.setattr(media_plane, "JOB_MAX_S", 0)
     _sweep(jid)
     job = asyncio.run(app._media_job_get(jid))
     assert job["status"] == "failed", f"past its age limit the job is still {job['status']}"
-    assert job.get("error"), "the job ended with no sentence for the person"
+    assert str(job.get("error") or "").startswith("the finished file could not be fetched"), (
+        f"the job ended without the true sentence for the person: {job.get('error')!r}")
 
 
 @needs_ffmpeg

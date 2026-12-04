@@ -3249,11 +3249,15 @@ def test_one_tool_call_buys_one_render_while_its_finished_file_will_not_come_dow
 
     # Past its age limit it ends, and the money is counted. The budget guard summed only SUCCEEDED
     # jobs, so a session that burned the whole chain read as $0.00 and the cap never fired.
+    # It ends as what it is: a render that finished, billed and never came down, not one the
+    # provider never finished.
     monkeypatch.setattr(media_plane, "JOB_MAX_S", 0)
     _due(jid)
     asyncio.run(app._media_sweep())
     job = asyncio.run(app._media_job_get(jid))
-    assert job["status"] == "failed" and "never finished" in job["error"]
+    assert job["status"] == "failed" and "never finished" not in job["error"], job["error"]
+    assert job["error"].startswith("the finished file could not be fetched")
+    assert "1 model has now billed" in job["error"]
     assert paid() == [job["model"]]
     assert asyncio.run(app._media_spend(session)) >= 0.28
 
