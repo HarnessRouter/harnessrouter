@@ -150,6 +150,10 @@ Against `2026-10-04`, one rule changes and the rest is additive.
   ([Harnesses §3](harnesses.md#3-models)), a harness may keep a `voice`, and the optional route that
   places a voice call, `POST /v1/harnesses/{id}/realtime/sessions`, is described with its `voice`
   field. A voice the call's model does not have is `422 voice_unavailable`, before anything is made.
+- **A call may say the languages its caller speaks** ([Tasks §8](tasks.md#8-voice-calls)), added
+  after publication and additive: `languages` on the call request, BCP-47 codes from the caller's
+  device, a hint for the server's transcript of what the caller says. A code that is not one is
+  `422 invalid_input`, `param: "languages"`.
 - **The harness models view's `fallback` is deprecated** ([Harnesses §3](harnesses.md#3-models)),
   after publication: it only ever repeats `default`. Nothing changes on the wire, and it is removed
   no earlier than the second version after this one.

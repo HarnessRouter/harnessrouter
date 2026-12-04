@@ -278,6 +278,36 @@ def test_the_skills_the_runner_writes_are_the_ones_the_driver_reads(tmp_path):
     assert "skills=installed_skills" in inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
 
 
+def test_a_builtin_skills_title_survives_from_write_skills_through_build_to_catalog(tmp_path):
+    """End-to-end skill title propagation: _write_skills -> realtime_backend.build -> realtime_skills.read -> catalog."""
+    import types
+    import realtime_skills
+
+    body = (
+        "---\nname: officecli\ndescription: Create and edit Office files.\n---\n\n"
+        "Use officecli to edit documents.\n"
+    )
+    written = rs._write_skills(str(tmp_path), [{
+        "name": "officecli",
+        "title": "Word, Excel and PowerPoint",
+        "files": [{"path": "SKILL.md", "content": body}],
+    }], "realtime")
+    assert written[0]["title"] == "Word, Excel and PowerPoint"
+
+    captured = {}
+    auth = types.SimpleNamespace(api_key=KEY, base_url="https://res.openai.azure.com/openai/v1")
+    rb.build(
+        "azure-foundry", auth, MODEL, "hi", str(tmp_path), {},
+        relay=lambda *a, **kw: ("http://127.0.0.1:40123/v1", "hr-relay-abc"),
+        driver_cmd=lambda python, driver, job, env_: captured.setdefault("job", job) or [python, driver],
+        skills=written,
+    )
+    skills, left = realtime_skills.read(tmp_path, captured["job"]["skills"])
+    assert left == []
+    assert len(skills) == 1 and skills[0].title == "Word, Excel and PowerPoint"
+    assert "- officecli (Word, Excel and PowerPoint): Create and edit Office files." in realtime_skills.catalog(skills)
+
+
 # ── the stop, the cap, the session's folder ──
 def test_a_stop_is_a_sigterm_with_a_grace_so_the_driver_says_its_result(tmp_path, monkeypatch):
     """The runner's own path, on a realtime turn: a cancel sends SIGTERM and keeps reading stdout

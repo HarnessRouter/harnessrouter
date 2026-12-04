@@ -10,13 +10,11 @@
 // lists its own models: the id a harness asks for and the name the endpoint wants on the wire. Any
 // other provider serves the models the catalog lists, and a model newer than this release is one row
 // away (its id and its name on the wire).
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { OOB } from '@/lib/harness';
 import { toast } from '../toast';
-import { HOSTED, SECRET, connHeaders, isEntra, nameFor, reasonOf, type CatalogEntry, type Doc, type Integration, type ModelRow, type ProviderField } from './doc';
-
-// connections a save cannot try yet: they save untested
-const UNTRIED = new Set(['bedrock', 'qoder']);
+import { NoticeSheet } from '../Sheet';
+import { HOSTED, SECRET, connHeaders, isEntra, nameFor, reasonOf, triedOnSave, type CatalogEntry, type Doc, type Integration, type ModelRow, type ProviderField } from './doc';
 
 const X = <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>;
 const FORMATS: [string, string][] = [['openai', 'OpenAI Chat Completions'], ['responses', 'OpenAI Responses'], ['anthropic', 'Anthropic Messages']];
@@ -61,6 +59,15 @@ export function KeyForm({ meta, name: provName, doc, editing, busy, onCancel, on
   const [how, setHow] = useState<'key' | 'entra'>(editing && isEntra(editing) ? 'entra' : 'key');
   const [refused, setRefused] = useState('');
   const first = useRef<HTMLInputElement | null>(null);
+  // the notice closed: back to the key, kept and selected so the next paste replaces it (after the sheet has given
+  // focus back to what opened it)
+  const [refocus, setRefocus] = useState(0);
+  useEffect(() => {
+    if (!refocus) return;
+    const f = requestAnimationFrame(() => { first.current?.focus(); first.current?.select(); });
+    return () => cancelAnimationFrame(f);
+  }, [refocus]);
+  const closeNotice = () => { setRefused(''); setRefocus((n) => n + 1); };
   const id = (f: string) => `pk-${meta.id}-${f}`;
   const name = editing ? editing.name : nameFor(doc, meta.id, label);
   const entra = !!meta.entra && how === 'entra';
@@ -71,9 +78,9 @@ export function KeyForm({ meta, name: provName, doc, editing, busy, onCancel, on
   const saved = (k: string) => editing?.config?.[k] === SECRET;
   const set = (k: string, v: string) => { setCfg((c) => ({ ...c, [k]: v })); setRefused(''); };
   const fmt = cfg.api_format || 'openai';
-  // a key saved here is tried once with a tiny request to its vendor (not a Microsoft Entra sign-in, a vendor that
-  // cannot be tried, or a custom endpoint in Anthropic's format)
-  const tried = !entra && !UNTRIED.has(meta.id) && !(custom && fmt !== 'openai');
+  // a key saved here is tried once with a tiny request to its vendor, every provider's (not a Microsoft Entra sign-in,
+  // or a custom endpoint in a format other than OpenAI's)
+  const tried = triedOnSave(meta.id, entra, fmt);
 
   async function save() {
     if (busy) return;
@@ -96,7 +103,7 @@ export function KeyForm({ meta, name: provName, doc, editing, busy, onCancel, on
     const config = headers ? { ...out, headers } as unknown as Integration['config'] : out;
     const res = await onSubmit({ name, provider: meta.id, config, models });
     if (!res.ok) {
-      // the server's reason, without its own prefix ("integration 'name': "); never the secret
+      // the server's reason, without its own prefix ("integration 'name': "), in a notice; never the secret
       const why = reasonOf(res.detail);
       if (why) setRefused(why);
       else toast(`Your ${provName} connection could not be saved. Check it and try again.`);
@@ -202,11 +209,15 @@ export function KeyForm({ meta, name: provName, doc, editing, busy, onCancel, on
             </>
           ) : <p className="set-help">{meta.id === HOSTED ? 'The list of models arrives with your key.' : 'No models are listed for this provider yet.'}</p>}
       </div>
-      {refused ? <div className="keywarn" role="alert">{refused}</div> : null}
       <div className="sheet-actions">
         <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>{busy ? (tried ? 'Testing key…' : 'Saving') : editing ? 'Save' : 'Create'}</button>
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
+      {refused ? (
+        <NoticeSheet id={id('refused')} onClose={closeNotice} body={refused}
+          title={entra ? `Your ${provName} connection wasn\u2019t saved` : custom ? 'Your endpoint wasn\u2019t saved' : `Your ${provName} key wasn\u2019t saved`}
+          actionLabel={entra ? 'Back to the connection' : custom ? 'Back to the endpoint' : 'Back to the key'} />
+      ) : null}
     </div>
   );
 }

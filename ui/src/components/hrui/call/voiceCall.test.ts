@@ -10,7 +10,7 @@ jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'applica
 import { BRANCH_REFUSED } from '@/lib/conversation';
 import type { CallAudio } from './callAudio';
 import type { CallAction, ServerEvent } from './callState';
-import { LIVE_WAIT_MS, VoiceCall, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
+import { LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -462,8 +462,21 @@ const zoneIs = (timeZone: string | undefined) => {
     .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...real.call(this), timeZone } as Intl.ResolvedDateTimeFormatOptions; });
 };
 let zone: jest.SpyInstance;
-beforeEach(() => { zone = zoneIs('Europe/Paris'); });
-afterEach(() => zone.mockRestore());
+// the caller's languages, as the browser lists them (navigator.languages, else navigator.language): none here unless a
+// test says, so each body above them reads as it did before calls named them. These tests run in Node, which has a
+// global navigator only from Node 21, so a stand-in is put in its place and the original (or its absence) restored.
+const realNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+const langsAre = (languages: readonly string[] | undefined, language = '') => {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: { languages, language } });
+  return { mockRestore: () => undefined };
+};
+let langs: { mockRestore: () => void }[] = [];
+beforeEach(() => { zone = zoneIs('Europe/Paris'); langs = [langsAre([])]; });
+afterEach(() => {
+  zone.mockRestore();
+  if (realNavigator) Object.defineProperty(globalThis, 'navigator', realNavigator);
+  else delete (globalThis as { navigator?: unknown }).navigator;
+});
 
 test('placing a call posts to the harness’s call route, in a new task or the open one, and reads where to connect', async () => {
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT, max_minutes: 10 }));
@@ -511,6 +524,38 @@ test('a call names the caller’s time zone as the browser says it, and none whe
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await placeCall('h', 'sess_9');
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"session_id":"sess_9"}' }));
+});
+
+test('a call names the caller’s languages as the browser lists them, a hint for the transcript, and none where it lists none', async () => {
+  langs.forEach((l) => l.mockRestore());
+  langs = [langsAre(['en-US', ' en ', 'en-US', 'es-MX', 'fr', 'de'])];
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h', 'sess_9', 'gemini-3.8-live');
+  // trimmed, each once, the first four, after the time zone
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({
+    body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris","languages":["en-US","en","es-MX","fr"]}' }));
+  // a browser that lists no languages: its one language
+  langs.forEach((l) => l.mockRestore());
+  langs = [langsAre([], 'pt-BR')];
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions',
+    expect.objectContaining({ body: '{"time_zone":"Europe/Paris","languages":["pt-BR"]}' }));
+  // none at all: no languages key, the time zone as before
+  langs.forEach((l) => l.mockRestore());
+  langs = [langsAre(undefined, '')];
+  harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
+  await placeCall('h');
+  expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"time_zone":"Europe/Paris"}' }));
+});
+
+test('a language the service would not take is left out, so a call is never refused for how a browser writes one', () => {
+  langs.forEach((l) => l.mockRestore());
+  langs = [langsAre(['en-US-u-ca-gregory', 'i-klingon', '', 'es-419', 'zh-Hans-CN'])];
+  expect(callerLanguages()).toEqual(['es-419', 'zh-Hans-CN']);
+  langs.forEach((l) => l.mockRestore());
+  langs = [langsAre(['x'])];
+  expect(callerLanguages()).toEqual([]);
 });
 
 test('a setup that is not a voice one is refused in words', async () => {

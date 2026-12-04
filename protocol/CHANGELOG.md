@@ -2,7 +2,7 @@
 
 All notable changes to the Unified Harness Protocol.
 
-## Conformance suite 2026.10.19.post13 (2026-12-03)
+## Conformance suite 2026.10.19.post13 (2026-12-04)
 
 P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require
 that `mcpServers` and `skills` be empty on a harness made with one plugin and nothing else, and P-05
@@ -18,6 +18,18 @@ the plugin's servers or skills, or the address of one of its servers. Verdicts: 
 a plugin's components still fails P-02, under the plugin's names or renamed at the same address; a
 server whose fields hold only its own entry now passes P-02, and P-05 measures its round trip where
 it skipped; every other verdict is unchanged.
+
+## 2026-10-19, addition: a call may say the languages its caller speaks
+
+What a caller says on a call is understood by the model whatever the language, but the words a
+server shows for it are a transcript, and a transcriber left to guess each line's language can
+write a short English line in Spanish. The call request
+([Tasks §8](versions/2026-10-19/tasks.md#8-voice-calls)) now takes `languages`: the caller's
+languages as their device lists them, BCP-47 codes, the most likely first. They are a hint for
+the transcript, not a setting: a server may use some of them or none, and nothing is kept on the
+harness. A code that is not one is `422` `invalid_input`, `param: "languages"`, before anything
+is made. Under [VERSIONING](VERSIONING.md) this fits within a version: an optional request field,
+and a refusal for a request this specification did not cover before.
 
 ## Conformance suite 2026.10.19.post12 (2026-12-01)
 

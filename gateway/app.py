@@ -9502,6 +9502,9 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
         "deepseek-v4-flash":  "deepseek/deepseek-v4-flash",
         "kimi-k3":            "moonshotai/kimi-k3",
+        # glm-5.4 added 2026-12-03, once Z.ai opened it on its API: z-ai/glm-5.4 on OpenRouter's /v1/models and
+        # TokenRouter's public /api/pricing, zai/glm-5.4 on Vercel's (_VERCEL_RESLUG), all read 2026-12-03.
+        "glm-5.4":            "z-ai/glm-5.4",
         "glm-5.3":            "z-ai/glm-5.3",
         "glm-5.3-flash":      "z-ai/glm-5.3-flash",
         "qwen3.7-max":        "qwen/qwen3.7-max",
@@ -9510,6 +9513,9 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "kimi-k2.7-code":     "moonshotai/kimi-k2.7-code",
         "mistral-medium-3.5": "mistralai/mistral-medium-3-5",
         "step-3.7-flash":     "stepfun/step-3.7-flash",
+        # minimax-m4 added 2026-12-03, the day MiniMax launched it: the same slug on OpenRouter's and Vercel's
+        # /v1/models and TokenRouter's public /api/pricing, all read 2026-12-03.
+        "minimax-m4":         "minimax/minimax-m4",
         "minimax-m3.1-flash": "minimax/minimax-m3.1-flash",
         "minimax-m3":         "minimax/minimax-m3",
         "nemotron-3-ultra":   "nvidia/nemotron-3-ultra-550b-a55b",
@@ -9672,10 +9678,19 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
         "gemini-3-flash-preview": "google/gemini-3-flash-preview",
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
-        "deepseek-v4-flash":  "deepseek/deepseek-v4-flash",
+        # Every row of this table was checked against LLMTR's /v1/models on 2026-12-03 (19:20 UTC): each id in it is
+        # on that list, with tools. deepseek-v4-flash is not here since that day: the list no longer carries deepseek/deepseek-v4-flash
+        # (DeepSeek retired the model on 2026-09-10). What it does carry is other hosts' dated -0731 copies, not the
+        # id this row named, and deepseek/deepseek-flash, which it names DeepSeek V4.1 Flash, another model; sending
+        # the retired name there would be a substitution. OpenRouter and Vercel still carry deepseek-v4-flash.
         "kimi-k3":            "moonshot/kimi-k3",
-        "glm-5.3":            "z-ai/glm-5.3",
-        "glm-5.3-flash":      "z-ai/glm-5.3-flash",
+        # glm-5.4 (2026-12-03) by the name LLMTR's /v1/models gives it, read 2026-12-03 (that list names every
+        # Z.ai model zai/ today). The same list does not carry minimax-m4, so it is not here.
+        "glm-5.4":            "zai/glm-5.4",
+        # glm-5.3 and glm-5.3-flash were z-ai/glm-5.3 and z-ai/glm-5.3-flash until 2026-12-03; LLMTR's list names
+        # them zai/ that day and no longer carries the z-ai/ ids.
+        "glm-5.3":            "zai/glm-5.3",
+        "glm-5.3-flash":      "zai/glm-5.3-flash",
         "qwen3.7-max":        "qwen/qwen3.7-max",
         "qwen3.8-max":        "qwen/qwen3.8-max",
         "qwen4-max":          "qwen/qwen4-max",
@@ -9734,6 +9749,8 @@ _TOKENROUTER_NO_CHANNEL = {
     "qwen3.8-2.4t-a95b", "qwen3.8-omni-flash", "step-5-preview", "seed-2.1-turbo",
     # 2026-12-01: its public /api/pricing does not list step-5 either; OpenRouter and Vercel do.
     "step-5",
+    # 2026-12-03: its public /api/pricing lists glm-5.4 (z-ai/glm-5.4) and minimax-m4 (minimax/minimax-m4), the
+    # shared slugs, so neither is held here; a price listing does not prove a channel, the real turns decide.
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -9877,8 +9894,11 @@ _OPENROUTER_RESLUG = {
 # and on Vercel seven of eight harnesses failed its artifact or recall scenario twice.)
 # 2026-11-20: OpenRouter's /v1/models no longer listed x-ai/grok-build-0.1 and it came off this
 # table alone; xAI ended the model on 2026-11-19 and it left the catalog on 2026-11-29 (see the
-# shared table), so the set is empty again.
-_OPENROUTER_NO_CHANNEL: set[str] = set()
+# shared table), so the set was empty again.
+# 2026-12-03: OpenRouter's /v1/models no longer lists stepfun/step-5-preview; it lists stepfun/step-5, StepFun's
+# general release of it (2026-11-30). Vercel still lists stepfun/step-5-preview, so the preview stays in the catalog
+# and only comes off OpenRouter's table (written without the annotation so the test's reader of this table finds it).
+_OPENROUTER_NO_CHANNEL = {"step-5-preview"}
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)
@@ -9938,6 +9958,7 @@ _VERCEL_RESLUG = {
     "qwen3.7-plus":       "alibaba/qwen3.7-plus",
     "mistral-medium-3.5": "mistral/mistral-medium-3.5",
     # Vercel publishes the z-ai models under `zai/`, not the `z-ai/` the other aggregators use.
+    "glm-5.4":            "zai/glm-5.4",   # 2026-12-03, its /v1/models read that day
     "glm-5.3":            "zai/glm-5.3",
     "glm-5.3-flash":      "zai/glm-5.3-flash",
     # Vercel lists the Gemini 3 Flash preview without the suffix (its /v1/models, 2026-09-06).
@@ -10031,7 +10052,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     "qwen4-max", "qwen3.8-max", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
     "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash",
     # Zhipu
-    "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+    "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
     # Mistral
     "mistral-large-4", "mistral-medium-3.5",
     # StepFun
@@ -10039,7 +10060,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # Tencent
     "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "hunyuan-3",
     # MiniMax
-    "minimax-m3.1-flash", "minimax-m3",
+    "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
     # NVIDIA
     "nemotron-3.5-lightning", "nemotron-3-ultra", "nemotron-3-super",
     # inclusionAI
@@ -10308,7 +10329,32 @@ _MODEL_CATALOG: dict[str, dict] = {
     # measurement too (Alibaba's page lists qwen3.8-2.4t-a95b as text in only). Real turns prune them.
     # GLM-5.4 (Z.ai, 2026-11-23) is not added: Z.ai serves it in its GLM Coding Plan only, "The Model API
     # will be made available upon completion of the security assessment"
-    # (https://docs.z.ai/guides/llm/glm-5.4, read 2026-11-29), and no aggregator lists it.
+    # (https://docs.z.ai/guides/llm/glm-5.4, read 2026-11-29), and no aggregator lists it. It was added on
+    # 2026-12-03, once Z.ai opened it on its API (that day's note, next).
+    #
+    # The 2026-12-03 additions, read that day from each vendor's own model and pricing pages and from the
+    # aggregators' own lists (OpenRouter's and Vercel's /v1/models, TokenRouter's public /api/pricing, LLMTR's
+    # /v1/models). Every list that carries one lists tools for it. List prices per 1M tokens, no markup:
+    #   glm-5.4 (Z.ai, on Z.ai's API since 2026-12-02, model code glm-5.4, 1M context, 128K output): $1.40 in /
+    #     $4.40 out, cached $0.26, the same as glm-5.3 (https://docs.z.ai/guides/overview/pricing, read
+    #     2026-12-03). That page had no GLM-5.4 row when first read that day, and the price was read from Z.ai's
+    #     own endpoint on OpenRouter, which lists the same figures; the row was on the page by 18:53 UTC, the same
+    #     as GLM-5.3's. openrouter and tokenrouter (z-ai/glm-5.4), vercel and llmtr (zai/glm-5.4). Z.ai's model
+    #     page lists function calling, and video, image, text and file in (https://docs.z.ai/guides/llm/glm-5.4).
+    #   minimax-m4 (MiniMax, MiniMax-M4, launched 2026-12-03, 1M context, open weights): $0.80 in / $3.10 out,
+    #     cached $0.05, one tier (https://platform.minimax.io/docs/pricing/overview, read 2026-12-03);
+    #     openrouter, tokenrouter and vercel (minimax/minimax-m4). LLMTR's list does not carry it. MiniMax now
+    #     lists MiniMax-M3 among its legacy models with no shutdown date, so minimax-m3 stays.
+    # NOT YET MEASURED. glm-5.4 is offered beside glm-5.3, just before it, on the 25 bases that offer it;
+    # minimax-m4 on the 3 that offer minimax-m3 (hermes, goose and minimax), first in its family as the newest,
+    # so on the minimax base it comes before minimax-m3.1-flash. No no-channel set holds either: every list read
+    # carries both but LLMTR's, which lacks minimax-m4, and LLMTR's table names only what its list carries. No
+    # default changed (minimax's stays minimax-m3); runner/reasoning.py names measured ids only, and
+    # _VISION_CAPABLE and _TEXT_ONLY_INPUT wait for the measurement (glm-5.3 is text in only; Z.ai lists image
+    # in for glm-5.4). ling-3.2-air (inclusionAI, open weights, 2026-11-25) is not added: OpenRouter serves it
+    # through a single host and there is no vendor list price. LLMTR's table was checked row by row against the
+    # same day's list: glm-5.3 and glm-5.3-flash go by the zai/ ids it lists now, and deepseek-v4-flash, which it
+    # no longer lists, is off that table (see the table's note).
     #
     # Retiring, still served and left in place, each with its vendor's announced date and replacement
     # (read 2026-11-29):
@@ -10371,9 +10417,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
                           # CLI on the TokenRouter connection)
-                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
-                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m3",
+                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m4", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.0-flash",
                           "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10401,7 +10447,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
+                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                        "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10417,7 +10463,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                             "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                             "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
@@ -10458,7 +10504,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                   "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                   "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
-                  "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                  "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                   "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super"]},
     # kimi (Kimi Code CLI): the same relay reach as qwen and cline (OpenAI chat/completions through the
     # loopback relay), so the list is qwen's, reordered to put the kimi family first as its home family.
@@ -10483,7 +10529,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
-                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
+                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
                  "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # minimax (MiniMax Code): the same relay reach as kimi — OpenAI chat/completions through the
@@ -10502,9 +10548,11 @@ _MODEL_CATALOG: dict[str, dict] = {
     # minimax-m3.1-flash (MiniMax, 2026-10-19; minimax/minimax-m3.1-flash on OpenRouter's, Vercel's and
     # TokenRouter's lists, 2026-10-28) is offered on this base only, where it passed the five matrix scenarios
     # and a deck conversation that switches to it from minimax-m3 on each of the three.
+    # minimax-m4 (MiniMax, 2026-12-03) is offered here and wherever minimax-m3 is (hermes, goose), first in the
+    # family as its newest; NOT YET MEASURED, see the catalog's 2026-12-03 note. The default stays minimax-m3.
     "minimax": {"default": "minimax-m3",
                 "models": [
-                    "minimax-m3.1-flash", "minimax-m3",
+                    "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
                     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                     "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                     "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
@@ -10514,7 +10562,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                     "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                     "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
-                    "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
+                    "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
                     "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                     "nemotron-3.5-lightning", "nemotron-3-super"]},
     # grok (Grok Build): the same relay reach as kimi (one custom chat/completions model through the
@@ -10534,7 +10582,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
-                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
+                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
                  "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # openhands: the same relay reach as kimi and qwen (litellm's openai provider through the
@@ -10557,7 +10605,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
                       "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
                       "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
-                      "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
+                      "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
                       "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                       "nemotron-3.5-lightning", "nemotron-3-super"]},
     # cheetahclaws: the same relay reach as kimi and openhands (OpenAI chat/completions through the
@@ -10584,7 +10632,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "muse-glimmer-30b",
                          "llama-3.3-70b", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
-                         "qwen3.7-max", "qwen3.7-plus", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5",
+                         "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5",
                          "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
                          "nemotron-3-super"]},
     # agentzero (Agent Zero v2.13): the same relay reach as openhands (chat/completions through the
@@ -10604,7 +10652,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                         "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
-                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
@@ -10626,7 +10674,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                         "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10637,7 +10685,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                      "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                      "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
@@ -10710,8 +10758,8 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "gemini-3-flash-preview",
                          "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
-                         "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-                         "hunyuan-3", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
+                         "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "hunyuan-3", "ling-3.0-flash", "minimax-m4", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
 }
 _MODEL_CATALOG["omp"]["models"] = list(_MODEL_CATALOG["pi"]["models"])   # pi's reach, see the omp entry
@@ -17671,9 +17719,8 @@ def _uhp_message(e: HTTPException) -> str:
 # `harness-hosted-` prefix is still what makes the entry offerable, and `rec["harness"] == hid` is
 # still what stops one harness addressing another's canvas.
 #
-# THE AGENT NEVER NAMES A MODEL. It asks for a capability; media_plane walks that capability's
-# ordered candidate list and the tool reports which model actually ran. Four video models are
-# listed and two are broken, which is exactly why.
+# Without a named model the capability's ordered chain chooses. Video callers may instead name
+# a model from list_capabilities; that model runs or the request is refused, never substituted.
 #
 # THE CANVAS IS OWNED BY THIS SERVER, not by the session workspace. Hosted, the gateway cannot
 # durably write a live sandbox's workspace mid-turn — `_checkpoint` replaces the whole tarball from
@@ -18087,10 +18134,15 @@ def _media_billed_out(err: str, billed: int) -> str:
 
 
 def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
-                     turn_billed: int) -> str:
+                     turn_billed: int, instead: str = "") -> str:
     """What the agent is told when a walk ended with no media. One builder for every way it can
     end, so "nothing was charged" — the one sentence an agent must never be told wrongly —
     survives on exactly the paths where it is true, and so does the advice that follows it.
+
+    `instead`: the model this request would use had it named none, when it named one that cannot
+    run. The named model is still never swapped for it (a named model is the model that runs, or a
+    refusal), but the agent is told how to get the render without asking a person to connect
+    anything when leaving the model out is enough.
     """
     if billed:
         return _media_billed_out("; ".join(reasons), billed)
@@ -18107,11 +18159,47 @@ def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
         return (f"{'; '.join(reasons)} — this request has made the {_MEDIA_MAX_SUBMITS} attempts "
                 f"it is allowed and none of them produced anything. Nothing was generated and "
                 f"nothing was charged. Ask again if you want the remaining models tried.")
+    if instead:
+        return (f"{'; '.join(reasons)}.\nNothing was generated and nothing was charged.\n"
+                f"The model this request named can't be used here. Leave the model out and {instead} "
+                f"makes it.")
     return media_plane.refusal(cap, reasons)
 
 
+def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
+    """Video choices for these parameters, checked by the same resolver as a real submit.
+
+    This is a read: no provider calls or renders. Availability is parameter-specific, and a
+    named model still goes through the resolver again when submitted because health can change.
+    """
+    candidates = [c for c in media_plane.capability(cap).get("candidates") or []
+                  if isinstance(c, dict) and c.get("model")]
+    models = {str(c["model"]) for c in candidates}
+    rows = []
+    seen: set[str] = set()
+    for entry in candidates:
+        model = str(entry["model"])
+        if model in seen:
+            continue
+        seen.add(model)
+        chosen, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
+                                              exclude=models - {model})
+        cand = chosen or entry
+        row = {"model": model, "provider": str(cand.get("provider") or ""),
+               "available": bool(chosen), "limits": media_plane.limits_of(cand),
+               "verification": str(cand.get("verification") or "unverified")}
+        if chosen:
+            usd = media_plane.estimated_usd(chosen)
+            if usd is not None:
+                row["estimated_usd_per_unit"] = usd
+        else:
+            row["reason"] = "; ".join(skipped) or "This model is not available for this request."
+        rows.append(row)
+    return rows
+
+
 async def _media_chain(cap: str, params: dict, providers: dict,
-                       budget: _MediaBudget) -> tuple[dict, str, object, dict, dict]:
+                       budget: _MediaBudget, only: str = "") -> tuple[dict, str, object, dict, dict]:
     """Walk the capability's chain until one candidate actually runs. Returns the tally of what
     the walk cost along with what it produced, because the job that comes out of it has to carry
     the spend forward.
@@ -18130,7 +18218,10 @@ async def _media_chain(cap: str, params: dict, providers: dict,
     change and no cost. The money that goes with either answer is the budget's, in `_media_call`.
     """
     tally: dict = {"attempts": [], "billed_usd": 0.0}
-    tried: set[str] = set()
+    # `only`: a caller that named its model gets that model or a refusal, never another one in its
+    # place; every other candidate of the capability is left out of the walk.
+    tried: set[str] = ({str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+                        if isinstance(c, dict)} - {only}) if only else set()
     while True:
         cand, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
                                             exclude=tried)
@@ -18154,7 +18245,12 @@ async def _media_chain(cap: str, params: dict, providers: dict,
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
     billed = sum(1 for a in tally["attempts"] if a.get("billed"))
-    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed),
+    instead = ""
+    if only and not billed and stopped == "chain":
+        # what the task would have used with no model named: offered in words, never run in its place
+        alt, _skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine, exclude={only})
+        instead = str((alt or {}).get("model") or "")
+    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed, instead),
                         tally["attempts"], float(tally["billed_usd"]))
 
 
@@ -18674,6 +18770,47 @@ def _media_candidate(cap: str, model: str) -> dict | None:
     return None
 
 
+def _media_named_model(cap: str, model: str) -> str:
+    """The catalog's id for a model a request names for this capability, by its full id or its bare
+    one (after the vendor's prefix); "" when the capability has no such candidate."""
+    want = str(model or "").strip().lower()
+    bare = want.rsplit("/", 1)[-1]
+    models = {str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+              if isinstance(c, dict) and c.get("model")}
+    exact = [mid for mid in models if mid.lower() == want]
+    if len(exact) == 1:
+        return exact[0]
+    # Only an unqualified name may abbreviate a vendor prefix, and only without ambiguity.
+    # A misspelled qualified id must never resolve to a different vendor's same bare name.
+    matches = [mid for mid in models if mid.lower().rsplit("/", 1)[-1] == bare] if "/" not in want else []
+    return matches[0] if len(matches) == 1 else ""
+
+
+def _media_unlisted_video_model(cap: str, model: str) -> str:
+    """The refusal for a video model a request names that `cap` does not list. Nothing has run.
+
+    When the name is the OTHER video capability's model, the refusal says which input that model
+    takes, because that is the mistake being made (a text-only model asked to start from a
+    picture). It names the capability's own models so the agent can choose without another call.
+    What the caller sent is never echoed back: only a catalog id is, and only once one matched."""
+    other = "text_to_video" if cap == "image_to_video" else "image_to_video"
+    known = _media_named_model(other, model)
+    if known and cap == "image_to_video":
+        head = f"{known} makes video from text only here; it cannot start from an image."
+    elif known:
+        head = f"{known} makes video only from an image here; pass from_image to use it."
+    else:
+        head = f"The requested video model is not listed for {cap}."
+    choices = list(dict.fromkeys(
+        str(c.get("model")) for c in media_plane.capability(cap).get("candidates") or []
+        if isinstance(c, dict) and c.get("model")))
+    listed = (f" The models listed for {cap} are {', '.join(choices)}; list_capabilities says which of "
+              "them can take this request." if choices
+              else f" No model is listed for {cap} on this deployment.")
+    return (head + listed + " Leave model out for automatic selection. "
+            "Nothing was generated and nothing was charged.")
+
+
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
     return {k: v for k, v in params.items() if k not in ("image", "image_mime")}
@@ -18735,7 +18872,15 @@ async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget)
     `_media_call`; this only decides whether one is worth trying.
     """
     _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err)
-    if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
+    named = str((job.get("params") or {}).get("requested_model") or "")
+    if named:
+        # A NAMED model is the model that runs, or the job fails. The chain never advances to
+        # another model in its place, here any more than at submit: a fallback render here would be
+        # exactly the silent substitution the caller ruled out by naming it (hosted PR 418).
+        err = _media_billed_out(f"{err or 'the render failed upstream'}; {named} was the model "
+                                f"this request named, so no other model was tried",
+                                int(job.get("advances") or 0) + 1)
+    elif int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
         job["advances"] = int(job.get("advances") or 0) + 1
         if await _media_job_resubmit(job, budget):
             return True
@@ -18810,7 +18955,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
 
 
 async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
-                          entry_id: str, budget: _MediaBudget, shot: str = "") -> dict:
+                          entry_id: str, budget: _MediaBudget, shot: str = "", only: str = "") -> dict:
     """Resolve the chain, start the work, and record a job. A refusal leaves no vertex behind when
     nothing ran — but a walk that BOUGHT renders and delivered none of them is not nothing, and
     what it spent is written down before the refusal goes back.
@@ -18821,11 +18966,15 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
     """
     providers = await _media_providers()
     try:
-        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget)
+        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only)
     except _MediaNoModel as e:
         await _media_walk_spend(cap, params, hid, sid, org, entry_id, e)
         raise
     attempts = tally["attempts"]
+    if only:
+        # Kept with the job's parameters, AFTER the walk: it belongs to the job (a reload, check_jobs and
+        # the billed-failure rule read it), never to the provider's request.
+        params = {**params, "requested_model": only}
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
            "entry": entry_id, "capability": cap,
@@ -18953,19 +19102,30 @@ async def _start_media_sweep() -> None:
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
-                     "to, and roughly what a unit costs. CALL THIS FIRST, before planning "
+                     "to, its limits and roughly what a unit costs. Video capabilities also list "
+                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
-     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+     "inputSchema": {"type": "object", "properties": {
+                         "seconds": {"type": "number", "minimum": 1, "maximum": 15},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                     "additionalProperties": False}},
 
     {"name": "generate_video",
      "description": ("Start one shot rendering. Returns a job id immediately — a clip takes about "
-                     "four minutes. Submit every shot you have planned, place them all straight "
+                     "four minutes. Optionally name a model from list_capabilities: that model "
+                     "runs or the tool refuses; it never substitutes another model. Submit every "
+                     "shot you have planned, place them all straight "
                      "away, then call check_jobs once. Never submit one clip and wait for it."),
      "inputSchema": {"type": "object", "required": ["prompt", "seconds"],
                      "additionalProperties": False,
                      "properties": {
+                         "model": {"type": "string", "minLength": 1, "maxLength": 200,
+                                   "description": ("A model id from list_capabilities for this "
+                                                   "capability. With from_image, choose from "
+                                                   "image_to_video. Omit for automatic selection.")},
                          "prompt": {"type": "string", "maxLength": 2000,
                                     "description": "What the shot shows. One shot, not a script."},
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15,
@@ -19300,7 +19460,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                             **({} if ok else {"reason": "This deployment cannot assemble video — "
                                                         "ffmpeg is not installed."})})
                 continue
-            probe = {"seconds": 6} if cap_name.endswith("_video") else {}
+            video = cap_name in ("text_to_video", "image_to_video")
+            probe = {"seconds": float(args.get("seconds", 6))} if video else {}
+            if video and args.get("aspect"):
+                probe["aspect"] = str(args["aspect"])
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
@@ -19308,6 +19471,9 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             row = {"name": cap_name, "available": bool(cand),
                    "model": str(cand.get("model")) if cand else None,
                    "limits": media_plane.limits_of(cand) if cand else {}}
+            if video:
+                row["models"] = _media_video_models(cap_name, probe, providers)
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
             usd = media_plane.estimated_usd(cand) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
@@ -19378,12 +19544,19 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 return _tool_text(str(e), True)
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
+        only = ""
+        if name == "generate_video" and "model" in args:
+            # Resolved AFTER the input, so a model is checked against the capability the request
+            # actually is (a picture makes it image_to_video).
+            only = _media_named_model(cap, str(args["model"]))
+            if not only:
+                return _tool_text(_media_unlisted_video_model(cap, str(args["model"])), True)
         try:
             # The budget is opened HERE, around the whole generation, because it belongs to the
             # call and not to the walk: the synchronous shapes bill inside `_media_generate` too.
             async with _media_budget_for(sid) as budget:
                 job = await _media_generate(cap, params, hid, sid, org, entry_id, budget,
-                                            shot=str(args.get("shot") or ""))
+                                            shot=str(args.get("shot") or ""), only=only)
         except _MediaNoModel as e:
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
@@ -19392,6 +19565,9 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
         if name == "generate_video":
+            out["provider"] = str(job.get("provider") or "")
+            if only:
+                out["requested_model"] = only
             out["seconds"] = params["seconds"]
             allowed = cand.get("durations_s")
             if allowed:
@@ -19477,6 +19653,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     print(f"[media] advance {jid}: {type(e).__name__}", flush=True)
                 row = {"job_id": jid, "status": job.get("status"),
                        "capability": job.get("capability"), "model": job.get("model")}
+                if job.get("capability") in ("text_to_video", "image_to_video"):
+                    row["provider"] = str(job.get("provider") or "")
+                    if (job.get("params") or {}).get("requested_model"):
+                        row["requested_model"] = job["params"]["requested_model"]
                 if job.get("status") == "running" and job.get("last_poll") == "unknown":
                     # The known background-response race. Said plainly, because a model
                     # that reads an empty record as failure throws away a render that is
@@ -29249,7 +29429,11 @@ async def realtime_session_create(harness_id: str, request: Request,
     `voice` is one of that model's voices (realtime_plane.voices: OpenAI's or Gemini Live's, by the vendor's names,
     GET /v1/models lists them), checked with the model before anything is made: any other is 422
     `voice_unavailable` naming `voice`. Without it, the setup's own voice where the model has it, else the model's
-    default (realtime_plane.voice_of)."""
+    default (realtime_plane.voice_of).
+
+    `languages`, the caller's as their device lists them, are a hint for Gemini Live's transcript of what they say
+    (realtime_plane.call_languages): the first 8 are kept, and a code that is not one is 422 `invalid_input` naming
+    `languages`, before anything is made."""
     body = body or realtime_plane.SessionBody()
     p = await _realtime_caller(request)
     hv = await _harness_in_reach(p, harness_id)
@@ -29263,6 +29447,8 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
+    # the caller's languages, checked as the voice is: a call refused for one makes no task and takes no lock
+    body = body.model_copy(update={"languages": realtime_plane.call_languages(body.languages) or None})
     asked = str(body.session_id or "").strip()
     branch_from = str(body.branch_from or "").strip()
     if asked and branch_from:
