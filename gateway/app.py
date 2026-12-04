@@ -24522,7 +24522,11 @@ async def set_harness_memories(hid: str, request: Request) -> dict:
     body = body if isinstance(body, dict) else {}
     patch: dict = {}
     if "default_memory_id" in body:
-        mid = str(body.get("default_memory_id") or "")
+        raw_mid = body["default_memory_id"]
+        if raw_mid is not None and not isinstance(raw_mid, str):
+            raise uhp_error(422, "memory_invalid", "`default_memory_id` is a memory id (text) or null.",
+                            "default_memory_id")
+        mid = raw_mid or ""
         if mid:
             m = await memory_plane._load(org, mid)
             if not m or not await memory_plane.effective(org, m, memory_plane.placed(memory_routes.principals_of(p),
