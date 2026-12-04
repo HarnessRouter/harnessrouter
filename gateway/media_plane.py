@@ -1944,8 +1944,15 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
             filters.append(f"[{tr['input']}:a]adelay={delay}|{delay},"
                            f"volume={float(tr['gain_db'])}dB[mo{j}]")
             mix_in += f"[mo{j}]"
+        # SUMMED, then mastered to the loudness short-video apps play at. amix divides every input
+        # by the number of inputs, so a score asked at -6 dB beside a spoken line came out at a
+        # mean of -49 dB: a silent film on a phone. normalize=0 sums; loudnorm sets the finished
+        # film to -14 LUFS (true peak -1.5 dB) and resamples to 192 kHz, so the rate is set back to
+        # 48 kHz; the limiter still catches what is left. Only a film that mixes something in is
+        # touched: a film of shots alone keeps its own sound as it was.
         filters.append(f"{mix_in}amix=inputs={len(beds) + len(over_audio) + 1}:duration=first:"
-                       f"dropout_transition=0,alimiter=limit=0.95[aout]")
+                       f"dropout_transition=0:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,"
+                       f"aresample=48000,alimiter=limit=0.95[aout]")
         last_audio = "aout"
 
     cmd = (["ffmpeg", "-nostdin", "-y"] + inputs +

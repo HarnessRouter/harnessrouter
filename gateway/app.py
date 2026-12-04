@@ -18467,14 +18467,18 @@ async def _media_fetch(url: str) -> bytes:
             # is logged, scrubbed: never the address, which is signed.
             print(f"[media] fetch try {attempt}/{_MEDIA_FETCH_TRIES} host={host}: "
                   f"{_media_fetch_why(e.__cause__ or e)}", flush=True)
-            if attempt == _MEDIA_FETCH_TRIES:
+            # A try that TIMED OUT is not repeated in this poll: each one may wait up to 300 s, and
+            # the sweeper polls one job after another, so three in a row held every other job's
+            # poll up for as long as 15 minutes. The job stays open and the next poll tries again.
+            # A connection that broke at once is still asked again here, on a fresh one.
+            if attempt == _MEDIA_FETCH_TRIES or isinstance(e.__cause__, httpx.TimeoutException):
                 raise
             await asyncio.sleep(_MEDIA_FETCH_PAUSE_S * attempt)
     raise MediaFetchTransient("the finished file could not be fetched")
 
 
 _MEDIA_FETCH_TRIES = 3
-_MEDIA_FETCH_PAUSE_S = 2.0
+_MEDIA_FETCH_PAUSE_S = 0.5      # pauses of 0.5 s, then 1 s
 
 
 class MediaFetchTransient(media_plane.MediaEmpty):
@@ -18813,9 +18817,19 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
         # purpose: this job has run out of the time a job gets, so a render started here has none
         # left to land in. It would be a second full-price render bought at the moment we decided
         # the first one was too late.
-        _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
-                      "the provider never finished this render")
-        job.update({"status": "failed", "error": "The provider never finished this render."})
+        #
+        # A render that FINISHED and whose file never came down (kept open for the next poll,
+        # `fetch_failed`) is not one the provider never finished: it is a render that billed and
+        # delivered nothing, and it ends in the sentence that failure gets when it ends a request.
+        if job.get("last_poll") == "fetch_failed":
+            why = "the finished file could not be fetched"
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), why)
+            job.update({"status": "failed",
+                        "error": _media_billed_out(why, int(job.get("advances") or 0) + 1)})
+        else:
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
+                          "the provider never finished this render")
+            job.update({"status": "failed", "error": "The provider never finished this render."})
         await _media_job_save(job)
         await _media_element_failed(job)
         return job

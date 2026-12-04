@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
+import re
 import subprocess
 import sys
 import time
@@ -175,6 +176,81 @@ def test_an_expired_or_refused_file_is_not_retried(monkeypatch):
     assert not isinstance(e.value, app.MediaFetchTransient) and len(calls) == 1
 
 
+def _fetch_counting(monkeypatch, failure):
+    """Fetch once through `_media_fetch` with every try failing as `failure` does: how many tries, and the pauses."""
+    calls, pauses = [], []
+
+    def handler(request):
+        calls.append(1)
+        raise failure("no file", request=request)
+
+    async def pause(s):
+        pauses.append(s)
+
+    monkeypatch.setattr(app, "_media_fetch_client", lambda: _client(handler))
+    monkeypatch.setattr(app, "_provider_url_check", _no_check)
+    monkeypatch.setattr(app.asyncio, "sleep", pause)
+    with pytest.raises(app.MediaFetchTransient):
+        asyncio.run(app._media_fetch("https://cdn.example/clip.mp4"))
+    return len(calls), pauses
+
+
+@pytest.mark.parametrize("timeout", [httpx.ReadTimeout, httpx.ConnectTimeout])
+def test_a_fetch_that_timed_out_is_not_tried_again_until_the_next_poll(monkeypatch, timeout):
+    """Each try may wait up to 300 s and the sweeper polls one job after another, so three timed-out tries in a row held
+    every other job's poll up for as long as 15 minutes. A try that timed out is the last in its poll; the job stays
+    open (test_a_paid_render_whose_file_could_not_be_fetched_stays_running) and the next poll tries again."""
+    assert _fetch_counting(monkeypatch, timeout) == (1, [])
+
+
+def test_a_connection_that_broke_is_asked_again_after_half_a_second_then_one(monkeypatch):
+    assert _fetch_counting(monkeypatch, httpx.ConnectError) == (app._MEDIA_FETCH_TRIES, [0.5, 1.0])
+
+
+def test_a_paid_render_whose_file_never_came_down_ends_at_its_age_limit_as_billed_and_says_so(monkeypatch):
+    """A render kept open because its finished file did not come down, and aged out, said "The provider never finished
+    this render". It did finish: it billed and delivered nothing, and it ends in the sentence that failure gets when it
+    ends a request, with its money counted and no other render bought. A render the provider really never finished
+    still says so."""
+    async def providers():
+        return {"tokenrouter": {"api_key": "k", "base_url": "https://relay.example/v1"}}
+
+    async def fetch(url):
+        raise app.MediaFetchTransient("the finished file could not be fetched (ConnectError)")
+
+    async def save(j):
+        pass
+
+    async def no_other_render(*a, **k):
+        raise AssertionError("an aged-out job bought another render")
+
+    monkeypatch.setattr(app, "_media_providers", providers)
+    monkeypatch.setattr(app, "_media_fetch", fetch)
+    monkeypatch.setattr(app, "_media_job_save", save)
+    monkeypatch.setattr(app, "_media_job_resubmit", no_other_render)
+    monkeypatch.setattr(app, "_media_call", no_other_render)
+    monkeypatch.setattr(app, "_media_quarantine", {})
+    done = {"code": "success", "data": {"status": "SUCCESS", "result_url": "https://cdn.example/c.mp4"}}
+    working = {"code": "success", "data": {"status": "IN_PROGRESS"}}
+    ended = {}
+    for name, answer in (("fetched_never", done), ("finished_never", working)):
+        monkeypatch.setattr(app, "_media_client", lambda a=answer: _client(lambda r: httpx.Response(200, json=a)))
+        job = {"id": f"mjob_{name}", "capability": "image_to_video", "model": "kling-v3", "provider": "tokenrouter",
+               "provider_task_id": "t1", "status": "running", "usd": 0.56, "poll_backoff_s": 60,
+               "created_at": (time.time() - media_plane.JOB_MAX_S - 5) * 1000}
+        ended[name] = asyncio.run(app._media_job_poll(job, app._MediaBudget()))
+    job = ended["fetched_never"]
+    assert job["status"] == "failed" and job["last_poll"] == "fetch_failed"
+    assert "never finished" not in job["error"], job["error"]
+    assert job["error"].startswith("the finished file could not be fetched")
+    assert "1 model has now billed" in job["error"]
+    assert job["attempts"] == [{"model": "kling-v3", "error": "the finished file could not be fetched", "billed": True}]
+    assert job["billed_usd"] == 0.56
+    job = ended["finished_never"]
+    assert job["status"] == "failed" and job["error"] == "The provider never finished this render."
+    assert job["billed_usd"] == 0.56
+
+
 def test_a_paid_render_whose_file_could_not_be_fetched_stays_running(monkeypatch):
     """The render is done and paid for: the next poll fetches it again, until the job's own age limit."""
     c = _cand("image_to_video", "kling-v3", "tokenrouter")
@@ -304,3 +380,61 @@ def test_without_the_font_the_export_refuses_and_says_why(tmp_path, monkeypatch)
                              resolution="320x180", out_path=str(tmp_path / "film.mp4"),
                              overlays=[{"text": "A title", "in_s": 0.0, "out_s": 1.0, "still": True, "start_s": 0.0}])
     assert not os.path.exists(tmp_path / "film.mp4")
+
+
+# ── the sound ─────────────────────────────────────────────────────────────────────────────────
+def _audio_graph(monkeypatch, tmp_path, audio) -> str:
+    """The filter graph an export hands ffmpeg for two 3 s shots and `audio`, read without running ffmpeg."""
+    out = str(tmp_path / "film.mp4")
+    ran = []
+
+    def run(cmd, timeout):
+        ran.append(cmd)
+        Path(out).write_bytes(b"\x00" * 16)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(media_plane, "have_ffmpeg", lambda: True)
+    monkeypatch.setattr(media_plane, "probe_file",
+                        lambda p: {"seconds": 6.0 if p == out else 3.0, "width": 180, "height": 320, "has_audio": True})
+    monkeypatch.setattr(media_plane, "_run", run)
+    shots = [{"path": str(tmp_path / f"s{n}.mp4"), "in_s": 0.0, "out_s": 3.0, "still": False} for n in (0, 1)]
+    media_plane.assemble(shots, audio, fps=30, resolution="180x320", out_path=out, overlays=[])
+    (cmd,) = ran
+    return cmd[cmd.index("-filter_complex") + 1]
+
+
+def test_a_film_that_mixes_music_in_is_summed_and_mastered_and_a_film_of_shots_alone_is_not(monkeypatch, tmp_path):
+    """amix divides every input by the number of inputs, and nothing set the finished loudness: a film with its score in
+    it played at a mean of -49 dB, silent on a phone. A mix is summed, then mastered to -14 LUFS (true peak -1.5 dB),
+    where short-video apps play, and set back to 48 kHz; the limiter still catches peaks."""
+    graph = _audio_graph(monkeypatch, tmp_path, [{"path": str(tmp_path / "bed.mp3"), "start_s": 0.0, "gain_db": -6.0}])
+    mix = next(f for f in graph.split(";") if "amix=" in f)
+    assert ":normalize=0" in mix, mix
+    order = [mix.index(s) for s in ("amix=", "loudnorm=I=-14:TP=-1.5:LRA=11", "aresample=48000", "alimiter=limit=0.95")]
+    assert order == sorted(order) and mix.endswith("[aout]"), mix
+    alone = _audio_graph(monkeypatch, tmp_path, [])
+    assert "amix" not in alone and "loudnorm" not in alone
+
+
+@needs_ffmpeg
+def test_a_film_with_music_comes_out_at_social_loudness(tmp_path):
+    """Two silent shots and a quiet score asked at -6 dB: with the mix divided by its inputs and nothing setting the
+    finished loudness, the film played far below what a phone makes audible. Summed and mastered, its mean lands inside
+    -20..-10 dB."""
+    d = str(tmp_path)
+
+    def run(*args):
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args], capture_output=True, check=True)
+
+    for n, c in ((0, "navy"), (1, "darkgreen")):
+        run("-f", "lavfi", "-i", f"color=c={c}:s=180x320:d=3:r=30", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+            "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", f"{d}/s{n}.mp4")
+    run("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=6", "-af", "volume=-24dB",
+        "-c:a", "pcm_s16le", f"{d}/bed.wav")
+    shots = [{"path": f"{d}/s{n}.mp4", "in_s": 0.0, "out_s": 3.0, "still": False} for n in (0, 1)]
+    media_plane.assemble(shots, [{"path": f"{d}/bed.wav", "start_s": 0.0, "gain_db": -6.0}], fps=30,
+                         resolution="180x320", out_path=f"{d}/film.mp4", overlays=[])
+    p = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-ss", "1", "-t", "4", "-i", f"{d}/film.mp4",
+                        "-af", "volumedetect", "-vn", "-f", "null", "-"], capture_output=True, text=True)
+    mean = float(re.search(r"mean_volume: (-?[0-9.]+) dB", p.stderr).group(1))
+    assert -20.0 <= mean <= -10.0, f"the mixed film's mean is {mean} dB"
