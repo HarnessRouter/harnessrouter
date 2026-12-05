@@ -709,6 +709,14 @@ def test_the_port_shows_work_then_the_answer_and_remembers_its_messages(w, monke
     assert kept[pid] == ("topic:7", "") and ("topic:7", "**Done**: <b>x</b>") in kept.values() and len(kept) == 2
 
 
+def test_a_link_whose_text_is_code_keeps_its_words():
+    # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
+    url = "https://github.com/o/r/blob/main/app.py"
+    assert tg.to_html(f"Fixed in [`app.py`]({url}).") == f'Fixed in <a href="{url}">app.py</a>.'
+    assert tg.to_html("[the `config` file](https://x.io/c)") == '<a href="https://x.io/c">the config file</a>'
+    assert tg.to_html("`a<b` [`a<b`](https://x.io)") == '<code>a&lt;b</code> <a href="https://x.io">a&lt;b</a>'
+
+
 # ── the periodic check for cut-off turns ─────────────────────────────────────
 def test_a_cut_off_turn_is_ended_cancelled_and_its_chat_told(w, gw, monkeypatch):
     import time as _t
