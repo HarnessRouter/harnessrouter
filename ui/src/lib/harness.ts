@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -274,6 +274,13 @@ export const OOB: OobHarness[] = [
     // Placeholder only; the chat-completions list, for jcode's reason.
     models: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-opus-4.7', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'claude-haiku-4.5', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.6', 'grok-4.5', 'grok-4.3', 'muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2', 'muse-spark-1.1', 'muse-ember-1.0', 'muse-glimmer-30b', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-omni-flash', 'qwen3.8-27b', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-large-4', 'mistral-medium-3.5', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'hunyuan-4-preview', 'nemotron-3.5-lightning', 'mimo-v2.6-pro', 'mimo-v2.6-flash', 'seed-2.1-turbo', 'seed-2.0-lite', 'seed-2.0-mini'], defaultModel: 'gpt-5.4', moreModels: 0,
     systemPrompt: 'You are ZeroClaw, an autonomous agent. You work on a real git workspace with shell and file access, reading and editing files and running commands to complete the task end to end.',
+    tools: [], skills: [] },
+  { id: 'zcode', name: 'Z Code', version: 'v4.1.2', backend: 'zcode', status: 'ready',
+    // Opt-in and still qualifying (gateway _STILL_QUALIFYING), so the placeholder is what its own
+    // column has run — gpt-5.4 and the two Sonnet ids, all five scenarios each — and not the
+    // chat-completions family list the other bases of this shape carry.
+    models: ['gpt-5.4', 'claude-sonnet-5.5', 'claude-sonnet-5'], defaultModel: 'gpt-5.4', moreModels: 0,
+    systemPrompt: 'You are Z Code working on a real git workspace with shell and file access. Read and edit the files, run the commands, and carry the task through to a working result.',
     tools: [], skills: [] },
   { id: 'vibe', name: 'Mistral Vibe', version: 'v3.0.2', backend: 'vibe', status: 'ready',
     // Placeholder only; the chat-completions list, for jcode's reason.
@@ -756,6 +763,9 @@ const AGENTS_MD_BASES = [
   'codex', 'hermes', 'omp', 'pi', 'opencode', 'kilo', 'dsh', 'qwen', 'cline', 'goose', 'kimi',
   'minimax', 'aider', 'openhands', 'grok', 'agentzero',
   'mimo', 'jcode', 'opensquilla', 'nanobot', 'zeroclaw',
+  // zcode's own context-source list is literally ["AGENTS.md"], read from the workspace up to the
+  // git root on every turn, resumed turns included (measured on 0.18.3).
+  'zcode',
   // this batch: vibe reads AGENTS.md only in a trusted folder (--trust), docker-agent through
   // its own prompt-files lookup, and fast-agent has no convention at all — the file is passed as
   // its instruction with -i.
