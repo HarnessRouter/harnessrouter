@@ -1575,3 +1575,24 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### Z Code
+
+Add `zcode` to `HR_BACKENDS` to install Z Code (`zai-org/ZCode`, Apache-2.0). It is opt-in for two
+reasons worth knowing before you enable it. Upstream publishes no Linux release asset and nothing
+usable on npm: the agent ships inside the Linux **desktop** package, so the installer downloads a
+digest-pinned `.deb` from the vendor's own updater CDN (`cdn-zcode.z.ai`, not GitHub, and that CDN
+runs ahead of the newest GitHub tag) and unpacks only the CLI subtree out of it — about 125 MB kept
+from a 210 MB download, with none of the Electron runtime and none of the desktop libraries. Nothing
+in the package is executed while it is installed.
+
+It runs on the image's Node. The model is routed through the runner's loopback relay by a file the
+runner writes per turn (`$HOME/.zcode/v2/provider_config.json`): this CLI has no `--model` flag and
+no base-url or key environment variable, so that file is both the endpoint and the model. Anthropic
+connections take its Messages wire, every other connection its chat/completions wire. Its own
+session store keeps continuity across turns, and the workspace's `AGENTS.md` is read on every turn.
+
+No provider column has been measured on it yet, so — like Roder and the Realtime base — it offers
+one model, `gpt-5.4`, the one its first column starts from, rather than the whole chat/completions
+list its wires would allow. What was measured and what was not is listed in
+[support-matrix-notes.md](support-matrix-notes.md) under "Z Code qualification".

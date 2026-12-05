@@ -41,6 +41,10 @@ const LOGO: Record<string, string> = {
   'docker-agent': '/logos/docker-agent.svg',   // the Docker mark as the Apache-2.0 docker/docker-agent repository ships it (docs/assets/docker-mark.svg)
   'fast-agent': '/logos/fast-agent.svg',       // fast-agent's own icon, the amber chevron (docs/docs/assets/brand/fast-agent-icon.svg in the Apache-2.0 evalstate/fast-agent repository)
   dcode: '/logos/dcode.svg',                   // the square icon of the Deep Agents logo (.github/images/logo-light.svg in the MIT langchain-ai/deepagents repository), cut from its wordmark
+  // Z Code's own app icon, taken from the package this base is installed from
+  // (resources/icon_512x512.png in the digest-pinned Linux .deb) and scaled to 192 px: a
+  // white Z on a black rounded square, so it carries on a light surface and on a dark one.
+  zcode: '/logos/zcode.png',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.
