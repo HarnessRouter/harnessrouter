@@ -57,6 +57,7 @@ class Fake:
         self.jobs: dict[str, dict] = {}
         self.in_flight = self.most_in_flight = 0
         self.refuse_from: int | None = None          # the index of the first generation refused for budget
+        self.fails = None                            # (name, args) -> the error a generation is answered with, or None
         self.generations = 0
         self.polls_until_ready = 2
         self.fail_job = ""                           # an error for every clip
@@ -120,6 +121,8 @@ class Fake:
             self.generations += 1
             if self.refuse_from is not None and self.generations > self.refuse_from:
                 return self._result(error=BUDGET_REFUSAL)
+            if self.fails is not None and self.fails(name, args):
+                return self._result(error=self.fails(name, args))
             if name == "generate_video" and args.get("aspect"):
                 # as the media server: a shape no model of the capability can be told is refused, not swapped
                 cap = "image_to_video" if args.get("from_image") else "text_to_video"
@@ -766,7 +769,31 @@ def test_a_request_the_media_server_refused_is_not_counted_as_asked(tmp_path):
     fake.refuse_from = 0
     with pytest.raises(vm.MediaStopped):
         run(f.image("a still"))
-    assert f.asked == {"generate_image": 0, "generate_video": 0} and f.account() == ""
+    assert f.asked == {"generate_image": 0, "generate_video": 0}
+    assert f.account() == ("This turn asked the media server for 1 picture and 0 videos, and it answered "
+                           "1 of the pictures with an error.")
+
+
+def test_the_turn_counts_every_request_it_showed_a_row_for_and_says_which_were_answered_with_an_error(tmp_path):
+    """Measured 2026-12-05: nine rows in the trace, six of them refused, and the turn said "3 pictures"."""
+    f, fake, rows = traced(tmp_path)
+    fake.fails = lambda name, args: "No model could make this picture." if "side" in args.get("prompt", "") else None
+    for i in range(3):
+        run(f.image(f"front {i}"))
+    for i in range(6):
+        with pytest.raises(RuntimeError):
+            run(f.image(f"side {i}"))
+    assert f.asked["generate_image"] == 3 and f.failed["generate_image"] == 6
+    shown = [e for e in rows if e["type"] == "assistant"]
+    assert len(shown) == 9
+    assert f.account() == ("This turn asked the media server for 9 pictures and 0 videos, and it answered 6 of the "
+                           "pictures with an error. It gave no estimate of the cost of the ones it made.")
+    fake.fails = None
+    fake.says = {"generate_image": {"estimated_usd": 0.04}}
+    run(f.image("front again"))
+    assert f.account() == ("This turn asked the media server for 10 pictures and 0 videos, and it answered 6 of the "
+                           "pictures with an error. The media server's estimate for 1 of them is $0.04; it gave none "
+                           "for the other 3.")
 
 
 def test_without_a_trace_nothing_is_shown_and_nothing_else_changes(tmp_path):

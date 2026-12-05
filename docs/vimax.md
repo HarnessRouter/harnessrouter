@@ -135,6 +135,8 @@ default for an idea is 3 to 5 shots.
     what was already made kept and paid for.
   - When the turn ends it says how many pictures and videos it asked for and the sum of the media
     server's estimates for them. An estimate is the catalogue's, not a bill.
+    A request the media server answered with an error is counted as asked and named as such, so the
+    count is the number of rows the trace shows.
 - **Skills are not used.** ViMax reads none, and a turn names the skills it ran without.
 - **Environments are not mounted.** The base says so (`environment_unsupported`).
 

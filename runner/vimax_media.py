@@ -277,6 +277,7 @@ class Film:
         self._rows = 0
         self.open_rows: list[str] = []  # requests shown as sent and not yet as answered
         self.asked = {"generate_image": 0, "generate_video": 0}    # requests the media server took
+        self.failed = {"generate_image": 0, "generate_video": 0}   # requests it answered with an error
         self.estimate = 0.0             # what it said they would cost, where it said
         self.unpriced = 0               # those it gave no estimate for
         self.sleep = sleep
@@ -356,6 +357,8 @@ class Film:
                         self.unpriced += 1
                 return out
             except RuntimeError as e:
+                if name in self.failed:
+                    self.failed[name] += 1          # sent, and answered with a refusal or a failure
                 if BUDGET_MARK in str(e):
                     self._capped_only = False
                     self.stopped = (f"The session's media budget was reached, so the film was stopped: {e} "
@@ -549,17 +552,27 @@ class Film:
     def account(self) -> str:
         """What the turn asked of the media server, in a sentence. "" when it asked for nothing."""
         images, videos = self.asked["generate_image"], self.asked["generate_video"]
-        if not images and not videos:
+        no_image, no_video = self.failed["generate_image"], self.failed["generate_video"]
+        if not images + videos + no_image + no_video:
             return ""
-        said = (f"This turn asked the media server for {images} picture{'' if images == 1 else 's'} and "
-                f"{videos} video{'' if videos == 1 else 's'}")
+        said = (f"This turn asked the media server for {images + no_image} picture{'' if images + no_image == 1 else 's'} and "
+                f"{videos + no_video} video{'' if videos + no_video == 1 else 's'}")
+        if no_image or no_video:
+            # Said with the count: a trace shows a row for every request, and a count of the ones that
+            # were answered alone read as fewer requests than the rows (measured 2026-12-05: 9 rows, "3 pictures").
+            lost = [f"{n} of the {what}s" for n, what in ((no_image, "picture"), (no_video, "video")) if n]
+            said += f", and it answered {' and '.join(lost)} with an error"
+            if not images and not videos:
+                return said + "."
         n = self.made["transitions"]
         if n:
             said += f" ({n} of the videos {'was a transition' if n == 1 else 'were transitions'} ViMax drew a frame from)"
         priced = images + videos - self.unpriced
         if not priced:
-            return said + ". The media server gave no estimate of their cost."
-        said += f". The media server's estimate for {'them' if not self.unpriced else f'{priced} of them'} is ${self.estimate:.2f}"
+            return said + (". The media server gave no estimate of their cost." if not (no_image or no_video)
+                           else ". It gave no estimate of the cost of the ones it made.")
+        whom = "them" if not (self.unpriced or no_image or no_video) else f"{priced} of them"
+        said += f". The media server's estimate for {whom} is ${self.estimate:.2f}"
         return said + (f"; it gave none for the other {self.unpriced}." if self.unpriced else ".")
 
 
