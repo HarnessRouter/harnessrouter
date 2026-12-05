@@ -794,7 +794,8 @@ def test_a_named_models_billed_failure_never_advances_the_chain(client, harness,
     submits = [c["body"]["model"] for c in _calls if c["url"].endswith("/video/generations")]
     assert submits == ["kling-v2-6"] and row["status"] == "failed" and row["model"] == "kling-v2-6"
     assert "kling-v2-6 was the model this request named, so no other model was tried" in row["error"]
-    assert "1 model has now billed" in row["error"]
+    assert row["error"].endswith("— the render failed. TokenRouter may have charged your TokenRouter account for "
+                                 "the attempt. Nothing further was bought; ask again if you want another attempt.")
     job = asyncio.run(app._media_job_get(named["job_id"]))
     assert job["model"] == "kling-v2-6" and [a.get("billed") for a in job["attempts"]] == [True]
     # the contrast: the same billed failure on a job that named nothing takes the chain's next model once
@@ -3257,7 +3258,8 @@ def test_one_tool_call_buys_one_render_while_its_finished_file_will_not_come_dow
     job = asyncio.run(app._media_job_get(jid))
     assert job["status"] == "failed" and "never finished" not in job["error"], job["error"]
     assert job["error"].startswith("the finished file could not be fetched")
-    assert "1 model has now billed" in job["error"]
+    assert job["error"].endswith("— the render failed. TokenRouter may have charged your TokenRouter account for "
+                                 "the attempt. Nothing further was bought; ask again if you want another attempt.")
     assert paid() == [job["model"]]
     assert asyncio.run(app._media_spend(session)) >= 0.28
 
