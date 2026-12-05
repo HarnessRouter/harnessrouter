@@ -1575,3 +1575,11 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### ViMax
+
+Add `vimax` to `HR_BACKENDS` to install ViMax, an agent that plans a short film from an idea or a
+script and renders it. It is opt-in (447 MB in a venv of its own) and still qualifying. Its pictures
+and clips come from the media server, which a new ViMax harness is given when it is made, so a film
+spends from the session's media budget. See [ViMax setup and verification](vimax.md) for
+connections, installation, the limits on spending, tools and what is not measured yet.

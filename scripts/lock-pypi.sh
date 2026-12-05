@@ -29,6 +29,10 @@ case "$base" in
   # the harness stands in for soxr when it is absent (RealtimeHarness 0.1.0, standins.py), so the lock leaves
   # all three out and the venv, installed with --no-deps, never holds them.
   realtime) set -- "$@" --no-emit-package soxr --no-emit-package num2words --no-emit-package docopt ;;
+  # ViMax floors most of its requirements, so it is resolved under the tree its own lock names. It
+  # declares chardet (LGPL-2.1-or-later) and imports it nowhere: the lock leaves it out and the venv,
+  # installed with --no-deps, never holds it.
+  vimax) set -- "$@" -c runner/vimax-constraints.txt --no-emit-package chardet ;;
 esac
 [ -f "docker/locks/$base.overrides" ] && set -- "$@" --override "docker/locks/$base.overrides"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT

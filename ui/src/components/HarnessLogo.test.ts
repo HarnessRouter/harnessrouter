@@ -9,6 +9,17 @@ test.each(['vibe', 'docker-agent', 'fast-agent', 'dcode'])('%s has a mark that e
   expect(fs.existsSync(path.join(__dirname, '..', '..', 'public', src))).toBe(true);
 });
 
+// ViMax's mark is near-black, so it comes as a pair: the dark theme's file is there too, and the stylesheet swaps to it.
+test('vimax has a mark, and the one a dark theme draws', () => {
+  expect(harnessLogoSrc('vimax')).toBe('/logos/vimax.svg');
+  const pub = path.join(__dirname, '..', '..', 'public', 'logos');
+  expect(fs.existsSync(path.join(pub, 'vimax.svg'))).toBe(true);
+  expect(fs.existsSync(path.join(pub, 'vimax-dark.svg'))).toBe(true);
+  const css = fs.readFileSync(path.join(__dirname, 'hrui', 'hrui.css'), 'utf8');
+  expect(css).toContain('#hrui[data-theme="dark"] img[src="/logos/vimax.svg"]{content:url(/logos/vimax-dark.svg)}');
+  expect(css).toContain('#hrui:not([data-theme="light"]) img[src="/logos/vimax.svg"]{content:url(/logos/vimax-dark.svg)}');
+});
+
 test('a base with no mark draws none', () => {
   expect(harnessLogoSrc('no-such-base')).toBe('');
 });

@@ -1,0 +1,205 @@
+# ViMax
+
+[ViMax](https://github.com/HKUDS/ViMax) is an agent that plans a short film from an idea or a
+script and renders it. The `vimax` base runs ViMax 1.2.0 as it is published: its own loop,
+prompts, tools and pipelines. What this repository adds is a driver around that loop
+(`runner/vimax_driver.py`) and the two places where ViMax would otherwise call a provider
+itself. No file of ViMax's is changed.
+
+It is not a coding agent. Its shell tool is off on this base, and it is still qualifying: see
+[What is not measured yet](#what-is-not-measured-yet).
+
+## How a turn runs
+
+The conversation is an agent loop: the model reads the message, calls a tool, reads the result
+and decides what comes next. Each turn is one process, which ends when the turn does. ViMax asks
+its model without streaming, so an answer arrives whole and there are no text deltas.
+
+A film is one tool call of that loop. Inside it ViMax runs a fixed pipeline: a script, a
+storyboard, a first frame for each shot, a clip for each shot, and the cut. The loop does not
+decide the order of those steps.
+
+ViMax asks which workflow to run, `idea2video` or `script2video`, until the person names one.
+That is its own rule and is left as it is. Its third workflow, from a novel, is not offered: it
+needs an embedding model and a reranker on keys of their own, which no connection of an
+instance serves. The system prompt says so.
+
+## Connections
+
+- **Model calls** go through the runner's model relay, like every other base. ViMax holds no
+  provider key, and the usage a turn reports is the relay's count: ViMax reports none, and the
+  planning pipelines inside its tools call the model too.
+- **The default model is `gpt-5.4`.** `gpt-6.1-sol` refused ViMax's request on the provider the
+  live runs used (400, `'reasoning_effort' does not support 'none'`).
+- **Pictures and clips** go through the gateway's media server. The driver replaces ViMax's two generator
+  builders (`runner/vimax_media.py`), so the session budget, the choice of provider and the
+  stored copies are the media server's, and ViMax holds no media key either.
+- **A new ViMax harness is given the media server when it is made.** Without it a ViMax harness
+  plans a film and renders none of it. It is attached once, at creation: an owner who switches
+  it off or removes it keeps it that way, and a render then fails with a sentence the model can
+  pass on.
+
+## Installation
+
+ViMax is opt-in. Add `vimax` to `HR_BACKENDS`; `HR_BACKENDS=vimax` alone gives a ViMax-only
+installation. It is not in the default set because its tree is 73 distributions (numpy, OpenCV,
+FAISS, LangChain and MoviePy among them): 447 MB, installed in 41 to 65 seconds in the measured
+runs.
+
+- It is installed into a venv of its own from `docker/locks/vimax.lock.txt`: the PyPI release by
+  version and sha256, and every other distribution by hash, at the versions ViMax's own lock
+  names. Nothing is built on the volume.
+- `chardet` (LGPL-2.1-or-later), which ViMax declares and imports nowhere, is left out of the
+  lock.
+- After the install the driver looks, by name, for everything it takes from ViMax
+  (`vimax_driver.py --check`), and the venv is kept only when all of it is there and the package
+  reports the pinned version. A failed install leaves no venv behind.
+- `HR_VIMAX_VERSION` selects another release (a leading `v` is accepted). `HR_VIMAX_SPEC`
+  overrides where pip takes the package from (a mirror, a fork, a local tree), unlocked.
+
+A base the catalog lists and this instance has not installed is reported as not installed: the
+console does not offer it, and a turn on an existing harness built on it is refused with that
+reason.
+
+## Limits on spending
+
+A film is paid for by the shot, and a turn that rendered says what it asked for and what that was
+estimated at. A clip is priced by its length ([Video models](video-models.md)):
+a `kling-v3` clip of 5 seconds is estimated at 0.56 USD (0.112 USD a second). The one measured film
+had two such clips, so 1.12 USD by that estimate. Its run recorded 3.36 USD, at the 1.68 USD a clip
+the catalogue then gave every length. Its pictures and its model calls were not measured. ViMax's own
+default for an idea is 3 to 5 shots.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `HR_MEDIA_SESSION_BUDGET_USD` | `25` | What one session may spend on media. The driver also looks before it starts: if the clips a scene needs cost more than what is left, it starts none of them. |
+| `HR_VIMAX_MAX_CLIPS` | unset, no cap | The most video renders one turn may start: clips and transition videos. |
+
+- The look before the start is by the scene. ViMax renders a film of several scenes one after
+  another and counts a scene's shots when it reaches it, so each scene is held against what is left
+  then. A later scene that does not fit is not started, and the scenes before it are kept.
+- Where one camera follows another's shot, ViMax renders a transition video and cuts a frame out of
+  it to draw from. It costs what a clip costs and is no clip of the film. `HR_VIMAX_MAX_CLIPS` counts
+  it; the look before the start does not, because how many a film needs is not known beforehand.
+- The price the driver holds a scene against is asked for at the length it asks clips at.
+- One call at a time goes to the media server, so the calls of one session never share a budget
+  window.
+- A clip is started from its first frame only.
+- At most 6 reference pictures go with a picture. More is refused, not dropped.
+
+## Sessions, tools and skills
+
+- **Sessions.** ViMax keeps its own state (its session index, its plan, what it rendered) in
+  the task's workspace, under `.vimax/` and `.working_dir/`. It rides the normal checkpoint, so
+  a second turn remembers the first and a film can be changed in a later turn. Those two folders
+  are ViMax's own and are not among the files a turn hands back.
+- **What a film leaves.** When a turn ends, however it ended, the driver copies what a person
+  would look at into `films/<ViMax's session name>/`, in ViMax's own layout
+  (`runner/vimax_products.py`):
+  - the film (`final_video.mp4`), every clip, every picture (portraits, the candidates a frame
+    was chosen among, the frames), and any transition video;
+  - what was written on the way: `story.txt`, `script.json`, `storyboard.json`,
+    `characters.json` and each shot's `shot_description.json`.
+
+  ViMax's records of its own run stay where they are (`render_status.json`, `selection.json`,
+  the selector's output, the camera tree, the portraits' registry). A scene's own cut of a
+  one-scene film is left out, since the film is the same thing. A turn that renders nothing
+  copies nothing, and a file ViMax writes again is copied again.
+- **Instructions.** The harness's instructions are added to the system prompt ViMax builds, as
+  one more part of it.
+- **ViMax's own tools** are offered as they ship, apart from the shell tool and the novel
+  workflow. A tool switched off on the harness is taken out of ViMax's registry before the
+  turn, so the model is never told it exists.
+- **Three kinds of tool are added**, through the registry's own `register`
+  (`runner/vimax_tools.py`):
+  - **MCP tools.** Every tool of every MCP server on the harness is offered as
+    `mcp__<server>__<tool>`. The driver speaks Streamable HTTP to the runner's relay address,
+    so a server's credential stays in the runner. A server that runs as a command (stdio),
+    speaks the older SSE transport or does not answer is named in the turn with the reason
+    (`system/mcp_unavailable`), and the turn runs without it.
+  - **`ask_user`.** A question for the person ends the turn as `incomplete` with the reason
+    `input_required`; the answer is the next turn's message. It is shown in the trace as
+    `mcp__harnessrouter__ask_user`.
+  - **`write_file`** (File Write in the console). UTF-8 text, inside the workspace only, 1 MiB
+    at most. ViMax itself writes JSON files only.
+- **A render's requests are shown.** Each picture and clip asked of the media server is a tool
+  call in the trace, `mcp__media__generate_image` or `mcp__media__generate_video`, opened when the
+  request is sent and closed with the media server's answer (its model, its estimate, the id of
+  what landed) or with the reason it failed. A video's row says what ViMax wanted it for: its
+  scene, its shot, and whether it is a clip or a transition. Asking after a job is not shown.
+  - These rows count against the harness's step budget like any tool call. By ViMax's code, a
+    film asks for three portraits for each character, two candidate frames for each shot and a
+    clip for each shot: 15 requests for the measured film of two shots, which was rendered
+    before the rows existed, so the count on a live film is not measured yet. The default
+    budget is 400 steps; a budget set below what a film needs stops the render part way, with
+    what was already made kept and paid for.
+  - When the turn ends it says how many pictures and videos it asked for and the sum of the media
+    server's estimates for them. An estimate is the catalogue's, not a bill.
+    A request the media server answered with an error is counted as asked and named as such, so the
+    count is the number of rows the trace shows.
+- **Skills are not used.** ViMax reads none, and a turn names the skills it ran without.
+- **Environments are not mounted.** The base says so (`environment_unsupported`).
+
+## Known limits
+
+- **A cut is visible between shots.** ViMax draws a first frame for each shot on its own, and
+  each clip starts from its own first frame. In the measured film a boat changes shape and place
+  at the cut.
+- **The measured film has no sound.** Whether the video models this base reaches can add it has
+  not been looked at.
+- ViMax draws three portraits for everything it takes for a character, objects included: 9 of
+  the 15 pictures of the measured film.
+- A render is one tool call of ViMax's loop, and the measured film's turn took 531 seconds, most
+  of it inside that call. What the trace shows meanwhile is every picture and clip the driver asks
+  the media server for, each as a tool call of its own: see
+  [Sessions, tools and skills](#sessions-tools-and-skills). The steps between them (the script,
+  the storyboard, choosing a frame) are model calls and are not shown.
+- A turn hands back at most 25 files (`HARNESS_RESP_MAX_FILES`), the newest first. The measured
+  film of two shots leaves 24. A longer film leaves more: the film itself is always among those
+  handed back, and the rest are in the workspace under `films/`.
+
+## Verification
+
+The base's tests:
+
+```sh
+python -m pytest runner/tests/test_vimax_route.py runner/tests/test_vimax_backend.py \
+  runner/tests/test_vimax_media_relay.py runner/tests/test_vimax_products.py
+python -m pytest gateway/tests/test_vimax_catalog.py gateway/tests/test_vimax_media_attach.py
+```
+
+The driver's own tests import ViMax, so they run with the base's venv:
+
+```sh
+/data/agent-tools/vimax-venv/bin/python -m pytest runner/tests/test_vimax_driver.py \
+  runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py
+```
+
+The relay and route tests import the runner and run on Linux only. `test_vimax_tools.py` runs
+its MCP client against a real local HTTP server, in both forms a server answers in (JSON and
+SSE). None of these needs a provider credential or pays for anything.
+
+Measured on a self-hosted instance (2026-12-02 and 2026-12-03):
+
+- Text turns: the instructions reach ViMax's prompt, usage is reported, and a second turn
+  remembers the first.
+- One film of two shots in one turn: 531 seconds, 15 pictures, 2 clips of 5 seconds, a film of
+  10 seconds at 1284x716.
+- The UHP conformance suite, class `full`, with the fixture memory provider: 110 pass, 0 fail,
+  1 skip. The skip is ME-11, which needs a memory provider that declares `holds`. The 110
+  include a change to the suite's P-02 and P-05 that is proposed separately; on the released
+  suite P-02 fails on this base, because a ViMax harness holds the media server's entry from the
+  moment it is made.
+
+## What is not measured yet
+
+- This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
+  base remembering and recalling on a real engine.
+- A live provider column of the support matrix, the family tour and the benchmark dimension.
+- `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
+  fewer clips than the cap.
+- A film of more than two shots, and what its pictures and model calls cost.
+- The files a film's turn hands back, the rows a render shows and the account a turn gives of
+  what it asked for, on a live film. They are covered by tests.
+- A film of more than one scene, a transition video, and a turn stopped by its step budget part
+  way through a render.

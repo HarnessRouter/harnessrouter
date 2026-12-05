@@ -134,6 +134,21 @@ jobs:
           "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, mcp, pipecat"
           "$rt/pip" install -q --disable-pip-version-check pytest pytest-asyncio
           "$rt/python" -m pytest runner/tests/test_realtime_driver.py -q -rs -p no:cacheprovider
+      # The vimax base's driver imports ViMax, whose tree (OpenCV, FAISS, LangChain, MoviePy) is not the
+      # runner's, so its tests skip in the steps above. They run here on a venv built from the base's own
+      # lock the way docker/entrypoint.sh builds it: hashes required, no dependency resolved, wheels only,
+      # without chardet (LGPL, which ViMax declares and never imports: the lock leaves it out). So this
+      # step also proves the lock installs. The driver's own check comes first, as the install runs it:
+      # the tests skip without the package, and a venv that failed to hold it would read as a green step.
+      - name: The vimax driver's tests, on the venv its lock builds
+        run: |
+          python -m venv "$RUNNER_TEMP/vimax-venv"
+          vm="$RUNNER_TEMP/vimax-venv/bin"
+          "$vm/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/vimax.lock.txt
+          "$vm/python" -c "import importlib.util as u; assert not u.find_spec('chardet'), 'chardet is in the venv'"
+          "$vm/python" runner/vimax_driver.py --check
+          "$vm/pip" install -q --disable-pip-version-check pytest
+          "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py -q -rs -p no:cacheprovider
 
   integration:
     runs-on: ubuntu-latest
