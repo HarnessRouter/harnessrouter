@@ -30,6 +30,7 @@ import zipfile
 
 import base64
 import contextlib
+import contextvars
 import difflib
 import functools
 import hashlib
@@ -1090,12 +1091,46 @@ def _internal_only(request: Request, x_harness_internal: str = Header(default=""
 # ── Vault: connection registry + org→global fallback ─────────────────────────────
 # Backed by SecretStore (backing.py): the vault service in production, env/file locally so an
 # open clone can supply provider keys without any vault.
+_VAULT_CACHE: contextvars.ContextVar[dict[tuple[str, str], asyncio.Task[str | None]] | None] = (
+    contextvars.ContextVar("vault_cache", default=None)
+)
+
+
+@contextlib.contextmanager
+def _vault_read_scope():
+    """Coalesce duplicate _vault_get calls for one read-only catalog pass."""
+    if _VAULT_CACHE.get() is not None:
+        yield
+        return
+    cache: dict[tuple[str, str], asyncio.Task[str | None]] = {}
+    tok = _VAULT_CACHE.set(cache)
+    try:
+        yield
+    finally:
+        _VAULT_CACHE.reset(tok)
+        for task in cache.values():
+            if not task.done():
+                task.cancel()
+
+
 async def _vault_get(tenant: str, name: str) -> str | None:
-    return await BACKING.secrets.get(tenant, name)
+    cache = _VAULT_CACHE.get()
+    if cache is None:
+        return await BACKING.secrets.get(tenant, name)
+    key = (tenant, name)
+    task = cache.get(key)
+    if task is None:
+        task = asyncio.create_task(BACKING.secrets.get(tenant, name))
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        cache[key] = task
+    return await asyncio.shield(task)
 
 
 async def _vault_put(tenant: str, name: str, value: str) -> None:
     await BACKING.secrets.put(tenant, name, value)
+    cache = _VAULT_CACHE.get()
+    if cache is not None:
+        cache.pop((tenant, name), None)
 
 
 async def _vault_put_credential(tenant: str, name: str, value: str, param: str | None = None) -> None:
@@ -1119,6 +1154,9 @@ async def _vault_put_credential(tenant: str, name: str, value: str, param: str |
 
 async def _vault_delete(tenant: str, name: str) -> None:
     await BACKING.secrets.delete(tenant, name)
+    cache = _VAULT_CACHE.get()
+    if cache is not None:
+        cache.pop((tenant, name), None)
 
 
 _VAULT_TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
@@ -27248,15 +27286,20 @@ async def _setup_bases(org: str) -> dict:
     them: each offered base with the models it can run (/v1/bases' view), its default, whether it
     takes skills, whether it takes an environment (/v1/bases' takesEnvironments) and whether Auto may
     pick it."""
+    ready = list(dict.fromkeys(
+        b["backend"] for b in _BASE_CATALOG.values()
+        if b.get("status") == "ready" and _backend_installed(b["backend"])
+    ))
+    async def _view(backend: str) -> list[str]:
+        view = await _harness_models_view({}, backend, await _servable_models(org, backend))
+        return [str(m["id"]) for m in view["models"] if m.get("available")]
+    with _vault_read_scope():
+        views = dict(zip(ready, await asyncio.gather(*(_view(b) for b in ready))))
     bases: dict = {}
-    views: dict[str, list[str]] = {}
     for bid, b in _BASE_CATALOG.items():
         if b.get("status") != "ready" or not _backend_installed(b["backend"]):
             continue
         backend = b["backend"]
-        if backend not in views:
-            view = await _harness_models_view({}, backend, await _servable_models(org, backend))
-            views[backend] = [str(m["id"]) for m in view["models"] if m.get("available")]
         runs = views[backend]
         if not runs:
             continue
@@ -28706,12 +28749,20 @@ async def list_bases(request: Request) -> dict:
     exist nowhere, and every control next to them — Replace, Disable — acted on nothing.
     """
     org, _ = await _pub_org_member(request)
+    async def _view(backend: str) -> dict:
+        return await _harness_models_view({}, backend, await _servable_models(org, backend))
+    backends = list(dict.fromkeys(b["backend"] for b in _BASE_CATALOG.values()))
+    with _vault_read_scope():
+        views = dict(zip(backends, await asyncio.gather(*(_view(b) for b in backends))))
+    builtin_skills = [{"name": n, "title": b2["title"], "description": b2["description"],
+                       "defaultEnabled": b2["default_enabled"], "origin": b2["origin"]}
+                      for n, b2 in sorted(_builtin_skills().items())]
     out = []
     for bid, b in _BASE_CATALOG.items():
         backend = b["backend"]
         cat = _MODEL_CATALOG.get(backend, {})
         # the same view every picker reads (see list_models): catalog, custom endpoints, additions
-        view = await _harness_models_view({}, backend, await _servable_models(org, backend))
+        view = views[backend]
         installed = _backend_installed(backend)
         out.append({
             "id": bid, "object": "harness.base", "label": b["label"], "backend": backend,
@@ -28735,10 +28786,7 @@ async def list_bases(request: Request) -> dict:
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"
             # rather than presenting this list as everything the agent has.
-            "builtinSkills": ([{"name": n, "title": b2["title"], "description": b2["description"],
-                                "defaultEnabled": b2["default_enabled"], "origin": b2["origin"]}
-                               for n, b2 in sorted(_builtin_skills().items())]
-                              if b.get("skills", True) else []),
+            "builtinSkills": ([dict(s) for s in builtin_skills] if b.get("skills", True) else []),
             "builtinSkillsEnumerable": False,
             "takesSkills": bool(b.get("skills", True)),
             # False for a base whose runtime is remote (qoder): an environment is mounted on this
@@ -28773,10 +28821,12 @@ async def list_models(request: Request) -> dict:
     # custom endpoint's models and the models an operator added to a vendor integration on the
     # backends they drive. A second copy of that logic here listed custom endpoints only, so an
     # added model ran but never showed on a base's picker (hr-test, 2026-09-30).
-    out = {}
-    for b, c in _MODEL_CATALOG.items():
-        view = await _harness_models_view({}, b, await _servable_models(org, b))
-        out[b] = {"default": c["default"], "models": view["models"]}
+    async def _view(b: str) -> dict:
+        return await _harness_models_view({}, b, await _servable_models(org, b))
+    with _vault_read_scope():
+        views = await asyncio.gather(*(_view(b) for b in _MODEL_CATALOG))
+    out = {b: {"default": c["default"], "models": v["models"]}
+           for (b, c), v in zip(_MODEL_CATALOG.items(), views)}
     return {"backends": out}
 
 
