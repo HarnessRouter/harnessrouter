@@ -787,13 +787,19 @@ def test_the_turn_counts_every_request_it_showed_a_row_for_and_says_which_were_a
     shown = [e for e in rows if e["type"] == "assistant"]
     assert len(shown) == 9
     assert f.account() == ("This turn asked the media server for 9 pictures and 0 videos, and it answered 6 of the "
-                           "pictures with an error. It gave no estimate of the cost of the ones it made.")
+                           "pictures with an error (the first: \"No model could make this picture.\"). "
+                           "It gave no estimate of the cost of the ones it made.")
     fake.fails = None
     fake.says = {"generate_image": {"estimated_usd": 0.04}}
     run(f.image("front again"))
     assert f.account() == ("This turn asked the media server for 10 pictures and 0 videos, and it answered 6 of the "
-                           "pictures with an error. The media server's estimate for 1 of them is $0.04; it gave none "
-                           "for the other 3.")
+                           "pictures with an error (the first: \"No model could make this picture.\"). The media "
+                           "server's estimate for 1 of them is $0.04; it gave none for the other 3.")
+    f2, fake2, _ = traced(tmp_path / "long")
+    fake2.fails = lambda name, args: "x" * 1000
+    with pytest.raises(RuntimeError):
+        run(f2.image("a still"))
+    assert ("x" * vm.ERROR_SHOWN + "...") in f2.account() and "x" * (vm.ERROR_SHOWN + 1) not in f2.account()
 
 
 def test_without_a_trace_nothing_is_shown_and_nothing_else_changes(tmp_path):

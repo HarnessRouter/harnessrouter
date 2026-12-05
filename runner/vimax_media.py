@@ -278,6 +278,7 @@ class Film:
         self.open_rows: list[str] = []  # requests shown as sent and not yet as answered
         self.asked = {"generate_image": 0, "generate_video": 0}    # requests the media server took
         self.failed = {"generate_image": 0, "generate_video": 0}   # requests it answered with an error
+        self.first_error = ""           # the words of the first of them, for the turn's account
         self.estimate = 0.0             # what it said they would cost, where it said
         self.unpriced = 0               # those it gave no estimate for
         self.sleep = sleep
@@ -359,6 +360,8 @@ class Film:
             except RuntimeError as e:
                 if name in self.failed:
                     self.failed[name] += 1          # sent, and answered with a refusal or a failure
+                    if BUDGET_MARK not in str(e):   # the budget's stop is said in its own words, once
+                        self.first_error = self.first_error or " ".join(str(e).split())
                 if BUDGET_MARK in str(e):
                     self._capped_only = False
                     self.stopped = (f"The session's media budget was reached, so the film was stopped: {e} "
@@ -562,6 +565,10 @@ class Film:
             # were answered alone read as fewer requests than the rows (measured 2026-12-05: 9 rows, "3 pictures").
             lost = [f"{n} of the {what}s" for n, what in ((no_image, "picture"), (no_video, "video")) if n]
             said += f", and it answered {' and '.join(lost)} with an error"
+            if self.first_error:
+                # ViMax goes on without a portrait it could not get, so nothing else of the turn says why.
+                cut = self.first_error if len(self.first_error) <= ERROR_SHOWN else self.first_error[:ERROR_SHOWN] + "..."
+                said += f' (the first: "{cut}")'
             if not images and not videos:
                 return said + "."
         n = self.made["transitions"]
@@ -574,6 +581,9 @@ class Film:
         whom = "them" if not (self.unpriced or no_image or no_video) else f"{priced} of them"
         said += f". The media server's estimate for {whom} is ${self.estimate:.2f}"
         return said + (f"; it gave none for the other {self.unpriced}." if self.unpriced else ".")
+
+
+ERROR_SHOWN = 240       # characters of the first error the account quotes
 
 
 def max_clips() -> int | None:
