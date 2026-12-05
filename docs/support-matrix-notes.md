@@ -5757,20 +5757,52 @@ What is measured, and what is not:
 | MCP | A one-tool stdio server, and the same server over http and sse | All three reach the model through `$HOME/.zcode/cli/config.json`. No loopback refusal: a server on 127.0.0.1 is trusted (`trustedMcpServerCount 1`) |
 | Skills and AGENTS.md | One turn each | A skill at `$HOME/.zcode/skills` reaches the model; `AGENTS.md` is read on every turn, resumed turns included, so this base needs no continued-instructions note |
 | Continuity | Two processes, the provider's view of each request | `--resume <sessionId>` replays the history (three messages where the first turn sent one). `--resume` on an unknown id exits 1 without asking the model anything, so the runner drops an id its session database does not hold |
-| **A live provider column** | — | **not run.** The first attempt (zcode × gpt-5.4 over Vercel) never reached a model: the console's model menu showed 0 of the 79 models the gateway served, because the picker's list is keyed off the UI's own base table and that build had no Z Code row in it |
+| A live provider column, gpt-5.4 over Vercel | All five matrix scenarios through the console, on a locally built image of this branch | **4 of 5 pass**, switch n/a at that point (one model offered): first 9.2 s, follow-up 7.7 s, artifact 10.7 s (the file written, its card matching the record), recall after a sandbox recycle 7.8 s. Rule 1 `connection=vercel`, no foreign turn; rule 2 `served=openai/gpt-5.4`, no substitution, 0 unlabelled; 6 933 input and 48 640 cached tokens over four turns |
+| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after the fix below | **started, not finished here** — the switch defect it found is fixed and pinned by tests, and the column itself is the next thing to re-run |
 | Custom-harness, plugin, family-tour, second-provider and browser dimensions | — | **not run** |
 
-Because no column has run, the catalog offers **one** model (`gpt-5.4`, the one its first column
-starts from) and the base is named in the gateway's `_STILL_QUALIFYING`, as Roder and the Realtime
-base are. Widening that list is a measurement, not an edit. No `_NOT_OFFERED` entry exists for it
-either: that table records what a model DID on a base, and with no column there is nothing to record.
+### Three product defects this base's own column found
 
-### A base can be wired right and still offer nothing
+Each was invisible to every test in the tree, and each is now pinned by one:
 
-The gateway declared Z Code completely — catalog, wiring rows, tools, both custom formats — and the
-console still showed an empty model menu, because `Playground.tsx` builds the menu from
-`oobModels(oobById(base))`: the server fills in the models, but only for a base the UI's own table
-already carries. A base added to the gateway and not to `ui/src/lib/harness.ts` is a base nobody can
-run a turn on, and nothing in the gateway's own suite would say so. `test_console_placeholders.py`
-reads that file, which is what made the gap visible once the row existed; the lesson for the next
-base is that the console menu, not `/v1/models`, is what proves a base is reachable.
+1. **A base can be wired right and still offer nothing.** The gateway declared Z Code completely —
+   catalog, wiring rows, tools, both custom formats — and the console's model menu showed 0 of the
+   79 models `/v1/models` served, because `Playground.tsx` builds that menu from
+   `oobModels(oobById(base))`: the server fills the models in, but only for a base the UI's own
+   table already carries. A base added to the gateway and not to `ui/src/lib/harness.ts` is a base
+   nobody can start a turn on. The console menu, not `/v1/models`, is what proves a base reachable.
+2. **"The earlier conversation could not be restored" on every reply after the first**, while the
+   CLI had resumed correctly all along (one row in its session table, one conversation's worth of
+   messages). `_SESSION_PRESENT` held `_argv_session_present`, which answers `session_id in cmd` —
+   and a driver-backed base carries its job in `HR_DRIVER_JOB`, never in argv. Any base of that
+   shape can get this wrong; the two already there ask their store, and so does this one now.
+3. **No served model and no token split on any turn** (`unlabelled 4`, input and cache_read 0), so
+   matrix rule 2 was unanswerable. `_relay_served_model` and `_relay_usage` find a turn's route by
+   scanning the turn's ENVIRONMENT for the placeholder bearer, and this base's placeholder lived
+   only in its provider config file. The same defect OpenHands had, recorded beside its own fix.
+
+### A Z Code conversation owns its model
+
+Scenario 3 then failed with "Error: Select a model before sending a message" — this CLI's one
+unexplained line — and the turn asked the model nothing. Measured three ways on 0.18.3 against a
+recording stand-in:
+
+  * resumed with only the NEW model in the provider config → that error, and no request;
+  * resumed with the OLD model listed beside the new one → the turn RAN, and the request carried the
+    **old** model. `defaultModelSelection` picks the model of a new session and nothing more;
+  * the same new model with no `--resume` → the turn ran on it.
+
+Writing the session's own record (`session_entry` `runtime/model_selection`) to the new id does not
+move it either. So a model switch cannot be carried into a Z Code conversation, and the three
+options are a turn that fails for a reason nobody can read, a turn that silently runs the model the
+person switched away from (a substitution), and a new conversation that says so. The runner takes
+the third: `_zcode_session_present` asks the store both whether the conversation is there and
+whether it is on the model this turn's config names, and `_resume_lost` puts the note at the top of
+the reply. A store with no model record still resumes.
+
+Because only part of a column has run, the catalog offers **three** models: `gpt-5.4`, measured
+above, and `claude-sonnet-5.5` with `claude-sonnet-5`, added so scenario 3 has a switch partner and
+kept together because the catalog-wide sibling rule holds for every base that offers 5.5. The base
+is named in the gateway's `_STILL_QUALIFYING`, as Roder and the Realtime base are. Widening the list
+further is a measurement, not an edit. No `_NOT_OFFERED` entry exists for it either: that table
+records what a model DID on a base, and this base has no finished column yet.
