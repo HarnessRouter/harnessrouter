@@ -13346,6 +13346,11 @@ async def storage_usage() -> dict:
             by_org[tenant] = by_org.get(tenant, 0) + int(float(v.get("checkpoint_bytes") or 0))
         except (TypeError, ValueError):
             pass
+        try:
+            # the pictures an agent put in this session's media store (POST /v1/mcp/media/files)
+            by_org[tenant] = by_org.get(tenant, 0) + max(0, int(float(v.get("media_upload_bytes") or 0)))
+        except (TypeError, ValueError):
+            pass
     return {"by_org": by_org}
 
 
@@ -19052,7 +19057,13 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
-    return {k: v for k, v in params.items() if k not in ("image", "image_mime", "image_url")}
+    return {k: v for k, v in params.items()
+            if k not in ("image", "image_mime", "images", "image_mimes", "image_url")}
+
+
+# Several input images travel in one request body, base64. The limit on all of them together.
+_MEDIA_INPUT_IMAGES_MAX_B64 = int(os.environ.get("HR_MEDIA_INPUT_IMAGES_MAX_BYTES",
+                                                 str(40 * 1024 * 1024)))
 
 
 async def _media_land_payload(job: dict, payload) -> bool:
@@ -19204,6 +19215,16 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
             job.setdefault("attempts", []).append({"model": "", "error": str(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
             return False
+    if params.get("from_medias") and not params.get("images"):
+        # The same for several input images: every one read back, or the chain does not advance.
+        try:
+            read = [(await _media_resolve_input_image(str(job["session"]), str(m)))[1:]
+                    for m in params["from_medias"]]
+        except media_plane.MediaError as e:
+            job.setdefault("attempts", []).append({"model": "", "error": str(e)})
+            job["attempts_json"] = json.dumps(job["attempts"])
+            return False
+        params["images"], params["image_mimes"] = [r[0] for r in read], [r[1] for r in read]
     cand, _skipped = media_plane.resolve(str(job["capability"]), params, set(providers),
                                          _media_quarantine, exclude=tried)
     if not cand:
@@ -19454,6 +19475,13 @@ _MEDIA_MCP_TOOLS = [
                                                         "Use this to keep a character consistent "
                                                         "across shots rather than re-generating "
                                                         "them.")},
+                         "from_images": {"type": "array", "items": {"type": "string"},
+                                         "description": (f"Up to {media_plane.MAX_INPUT_IMAGES} media ids "
+                                                         "or job ids to compose one still from, "
+                                                         "such as a character and a place. Every "
+                                                         "one is sent, or the call is refused and "
+                                                         "says why. Use this or from_image, not "
+                                                         "both.")},
                          "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_speech",
@@ -19877,7 +19905,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if skipped:
                 row["skipped"] = [{"reason": s} for s in skipped[:6]]
             out.append(row)
-        return _media_json_text({"capabilities": out})
+        doc: dict = {"capabilities": out}
+        if sid:
+            # WHAT THIS SESSION MAY STILL SPEND, beside what things cost. An agent that plans a whole
+            # film before it renders one clip can only refuse to start what it cannot finish if it
+            # is told the limit; until now the limit was first heard of as the refusal that hit it.
+            # `spent_usd` is the same measured sum the limit itself is held against, so it is a
+            # floor: a render whose model reports no price adds nothing to it.
+            doc["session"] = {"budget_usd": media_plane.SESSION_BUDGET_USD,
+                              "spent_usd": await _media_spend(sid)}
+        return _media_json_text(doc)
 
     # ---- generation ----
     if name in ("generate_video", "generate_image", "generate_speech", "generate_music"):
@@ -19931,6 +19968,36 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # name and `can_serve` correctly said so.
                 params["voice"] = str(args["voice"])
             cap = "text_to_speech"
+        if name == "generate_image" and args.get("from_images") is not None:
+            # SEVERAL INPUT IMAGES, EVERY ONE OUT OF THIS SESSION'S STORE. A list of one is the
+            # single-image request and takes that path unchanged, so it is the same bytes on the
+            # wire as from_image has always sent.
+            refs = [str(r) for r in args["from_images"]]
+            if args.get("from_image"):
+                return _tool_text("Name the input images as from_image or as from_images, not "
+                                  "both. Nothing was generated.", True)
+            if not refs or len(refs) > media_plane.MAX_INPUT_IMAGES:
+                return _tool_text(
+                    f"from_images takes 1 to {media_plane.MAX_INPUT_IMAGES} ids and {len(refs)} "
+                    f"were sent. Nothing was generated.", True)
+            if len(refs) == 1:
+                args = {**{k: v for k, v in args.items() if k != "from_images"},
+                        "from_image": refs[0]}
+            else:
+                meds, b64s, mimes, size = [], [], [], 0
+                for ref in refs:
+                    try:
+                        med, b64, mime = await _media_resolve_input_image(sid, ref)
+                    except media_plane.MediaError as e:
+                        return _tool_text(f"{e} Nothing was generated.", True)
+                    size += len(b64)
+                    if size > _MEDIA_INPUT_IMAGES_MAX_B64:
+                        return _tool_text(
+                            "Those input images are too large to send together. Nothing was "
+                            "generated. Use fewer, or smaller ones.", True)
+                    meds.append(med), b64s.append(b64), mimes.append(mime)
+                params.update({"images": b64s, "image_mimes": mimes, "from_medias": meds})
+                cap = "image_to_image"
         if args.get("from_image"):
             try:
                 med, b64, mime = await _media_resolve_input_image(sid, str(args["from_image"]))
@@ -20009,6 +20076,8 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")
+        if params.get("images"):
+            out["input_images"] = len(params["images"])      # every one of them was sent
         if job.get("usd"):
             out["estimated_usd"] = round(float(job["usd"]), 4)
         if job.get("attempts"):
@@ -20701,6 +20770,171 @@ async def media_mcp(request: Request):
             f"called it. Try it once more; if it fails the same way, tell the person rather than "
             f"working around it.", True))
     return _jsonrpc_result(rid, out)
+
+
+# ── the agent's own files ─────────────────────────────────────────────────────────────────────
+# The tools above answer with ids. An agent that edits what it made (a base that cuts its own film
+# out of the clips, composes one still out of several) needs the bytes those ids name, and a way to
+# name a picture it already has as the input to a render. Two routes beside the MCP endpoint, on
+# the SAME credential and nothing else: an organization member's key is not accepted here, and the
+# session, the harness and the organization are all read out of the credential. Neither route has
+# a session in its address, so there is no id an agent could change to reach another session's
+# files; a media id that is not in this session's store is a 404 whoever it belongs to.
+_MEDIA_ID_RE = re.compile(r"med_[0-9a-f]{16}")
+_MEDIA_AGENT_UPLOAD_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_AGENT_UPLOAD_MAX = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
+_MEDIA_AGENT_UPLOAD_MAX_PIXELS = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_PIXELS", str(8192 * 8192)))
+_MEDIA_AGENT_UPLOADS_PER_SESSION = int(os.environ.get("HR_MEDIA_AGENT_UPLOADS_PER_SESSION", "100"))
+_MEDIA_AGENT_PER_MINUTE = {"fetch": int(os.environ.get("HR_MEDIA_AGENT_FETCH_PER_MIN", "240")),
+                           "upload": int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_PER_MIN", "30"))}
+_media_agent_hits: dict[tuple[str, str], collections.deque] = {}
+_media_upload_locks: dict[str, asyncio.Lock] = {}
+
+
+def _media_agent_wait(sid: str, what: str, now: float | None = None) -> int:
+    """0 when this session may make one more `what` request this minute, else the seconds to wait.
+
+    Counted per session and per route, in this process. A request that is refused is not counted,
+    so a caller that keeps asking is not kept out for longer than the minute it filled.
+    """
+    now = time.time() if now is None else now
+    hits = _media_agent_hits.setdefault((sid, what), collections.deque())
+    while hits and hits[0] <= now - 60:
+        hits.popleft()
+    if len(hits) >= _MEDIA_AGENT_PER_MINUTE[what]:
+        return max(1, int(hits[0] + 60 - now) + 1)
+    hits.append(now)
+    if len(_media_agent_hits) > 8000:           # bounded; a window with nothing in it is free to drop
+        for k in [k for k, v in list(_media_agent_hits.items()) if not v or v[-1] <= now - 60][:4000]:
+            _media_agent_hits.pop(k, None)
+    return 0
+
+
+def _media_upload_lock(sid: str) -> asyncio.Lock:
+    lk = _media_upload_locks.get(sid)
+    if lk is None:
+        lk = _media_upload_locks[sid] = asyncio.Lock()
+    if len(_media_upload_locks) > 4000:
+        for k in [k for k, v in list(_media_upload_locks.items()) if not v.locked()][:2000]:
+            _media_upload_locks.pop(k, None)
+    return lk
+
+
+async def _media_agent(request: Request, what: str) -> tuple[str, str, str, dict]:
+    """(harness, session, organization, session vertex) for a request to the agent's file routes.
+
+    Everything is read from the credential and then checked against what is stored, in the order
+    the MCP endpoint checks it: the credential, the agent (a token outlives the agent it was
+    minted for), the media tools still connected to it and switched on, and then the session,
+    which must exist, belong to that agent and to its organization. A credential minted for no
+    session has no files.
+    """
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims:
+        raise uhp_error(401, "invalid_credential", "invalid or expired turn credential")
+    hid, sid, key = claims
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        raise none
+    org = str(v.get("org") or "")
+    try:
+        await _hosted_resolve(_MEDIA_SERVER, hid, org, _mcp_list(v), key=key, check_enabled=True)
+    except HTTPException:
+        raise none from None
+    sv = await _vertex_get(sid) if sid else None
+    if (not sv or str(sv.get("status") or "") == "deleted" or str(sv.get("harness_id") or "") != hid
+            or str(sv.get("tenant") or "") != org):
+        raise none
+    wait = _media_agent_wait(sid, what)
+    if wait:
+        slow = uhp_error(429, "rate_limited",
+                         f"Too many requests for this session. Try again in {wait} s.")
+        slow.headers = {"retry-after": str(wait)}
+        raise slow
+    return hid, sid, org, sv
+
+
+@app.get("/v1/mcp/media/files/{med}", include_in_schema=False)
+async def media_agent_file(med: str, request: Request) -> Response:
+    """The bytes behind one media id of the credential's own session."""
+    _hid, sid, _org, _sv = await _media_agent(request, "fetch")
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    if not _MEDIA_ID_RE.fullmatch(med):
+        raise none
+    meta = await _media_meta(sid, med)
+    data = (await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "bin")), kb=BLOB_KB)
+            if meta else None)
+    if data is None:
+        raise none
+    return Response(content=data, media_type=str(meta.get("mime") or "application/octet-stream"),
+                    headers={"cache-control": "private, no-store", "x-content-type-options": "nosniff",
+                             "x-media-kind": str(meta.get("kind") or "")})
+
+
+@app.post("/v1/mcp/media/files", include_in_schema=False)
+async def media_agent_upload(request: Request) -> dict:
+    """Keep one picture the agent already has as media of the credential's own session, so a
+    render can name it as an input. The body is the file.
+
+    A PICTURE AND NOTHING ELSE: a clip or a sound is made here and never brought here, and every
+    kind this accepted would be one more parser reading bytes an agent chose. What it is comes
+    from the bytes, never from a header, and where this deployment can measure a picture (ffmpeg
+    is installed) one with no readable size, or a frame larger than a render would ever take, is
+    refused. One file has a size limit and a session has a limit on how many, both held BEFORE the
+    store is written; the size is read as it arrives, so a body larger than it says is refused at
+    the limit and not after it has all been taken in. What is kept counts toward the
+    organization's storage.
+    """
+    _hid, sid, _org, _sv = await _media_agent(request, "upload")
+    limit = _MEDIA_AGENT_UPLOAD_MAX
+    too_large = uhp_error(413, "file_too_large", f"A picture may be at most {limit} bytes.", None,
+                          {"max_bytes": limit})
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > limit:
+        raise too_large
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise too_large
+    data = bytes(buf)
+    if not data:
+        raise uhp_error(400, "empty_upload", "There were no bytes in that upload.")
+    mime, _ext = media_plane.sniff(data)
+    if mime not in _MEDIA_AGENT_UPLOAD_TYPES:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.")
+    try:
+        seen = await media_plane.to_thread(media_plane.verify, "image", data)
+    except media_plane.MediaError:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.") from None
+    w, h = int(seen.get("width") or 0), int(seen.get("height") or 0)
+    if media_plane.have_ffmpeg() and (w <= 0 or h <= 0 or w * h > _MEDIA_AGENT_UPLOAD_MAX_PIXELS):
+        raise uhp_error(415, "not_a_picture",
+                        "That picture could not be measured, or its frame is larger than this keeps.")
+    async with _media_upload_lock(sid):
+        # Read again under the lock: two uploads at once must not both read the count below the limit.
+        sv = await _vertex_get(sid) or {}
+        count = int(float(sv.get("media_upload_count") or 0))
+        if count >= _MEDIA_AGENT_UPLOADS_PER_SESSION:
+            raise uhp_error(409, "upload_limit_reached",
+                            f"This session already holds {count} uploaded pictures, which is the "
+                            f"limit. Nothing was kept.", None,
+                            {"max_files": _MEDIA_AGENT_UPLOADS_PER_SESSION})
+        try:
+            rec = await _media_store(sid, "image", data, {
+                "model": "", "capability": "upload", "job_id": "", "prompt": ""})
+        except media_plane.MediaError as e:
+            raise uhp_error(400, "upload_refused", str(e)) from e
+        await _vg_upsert("HarnessSession", sid, {
+            "media_upload_count": str(count + 1),
+            "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
+            raise_on_fail=True)
+    return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
+            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"]}
 
 
 # ── the app's data plane ──────────────────────────────────────────────────────────────────────

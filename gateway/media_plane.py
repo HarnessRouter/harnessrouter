@@ -273,6 +273,27 @@ def auth_headers(prov: dict) -> dict:
     return {header: f"{prefix}{prov.get('api_key') or ''}"}
 
 
+# Several input images on one request. The limit on the tool, whatever a candidate says it takes.
+MAX_INPUT_IMAGES = 6
+# The shapes whose builder below has a place for more than one image. A catalogue entry on any
+# other shape that claimed several would have all but the first dropped on the way out.
+_MULTI_IMAGE_SHAPES = ("gemini", "openai")
+
+
+def input_images_max(cand: dict) -> int:
+    """How many input images this candidate is sent in one request: 0 when it takes none, 1 unless
+    its entry says more AND its shape can carry them, never above the tool's own limit."""
+    if not cand.get("accepts_input_image"):
+        return 0
+    if str(cand.get("shape") or "") not in _MULTI_IMAGE_SHAPES:
+        return 1
+    try:
+        declared = int(cand.get("max_input_images") or 1)
+    except (TypeError, ValueError):
+        declared = 1
+    return max(1, min(declared, MAX_INPUT_IMAGES))
+
+
 def declared_params(cand: dict) -> set[str]:
     """The tunables this candidate accepts. Its own list when it names one, the shape's otherwise —
     never "everything the caller sent"."""
@@ -465,6 +486,18 @@ def can_serve(cand: dict, params: dict) -> str:
         # MiniMax and happyhorse IGNORE an input image and bill for a text-only clip. Skipping
         # them here is what stops image_to_video quietly becoming text_to_video.
         return f"{model} ignores an input image and would bill for a text-only render"
+
+    images = params.get("images")
+    if images is not None:
+        # SEVERAL INPUT IMAGES ARE ALL SENT OR THE CANDIDATE IS SKIPPED. A candidate that takes
+        # fewer would render from the first ones and drop the rest: a picture still comes back,
+        # without the character the dropped image was there to carry, and it bills the same.
+        if not cand.get("accepts_input_image"):
+            return f"{model} ignores an input image and would bill for a text-only render"
+        most = input_images_max(cand)
+        if len(images) > most:
+            return (f"{model} takes {most} input image{'' if most == 1 else 's'} and "
+                    f"{len(images)} were sent")
 
     size = params.get("size")
     if size and cand.get("min_pixels"):
@@ -773,6 +806,17 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         tun[name] = value
         return value
 
+    def several() -> list[tuple[str, str]]:
+        """(base64, mime) for each of several input images, in the order they were named. Only on
+        a candidate that declares `image`, and recorded as a count: megabytes are not a tunable."""
+        images = params.get("images")
+        if not images or "image" not in allow:
+            return []
+        mimes = list(params.get("image_mimes") or [])
+        tun["images"] = len(images)
+        return [(img, str(mimes[i]) if i < len(mimes) and mimes[i] else "")
+                for i, img in enumerate(images)]
+
     # The caller's own size, or the one that expresses the aspect it asked for — per candidate,
     # because the walk may end on a different model than it started at and each one is asked in
     # its own numbers. `None` where this candidate takes no size, so `take` drops it.
@@ -925,6 +969,8 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             content.append({"type": "image_url",
                             "image_url": {"url": _data_uri(img, params.get("image_mime"))}})
+        for more, mime in several():
+            content.append({"type": "image_url", "image_url": {"url": _data_uri(more, mime)}})
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
         asp = take("aspect", image_aspect(cand, params) or None)
         if asp is not None:
@@ -941,7 +987,9 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             parts.append({"inlineData": {"mimeType": params.get("image_mime") or "image/png",
                                          "data": img}})
-        body = {"contents": [{"parts": parts}]}
+        for more, mime in several():
+            parts.append({"inlineData": {"mimeType": mime or "image/png", "data": more}})
+        body ={"contents": [{"parts": parts}]}
         # THE FULL ID, `google/` prefix and all: the bare name answers 503. Measured.
         # `/v1beta` hangs off the API ROOT, not off `/v1` — the other four shapes are `/v1`
         # relative, this one is not. Measured 2026-08-15 with a model id that does not exist, so
