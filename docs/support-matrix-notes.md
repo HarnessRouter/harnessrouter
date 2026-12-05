@@ -5758,7 +5758,7 @@ What is measured, and what is not:
 | Skills and AGENTS.md | One turn each | A skill at `$HOME/.zcode/skills` reaches the model; `AGENTS.md` is read on every turn, resumed turns included, so this base needs no continued-instructions note |
 | Continuity | Two processes, the provider's view of each request | `--resume <sessionId>` replays the history (three messages where the first turn sent one). `--resume` on an unknown id exits 1 without asking the model anything, so the runner drops an id its session database does not hold |
 | A live provider column, gpt-5.4 over Vercel | All five matrix scenarios through the console, on a locally built image of this branch | **4 of 5 pass**, switch n/a at that point (one model offered): first 9.2 s, follow-up 7.7 s, artifact 10.7 s (the file written, its card matching the record), recall after a sandbox recycle 7.8 s. Rule 1 `connection=vercel`, no foreign turn; rule 2 `served=openai/gpt-5.4`, no substitution, 0 unlabelled; 6 933 input and 48 640 cached tokens over four turns |
-| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after the fix below | **started, not finished here** — the switch defect it found is fixed and pinned by tests, and the column itself is the next thing to re-run |
+| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after the fix below, on a fresh data volume (so the install ran again too) | **4 of 5 pass on each of the three**: first, follow-up, switch and artifact all pass, the switch in both directions (`served=openai/gpt-5.4+anthropic/claude-sonnet-5.5` and the reverse on each Sonnet pair), rule 1 `connection=vercel` with no foreign turn on any of the three. **Scenario 5 fails on all three, for the reason scenario 3 exists**: the recall after a sandbox recycle answered `DONE`, the artifact turn's answer, because the switch severed the conversation the first message belongs to. The same scenario PASSED in the single-model run above, where no switch happened — so on this base scenarios 3 and 5 cannot both pass in one pair, and that is the base's limit, not a defect of the product |
 | Custom-harness, plugin, family-tour, second-provider and browser dimensions | — | **not run** |
 
 ### Three product defects this base's own column found
@@ -5799,6 +5799,14 @@ person switched away from (a substitution), and a new conversation that says so.
 the third: `_zcode_session_present` asks the store both whether the conversation is there and
 whether it is on the model this turn's config names, and `_resume_lost` puts the note at the top of
 the reply. A store with no model record still resumes.
+
+What that costs is visible in the three-model column above and is worth stating plainly: a switch
+starts a new conversation, so every turn after it is in that new one, and a question about the turns
+BEFORE the switch cannot be answered. The matrix runs its switch (scenario 3) before its recall
+after a recycle (scenario 5), so on this base those two scenarios cannot both pass in one pair —
+scenario 5 passed in the single-model run, where nothing switched. A base whose runtime pinned the
+conversation to its model will always read this way; what the product owes the person is the note,
+and that is what it does.
 
 Because only part of a column has run, the catalog offers **three** models: `gpt-5.4`, measured
 above, and `claude-sonnet-5.5` with `claude-sonnet-5`, added so scenario 3 has a switch partner and
