@@ -57,7 +57,14 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # natively; dcode reads the claude-shaped config, which
          # carries all three. No remote column has been measured on any of them against a live
          # server yet — that is what this dimension is for.
-         "vibe", "docker-agent", "fast-agent", "dcode", "roder"]
+         "vibe", "docker-agent", "fast-agent", "dcode", "roder",
+         # Z Code's config takes stdio, http and sse natively (its mcp.servers schema is a
+         # discriminated union of exactly those three), so none of its columns is bridged. Only the
+         # stdio one has been measured so far: a stdio server declared in the runner's config
+         # reached the model as mcp__<server>__<tool> (2026-12-04). It does NOT refuse a loopback
+         # url either, which is how every base is handed the product's own servers: with an MCP
+         # server at http://127.0.0.1, its own log says trustedMcpServerCount 1.
+         "zcode"]
 NO_STDIO: set[str] = set()
 # The public probe the remote columns call: its SSE end answers PROBE-SSE-<id>, its streamable-HTTP
 # end PROBE-HTTP-<id>. Both are the same fixed server, so a wrong answer is the base, not the probe.

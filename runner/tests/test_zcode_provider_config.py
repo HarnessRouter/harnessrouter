@@ -1,0 +1,171 @@
+"""What server.py writes for a Z Code turn, and why each part of it is there.
+
+This CLI has no --model flag and no base-url or key environment variable: ONE file,
+$HOME/.zcode/v2/provider_config.json, is both the endpoint and the model. The bundle validates it
+with a strict schema and, when validation fails, discards it IN SILENCE — measured 2026-12-04 on
+CLI 0.18.3, an unsupported schemaVersion, one unrecognised key and a file that is not JSON at all
+all produce the same single line, "Error: Select a model before sending a message", with nothing
+under --verbose, nothing with ZCODE_DEBUG=1 and nothing in the CLI's own JSONL log, while the file
+is read and rejected six times per run. So a drift in this writer does not read as a wiring bug; it
+reads as a base that cannot run at all and will not say why. These tests pin the shape.
+"""
+import json
+import pathlib
+import sys
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import server  # noqa: E402
+
+KEY = "sk-real-key-0123456789abcdef"
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "_SESSION_UIDS", False)
+    d = tmp_path / "ws"
+    d.mkdir()
+    return d
+
+
+def _built(ws, provider="openai-api", base="https://up.example/v1", key=KEY, **kw) -> dict:
+    env: dict = {}
+    auth = server.Auth(api_key=key, base_url=base)
+    cmd = server._build_zcode(provider, auth, "served/model", "hi", str(ws), env, **kw)
+    job = json.loads(env["HR_DRIVER_JOB"])
+    pc = json.loads((ws / server._ZCODE_PROVIDER_CONFIG).read_text())
+    cfg = json.loads((ws / server._ZCODE_USER_CONFIG).read_text())
+    return {"cmd": cmd, "env": env, "job": job, "provider_config": pc, "config": cfg}
+
+
+def _rule(pc: dict) -> dict:
+    return pc["config"]["providerConfigRules"]["providerRules"][0]["config"]
+
+
+# ── the endpoint and the model ────────────────────────────────────────────────────────────────
+def test_an_openai_connection_gets_the_chat_completions_wire_on_the_relay(ws):
+    out = _built(ws)
+    rule = _rule(out["provider_config"])
+    assert rule["api"]["type"] == "openai-chat-completions"
+    # the relay's /v1 base, which this wire joins /chat/completions onto
+    assert rule["api"]["baseUrl"].startswith("http://127.0.0.1:") and rule["api"]["baseUrl"].endswith("/v1")
+    assert set(rule["access"]) == {"type", "apiKey"} and rule["access"]["type"] == "api-key"
+
+
+def test_an_anthropic_connection_gets_the_messages_wire_on_the_relays_origin(ws):
+    rule = _rule(_built(ws, provider="anthropic", base="https://api.anthropic.com/v1")["provider_config"])
+    assert rule["api"]["type"] == "anthropic-messages"
+    # the ORIGIN: this wire appends /v1/messages itself, so the base must not already carry /v1
+    assert rule["api"]["baseUrl"].startswith("http://127.0.0.1:") and not rule["api"]["baseUrl"].endswith("/v1")
+
+
+def test_a_custom_endpoint_declared_anthropic_takes_the_messages_wire_too(ws):
+    auth = server.Auth(api_key=KEY, base_url="https://host.example/anthropic", api_format="anthropic")
+    env: dict = {}
+    server._build_zcode("openai-api", auth, "m", "hi", str(ws), env)
+    pc = json.loads((ws / server._ZCODE_PROVIDER_CONFIG).read_text())
+    assert _rule(pc)["api"]["type"] == "anthropic-messages"
+
+
+def test_the_model_is_named_in_the_three_places_the_cli_reads_it(ws):
+    pc = _built(ws)["provider_config"]
+    rule = _rule(pc)
+    assert rule["personalModelIds"] == ["served/model"] and rule["modelOrder"] == ["served/model"]
+    manual = pc["config"]["modelConfigRules"]["manualProviderModelRules"]
+    assert [m["modelId"] for m in manual] == ["served/model"]
+    # the field that stands in for the --model flag this CLI does not have
+    assert pc["config"]["defaultModelSelection"]["modelId"] == "served/model"
+    assert pc["config"]["defaultModelSelection"]["providerId"] == server._ZCODE_PROVIDER_ID
+
+
+def test_the_file_carries_only_the_keys_the_strict_schema_takes(ws):
+    """One key the schema does not know rejects the WHOLE file, with the same silent symptom as a
+    missing one, so the set is pinned rather than left to drift."""
+    pc = _built(ws)["provider_config"]
+    assert set(pc) == {"schemaVersion", "config"} and pc["schemaVersion"] == 1
+    assert set(pc["config"]) == {"providerOrder", "providerConfigRules", "modelConfigRules",
+                                 "defaultModelSelection"}
+    rule = _rule(pc)
+    assert set(rule) == {"group", "access", "api", "personalModelIds", "modelOrder"}
+    manual = pc["config"]["modelConfigRules"]["manualProviderModelRules"][0]
+    assert set(manual) == {"modelId", "providerId", "config"}
+    assert set(manual["config"]) == {"enabled", "properties", "optionSpecs"}
+    assert set(manual["config"]["properties"]) == {"contextWindow", "supportsJsonSchemaOutput",
+                                                   "supportsNativeWebSearch",
+                                                   "supportsMidConversationSystem", "inputFormat"}
+    assert set(manual["config"]["optionSpecs"]) == {"reasoningLevel", "maxOutputTokens"}
+
+
+# ── the key ───────────────────────────────────────────────────────────────────────────────────
+def test_the_connections_real_key_is_never_what_the_file_holds(ws):
+    out = _built(ws)
+    held = _rule(out["provider_config"])["access"]["apiKey"]
+    assert held.startswith("hr-relay-") and KEY not in json.dumps(out["provider_config"])
+    assert KEY not in json.dumps(out["cmd"]) and KEY not in json.dumps(out["env"])
+
+
+def test_a_keyless_connection_is_written_without_a_relay_route(ws):
+    out = _built(ws, key="")
+    assert _rule(out["provider_config"])["access"]["apiKey"] == ""
+    assert _rule(out["provider_config"])["api"]["baseUrl"] == "https://up.example/v1"
+
+
+def test_both_files_are_private_to_the_session(ws):
+    _built(ws)
+    for rel in (server._ZCODE_PROVIDER_CONFIG, server._ZCODE_USER_CONFIG):
+        assert (ws / rel).stat().st_mode & 0o077 == 0, rel
+
+
+def test_both_files_are_kept_out_of_the_checkpoint_tarball(ws):
+    """They are rewritten every turn and carry the turn's relay placeholder and any MCP header, and
+    the session DATABASE beside them must travel — so the exclusion is per file."""
+    for rel in (server._ZCODE_PROVIDER_CONFIG, server._ZCODE_USER_CONFIG):
+        assert f"./{rel}" in server.CHECKPOINT_EXCLUDE, rel
+    assert not any(str(x).rstrip("/").endswith(".zcode") for x in server.CHECKPOINT_EXCLUDE)
+
+
+# ── the user config: MCP, and the CLI's own memory ────────────────────────────────────────────
+def test_an_mcp_server_of_each_transport_is_written_in_the_shape_the_schema_takes(ws):
+    out = _built(ws, mcp_servers=[
+        {"name": "local", "command": "python3", "args": ["-m", "srv"], "env": {"T": "1"}},
+        {"name": "remote", "url": "https://mcp.example/mcp"},
+        {"name": "evented", "url": "https://mcp.example/sse", "transport": "sse"},
+    ])
+    servers = out["config"]["mcp"]["servers"]
+    assert servers["local"] == {"type": "stdio", "command": "python3", "args": ["-m", "srv"],
+                                "env": {"T": "1"}}
+    assert servers["remote"] == {"type": "http", "url": "https://mcp.example/mcp"}
+    assert servers["evented"] == {"type": "sse", "url": "https://mcp.example/sse"}
+
+
+def test_the_cli_s_own_memory_is_switched_off_only_when_the_platform_s_is_attached(ws):
+    assert "features" not in _built(ws)["config"]
+    cfg = _built(ws, own_memory_off=True)["config"]
+    assert cfg["features"]["memory"] is False and cfg["memory"]["use"] is False
+
+
+# ── the command line ──────────────────────────────────────────────────────────────────────────
+def test_the_turn_runs_the_headless_surface_with_the_mode_pinned(ws):
+    job = _built(ws)["job"]
+    argv = job["zcode"], job["prompt"]
+    assert argv == (server.ZCODE_BIN, "hi")
+    assert job["home"] == str(ws / server._ZCODE_HOME)
+
+
+def test_every_tool_the_runner_never_offers_is_withheld_on_every_turn(ws):
+    off = set(_built(ws)["job"]["tools_disabled"])
+    assert set(server._ZCODE_NEVER) <= off
+    # and what is left is exactly the catalog's list
+    assert off & set(server.ALL_ZCODE_TOOLS) == set()
+
+
+def test_a_withheld_tool_rides_beside_them(ws):
+    off = _built(ws, tools_disabled=["Bash", "WebFetch (fetch a page)"])["job"]["tools_disabled"]
+    assert "Bash" in off and "WebFetch" in off and "WebFetch (fetch a page)" not in off
+
+
+def test_an_unknown_session_id_is_not_passed_as_resume(ws):
+    """--resume on an id the store does not hold is a hard exit 1 with no model request, never a
+    new conversation (measured on 0.18.3), so the builder asks the store first."""
+    assert _built(ws, resume_session_id="sess_nope")["job"]["resume_session_id"] == ""
