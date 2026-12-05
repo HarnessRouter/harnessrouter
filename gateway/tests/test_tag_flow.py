@@ -709,6 +709,22 @@ def test_the_port_shows_work_then_the_answer_and_remembers_its_messages(w, monke
     assert kept[pid] == ("topic:7", "") and ("topic:7", "**Done**: <b>x</b>") in kept.values() and len(kept) == 2
 
 
+def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):
+    port = telegram_outbound.TelegramPort(w.make(), TOKEN)
+    task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
+            "progress_message_id": "9001"}
+    real = tg.call
+
+    async def sends_fail(token, method, params=None):
+        if method == "sendMessage":
+            raise tg.SendError(tg.RETRIABLE, method, "timed out")
+        return await real(token, method, params)
+    monkeypatch.setattr(tg, "call", sends_fail)
+    run(port.result(task, "the answer", 20))
+    assert not sent(w, "deleteMessage")                  # HTML, then plain text: neither went
+    assert [p["text"] for p in sent(w, "editMessageText")] == [turns.FAILED]
+
+
 # ── the periodic check for cut-off turns ─────────────────────────────────────
 def test_a_cut_off_turn_is_ended_cancelled_and_its_chat_told(w, gw, monkeypatch):
     import time as _t
