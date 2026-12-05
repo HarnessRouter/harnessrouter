@@ -97,9 +97,16 @@ def test_the_written_list_is_the_part_of_the_read_the_table_draws_from():
     assert {v.split("/", 1)[0] for v in gw._VENDOR_MODELS["llmtr"].values()} <= set(PREFIXES)
 
 
+# Rows added after that day, each from a later read of the same list (named by the day it was read).
+LATER = {"qwen4-35b-a3b": ("qwen/qwen4-35b-a3b", "2026-12-05")}
+
+
 def test_llmtr_names_only_ids_its_2026_12_03_list_carried():
-    missing = {c: v for c, v in gw._VENDOR_MODELS["llmtr"].items() if v not in LLMTR_LIST_2026_12_03}
+    missing = {c: v for c, v in gw._VENDOR_MODELS["llmtr"].items()
+               if v not in LLMTR_LIST_2026_12_03 and LATER.get(c, (None,))[0] != v}
     assert not missing, missing
+    for c, (v, _) in LATER.items():
+        assert v not in LLMTR_LIST_2026_12_03 and gw._VENDOR_MODELS["llmtr"].get(c) == v, c
 
 
 def test_the_rows_that_moved_name_the_new_id_and_the_row_that_left_is_gone():
