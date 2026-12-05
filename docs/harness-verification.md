@@ -160,6 +160,26 @@ depends on what the last proved, so a failure found early is a failure not paid 
    can see), and the tools panel's own flow — toggle, then Save — had to be walked to confirm that
    what the console shows a person and what the server stores are the same thing. Write down what
    the console shows for a switched-off tool: that sentence is what a customer will quote back.
+7. **A pass over the PULL REQUEST itself**, before the work is called done. Read the whole
+   `git diff main...HEAD` — not the files you remember editing, the diff — and check four things.
+   **Secrets and local identifiers**: grep the ADDED lines for key shapes (`sk-`, `AIza`, `ghp_`,
+   bearer literals) and for traces of the machine the column ran on — the operator's username and
+   email, `/Users/...` paths, scratchpad directories, rig-only hostnames and ports, the name of the
+   file the keys live in. **Debug leftovers**: stray prints, `pdb`, TODO/FIXME, commented-out code,
+   conflict markers, trailing whitespace — checking against a sibling driver first, because a
+   driver that reports its own failure on stderr is doing its job. **Unrelated changes**: every
+   changed file justified by this harness, every edit to a shared file (the dated catalog tests, a
+   dimension's base list, the README's count) the minimum that passes, and nothing added to a list
+   that already held it on main. **Comments and docs the later steps made stale**: a note written
+   while step 1 was running can be false by step 3 — the comment beside a base in the plugin matrix
+   saying only its stdio column had been measured, written before the run that measured all five,
+   is the shape of this. Re-read every comment and every note the branch adds against what the
+   steps actually produced, and re-verify the concrete numbers: the README's base count against
+   `_BASE_CATALOG`, the console's version label against the installer's pin, the logo's real pixel
+   size against what NOTICE claims.
+
+   This step costs ten minutes and catches what no suite can: a suite passes happily on a stale
+   comment, and the pull request is the only artifact a maintainer actually reads.
 
 The other columns — browser, thinking, environments — are run when a base claims those surfaces.
 Every step's findings go to `docs/support-matrix-notes.md` under that base, including the steps that
