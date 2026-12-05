@@ -10835,7 +10835,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # each asked for and each served as itself over /v1/responses, across a mid-session switch its
 # session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.2-astra, gpt-6-astra) are
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
-for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
+for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
            "vibe", "docker-agent", "fast-agent", "dcode"):
     # gpt-5.4 by default, but dcode: see _GPT_6_1_DEFAULT below
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else "gpt-5.4",
@@ -10844,12 +10844,17 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# Z Code is opt-in and still qualifying too, and for the same reason: its routing is measured (the
+# provider config the runner writes per turn, both wires, through the loopback relay) but no live
+# provider column has run on it, so it offers the one model that column starts from rather than the
+# chat-completions family list its wires would allow. It joins _STILL_QUALIFYING, not the loop above.
+_MODEL_CATALOG["zcode"] = {"default": "gpt-5.4", "models": ["gpt-5.4"]}
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "zcode"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,

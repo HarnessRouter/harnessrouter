@@ -1592,5 +1592,7 @@ no base-url or key environment variable, so that file is both the endpoint and t
 connections take its Messages wire, every other connection its chat/completions wire. Its own
 session store keeps continuity across turns, and the workspace's `AGENTS.md` is read on every turn.
 
-No provider column has been measured on it yet, so its model list is the chat/completions list every
-base of that shape carries rather than a measured one.
+No provider column has been measured on it yet, so — like Roder and the Realtime base — it offers
+one model, `gpt-5.4`, the one its first column starts from, rather than the whole chat/completions
+list its wires would allow. What was measured and what was not is listed in
+[support-matrix-notes.md](support-matrix-notes.md) under "Z Code qualification".

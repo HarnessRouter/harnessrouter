@@ -141,6 +141,7 @@ DEFAULTS = {
     "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
+    "zcode": "gpt-5.4",   # Z Code, opt-in and still qualifying
 }
 
 

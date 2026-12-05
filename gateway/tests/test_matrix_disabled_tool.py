@@ -70,6 +70,14 @@ def test_this_batchs_four_bases_are_there():
         assert b in _bases_in_dimension(), b
 
 
+def test_the_opt_in_bases_are_there_too():
+    """An opt-in base is not installed by default, so nothing else in this tree would notice it
+    missing from the dimension — and a base the dimension never runs is a column that silently
+    reports nothing about it."""
+    for b in ("roder", "zcode"):
+        assert b in _bases_in_dimension(), b
+
+
 def test_this_batchs_bases_are_there():
     # batch 4, the same check as above for the bases added with it
     for b in ("vibe", "docker-agent", "fast-agent", "dcode"):
@@ -128,6 +136,12 @@ def test_the_tools_this_batchs_bases_run_the_fixture_WITH_are_never_withheld():
         # the only one the fixture never needs is `delete`, which is why NEEDED_ID deliberately
         # does not match it — it is this base's one spare for pickDisabled.
         "dcode": ("execute", "write_file", "ls", "edit_file", "glob", "grep"),
+        # zcode: claude's own names, which this pattern already matches (Bash runs the skill's
+        # script, Read/Write/Edit are the file tools, Skill loads the skill). Of its ten the spares
+        # are WebFetch and TodoWrite, both in PREFERRED, so pickDisabled takes one of those; Agent,
+        # TaskStop and TodoRead are left unmatched by either list on purpose, the way dcode's
+        # `delete` is.
+        "zcode": ("Bash", "Read", "Write", "Edit", "Skill"),
     }
     for base, ids in needs.items():
         published = _tool_ids(A._BASE_CATALOG[base])

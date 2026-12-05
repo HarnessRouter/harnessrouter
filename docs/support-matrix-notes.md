@@ -5736,3 +5736,41 @@ The realtime base offers `gemini-3.8-live` beside `gpt-realtime-2.1` (the defaul
 
 The harness's reports are in its repository (`docs/reports/realtime-checks-gemini-3.8-live-2026-11-30.json` and
 `…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.
+
+## Z Code qualification (opt-in, 2026-12-04)
+
+Z Code (`zai-org/ZCode`) is installed from Z Ai's own Linux desktop package: the CLI inside it
+reports itself as 0.18.3 and `doctor` calls that Node bundle the "default artifact", so running it
+headless is the vendor's own path and not a workaround. There is no Linux release asset and nothing
+usable on npm — the install, and its reason, are in `docker/entrypoint.sh` (`install_zcode`) and in
+the self-hosting guide. It is **opt-in**: `HR_BACKENDS` must name it.
+
+What is measured, and what is not:
+
+| What | How | Result |
+|---|---|---|
+| The install on Linux | The image built here, one backend installed, the install stamp waited on | 137 MB at `/data/agent-tools/zcode`; `doctor` reports version 0.18.3, process `zcode-cli`, node v22.23.5; the container logs `backends available: zcode` |
+| How the model is routed | The real 0.18.3 bundle against `rig/fake_anthropic_tool.py` and a recording chat/completions stand-in | There is no `--model` flag and no environment variable on this path. `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE`, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` and `ZCODE_STORAGE_DIR` all look like the hook and all three are dead. What the CLI reads is `$HOME/.zcode/v2/provider_config.json`, which the runner writes per turn |
+| Both wires through the loopback relay | One turn each, headers recorded | `anthropic-messages` posts `<base>/v1/messages` with the key in **both** `authorization` and `x-api-key`; `openai-chat-completions` posts `<base>/chat/completions` with a Bearer, `stream_options` and `max_completion_tokens`. The connection's real key never reaches the agent (#615): the config carries the relay's placeholder |
+| A malformed provider config | An unsupported `schemaVersion`, one unrecognised key, and a file that is not JSON | All three produce the same single line, "Error: Select a model before sending a message", with nothing under `--verbose`, nothing with `ZCODE_DEBUG=1` and nothing in the CLI's own JSONL log, while the file is read and rejected six times per run. The driver pre-checks the file so a turn that cannot run says which file and why |
+| The tool list | `--disallowed-tools` against the recording stand-in, every switch on and off | 23 tools offered, thirteen withheld on every turn, leaving the ten the console switches. Glob and Grep are tools only while Bash is withheld. The same flag also removes an MCP tool by its `mcp__<server>__<tool>` name |
+| MCP | A one-tool stdio server, and the same server over http and sse | All three reach the model through `$HOME/.zcode/cli/config.json`. No loopback refusal: a server on 127.0.0.1 is trusted (`trustedMcpServerCount 1`) |
+| Skills and AGENTS.md | One turn each | A skill at `$HOME/.zcode/skills` reaches the model; `AGENTS.md` is read on every turn, resumed turns included, so this base needs no continued-instructions note |
+| Continuity | Two processes, the provider's view of each request | `--resume <sessionId>` replays the history (three messages where the first turn sent one). `--resume` on an unknown id exits 1 without asking the model anything, so the runner drops an id its session database does not hold |
+| **A live provider column** | — | **not run.** The first attempt (zcode × gpt-5.4 over Vercel) never reached a model: the console's model menu showed 0 of the 79 models the gateway served, because the picker's list is keyed off the UI's own base table and that build had no Z Code row in it |
+| Custom-harness, plugin, family-tour, second-provider and browser dimensions | — | **not run** |
+
+Because no column has run, the catalog offers **one** model (`gpt-5.4`, the one its first column
+starts from) and the base is named in the gateway's `_STILL_QUALIFYING`, as Roder and the Realtime
+base are. Widening that list is a measurement, not an edit. No `_NOT_OFFERED` entry exists for it
+either: that table records what a model DID on a base, and with no column there is nothing to record.
+
+### A base can be wired right and still offer nothing
+
+The gateway declared Z Code completely — catalog, wiring rows, tools, both custom formats — and the
+console still showed an empty model menu, because `Playground.tsx` builds the menu from
+`oobModels(oobById(base))`: the server fills in the models, but only for a base the UI's own table
+already carries. A base added to the gateway and not to `ui/src/lib/harness.ts` is a base nobody can
+run a turn on, and nothing in the gateway's own suite would say so. `test_console_placeholders.py`
+reads that file, which is what made the gap visible once the row existed; the lesson for the next
+base is that the console menu, not `/v1/models`, is what proves a base is reachable.
