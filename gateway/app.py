@@ -10844,11 +10844,18 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
-# Z Code is opt-in and still qualifying too, and for the same reason: its routing is measured (the
-# provider config the runner writes per turn, both wires, through the loopback relay) but no live
-# provider column has run on it, so it offers the one model that column starts from rather than the
-# chat-completions family list its wires would allow. It joins _STILL_QUALIFYING, not the loop above.
-_MODEL_CATALOG["zcode"] = {"default": "gpt-5.4", "models": ["gpt-5.4"]}
+# Z Code is opt-in and still qualifying too, and for the same reason: it offers the models its own
+# column has actually run, not the chat-completions family list its wires would allow, so it joins
+# _STILL_QUALIFYING rather than the loop above. MEASURED 2026-12-05 on this build, the Vercel
+# connection through the runner's own relay, all five matrix scenarios per model: gpt-5.4 (the
+# default), claude-sonnet-5.5 and claude-sonnet-5, each asked for and each served as itself, across
+# a mid-session switch. The two Sonnet ids are there together because the catalog-wide rule says so
+# (claude-sonnet-5.5 sits beside claude-sonnet-5 wherever Sonnet 5 is offered): being still
+# qualifying narrows what a base may offer, it does not exempt what it does offer. All three ride
+# this base's `openai-chat-completions` wire; the Messages wire it also speaks (an Anthropic
+# CONNECTION, not an Anthropic model id) is measured by hand only.
+_MODEL_CATALOG["zcode"] = {"default": "gpt-5.4",
+                           "models": ["gpt-5.4", "claude-sonnet-5.5", "claude-sonnet-5"]}
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,

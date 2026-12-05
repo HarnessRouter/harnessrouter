@@ -63,11 +63,14 @@ def test_a_base_whose_column_has_not_run_offers_only_the_model_it_starts_from():
     begin to apply the moment an id is added here.
     A withholding also stays unwritten: _NOT_OFFERED carries what a model DID on a base, and with no
     column there is nothing to carry."""
-    assert A._MODEL_CATALOG["zcode"] == {"default": "gpt-5.4", "models": ["gpt-5.4"]}
+    assert A._MODEL_CATALOG["zcode"] == {
+        "default": "gpt-5.4", "models": ["gpt-5.4", "claude-sonnet-5.5", "claude-sonnet-5"]}
     assert "zcode" in A._STILL_QUALIFYING
     assert "zcode" not in A._NOT_OFFERED
     # and the console's placeholder says the same thing, so first paint cannot advertise more
-    assert re.search(r"id: 'zcode',[^}]*?models: \['gpt-5\.4'\], defaultModel: 'gpt-5\.4'", HARNESS_TS)
+    assert re.search(
+        r"id: 'zcode',[^}]*?models: \['gpt-5\.4', 'claude-sonnet-5\.5', 'claude-sonnet-5'\], defaultModel: 'gpt-5\.4'",
+        HARNESS_TS)
 
 
 def test_the_console_label_is_the_package_the_installer_pins():

@@ -276,10 +276,10 @@ export const OOB: OobHarness[] = [
     systemPrompt: 'You are ZeroClaw, an autonomous agent. You work on a real git workspace with shell and file access, reading and editing files and running commands to complete the task end to end.',
     tools: [], skills: [] },
   { id: 'zcode', name: 'Z Code', version: 'v4.1.2', backend: 'zcode', status: 'ready',
-    // One model, as Roder's: this base is opt-in and still qualifying (gateway _STILL_QUALIFYING).
-    // Its routing is measured but no live provider column has run on it, so the list the server
-    // fills in here is the one model that column starts from, not the chat-completions family list.
-    models: ['gpt-5.4'], defaultModel: 'gpt-5.4', moreModels: 0,
+    // Opt-in and still qualifying (gateway _STILL_QUALIFYING), so the placeholder is what its own
+    // column has run — gpt-5.4 and the two Sonnet ids, all five scenarios each — and not the
+    // chat-completions family list the other bases of this shape carry.
+    models: ['gpt-5.4', 'claude-sonnet-5.5', 'claude-sonnet-5'], defaultModel: 'gpt-5.4', moreModels: 0,
     systemPrompt: 'You are Z Code working on a real git workspace with shell and file access. Read and edit the files, run the commands, and carry the task through to a working result.',
     tools: [], skills: [] },
   { id: 'vibe', name: 'Mistral Vibe', version: 'v3.0.2', backend: 'vibe', status: 'ready',
