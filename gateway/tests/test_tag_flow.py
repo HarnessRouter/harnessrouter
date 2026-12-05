@@ -709,6 +709,39 @@ def test_the_port_shows_work_then_the_answer_and_remembers_its_messages(w, monke
     assert kept[pid] == ("topic:7", "") and ("topic:7", "**Done**: <b>x</b>") in kept.values() and len(kept) == 2
 
 
+def test_a_code_block_split_across_messages_is_code_in_each(w):
+    acct = w.make()
+    task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
+            "progress_message_id": ""}
+    code = "".join(f"def f{i}(*args, **kwargs):\n    return __name__\n\n" for i in range(150))
+    run(telegram_outbound.TelegramPort(acct, TOKEN).result(task, f"Here it is:\n\n```python\n{code}```", 5))
+    parts = [p["text"] for p in sent(w)]
+    assert len(parts) == 2 and all(p.count("<pre>") == 1 and "<b>" not in p for p in parts)
+    assert "".join(parts).count("**kwargs") == 150 and "".join(parts).count("__name__") == 150
+
+
+def test_a_split_code_block_is_closed_and_opened_again_and_keeps_its_indentation():
+    body = "def f():\n" + "".join(f"    x{i} = {i}\n" for i in range(600))
+    parts = tg.chunk(f"```python\n{body}```")
+    assert len(parts) > 1 and all(tg.text_length(p) <= tg.MAX_TEXT for p in parts)
+    assert all(p.startswith("```python\n    x") and p.endswith("\n```") for p in parts[1:])
+    assert "\n".join(p.removeprefix("```python\n").removesuffix("\n```") for p in parts) + "\n" == body
+
+
+def test_only_a_real_code_block_is_closed_and_opened_again():
+    prose = "".join(f"Plain sentence number {i}.\n" for i in range(300))
+    for reply in (f"```npm i``` installs it.\n{prose}", f"```\nx = 1```\n{prose}",
+                  f"Run: ```\nls\n```\n{prose}```\nls\n```"):
+        parts = tg.chunk(reply, 1000)
+        assert len(parts) > 1 and "\n".join(parts) == reply.strip()
+
+
+def test_text_after_a_closing_fence_is_not_lost_at_any_split():
+    reply = "```\n" + "aaaa\n" * 20 + "``` That is all."
+    for limit in range(20, 120):
+        assert "That is all." in " ".join(" ".join(tg.chunk(reply, limit)).split()), limit
+
+
 # ── the periodic check for cut-off turns ─────────────────────────────────────
 def test_a_cut_off_turn_is_ended_cancelled_and_its_chat_told(w, gw, monkeypatch):
     import time as _t
