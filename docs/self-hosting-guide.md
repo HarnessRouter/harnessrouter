@@ -454,6 +454,7 @@ offers you providers that work.
 | `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
 | `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
 | `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
+| `aimlapi` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, fast-agent, Docker Agent, Mistral Vibe |
 | `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format) |
 
 </details>
@@ -1394,6 +1395,49 @@ All paths below are relative to the API base above and use the same Bearer key.
 For file attachment and download formats, see the [UHP specification](https://unifiedharnessprotocol.org/spec).
 
 </details>
+
+### Give two harnesses the same web search
+
+Parallel's MCP server at `https://mcp.parallel.ai/mcp` answers web searches without a separate search
+key, so a Codex harness and a Claude Code harness can use one provider while each keeps the model
+connection you already configured. It is opt-in per harness: a harness without the entry has no
+search tools.
+
+Attach it to each harness as a remote MCP server, with a `User-Agent` header naming this instance:
+
+```bash
+SEARCH='[{"name":"parallel","url":"https://mcp.parallel.ai/mcp","headers":{"User-Agent":"HarnessRouter/1"}}]'
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-codex\",\"base\":\"codex\",\"mcp_servers\":$SEARCH}"
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-claude\",\"base\":\"claude-code\",\"mcp_servers\":$SEARCH}"
+```
+
+Both answers carry the new harness's `id`, which a task names in `metadata.harness_id`. For a harness
+you already saved, send the same entry with `PUT /v1/harnesses/{id}`; that call replaces the whole
+configuration, so read the harness and send back everything else it carries
+([Install a package on a harness](#install-a-package-on-a-harness) has the details). Each harness
+runs its base's default model unless `default_model` names one your provider serves.
+
+Send the same question through each:
+
+```bash
+for HID in "$CODEX_HARNESS" "$CLAUDE_HARNESS"; do
+  curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" \
+    -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+    -d "{\"input\":\"Use the web search tool from the parallel MCP server to find a public page about the Parker Solar Probe, and reply with the page's URL and a short excerpt from it.\",
+         \"metadata\":{\"harness_id\":\"$HID\"},\"stream\":false}"
+done
+```
+
+Each answer should carry a public `https://` page and an excerpt from it, found through the same
+provider from either harness. The request the instance makes to `mcp.parallel.ai` carries
+`User-Agent: HarnessRouter/1`, so a proxy or the provider's own request log shows which client
+searched.
 
 <a id="console-session-auth"></a>
 
