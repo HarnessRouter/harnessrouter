@@ -642,28 +642,74 @@ _ZCODE_PROVIDER_CONFIG = _ZCODE_STORE / "v2" / "provider_config.json"
 _ZCODE_SESSION_DB = _ZCODE_STORE / "cli" / "db" / "db.sqlite"
 
 
-def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
-    """Ask the CLI's own store whether this conversation is there: a row in `session` that has not
-    been deleted is what `--resume` loads.
+def _zcode_turn_model(cwd: str) -> str:
+    """The model id the provider config this turn wrote names, "" when there is none yet. That file
+    is the only place this CLI takes a model from (there is no --model flag), so it is also the one
+    statement of what the turn ASKED for that both _build_zcode and _resume_lost can read."""
+    try:
+        with open(pathlib.Path(cwd) / _ZCODE_PROVIDER_CONFIG, encoding="utf-8") as fh:
+            sel = (json.load(fh).get("config") or {}).get("defaultModelSelection") or {}
+        return str(sel.get("modelId") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
 
-    It matters here more than on most bases: MEASURED, `--resume` on an id the store does not hold
-    is a hard failure ("Error: Session not found: sess_…", exit 1) with no model request at all —
-    never a silent new conversation. So _build_zcode asks this and passes --resume only on a hit,
-    _SESSION_PRESENT asks it again, after the builders' scope has closed, so the note the gateway
-    puts at the top of a reply ("the earlier conversation could not be restored") is this store's
-    answer and not an inference from a command line the job never travels on."""
+
+def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Whether `--resume <session_id>` would continue this conversation ON THIS TURN'S MODEL.
+
+    Two things have to hold, and the second is this base's own rule.
+
+    The row has to be there. MEASURED: `--resume` on an id the store does not hold is a hard
+    failure ("Error: Session not found: sess_...", exit 1) with no model request at all - never a
+    silent new conversation.
+
+    And the conversation has to be on the model this turn asks for, because A Z CODE SESSION OWNS
+    ITS MODEL. Measured three ways on 0.18.3 (2026-12-05, against a recording stand-in, after the
+    first live column failed its switch scenario on exactly this):
+      * resumed with only the NEW model in the provider config -> "Error: Select a model before
+        sending a message", the same unexplained line a malformed config gives, and no request;
+      * resumed with the old model and the new one both in it -> the turn RAN, and the request
+        carried the OLD model. defaultModelSelection picks the model of a NEW session, nothing more;
+      * the same new model with no --resume -> the turn ran on it.
+    Writing the session's own record (session_entry runtime/model_selection) to the new id does not
+    move it either. So a model switch cannot be carried into a Z Code conversation, and the choice
+    is between a turn that fails for a reason nobody can read, a turn that silently runs the model
+    the person switched AWAY from (a substitution, matrix rule 2), and a new conversation that says
+    so. This returns False for the third, and the gateway puts the note at the top of the reply.
+
+    _build_zcode asks this and passes --resume only on a hit; _SESSION_PRESENT asks it again after
+    the builders' scope has closed, so the note is this store's answer and not an inference from a
+    command line the job never travels on (_driver_cmd puts it in the environment)."""
     db = pathlib.Path(cwd) / _ZCODE_SESSION_DB
     if not session_id or not db.is_file():
         return False
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
-            return con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
-                               (session_id,)).fetchone() is not None
+            if con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
+                           (session_id,)).fetchone() is None:
+                return False
+            try:
+                row = con.execute("SELECT data FROM session_entry WHERE session_id = ? AND type = ?",
+                                  (session_id, "runtime/model_selection")).fetchone()
+            except sqlite3.Error:
+                # A store whose schema has no such table says nothing about the model, and a
+                # conversation that IS there is not dropped over a question it cannot answer.
+                row = None
         finally:
             con.close()
     except sqlite3.Error:
         return False
+    want = _zcode_turn_model(cwd)
+    if not row or not want:
+        # No record of what it ran on, or no config written yet: resume, rather than drop a
+        # conversation over a question that was not asked.
+        return True
+    try:
+        had = str(((json.loads(row[0]) or {}).get("modelSelection") or {}).get("modelId") or "")
+    except (ValueError, AttributeError):
+        return True
+    return not had or had == want
 
 
 _SESSION_PRESENT = {
@@ -712,7 +758,8 @@ _SESSION_PRESENT = {
     # Measured on the first live column (2026-12-05): the CLI had resumed correctly (one row in its
     # session table, one conversation's worth of messages) while the product put "the earlier
     # conversation could not be restored" at the top of every reply after the first. Its store is
-    # asked here, the same lookup _build_zcode makes.
+    # asked here, the same lookup _build_zcode makes — and that lookup also answers False when the
+    # turn's model is not the one the conversation owns, which on this base cannot be changed.
     "zcode": _zcode_session_present,
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.

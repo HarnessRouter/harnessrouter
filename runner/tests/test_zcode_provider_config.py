@@ -29,10 +29,11 @@ def ws(tmp_path, monkeypatch):
     return d
 
 
-def _built(ws, provider="openai-api", base="https://up.example/v1", key=KEY, **kw) -> dict:
+def _built(ws, provider="openai-api", base="https://up.example/v1", key=KEY, model="served/model",
+           **kw) -> dict:
     env: dict = {}
     auth = server.Auth(api_key=key, base_url=base)
-    cmd = server._build_zcode(provider, auth, "served/model", "hi", str(ws), env, **kw)
+    cmd = server._build_zcode(provider, auth, model, "hi", str(ws), env, **kw)
     job = json.loads(env["HR_DRIVER_JOB"])
     pc = json.loads((ws / server._ZCODE_PROVIDER_CONFIG).read_text())
     cfg = json.loads((ws / server._ZCODE_USER_CONFIG).read_text())
@@ -227,3 +228,56 @@ def test_a_resumed_turn_carries_the_id_nowhere_a_command_line_can_see(ws):
     assert "sess_known" not in " ".join(out["cmd"])
     assert server._zcode_session_present(str(ws), [], "sess_known") is True
     assert server._zcode_session_present(str(ws), [], "sess_other") is False
+
+
+# ── a Z Code conversation owns its model (the first column's switch scenario) ─────────────────
+def _session_row(ws, sid: str, model_id: str | None) -> None:
+    import sqlite3
+    db = ws / server._ZCODE_SESSION_DB
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE IF NOT EXISTS session (id TEXT, time_deleted INTEGER)")
+    con.execute("CREATE TABLE IF NOT EXISTS session_entry (session_id TEXT, type TEXT, data TEXT)")
+    con.execute("INSERT INTO session VALUES (?, NULL)", (sid,))
+    if model_id is not None:
+        con.execute("INSERT INTO session_entry VALUES (?, ?, ?)",
+                    (sid, "runtime/model_selection",
+                     json.dumps({"modelSelection": {"providerId": "harnessrouter", "modelId": model_id}})))
+    con.commit()
+    con.close()
+
+
+def test_a_turn_on_the_model_the_conversation_owns_resumes(ws):
+    _session_row(ws, "sess_a", "openai/gpt-5.4")
+    out = _built(ws, model="openai/gpt-5.4", resume_session_id="sess_a")
+    assert out["job"]["resume_session_id"] == "sess_a"
+    assert server._zcode_session_present(str(ws), [], "sess_a") is True
+
+
+def test_a_turn_on_another_model_starts_a_new_conversation_and_the_reply_says_so(ws):
+    """MEASURED on 0.18.3: this CLI cannot carry a model switch into a conversation. Resumed with
+    only the new model in the provider config it answers "Select a model before sending a message"
+    and asks nothing; resumed with the old model listed beside the new one it RUNS THE OLD ONE —
+    a substitution, which rule 2 of docs/harness-verification.md forbids. A new conversation with
+    the note the gateway renders from resume_lost is the only honest third option."""
+    _session_row(ws, "sess_b", "openai/gpt-5.4")
+    out = _built(ws, model="anthropic/claude-sonnet-5.5", resume_session_id="sess_b")
+    assert out["job"]["resume_session_id"] == ""
+    assert server._zcode_session_present(str(ws), [], "sess_b") is False
+    # and _resume_lost is what turns that into the note, for the id the caller asked to continue
+    assert server._resume_lost("zcode", out["cmd"], "sess_b", str(ws)) == "sess_b"
+
+
+def test_a_conversation_with_no_model_record_is_still_resumed(ws):
+    """Not every store has that row (an older schema, a session that never completed a turn), and a
+    conversation is not dropped over a question it cannot answer."""
+    _session_row(ws, "sess_c", None)
+    assert server._zcode_session_present(str(ws), [], "sess_c") is True
+    out = _built(ws, model="anthropic/claude-sonnet-5.5", resume_session_id="sess_c")
+    assert out["job"]["resume_session_id"] == "sess_c"
+
+
+def test_the_model_compared_is_the_one_this_turns_config_names(ws):
+    _session_row(ws, "sess_d", "openai/gpt-5.4")
+    _built(ws, model="openai/gpt-5.4", resume_session_id="sess_d")
+    assert server._zcode_turn_model(str(ws)) == "openai/gpt-5.4"
