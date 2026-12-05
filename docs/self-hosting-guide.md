@@ -153,6 +153,21 @@ Then copy `.env.example` to `.env` and run `docker compose up -d`.
 
 </details>
 
+<details>
+<summary>Installing from the Cloudron community package</summary>
+
+Cloudron, the self-hosting platform, has an unofficial, community-maintained package of Community
+Edition. It is not supported by the HarnessRouter project: problems with the package go to
+[its repository](https://github.com/OrcVole/harnessrouter-cloudron/issues), not here. The package is
+Apache-2.0, carries this repository's LICENSE and NOTICE, and runs HarnessRouter in broker mode, so
+an agent never holds the provider key. Install it from a Cloudron dashboard: **Add custom app** →
+**Community app**, then the package's
+[CloudronVersions.json](https://raw.githubusercontent.com/OrcVole/harnessrouter-cloudron/main/CloudronVersions.json)
+address. The console starts with a password it generates at first start; connect a model provider
+in it as [step 5](#5-connect-a-model-provider) describes.
+
+</details>
+
 ### 3. Wait for it to say it is ready
 
 **Do not open the browser yet.** `docker run` gives your prompt back in about a second, but the
@@ -1394,6 +1409,49 @@ All paths below are relative to the API base above and use the same Bearer key.
 For file attachment and download formats, see the [UHP specification](https://unifiedharnessprotocol.org/spec).
 
 </details>
+
+### Give two harnesses the same web search
+
+Parallel's MCP server at `https://mcp.parallel.ai/mcp` answers web searches without a separate search
+key, so a Codex harness and a Claude Code harness can use one provider while each keeps the model
+connection you already configured. It is opt-in per harness: a harness without the entry has no
+search tools.
+
+Attach it to each harness as a remote MCP server, with a `User-Agent` header naming this instance:
+
+```bash
+SEARCH='[{"name":"parallel","url":"https://mcp.parallel.ai/mcp","headers":{"User-Agent":"HarnessRouter/1"}}]'
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-codex\",\"base\":\"codex\",\"mcp_servers\":$SEARCH}"
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-claude\",\"base\":\"claude-code\",\"mcp_servers\":$SEARCH}"
+```
+
+Both answers carry the new harness's `id`, which a task names in `metadata.harness_id`. For a harness
+you already saved, send the same entry with `PUT /v1/harnesses/{id}`; that call replaces the whole
+configuration, so read the harness and send back everything else it carries
+([Install a package on a harness](#install-a-package-on-a-harness) has the details). Each harness
+runs its base's default model unless `default_model` names one your provider serves.
+
+Set `CODEX_HARNESS` and `CLAUDE_HARNESS` to the two ids, then send the same question through each:
+
+```bash
+for HID in "$CODEX_HARNESS" "$CLAUDE_HARNESS"; do
+  curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" \
+    -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+    -d "{\"input\":\"Use the web search tool from the parallel MCP server, not a built-in web search or curl, to find a public page about the Parker Solar Probe, and reply with the page's URL and a short excerpt from it.\",
+         \"metadata\":{\"harness_id\":\"$HID\"},\"stream\":false}"
+done
+```
+
+Each answer should carry a public `https://` page and an excerpt from it; both came through the same
+provider, so the answers are comparable. The request the instance makes to `mcp.parallel.ai` carries
+`User-Agent: HarnessRouter/1`, so a proxy or the provider's own request log shows which client
+searched.
 
 <a id="console-session-auth"></a>
 
