@@ -697,3 +697,34 @@ def test_a_built_ins_title_rides_with_it_to_the_driver(runner):
     assert meta["title"] == "Word, Excel and PowerPoint" and meta["desc"] == "Office files."
     (plain,) = rs._write_skills(rs.WORKSPACE_ROOT, [{**office, "title": None}], "realtime")
     assert "title" not in plain
+
+
+def test_a_turn_does_not_start_while_a_calls_command_runs_in_its_task(runner, monkeypatch):
+    """One thing works in a task's workspace at a time, whichever asked first: a command refuses a turn that runs (above),
+    and a turn now refuses a command that runs. Before, POST /turn started a turn beside a running command."""
+    rs, client = runner
+    monkeypatch.setattr(rs, "_EXEC_RUNNING", {"hsess_a"})
+    r = client.post("/turn", params={"identifier": "hsess_a"}, json={"prompt": "hi", "backend": "claude"})
+    assert r.status_code == 409 and r.json()["detail"] == rs.TURN_COMMAND_BUSY
+    assert not any(t.get("identifier") == "hsess_a" for t in rs._turns.values())
+    assert dict(rs._TURN_STARTING) == {}                                  # nothing held after the refusal
+
+
+def test_a_command_does_not_start_while_a_turn_is_being_set_up_or_another_command_runs(runner, monkeypatch):
+    rs, client = runner
+    import collections
+    monkeypatch.setattr(rs, "_TURN_STARTING", collections.Counter({"hsess_a": 1}))
+    r = client.post("/exec", params={"identifier": "hsess_a"}, json={"command": "touch x"})
+    assert r.status_code == 409 and r.json()["detail"] == rs.EXEC_TURN_BUSY
+    monkeypatch.setattr(rs, "_TURN_STARTING", collections.Counter())
+    monkeypatch.setattr(rs, "_EXEC_RUNNING", {"hsess_a"})
+    r = client.post("/exec", params={"identifier": "hsess_a"}, json={"command": "touch x"})
+    assert r.status_code == 409 and r.json()["detail"] == rs.EXEC_COMMAND_BUSY
+    assert not (pathlib.Path(rs.WORKSPACE_ROOT) / "x").exists()
+
+
+def test_a_finished_command_lets_its_task_go(runner, monkeypatch):
+    rs, client = runner
+    monkeypatch.setattr(rs, "_EXEC_RUNNING", set())
+    assert client.post("/exec", params={"identifier": "hsess_b"}, json={"command": "true"}).status_code == 200
+    assert rs._EXEC_RUNNING == set()

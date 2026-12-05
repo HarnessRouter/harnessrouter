@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import json
 import posixpath
 import os
@@ -18130,19 +18131,56 @@ async def _media_budget_for(sid: str):
             _media_budgets.pop(sid, None)
 
 
-def _media_billed_out(err: str, billed: int) -> str:
+_MEDIA_ORDINALS = ("first", "second", "third", "fourth", "fifth")
+
+
+def _media_billed_out(err: str, attempts: list[dict]) -> str:
     """What an agent is told when its request has spent the whole billable budget. ONE sentence
-    for both walks, because a second one would drift and only one of them would be true."""
-    what = "1 model has" if billed == 1 else f"{billed} models have"
-    return (f"{err} — {what} now billed for this one request and nothing further was bought. "
-            f"Ask again if you want another attempt.")
+    for both walks, because a second one would drift and only one of them would be true.
+
+    `attempts` is the request's own record; the ones marked `billed` are what it bought, in order.
+
+    WHOSE MONEY, said every time. This read "1 model has now billed for this one request": a charge
+    with no subject, and agents repeated it to the person as a charge to THEM. Every key a render
+    runs on is the deployment's own, so what a billed attempt may have cost is on that provider's
+    account, and the sentence names the provider as a person knows it
+    (`_provider_brand`), never by the catalog's id. The chain advances once after a billed failure,
+    so one request can bill on two models from two providers: each attempt carries the provider it
+    billed on (`_media_billed`), and an attempt written down without one is said as "the provider"
+    rather than guessed. The provider's own sentence stays in `err` and on the attempts.
+    """
+    billed = [a for a in attempts or [] if a.get("billed")]
+    who = [_provider_brand(a["provider"]) if a.get("provider") else "" for a in billed] or [""]
+
+    def account(name: str) -> str:
+        return f"your {name} account" if name else "your account"
+
+    def subject(name: str) -> str:
+        return name or "the provider"
+
+    if len(set(who)) == 1:
+        n = len(who)
+        what = "the attempt" if n == 1 else "both attempts" if n == 2 else f"all {n} attempts"
+        said = f"{subject(who[0])} may have charged {account(who[0])} for {what}."
+    else:
+        ords = [_MEDIA_ORDINALS[i] if i < len(_MEDIA_ORDINALS) else f"number {i + 1}"
+                for i in range(len(who))]
+        parts = [f"{subject(who[0])} may have charged {account(who[0])} for the {ords[0]} attempt"]
+        parts += [f"{subject(w)} {account(w)} for the {o}" for w, o in zip(who[1:], ords[1:])]
+        said = ", ".join(parts[:-1]) + f", and {parts[-1]}."
+    said = said[:1].upper() + said[1:]
+    failed = "the render failed" if len(who) == 1 else f"the render failed on {len(who)} models"
+    head = f"{err} — {failed}" if err else failed[:1].upper() + failed[1:]
+    return f"{head}. {said} Nothing further was bought; ask again if you want another attempt."
 
 
-def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
+def _media_walk_over(cap: str, reasons: list[str], billed: list[dict], stopped: str,
                      turn_billed: int, instead: str = "") -> str:
     """What the agent is told when a walk ended with no media. One builder for every way it can
     end, so "nothing was charged" — the one sentence an agent must never be told wrongly —
     survives on exactly the paths where it is true, and so does the advice that follows it.
+
+    `billed`: the walk's attempts that billed, each with the provider it billed on.
 
     `instead`: the model this request would use had it named none, when it named one that cannot
     run. The named model is still never swapped for it (a named model is the model that runs, or a
@@ -18194,7 +18232,7 @@ def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
                "available": bool(chosen), "limits": media_plane.limits_of(cand),
                "verification": str(cand.get("verification") or "unverified")}
         if chosen:
-            usd = media_plane.estimated_usd(chosen)
+            usd = media_plane.estimated_usd(chosen, params)
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
         else:
@@ -18204,7 +18242,8 @@ def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
 
 
 async def _media_chain(cap: str, params: dict, providers: dict,
-                       budget: _MediaBudget, only: str = "") -> tuple[dict, str, object, dict, dict]:
+                       budget: _MediaBudget, only: str = "",
+                       link=None) -> tuple[dict, str, object, dict, dict]:
     """Walk the capability's chain until one candidate actually runs. Returns the tally of what
     the walk cost along with what it produced, because the job that comes out of it has to carry
     the spend forward.
@@ -18235,6 +18274,18 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         model = str(cand.get("model") or "")
         tried.add(model)
+        if cand.get("input_image_encoding") == "url" and params.get("image") is not None:
+            # The starting picture as a link this provider fetches (Seedance), made only now that this
+            # candidate is the one about to be asked, and once per walk. No link (no public https address
+            # here): nothing is sent, so nothing is bought, and the walk goes on as for any refusal.
+            try:
+                if not params.get("image_url"):
+                    if link is None:
+                        raise media_plane.MediaRefused("no link to the starting picture can be made here")
+                    params["image_url"] = await link()
+            except media_plane.MediaError as e:
+                tally["attempts"].append({"model": model, "error": str(e)})
+                continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                       budget)
@@ -18243,13 +18294,14 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         except media_plane.MediaError as e:
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand) or 0.0, str(e))
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e),
+                              str(cand.get("provider") or ""))
             else:
                 tally["attempts"].append({"model": model, "error": str(e)})
             continue
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
-    billed = sum(1 for a in tally["attempts"] if a.get("billed"))
+    billed = [a for a in tally["attempts"] if a.get("billed")]
     instead = ""
     if only and not billed and stopped == "chain":
         # what the task would have used with no model named: offered in words, never run in its place
@@ -18277,10 +18329,15 @@ def _media_job_props(job: dict) -> dict:
 
     `attempts` and `params` are stored ONCE, as their _json siblings. Writing both would be two
     copies of the same fact, and the day they disagree is the day a job's history is a coin toss.
+
+    `element_id` is NEVER written by a save: the bind writes it alone (`_media_job_bind`). A save
+    writes every property its copy holds, so a copy read before the job was placed (a poll in
+    flight, a film's progress) saved its empty id over the placeholder's, and the render then
+    landed with no placeholder to swap.
     """
     out = {}
     for k, v in job.items():
-        if k in ("id", "attempts", "params"):
+        if k in ("id", "attempts", "params", "element_id"):
             continue
         out[k] = json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else str(v))
     return out
@@ -18310,6 +18367,12 @@ async def _media_job_save(job: dict) -> None:
     job["updated_at"] = int(time.time() * 1000)
     _media_meter_once(job)
     await _vg_upsert(_MEDIA_JOB_LABEL, job["id"], _media_job_props(job))
+
+
+async def _media_job_set(jid: str, props: dict) -> None:
+    """Write these properties of a job and no others. The store merges an upsert into the record
+    (it sets the properties named and keeps the rest), so nothing this call does not name changes."""
+    await _vg_upsert(_MEDIA_JOB_LABEL, jid, props)
 
 
 def _media_meter_once(job: dict) -> None:
@@ -18446,9 +18509,53 @@ async def _media_fetch(url: str) -> bytes:
     refused = await _provider_url_check(url)
     if refused:
         raise media_plane.MediaEmpty(refused)
+    host = urllib.parse.urlsplit(url).hostname or "-"
+    for attempt in range(1, _MEDIA_FETCH_TRIES + 1):
+        try:
+            return await _media_fetch_once(url)
+        except MediaFetchTransient as e:
+            # THE FILE IS FINISHED AND PAID FOR: a connection that broke on the way is asked again,
+            # on a fresh one. Measured on the hosted service: three of six clips of one film failed
+            # for good on one RuntimeError each (the event loop raises it on a pooled connection
+            # the file host has already closed), and the film was cut with three stills. The reason
+            # is logged, scrubbed: never the address, which is signed.
+            print(f"[media] fetch try {attempt}/{_MEDIA_FETCH_TRIES} host={host}: "
+                  f"{_media_fetch_why(e.__cause__ or e)}", flush=True)
+            # A try that TIMED OUT is not repeated in this poll: each one may wait up to 300 s, and
+            # the sweeper polls one job after another, so three in a row held every other job's
+            # poll up for as long as 15 minutes. The job stays open and the next poll tries again.
+            # A connection that broke at once is still asked again here, on a fresh one.
+            if attempt == _MEDIA_FETCH_TRIES or isinstance(e.__cause__, httpx.TimeoutException):
+                raise
+            await asyncio.sleep(_MEDIA_FETCH_PAUSE_S * attempt)
+    raise MediaFetchTransient("the finished file could not be fetched")
+
+
+_MEDIA_FETCH_TRIES = 3
+_MEDIA_FETCH_PAUSE_S = 0.5      # pauses of 0.5 s, then 1 s
+
+
+class MediaFetchTransient(media_plane.MediaEmpty):
+    """The finished file could not be fetched for a reason that may pass: a broken or refused
+    connection, or the file host's 5xx, 408 or 429. The render is done and paid for, so the job
+    stays open and the next poll fetches it again, until the job's own age limit. A 4xx otherwise
+    (an expired or refused address) is not one of these and is not retried."""
+
+
+def _media_fetch_why(e: BaseException) -> str:
+    """A fetch failure's reason for the log: its type and its words, with any address taken out
+    (a file address carries a signature, which is a credential like any other)."""
+    words = re.sub(r"\S*://\S+", "<address>", str(e))[:200]
+    return f"{type(e).__name__}: {words}" if words else type(e).__name__
+
+
+async def _media_fetch_once(url: str) -> bytes:
     buf = bytearray()
     try:
         async with _media_fetch_client().stream("GET", url, timeout=300) as r:
+            if r.status_code >= 500 or r.status_code in (408, 429):
+                raise MediaFetchTransient(f"the finished file could not be fetched "
+                                          f"(HTTP {r.status_code})")
             if r.status_code >= 400:
                 raise media_plane.MediaEmpty(f"the finished file could not be fetched "
                                              f"(HTTP {r.status_code})")
@@ -18469,8 +18576,9 @@ async def _media_fetch(url: str) -> bytes:
         # one provider poll CARRYING THE KEY plus one CDN fetch every ten seconds, presenting to
         # the person as a placeholder that never resolves and never errors. The same rule
         # `_media_call` already holds for the submit — a network failure is a failure with a
-        # sentence, not a crash.
-        raise media_plane.MediaEmpty(
+        # sentence, not a crash. A TRANSIENT one: `_media_fetch` asks again, and a poll that still
+        # has no file leaves the job open for the next poll rather than failing a paid render.
+        raise MediaFetchTransient(
             f"the finished file could not be fetched ({type(e).__name__})") from e
     return bytes(buf)
 
@@ -18572,15 +18680,21 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
 
     Server-side is the point: the scene is mutated in the store, not in a browser reacting to a
     stream, so a clip cannot go missing because nobody had the canvas tab open when it landed.
+
+    The placeholder is found by the element id the job names OR by the job id the placeholder
+    carries (`_media_holds_job`). The copy of the job that lands is not always one that holds the
+    element id: a film is cut from the copy its export started with, whose element id is empty,
+    so a film placed while it was being cut said "running" for good after it landed.
     """
     eid = str(job.get("element_id") or "")
-    if not eid:
-        return
-    sid = str(job["session"])
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
+        return                  # no canvas to look in, or nothing to look for on it
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") != eid:
+            if not _media_holds_job(el, eid, jid):
                 continue
             m = media_plane.media_of(el)
             m.update({"status": "ready", "mediaId": rec["media_id"], "model": job.get("model"),
@@ -18600,24 +18714,85 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
                 el["link"] = _media_url(str(job.get("harness") or ""),
                                         str(job.get("entry") or "mcp.media"), sid,
                                         rec["media_id"])
-            return None
         return None
 
-    await _media_scene_touch(sid, mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
+
+
+async def _media_job_bind(seen: dict, eid: str) -> None:
+    """Tie a placed element to its job: under the job's own lock, on a fresh read.
+
+    `place` used to save the copy of the job it had read, outside the lock. A poll of the same job
+    in flight under the lock then saved ITS older copy over that, element id empty, so the landing
+    had no placeholder to swap: a placeholder said "running" for good while its render sat
+    finished and paid for. And a job that landed, or failed, between `place`'s read and its save
+    was ended with no element id, so nothing would ever have touched the placeholder `place` had
+    just drawn.
+
+    Under the lock, a poll either ran before this (and the fresh read shows what it ended at) or
+    runs after (and reads the id). The swap the landing missed is done here, in the same lock
+    order as the landing: job, then scene.
+
+    The element id ALONE is written, never the whole job. A whole save from here would put a copy
+    over whatever the record holds by then, and a copy that says "running, not metered" over a
+    job that has just landed makes the next poll land and bill the same render again.
+    """
+    jid = str(seen.get("id") or "")
+    async with _media_job_lock(jid):
+        await _media_job_set(jid, {"element_id": eid})
+        job = await _media_job_get(jid) or dict(seen)
+        job["element_id"] = eid
+        status = str(job.get("status") or "")
+        if status == "succeeded" and job.get("media_id") and not seen.get("media_id"):
+            meta = await _media_meta(str(job["session"]), str(job["media_id"])) or {}
+            await _media_element_ready(job, {"media_id": job["media_id"],
+                                             "mime": meta.get("mime") or "image/png",
+                                             "seconds": job.get("seconds"),
+                                             "width": job.get("width"),
+                                             "height": job.get("height")})
+        elif status == "failed" and str(seen.get("status") or "") != "failed":
+            await _media_element_failed(job)
+
+
+def _media_holds_job(el: dict, eid: str, jid: str) -> bool:
+    """Is this element the job's placeholder: the one the job names, or one that names the job.
+
+    Both, because the copy of a job that lands or fails may not hold the element id the bind
+    wrote: a film is cut from its export's own copy, whose element id is empty. The placeholder
+    itself always carries its job's id (`media_plane.media_element` writes `jobId`)."""
+    if eid and el.get("id") == eid:
+        return True
+    return bool(jid) and str(media_plane.media_of(el).get("jobId") or "") == jid
+
+
+async def _media_scene_holds(sid: str, eid: str, jid: str) -> bool:
+    """Does the scene hold this job's placeholder? Read before the locked write, so a render
+    nobody placed (or whose placeholder was taken off the canvas) never writes the scene: a write
+    is one more revision and one more chance to cross an edit the agent is making. A read that
+    fails answers yes, so the locked write reads again and decides."""
+    try:
+        scene = await _media_scene_read(sid)
+    except Exception:  # noqa: BLE001
+        return True
+    return any(_media_holds_job(el, eid, jid) for el in (scene or {}).get("elements") or [])
 
 
 async def _media_element_failed(job: dict) -> None:
     eid = str(job.get("element_id") or "")
-    if not eid:
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
         return
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") == eid:
+            if _media_holds_job(el, eid, jid):
                 media_plane.media_of(el).update({"status": "failed"})
         return None
 
-    await _media_scene_touch(str(job["session"]), mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
 
 
 async def _media_job_live(job: dict) -> bool:
@@ -18691,10 +18866,17 @@ async def _media_job_advance(job: dict, budget: _MediaBudget) -> dict:
 async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     """One poll of one job, under its lock. Split out so the locking above reads as one thought."""
     now = time.time()
-    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""))
+    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""), str(job.get("provider") or ""))
     providers = await _media_providers()
     prov = providers.get(str(job.get("provider") or ""))
     if not cand or not prov:
+        # NOTHING TO CHECK IT WITH: the model it was started on left the catalog, or the connection
+        # it was started on was removed or lost its key. Put off a minute, as before, in case that is
+        # a blip. But this exit never asked the job's age, so such a job stayed "running" for good,
+        # re-saved every minute by the sweeper, its placeholder rendering forever (on the hosted
+        # service, four videos for 16 hours). Past the age every job gets, it ends.
+        if (now * 1000 - float(job.get("created_at") or 0)) / 1000.0 > media_plane.JOB_MAX_S:
+            return await _media_job_unreadable(job, "model" if not cand else "key")
         job["next_poll_at"] = int((now + 60) * 1000)
         await _media_job_save(job)
         return job
@@ -18708,21 +18890,33 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             headers={**poll.headers, **media_plane.auth_headers(prov)},
             json=poll.body if poll.body is not None else None,
             timeout=media_plane.POLL_TIMEOUT_S)
-        status, payload, err, progress = media_plane.read_poll(cand, r.status_code,
-                                                               _media_doc(r, r.content))
+        doc = _media_doc(r, r.content)
+        status, payload, err, progress = media_plane.read_poll(cand, r.status_code, doc)
+        # A render the provider turned away before making it, and charged nothing for. Decided off
+        # the same answer the status came from, so the two cannot disagree about one poll.
+        refused = status == "failed" and media_plane.refused_unbilled(cand, doc)
     except Exception:  # noqa: BLE001 — a poll that did not answer is unknown, never failed
-        status, payload, err, progress = "unknown", None, "", ""
+        status, payload, err, progress, refused = "unknown", None, "", "", False
 
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
         try:
             data = await _media_fetch(payload.url)
             return await _media_job_land(job, data)
+        except MediaFetchTransient:
+            # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
+            # provider again and fetches again, until the job's own age limit; failing it here threw
+            # away a clip that existed, and the next model in the chain was bought in its place.
+            job["last_poll"] = "fetch_failed"
+            return await _media_job_stalled(job, back_off=True)
         except media_plane.MediaError as e:
             status, err = "failed", str(e)
 
     if status == "failed":
-        await _media_job_billable_failure(job, err, budget.for_job(job))
+        if refused:
+            await _media_job_refused(job, err)
+        else:
+            await _media_job_billable_failure(job, err, budget.for_job(job))
         return job
 
     # WHAT THE LAST POLL SAID, kept beside the status rather than in it. `unknown` is never a
@@ -18757,9 +18951,19 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
         # purpose: this job has run out of the time a job gets, so a render started here has none
         # left to land in. It would be a second full-price render bought at the moment we decided
         # the first one was too late.
-        _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
-                      "the provider never finished this render")
-        job.update({"status": "failed", "error": "The provider never finished this render."})
+        #
+        # A render that FINISHED and whose file never came down (kept open for the next poll,
+        # `fetch_failed`) is not one the provider never finished: it is a render that billed and
+        # delivered nothing, and it ends in the sentence that failure gets when it ends a request.
+        if job.get("last_poll") == "fetch_failed":
+            why = "the finished file could not be fetched"
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), why,
+                          str(job.get("provider") or ""))
+            job.update({"status": "failed", "error": _media_billed_out(why, job["attempts"])})
+        else:
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
+                          "the provider never finished this render", str(job.get("provider") or ""))
+            job.update({"status": "failed", "error": "The provider never finished this render."})
         await _media_job_save(job)
         await _media_element_failed(job)
         return job
@@ -18768,11 +18972,46 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
     return job
 
 
-def _media_candidate(cap: str, model: str) -> dict | None:
+#: Why a render that could no longer be checked was ended (`_media_job_unreadable`), as the agent reads it.
+_MEDIA_UNREADABLE = {
+    "model": "the model it was started with is no longer offered",
+    "key": "the connection it was started with is no longer available",
+}
+
+
+async def _media_job_unreadable(job: dict, why: str) -> dict:
+    """End a job that nothing can check any more, once it is past the age every job gets.
+
+    `why` is "model" (the model it ran on left the catalog) or "key" (the connection it was started
+    on was removed or lost its key). Like an age-out, this is a render the provider took: a submit
+    that answered 200 is the only evidence there is that it billed, so the attempt is written down as
+    billed, on the provider it ran on, and its cost is banked. The words are the ones every billed
+    failure ends in (`_media_billed_out`), so they name whose account may have been charged.
+
+    Unlike an age-out, the model is NOT stood down: nothing says it failed, only that this deployment
+    lost the means to ask. Its placeholder is failed, so the canvas and the agent stop waiting.
+    """
+    reason = f"This render could no longer be checked, because {_MEDIA_UNREADABLE[why]}"
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), reason,
+                  str(job.get("provider") or ""), stand_down=False)
+    job.update({"status": "failed", "error": _media_billed_out(reason, job["attempts"])})
+    print(f"[media] ended {job.get('id')}: it could no longer be checked ({why})", flush=True)
+    await _media_job_save(job)
+    await _media_element_failed(job)
+    return job
+
+
+def _media_candidate(cap: str, model: str, provider: str = "") -> dict | None:
+    """The catalog entry a job ran on. One model can be served by two providers (the Gemini image models through
+    Vercel and through the relay), so the job's own provider decides between them; without one, the first entry, as
+    before."""
+    first = None
     for c in media_plane.capability(cap).get("candidates") or []:
         if isinstance(c, dict) and str(c.get("model") or "") == model:
-            return c
-    return None
+            if not provider or str(c.get("provider") or "") == provider:
+                return c
+            first = first or c
+    return first
 
 
 def _media_named_model(cap: str, model: str) -> str:
@@ -18819,7 +19058,7 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
     return {k: v for k, v in params.items()
-            if k not in ("image", "image_mime", "images", "image_mimes")}
+            if k not in ("image", "image_mime", "images", "image_mimes", "image_url")}
 
 
 # Several input images travel in one request body, base64. The limit on all of them together.
@@ -18845,7 +19084,8 @@ async def _media_land_payload(job: dict, payload) -> bool:
         return False
 
 
-def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
+def _media_billed(job: dict, model: str, usd: float, err: str, provider: str,
+                  stand_down: bool = True) -> None:
     """Write down that a candidate BILLED and gave us nothing: the attempt, the stand-down, and
     the money.
 
@@ -18853,13 +19093,57 @@ def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
     got a different subset right. The advance that a chain then makes is NOT here: whether this
     request may buy another render is the caller's decision, and keeping it there is what keeps
     the count at one per request rather than one per place that noticed.
+
+    `provider` is the one the render ran on, written on the attempt here, where it is known: the
+    sentence that ends the request names whose account each billed attempt may have charged
+    (`_media_billed_out`), and by then the job may have moved on to another provider's model.
+
+    `stand_down=False` is for the one render that billed and that nothing says FAILED: a job ended
+    because it could no longer be checked (`_media_job_unreadable`). Its model did nothing wrong,
+    so it is not switched off for every other request.
     """
-    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True})
+    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True,
+                                           "provider": provider})
     job["attempts_json"] = json.dumps(job["attempts"])
-    _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
+    if stand_down:
+        _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
     # Banked BEFORE the next candidate overwrites `usd`. A render that billed and failed is money
     # the session spent, and the job ends at `failed`, so the succeeded-sum never sees it.
     job["billed_usd"] = round(float(job.get("billed_usd") or 0.0) + float(usd or 0.0), 6)
+
+
+async def _media_job_refused(job: dict, err: str) -> None:
+    """The provider refused this render before making it and charged nothing for it
+    (`media_plane.refused_unbilled`). The job ends here, failed, with the provider's reason.
+
+    NOT `_media_billed`, because none of its three facts is true: the attempt is written down as one
+    that did NOT bill, nothing is added to `billed_usd`, and the model is not stood down — it
+    refused this request, not every request, and one person's picture must not switch a model off
+    for everybody else's shots.
+
+    AND NO ADVANCE. The chain moves on only after a render that billed, and this one did not; but it
+    does not move on for a free refusal either, because what was refused is the request (the
+    picture, the shape asked for), and buying the next model's render of the same request is a
+    decision the agent has not made. A named model stays the model that runs, and an unnamed one
+    stops here too. `advances` is left as it was, and no submit is made from here. The agent reads
+    the reason, and that nothing was charged (which here is true), and asks again as it sees fit."""
+    job.setdefault("attempts", []).append({"model": str(job.get("model") or ""), "error": err,
+                                           "billed": False})
+    job["attempts_json"] = json.dumps(job["attempts"])
+    job.update({"status": "failed", "error": _media_refused_out(err)})
+    await _media_job_save(job)
+    await _media_element_failed(job)
+
+
+def _media_refused_out(err: str) -> str:
+    """What an agent is told about a render the provider refused for free: that it was refused
+    before anything was made, that nothing was charged, what the provider said, and what to do."""
+    said = (err or "").strip()
+    if said and said[-1] not in ".!?":
+        said += "."
+    return ("The provider refused this render before making it, and nothing was charged."
+            + (f" It said: {said}" if said else "")
+            + " Change what you asked for and ask again, or ask for another model.")
 
 
 async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget) -> bool:
@@ -18882,24 +19166,28 @@ async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget)
     job carries (`budget.for_job`). Either way the submit itself is claimed in
     `_media_call`; this only decides whether one is worth trying.
     """
-    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err)
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err,
+                  str(job.get("provider") or ""))
     named = str((job.get("params") or {}).get("requested_model") or "")
     if named:
         # A NAMED model is the model that runs, or the job fails. The chain never advances to
         # another model in its place, here any more than at submit: a fallback render here would be
         # exactly the silent substitution the caller ruled out by naming it (hosted PR 418).
         err = _media_billed_out(f"{err or 'the render failed upstream'}; {named} was the model "
-                                f"this request named, so no other model was tried",
-                                int(job.get("advances") or 0) + 1)
-    elif int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
-        job["advances"] = int(job.get("advances") or 0) + 1
-        if await _media_job_resubmit(job, budget):
-            return True
+                                f"this request named, so no other model was tried", job["attempts"])
     else:
-        # advances + this one. NOT len(attempts): that also counts candidates that were refused
-        # at submit, which cost nothing — a count of what was spent has to be a count of what
-        # actually billed.
-        err = _media_billed_out(err, int(job.get("advances") or 0) + 1)
+        if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
+            job["advances"] = int(job.get("advances") or 0) + 1
+            if await _media_job_resubmit(job, budget):
+                return True
+            # The one advance did not take the job: the next model billed and gave nothing too, or
+            # the budget refused its submit, or it was refused for free, or there was none. The
+            # request ends here either way, so it ends in the same sentence as when the advance is
+            # already spent, over whatever billed so far.
+        # The attempts that BILLED, each with its provider, never all of them: the record also
+        # holds candidates that were refused at submit, which cost nothing — a count of what was
+        # spent has to be a count of what actually billed.
+        err = _media_billed_out(err, job["attempts"])
     job.update({"status": "failed", "error": err or "the render failed upstream"})
     await _media_job_save(job)
     await _media_element_failed(job)
@@ -18942,7 +19230,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
     if not cand:
         return False
     model = str(cand.get("model") or "")
-    usd = media_plane.estimated_usd(cand) or 0.0
+    usd = media_plane.estimated_usd(cand, params) or 0.0
     try:
         task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                   budget)
@@ -18956,7 +19244,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         # a copy that gets a different subset of it right: a second render that answered 200 with
         # nothing was neither banked nor stood down here, so the next request bought it again.
         if isinstance(e, media_plane.MediaEmpty):
-            _media_billed(job, model, usd, str(e))
+            _media_billed(job, model, usd, str(e), str(cand.get("provider") or ""))
         else:
             job.setdefault("attempts", []).append({"model": model, "error": str(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
@@ -18971,7 +19259,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         return False
     if await _media_land_payload(job, payload):
         return True
-    _media_billed(job, model, usd, str(job.get("error") or ""))
+    _media_billed(job, model, usd, str(job.get("error") or ""), str(cand.get("provider") or ""))
     return False
 
 
@@ -18987,7 +19275,10 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
     """
     providers = await _media_providers()
     try:
-        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only)
+        link = ((lambda: _media_input_link(sid, str(params["image"]), str(params.get("image_mime") or "")))
+                if params.get("image") is not None else None)
+        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only,
+                                                                link=link)
     except _MediaNoModel as e:
         await _media_walk_spend(cap, params, hid, sid, org, entry_id, e)
         raise
@@ -19008,7 +19299,7 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
            "provider_task_id": task_id, "attempts_json": json.dumps(attempts),
            "attempts": attempts, "next_poll_at": now + 20_000, "poll_backoff_s": 20,
            "media_id": "", "bytes": 0, "width": 0, "height": 0, "seconds": 0.0,
-           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand) or 0.0,
+           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand, params) or 0.0,
            # WHAT THE SUBMIT WALK ALREADY SPENT, carried onto the job so the poll walk reads the
            # same budget rather than opening a second one. Without this, a request that billed
            # getting here bills again on its first failed poll — the two walks are one request.
@@ -19120,6 +19411,8 @@ async def _start_media_sweep() -> None:
 # Thirteen. Not eighteen: there is no concatenate_audio, no select_background_music and no
 # mix_audio_with_bgm, because set_timeline + export_timeline express all three — and a matcher that
 # cannot report "no match" is how a silent-substitution bug ships.
+_MEDIA_MUSIC_DEFAULT_S = 30
+
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
@@ -19206,8 +19499,9 @@ _MEDIA_MCP_TOOLS = [
                                     "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_music",
-     "description": ("Scored music for a film. Says plainly what is missing if it cannot be made "
-                     "— a speech model is not a substitute and will not be used."),
+     "description": ("Scored music for a film, `seconds` long (30 when not given). Says plainly what "
+                     "is missing if it cannot be made — a speech model is not a substitute and will "
+                     "not be used."),
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False,
                      "properties": {"prompt": {"type": "string", "maxLength": 2000},
                                     "seconds": {"type": "number", "minimum": 1, "maximum": 300}}}},
@@ -19286,7 +19580,10 @@ _MEDIA_MCP_TOOLS = [
                      "`overlays` are layers above the cut: each names the second of the film it "
                      "appears at, so adding one never moves the shots underneath. A layer fills "
                      "the frame unless given a smaller `scale`, and the film stays as long as "
-                     "its shots — a layer running past the end is trimmed."),
+                     "its shots — a layer running past the end is trimmed. A text element on a layer "
+                     "is drawn on the film as white words, centred: at the top (`tl`, `tr`), the middle "
+                     "(`full`, `center`) or the bottom (`bl`, `br`), for its `out_s` seconds (3 when "
+                     "not given)."),
      "inputSchema": {"type": "object", "required": ["shots"], "additionalProperties": False,
                      "properties": {
                          "shots": {"type": "array", "minItems": 1, "maxItems": 40,
@@ -19433,6 +19730,101 @@ async def _media_read_image(sid: str, med: str) -> tuple[str, str]:
     return base64.b64encode(data).decode(), str(meta.get("mime") or "image/png")
 
 
+# ── the starting picture as a link the provider fetches ─────────────────────────────────────────
+# Seedance takes its first frame only as a link it fetches itself: Vercel's start request is capped
+# at 300 KiB and Seedance refuses a buffer. So for a candidate that says so (input_image_encoding
+# "url") the picture is copied beside the task's media and handed over as a signed, encrypted,
+# short-lived link to that one copy. The token is Fernet under a key derived from the gateway's own
+# signing key: it names the copy and nothing else (no task id in the clear), it cannot be altered or
+# made, and it is dead after _MEDIA_INPUT_TTL_S. Every failure to open one answers the same 404. The
+# copy lives under media/<task>/, so deleting the task deletes it (_media_session_purge).
+#
+# A deployment with no public https address (HARNESS_PUBLIC_BASE_URL, the usual self-hosted case) has
+# no link to give: the candidate is skipped before anything is sent, and a request that named it is
+# refused in words, with nothing bought.
+_MEDIA_INPUT_TTL_S = int(os.environ.get("HR_MEDIA_INPUT_TTL_S", "1800"))
+_MEDIA_INPUT_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_INPUT_MIME = {v: k for k, v in _MEDIA_INPUT_EXT.items()}
+_MEDIA_INPUT_MAX_BYTES = 20 * 1024 * 1024
+_MEDIA_INPUT_SID_RE = re.compile(r"hsess[0-9a-f]{32}")
+_MEDIA_INPUT_ID_RE = re.compile(r"in_[0-9a-f]{16}")
+
+
+def _media_input_fernet():
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(hmac.new(_signing_key(), b"hr-media-input-v1", hashlib.sha256).digest()))
+
+
+async def _media_input_link(sid: str, b64: str, mime: str) -> str:
+    """A link a provider can fetch the starting picture from for the next _MEDIA_INPUT_TTL_S seconds.
+    Raises MediaRefused when it cannot be made (no public https address, not a png/jpeg/webp, too
+    large, the store refused): nothing is sent to the provider then, so nothing is bought."""
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        raise media_plane.MediaRefused("this deployment has no public https address to hand the starting picture over by")
+    ext = _MEDIA_INPUT_EXT.get(str(mime or "").lower())
+    if not ext or not _MEDIA_INPUT_SID_RE.fullmatch(sid or ""):
+        raise media_plane.MediaRefused("the starting picture must be a PNG, JPEG or WebP image")
+    try:
+        data = base64.b64decode(b64 or "", validate=True)
+    except Exception as e:  # noqa: BLE001
+        raise media_plane.MediaRefused("the starting picture could not be read") from e
+    if not data or len(data) > _MEDIA_INPUT_MAX_BYTES:
+        raise media_plane.MediaRefused("the starting picture is empty or larger than 20 MB")
+    mid = "in_" + uuid.uuid4().hex[:16]
+    if not await _blob_put(_media_blob(sid, mid, ext), data, kb=BLOB_KB):
+        raise media_plane.MediaRefused("the starting picture could not be stored for the provider to fetch")
+    tok = _media_input_fernet().encrypt(json.dumps({"s": sid, "m": mid, "e": ext}, separators=(",", ":")).encode())
+    return f"{PUBLIC_BASE_URL}/v1/media-input/{tok.decode()}.{ext}"
+
+
+def _media_input_open(name: str) -> dict | None:
+    """The copy a link names, or None for anything else (malformed, altered, expired, a key change)."""
+    from cryptography.fernet import InvalidToken
+    tok, _, ext = str(name or "").rpartition(".")
+    if not tok or ext not in _MEDIA_INPUT_MIME or len(tok) > 1024:
+        return None
+    try:
+        rec = json.loads(_media_input_fernet().decrypt(tok.encode(), ttl=_MEDIA_INPUT_TTL_S))
+    except (InvalidToken, ValueError, TypeError, RuntimeError):
+        return None
+    if not (isinstance(rec, dict) and rec.get("e") == ext and _MEDIA_INPUT_SID_RE.fullmatch(str(rec.get("s") or ""))
+            and _MEDIA_INPUT_ID_RE.fullmatch(str(rec.get("m") or ""))):
+        return None
+    return rec
+
+
+def _media_input_masked(path: str) -> str:
+    """An access-log path with a starting picture's link written as its digest: /v1/media-input/<token>.<ext> becomes
+    /v1/media-input/<first 12 hex of the segment's sha256>.<ext>, the query dropped. Every other path as it came."""
+    if not path.startswith("/v1/media-input/"):
+        return path
+    seg = path[len("/v1/media-input/"):].split("?", 1)[0]
+    ext = seg.rpartition(".")[2] if "." in seg else ""
+    digest = hashlib.sha256(seg.encode()).hexdigest()[:12]
+    return f"/v1/media-input/{digest}" + (f".{ext}" if ext in _MEDIA_INPUT_MIME else "")
+
+
+class _MediaInputAccessFilter(logging.Filter):
+    """uvicorn's access log prints the request path as received ("GET /v1/media-input/<token>.png HTTP/1.1" 200). The
+    image runs the gateway at --log-level warning, so that log is off by default; an operator who runs it at info (or
+    uvicorn's default) would keep a link that opens a starting picture for 30 minutes. This rewrites that one path in
+    the record before it is formatted. A filter that raised would reach uvicorn's own call, so any error withholds the
+    path ("-"), never prints it raw, and the line still goes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and a[2].startswith("/v1/media-input/"):
+            try:
+                path = _media_input_masked(a[2])
+            except Exception:  # noqa: BLE001
+                path = "-"
+            record.args = (*a[:2], path, *a[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_MediaInputAccessFilter())
+
+
 async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]:
     """(media id, base64, mime) for a media id or job id the agent named as the input to a render.
 
@@ -19502,7 +19894,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
                 row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
-            usd = media_plane.estimated_usd(cand) if cand else None
+            usd = media_plane.estimated_usd(cand, probe) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
             if not cand:
@@ -19556,9 +19948,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             # rather than a second sentence kept in step by hand. It exists as a tool at all so
             # that "no music model" is a stated fact and not a missing tool a model works around
             # by reaching for speech.
-            params = {"prompt": str(args.get("prompt") or "")}
-            if args.get("seconds"):
-                params["seconds"] = float(args["seconds"])
+            # ALWAYS A LENGTH: a model told none chooses its own (ElevenLabs Music through Vercel
+            # made 180 s, priced by the second). Thirty seconds, a short film's length, unless the
+            # caller says.
+            params = {"prompt": str(args.get("prompt") or ""),
+                      "seconds": float(args.get("seconds") or _MEDIA_MUSIC_DEFAULT_S)}
             cap = "text_to_music"
         else:
             # THE LINE, AS ASKED FOR. What each model has to be TOLD to make it read that line is
@@ -19628,7 +20022,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
             return _tool_text(str(e), True)
-        cand = _media_candidate(cap, str(job["model"])) or {}
+        cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
         if name == "generate_video":
@@ -19657,9 +20051,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.aspect_size(cand, params["aspect"])
             if told:
                 notes.append(f"{cand['model']} was asked for a {told} frame.")
+            elif media_plane.told_aspect(cand, str(params["aspect"])):
+                notes.append(f"{cand['model']} was asked for {params['aspect']}"
+                             + (f" at {cand['tier']}." if cand.get("tier") else "."))
             elif cand.get("resolution"):
                 notes.append(f"{cand['model']} renders {cand['resolution']} and nothing else, "
                              f"which is {params['aspect']}.")
+        elif (name == "generate_video" and params.get("image") is not None
+              and "aspect" in media_plane.declared_params(cand)):
+            notes.append(f"{cand['model']} keeps the starting picture's own shape"
+                         + (f", at {cand['tier']}." if cand.get("tier") else "."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which
@@ -19667,6 +20068,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.size_for(cand, params)
             if told:
                 out["size"] = told
+            elif media_plane.image_aspect(cand, params):
+                # told the SHAPE and not the size (Vercel's Gemini image models): said as what was sent
+                out["aspect"] = media_plane.image_aspect(cand, params)
+                notes.append(f"{cand['model']} takes a shape, not a size: it was asked for {out['aspect']}. "
+                             "check_jobs reports the size that actually landed.")
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")
@@ -19733,6 +20139,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     row["status"] = "unknown"
                     row["note"] = ("The provider returned an empty record. This is transient "
                                    "— ask again.")
+                elif job.get("status") == "running" and job.get("last_poll") == "fetch_failed":
+                    # Rendered and paid for; the file did not come down this time. Said, so a
+                    # model does not order the shot again and buy a second render of it.
+                    row["note"] = ("This render is finished; its file is being fetched again. Do not "
+                                   "order it again — ask again in a minute.")
                 if job.get("status") == "succeeded":
                     row.update({"media_id": job.get("media_id"),
                                 "kind": _MEDIA_KIND.get(str(job.get("capability")), "image"),
@@ -19881,7 +20292,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         rev, _ = await _media_scene_touch(sid, mutate)
         for _it, job, _meta in prepared:
             if job and job.get("element_id"):
-                await _media_job_save(job)
+                await _media_job_bind(job, str(job["element_id"]))
         return _media_json_text({"scene_rev": rev, "placed": placed})
 
     if name == "move":
@@ -20175,25 +20586,7 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                            "start_s": float(a.get("startS") or 0.0),
                            "gain_db": float(a.get("gainDb") or 0.0)})
 
-    # The layers above the cut. A layer whose clip has not landed is refused for the same reason
-    # a shot is: half a film is not a film, and the alternative is exporting it silently missing.
-    overlay_plan: list[dict] = []
-    for i, o in enumerate(tl.get("overlays") or [], 1):
-        m = media_plane.media_of(by_id.get(o.get("elementId")) or {})
-        if not m:
-            continue                       # the layer names something that is not a clip
-        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
-        # yet — the export ran, succeeded, and quietly did not contain them.
-        if m.get("status") != "ready" or not m.get("mediaId"):
-            raise media_plane.ExportRefused(
-                f"Layer {i} is still rendering. Every layer has to have landed before the film "
-                f"can be cut.")
-        o_in, o_out, still = media_plane.shot_window(o, m)
-        overlay_plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out,
-                             "still": still, "start_s": max(0.0, float(o.get("startS") or 0.0)),
-                             "layer": max(1, int(o.get("layer") or 1)),
-                             "pos": str(o.get("position") or "full"),
-                             "scale": float(o.get("scale") or 1.0)})
+    overlay_plan = _media_overlay_plan(scene)
 
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
@@ -20209,6 +20602,43 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                                           int(tl.get("fps") or 30),
                                           str(tl.get("resolution") or "1920x1080")))
     return job
+
+
+def _media_overlay_plan(scene: dict) -> list[dict]:
+    """The layers above the cut, as the export draws them. A layer whose clip has not landed is
+    refused for the same reason a shot is: half a film is not a film, and the alternative is
+    exporting it silently missing.
+
+    WORDS ARE A LAYER TOO. A text element on the timeline is drawn on the film
+    (media_plane.text_layer_filters); it used to be skipped as "not a clip", so a film's title and
+    end line were placed, put on the timeline, and never seen. A layer that is neither a clip nor
+    words is still skipped."""
+    tl = scene.get("timeline") or {}
+    by_id = {e.get("id"): e for e in scene.get("elements") or []}
+    plan: list[dict] = []
+    for i, o in enumerate(tl.get("overlays") or [], 1):
+        el = by_id.get(o.get("elementId")) or {}
+        m = media_plane.media_of(el)
+        common = {"start_s": max(0.0, float(o.get("startS") or 0.0)),
+                  "layer": max(1, int(o.get("layer") or 1)),
+                  "pos": str(o.get("position") or "full"),
+                  "scale": float(o.get("scale") or 1.0)}
+        if not m:
+            words = " ".join(str(el.get("text") or "").split()) if el.get("type") == "text" else ""
+            if words:
+                o_in, o_out, still = media_plane.shot_window(o, {})
+                plan.append({"text": words, "in_s": o_in, "out_s": o_out, "still": still, **common})
+            continue
+        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
+        # yet — the export ran, succeeded, and quietly did not contain them.
+        if m.get("status") != "ready" or not m.get("mediaId"):
+            raise media_plane.ExportRefused(
+                f"Layer {i} is still rendering. Every layer has to have landed before the film "
+                f"can be cut.")
+        o_in, o_out, still = media_plane.shot_window(o, m)
+        plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out, "still": still,
+                     **common})
+    return plan
 
 
 async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
@@ -20241,6 +20671,9 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
+            if o.get("text"):
+                layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
+                continue
             meta = await _media_meta(sid, o["media_id"]) or {}
             data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
                                    kb=BLOB_KB)
@@ -20529,7 +20962,7 @@ async def _media_server_out() -> dict:
         cand, _sk = media_plane.resolve(cap_name, probe, set(providers), _media_quarantine)
         row = {"name": cap_name, "available": bool(cand),
                "model": str(cand.get("model")) if cand else None}
-        usd = media_plane.estimated_usd(cand) if cand else None
+        usd = media_plane.estimated_usd(cand, probe) if cand else None
         if usd is not None:
             row["estimatedUsdPerUnit"] = usd
         caps.append(row)
@@ -20764,6 +21197,22 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
     return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
             "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"],
             "seconds": rec["seconds"], "element_id": element_id or None}
+
+
+@app.api_route("/v1/media-input/{token}", methods=["GET", "HEAD"], include_in_schema=False)
+async def media_input_get(token: str, request: Request):
+    """The starting picture a provider was handed a link to (_media_input_link). No sign-in: the link IS
+    the permission, for one copy, until it expires. Anything else is the same 404, so a guess learns
+    nothing. Served as an inert file, never as a page (public_artifact_headers). The log line names the
+    copy, never the token."""
+    rec = _media_input_open(token)
+    data = await _blob_get(_media_blob(rec["s"], rec["m"], rec["e"]), kb=BLOB_KB) if rec else None
+    if not data:
+        raise HTTPException(404, "not found")
+    print(f"[media-input] served id={rec['m']} bytes={len(data)} method={request.method}", flush=True)
+    return Response(data, media_type=_MEDIA_INPUT_MIME[rec["e"]],
+                    headers={**public_artifact_headers(),
+                             "Content-Disposition": _content_disposition("inline", f"{rec['m']}.{rec['e']}")})
 
 
 @app.get("/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}", include_in_schema=False)
