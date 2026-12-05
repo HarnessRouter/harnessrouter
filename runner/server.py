@@ -621,6 +621,51 @@ def _zeroclaw_session_present(cwd: str, cmd: list[str], session_id: str) -> bool
 
 
 
+# Everything the CLI keeps lives under $HOME/.zcode, and $HOME is already this session's
+# .harness/home (turn()), so the whole store is inside the checkpointed workspace and outside the
+# files a task hands back. MEASURED on CLI 0.18.3 (2026-12-04), because the variable that looks
+# like the hook for this is DEAD: with ZCODE_STORAGE_DIR pointing at a directory that held a valid
+# provider_config.json, the CLI never read it — it created $HOME/.zcode/cli/db, $HOME/.zcode/cli/log
+# and $HOME/.zcode/v2/runtime beside it and failed the turn with "Select a model before sending a
+# message". The storage root is $HOME/.zcode (or `storage.dir` in the user config below), and
+# nothing else moves it. ZCODE_BUILTIN_PROVIDER_CONFIG_FILE and ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
+# are dead on this path too (zcode_driver.py's docstring has that measurement).
+_ZCODE_HOME = pathlib.Path(".harness", "home")
+_ZCODE_STORE = _ZCODE_HOME / ".zcode"
+# The user config: MCP servers, and the switch for the CLI's own memory. Project config
+# (<cwd>/zcode.json, <cwd>/.zcode/config.json) is deliberately NOT used — it sits in the workspace,
+# where every file is a deliverable of the person's own task.
+_ZCODE_USER_CONFIG = _ZCODE_STORE / "cli" / "config.json"
+# Where the model comes from. There is no --model flag on this CLI: `config.defaultModelSelection`
+# in this file is what picks the model, and `providerConfigRules` is what carries the endpoint.
+_ZCODE_PROVIDER_CONFIG = _ZCODE_STORE / "v2" / "provider_config.json"
+_ZCODE_SESSION_DB = _ZCODE_STORE / "cli" / "db" / "db.sqlite"
+
+
+def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Ask the CLI's own store whether this conversation is there: a row in `session` that has not
+    been deleted is what `--resume` loads.
+
+    It matters here more than on most bases: MEASURED, `--resume` on an id the store does not hold
+    is a hard failure ("Error: Session not found: sess_…", exit 1) with no model request at all —
+    never a silent new conversation. So _build_zcode asks this and passes --resume only on a hit,
+    _SESSION_PRESENT asks it again, after the builders' scope has closed, so the note the gateway
+    puts at the top of a reply ("the earlier conversation could not be restored") is this store's
+    answer and not an inference from a command line the job never travels on."""
+    db = pathlib.Path(cwd) / _ZCODE_SESSION_DB
+    if not session_id or not db.is_file():
+        return False
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            return con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
+                               (session_id,)).fetchone() is not None
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
 _SESSION_PRESENT = {
     "claude": _argv_session_present,
     "opencode": _argv_session_present,
@@ -662,10 +707,13 @@ _SESSION_PRESENT = {
     # zeroclaw: the driver asks for `session/resume` on every turn that has an id and starts a new
     # session when the store says it is not there, so the store is asked here too.
     "zeroclaw": _zeroclaw_session_present,
-    # zcode: _build_zcode asks the CLI's own session table and passes --resume only when the
-    # conversation is there (an id it does not hold is a hard exit 1, never a new conversation), so
-    # the id in argv IS that lookup's conclusion.
-    "zcode": _argv_session_present,
+    # zcode: driver-backed, so there IS no id in argv — the job travels in HR_DRIVER_JOB
+    # (_driver_cmd), and _argv_session_present therefore said "not there" on every follow-up turn.
+    # Measured on the first live column (2026-12-05): the CLI had resumed correctly (one row in its
+    # session table, one conversation's worth of messages) while the product put "the earlier
+    # conversation could not be restored" at the top of every reply after the first. Its store is
+    # asked here, the same lookup _build_zcode makes.
+    "zcode": _zcode_session_present,
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.
     "realtime": realtime_backend.session_present,
@@ -964,7 +1012,12 @@ _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".
                    # openai-responses provider.rs). Each is made again when missing. NOT here: its
                    # threads (the conversation), memory/ and knowledge/ (what the agent saved), and
                    # threads/discovery-state (a thread's promoted tools).
-                   ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json")
+                   ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json",
+                   # Z Code under $HOME/.zcode: its own JSONL log and the v2 runtime scratch it
+                   # writes at every start (both observed being created on a run whose turn then
+                   # failed, so neither is part of a conversation). NOT here: cli/db, the session
+                   # database --resume reads, and the rollouts beside it.
+                   ".harness/home/.zcode/cli/log", ".harness/home/.zcode/v2/runtime")
 
 # .git history travels in the tarball, so these must be git-ignored too (see _git_ensure).
 # Persist conversation transcripts ($HOME -> .harness/home: ~/.claude/projects, ~/.codex/sessions)
@@ -16113,25 +16166,6 @@ ZCODE_BIN = os.environ.get("HR_ZCODE_BIN", "/data/agent-tools/bin/zcode")
 ZCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_driver.py")
 ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "gpt-5.4")
 
-# Everything the CLI keeps lives under $HOME/.zcode, and $HOME is already this session's
-# .harness/home (turn()), so the whole store is inside the checkpointed workspace and outside the
-# files a task hands back. MEASURED on CLI 0.18.3 (2026-12-04), because the variable that looks
-# like the hook for this is DEAD: with ZCODE_STORAGE_DIR pointing at a directory that held a valid
-# provider_config.json, the CLI never read it — it created $HOME/.zcode/cli/db, $HOME/.zcode/cli/log
-# and $HOME/.zcode/v2/runtime beside it and failed the turn with "Select a model before sending a
-# message". The storage root is $HOME/.zcode (or `storage.dir` in the user config below), and
-# nothing else moves it. ZCODE_BUILTIN_PROVIDER_CONFIG_FILE and ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
-# are dead on this path too (zcode_driver.py's docstring has that measurement).
-_ZCODE_HOME = pathlib.Path(".harness", "home")
-_ZCODE_STORE = _ZCODE_HOME / ".zcode"
-# The user config: MCP servers, and the switch for the CLI's own memory. Project config
-# (<cwd>/zcode.json, <cwd>/.zcode/config.json) is deliberately NOT used — it sits in the workspace,
-# where every file is a deliverable of the person's own task.
-_ZCODE_USER_CONFIG = _ZCODE_STORE / "cli" / "config.json"
-# Where the model comes from. There is no --model flag on this CLI: `config.defaultModelSelection`
-# in this file is what picks the model, and `providerConfigRules` is what carries the endpoint.
-_ZCODE_PROVIDER_CONFIG = _ZCODE_STORE / "v2" / "provider_config.json"
-_ZCODE_SESSION_DB = _ZCODE_STORE / "cli" / "db" / "db.sqlite"
 # The one provider this runner declares. The id is ours and appears in the model selection, the
 # request's `metadata` and the CLI's own session records.
 _ZCODE_PROVIDER_ID = "harnessrouter"
@@ -16177,28 +16211,6 @@ def _zcode_write(path: pathlib.Path, body: str) -> None:
     with os.fdopen(fd, "w") as fh:
         fh.write(body)
     os.chmod(path, 0o600)
-
-
-def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
-    """Ask the CLI's own store whether this conversation is there: a row in `session` that has not
-    been deleted is what `--resume` loads.
-
-    It matters here more than on most bases: MEASURED, `--resume` on an id the store does not hold
-    is a hard failure ("Error: Session not found: sess_…", exit 1) with no model request at all —
-    never a silent new conversation. So _build_zcode asks this and passes --resume only on a hit,
-    and the id in argv IS this lookup's conclusion (_SESSION_PRESENT uses _argv_session_present)."""
-    db = _zcode_store(cwd) / "cli" / "db" / "db.sqlite"
-    if not session_id or not db.is_file():
-        return False
-    try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
-        try:
-            return con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
-                               (session_id,)).fetchone() is not None
-        finally:
-            con.close()
-    except sqlite3.Error:
-        return False
 
 
 def _zcode_mcp(servers: list[dict] | None) -> dict:
@@ -16342,6 +16354,15 @@ def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, stream_usage=True)
         auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
                                        "api_key": relay_tok})
+        # And the placeholder rides the turn's ENVIRONMENT as well as the file. _relay_served_model
+        # and _relay_usage find the turn's route by scanning the env values for the bearer, so a
+        # token that lives ONLY in a config file leaves the turn with no served model and no token
+        # split — measured on the first live column (2026-12-05, vercel x gpt-5.4): four turns,
+        # every one `unlabelled`, input and cache_read 0, rule 2 unanswerable. This CLI reads no
+        # key from the environment (all three of its config-file variables are dead), so this
+        # variable is for the taps and nothing else; the HR_ prefix keeps it out of the environment
+        # a stdio MCP server starts from.
+        env["HR_ZCODE_RELAY_TOKEN"] = relay_tok
     _zcode_config(cwd, mcp_servers, own_memory_off)
     _zcode_provider_config(cwd, auth, model, anthropic)
     home = str(pathlib.Path(cwd) / _ZCODE_HOME)

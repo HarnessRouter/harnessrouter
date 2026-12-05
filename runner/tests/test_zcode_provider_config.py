@@ -125,6 +125,17 @@ def test_both_files_are_kept_out_of_the_checkpoint_tarball(ws):
     assert not any(str(x).rstrip("/").endswith(".zcode") for x in server.CHECKPOINT_EXCLUDE)
 
 
+def test_the_clis_own_churn_is_not_checkpointed_but_its_session_database_is():
+    """Its JSONL log and v2 runtime scratch are written at every start and are not part of any
+    conversation, so they go in _REBUILT_CACHES (which is also git-ignored — the .git history
+    travels in the tarball). cli/db is the session database `--resume` reads: it must travel, so it
+    is deliberately absent from both lists."""
+    assert ".harness/home/.zcode/cli/log" in server._REBUILT_CACHES
+    assert ".harness/home/.zcode/v2/runtime" in server._REBUILT_CACHES
+    assert not any("/.zcode/cli/db" in str(x) for x in server._REBUILT_CACHES)
+    assert not any("/.zcode/cli/db" in str(x) for x in server.CHECKPOINT_EXCLUDE)
+
+
 # ── the user config: MCP, and the CLI's own memory ────────────────────────────────────────────
 def test_an_mcp_server_of_each_transport_is_written_in_the_shape_the_schema_takes(ws):
     out = _built(ws, mcp_servers=[
@@ -169,3 +180,50 @@ def test_an_unknown_session_id_is_not_passed_as_resume(ws):
     """--resume on an id the store does not hold is a hard exit 1 with no model request, never a
     new conversation (measured on 0.18.3), so the builder asks the store first."""
     assert _built(ws, resume_session_id="sess_nope")["job"]["resume_session_id"] == ""
+
+
+# ── what the first live column found: two things the file alone could not carry ───────────────
+def test_the_relay_placeholder_rides_the_environment_as_well_as_the_file(ws):
+    """_relay_served_model and _relay_usage find a turn's route by scanning the turn's ENV values
+    for the placeholder bearer. A token that lived only in provider_config.json left every turn of
+    the first live column (2026-12-05, vercel x gpt-5.4) with no served model and no token split:
+    four turns, all `unlabelled`, input and cache_read 0, matrix rule 2 unanswerable."""
+    out = _built(ws)
+    placeholder = _rule(out["provider_config"])["access"]["apiKey"]
+    assert placeholder.startswith("hr-relay-")
+    assert placeholder in out["env"].values(), out["env"].keys()
+    # and the REAL key is in neither (#615)
+    assert KEY not in json.dumps(out["env"]) and KEY not in json.dumps(out["provider_config"])
+    # the variable this CLI never reads is prefixed so a stdio MCP server does not start with it
+    assert all(k.startswith("HR_") or k == "HOME" for k in out["env"]), out["env"].keys()
+
+
+def test_a_turn_with_no_key_registers_no_route_and_sets_no_token(ws):
+    out = _built(ws, key="")
+    assert not any(str(v).startswith("hr-relay-") for v in out["env"].values())
+
+
+def test_whether_a_conversation_is_there_is_asked_of_the_store_not_of_argv():
+    """The job travels in HR_DRIVER_JOB, never in argv (_driver_cmd), so _argv_session_present —
+    which answers `session_id in cmd` — says "not there" for EVERY driver-backed turn. It was the
+    entry here, and the first live column showed what that costs: the CLI had resumed correctly
+    (one row in its session table, one conversation's worth of messages) while the product put
+    "the earlier conversation could not be restored" at the top of every reply after the first."""
+    assert server._SESSION_PRESENT["zcode"] is server._zcode_session_present
+    assert server._SESSION_PRESENT["zcode"] is not server._argv_session_present
+
+
+def test_a_resumed_turn_carries_the_id_nowhere_a_command_line_can_see(ws):
+    db = ws / server._ZCODE_SESSION_DB
+    db.parent.mkdir(parents=True)
+    import sqlite3
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE session (id TEXT, time_deleted INTEGER)")
+    con.execute("INSERT INTO session VALUES ('sess_known', NULL)")
+    con.commit()
+    con.close()
+    out = _built(ws, resume_session_id="sess_known")
+    assert out["job"]["resume_session_id"] == "sess_known"
+    assert "sess_known" not in " ".join(out["cmd"])
+    assert server._zcode_session_present(str(ws), [], "sess_known") is True
+    assert server._zcode_session_present(str(ws), [], "sess_other") is False
