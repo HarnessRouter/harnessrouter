@@ -119,6 +119,9 @@ class TelegramPort:
             if mid is None:      # HTML Telegram can't parse, or that grew past the limit: the plain part always goes
                 mid = await self._try(task, tg.send_message, task["chat_id"], part, reply_to=reply_to,
                                       topic_id=topic_of(task["thread_key"]), html_mode=False)
+            if mid is None:      # not sent either way: the progress message says so rather than going
+                await self._close(task, turns.FAILED)
+                return
             await self._remember(task, mid or "", part)
             reply_to = ""
         await self._clear(task, elapsed_s)
