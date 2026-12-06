@@ -21,6 +21,7 @@ import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 import { gatewayFirstSegment, oddSegment } from '@/lib/relay-path';
+import { relayUnavailable } from '@/lib/relay-unavailable';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 3700; // a synchronous turn may run for the gateway's full hour; this hop must outlast it
@@ -173,14 +174,12 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     }
     return new Response(res.body, { status: res.status, headers: out });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
     // Said in the log, with the time it took: a connection that drops after thirteen minutes
-    // looks exactly like one that never opened, and nothing recorded the difference.
-    console.error(`harness proxy: ${req.method} /${(path || []).join('/')} failed after `
-      + `${((Date.now() - started) / 1000).toFixed(1)} s: ${msg}`);
-    return new Response(JSON.stringify({ detail: `harness-gateway unreachable: ${msg}` }), {
-      status: 502, headers: { 'content-type': 'application/json', 'x-content-type-options': 'nosniff',
-        'content-security-policy': relayContentSecurityPolicy(null, 'application/json') },
+    // looks exactly like one that never opened, and nothing recorded the difference. The caller
+    // gets a plain sentence: the error's text can hold the address behind this relay.
+    return relayUnavailable('harness', req.method, path || [], e, {
+      afterS: (Date.now() - started) / 1000,
+      headers: { 'x-content-type-options': 'nosniff', 'content-security-policy': relayContentSecurityPolicy(null, 'application/json') },
     });
   }
 }

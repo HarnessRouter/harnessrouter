@@ -6,6 +6,42 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Models added 2026-12-05
+
+**What was read.** On 2026-12-05: Alibaba's own model page, and the aggregators' own lists. Those are OpenRouter's and Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-03: `qwen4-35b-a3b`, the first open-weight Qwen 4, which Alibaba released on 2026-12-04. Every list that carries it lists tools for it. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_05.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| qwen4-35b-a3b | `qwen4-35b-a3b` | 2026-12-04 | $0.06 / $0.36, $0.003 (explicit cache write $0.075) | [Model Studio: qwen4-35b-a3b](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b) (Singapore, international; page last updated 2026-12-04) | OpenRouter, LLMTR (`qwen/qwen4-35b-a3b`), Vercel (`alibaba/qwen4-35b-a3b`) |
+
+Alibaba's page gives:
+- a sparse MoE with 35B parameters, about 3B active per step;
+- a 1M-token context;
+- text, image and video in;
+- function calling, structured output and thinking.
+
+The China (Beijing) and US (Virginia) regions list $0.057 / $0.339, cached $0.003. TokenRouter's public list carries no Qwen 4 model, so `qwen4-35b-a3b` is held in `_TOKENROUTER_NO_CHANNEL`, as `qwen4-max` is.
+
+**Where it is offered.** On the 25 bases that offer `qwen3.8-2.4t-a95b`, just before it, so it leads the open-weight Qwens on each. In the model order it comes after `qwen3.8-max`. No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.**
+- Claude Mythos 5, 5.1 and 5.2, on OpenRouter's list since 2026-12-03. OpenRouter describes them as the same models as Claude Fable 5, 5.1 and 5.2 (offered here), for organizations Anthropic has verified.
+- gpt-5.6-cyber: OpenAI's cybersecurity model, for vetted security teams only.
+- A stealth model on both aggregators' lists, which names no vendor and no price.
+
+**Live turns, measured 2026-12-05** on the test instance, running this change as 0.43.19-rc.1, with the model measured alone. Each turn had to run the shell tool and repeat what it printed. A pass means the turn completed with the right output, recorded the asked model, carried no `requested_model` or `model_fallback`, and was served as the model itself:
+
+| Model | Connection: base | Result | Shell tool the base used | Served as |
+|---|---|---|---|---|
+| qwen4-35b-a3b | OpenRouter: hermes | pass | `terminal` | `qwen/qwen4-35b-a3b` |
+| qwen4-35b-a3b | OpenRouter: qwen | pass | `run_shell_command` | `qwen/qwen4-35b-a3b` |
+| qwen4-35b-a3b | OpenRouter: pi | pass | `bash` | `qwen/qwen4-35b-a3b` |
+| qwen4-35b-a3b | Vercel: hermes | pass | `terminal` | `alibaba/qwen4-35b-a3b` |
+| qwen4-35b-a3b | Vercel: qwen | pass | `run_shell_command` | `alibaba/qwen4-35b-a3b` |
+| qwen4-35b-a3b | Vercel: pi | pass | `bash` | `alibaba/qwen4-35b-a3b` |
+
+LLMTR's row was not measured here, because the test instance has no LLMTR connection. The row follows LLMTR's own list, which names the model with tools.
+
 ## Models added 2026-12-03
 
 **What was read.** On 2026-12-03, each vendor's own model and pricing pages, and the aggregators' own lists: OpenRouter's and Vercel's `/v1/models`, TokenRouter's public `/api/pricing` (its `/v1/models` needs a key, and a price listing does not prove a channel) and LLMTR's `/v1/models`. Two models are new since 2026-12-01: `glm-5.4`, which Z.ai opened on its API on 2026-12-02 (on 2026-11-29 it was in Z.ai's GLM Coding Plan only, so it was not added then), and `minimax-m4`, which MiniMax launched on 2026-12-03. Every list that carries one lists tools for it. Prices are list prices per million tokens, no markup; the same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_03.py`.
