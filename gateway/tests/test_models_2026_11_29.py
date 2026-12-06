@@ -207,7 +207,7 @@ def test_each_sits_in_its_family_newest_first():
     run("grok-4.7", "grok-4.6")
     run("muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b")
     run("kimi-k3.1-pro", "kimi-k3")
-    run("qwen4-max", "qwen3.8-max", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b")
+    run("qwen4-max", "qwen3.8-max", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b")
     run("glm-5.3", "glm-5.3-flashx", "glm-5.3-flash")
     run("mistral-large-4", "mistral-medium-3.5")
     run("step-5-preview", "step-3.7-flash")
