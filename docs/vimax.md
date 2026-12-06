@@ -104,7 +104,14 @@ default for an idea is 3 to 5 shots.
   - The media server keeps what it made. A picture ViMax passes on, as a reference for the next
     picture or as a clip's first frame, is sent by its media id, so what a model draws from is
     the original and not the smaller copy.
+  - That holds for the frame ViMax chooses too. ViMax opens the candidate it chose and saves it
+    again as `first_frame.png`, a file with other bytes. The driver knows a picture by what it
+    shows as well as by its bytes, so that file is passed on as the media it was made as and is
+    not uploaded.
   - What ViMax's model looks at, and what `films/` holds, is the JPEG.
+  - **Not covered: a frame ViMax saved again is a PNG of its full size** (measured: 1.09 MB at
+    1344x768). ViMax puts earlier frames among the references of a later one, so a film of many
+    shots may still send a request over the size a provider takes. A film of two shots does not.
   - This is our choice (the driver's, not ViMax's): ViMax writes a picture as it is handed over
     and does not resize it. Where the provider's limit lies was not measured, only that it is
     between those two sizes.

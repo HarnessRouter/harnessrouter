@@ -1142,3 +1142,72 @@ def test_the_picture_vimax_keeps_is_the_fitted_one_and_passes_on_as_the_media_se
     assert asked["from_image"] == made[0]                     # by its id: nothing was uploaded again
     assert not [1 for m, d in fake.files.items() if d == kept]
     assert len(fake.files) == before + 1                      # only the new picture
+
+
+# ── a picture ViMax saved again is still the media server's ────────────────────────────────────
+def saved_again(data: bytes) -> bytes:
+    """As ViMax saves the candidate it chose: opened, copied, written as a PNG."""
+    import io
+
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        copy = im.copy()
+    out = io.BytesIO()
+    copy.save(out, format="PNG", compress_level=1)          # other bytes than the file it came from
+    return out.getvalue()
+
+
+@needs_pillow
+def test_the_frame_vimax_chose_and_saved_again_goes_to_the_clip_as_the_media_servers_own(tmp_path):
+    """Measured 2026-12-06: the chosen candidate was saved again as first_frame.png, 1.09 MB beside the
+    171 KB it was handed as; the driver uploaded that file and the clip started from the copy."""
+    for original in (big_png(1344, 768), big_png(320, 180)):            # one that is fitted, one handed over as made
+        f, fake, _rows = traced(tmp_path / str(len(original)))
+        fake.picture = original
+        kept = run(f.image("a candidate"))
+        made = [m for m, d in fake.files.items() if d == original]
+        frame = saved_again(kept)
+        assert frame != kept and len(made) == 1
+        path = saved(tmp_path, f"first_frame_{len(original)}.png", frame)
+        before = dict(fake.files)
+        run(f.video("shot 0", [path]))
+        asked = [a for n, a in fake.tools if n == "generate_video"][-1]
+        assert asked["from_image"] == made[0]
+        assert frame not in fake.files.values()                           # not uploaded
+        assert f.ledger[hashlib.sha256(frame).hexdigest()] == made[0]     # and the file is known by its bytes now
+        assert len([m for m in fake.files if m not in before]) == 1       # only the clip is new
+        run(f.image("the next frame", [path]))                            # and known by its bytes from then on
+        assert [a for n, a in fake.tools if n == "generate_image"][-1]["from_image"] == made[0]
+
+
+@needs_pillow
+def test_a_picture_of_the_persons_own_is_uploaded_once_and_known_when_saved_again(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    own = big_png(200, 120, seed=3)
+    run(f.image("from mine", [saved(tmp_path, "mine.png", own)]))
+    uploaded = [m for m, d in fake.files.items() if d == own]
+    assert len(uploaded) == 1
+    run(f.image("from mine again", [saved(tmp_path, "mine_again.png", saved_again(own))]))
+    assert [a for n, a in fake.tools if n == "generate_image"][-1]["from_image"] == uploaded[0]
+    other = big_png(200, 120, seed=4)                                     # another picture is another media
+    run(f.image("from another", [saved(tmp_path, "other.png", other)]))
+    assert [a for n, a in fake.tools if n == "generate_image"][-1]["from_image"] != uploaded[0]
+
+
+@needs_pillow
+def test_what_a_picture_shows_is_named_the_same_in_any_file_and_not_at_all_for_what_is_no_picture():
+    a = big_png(64, 48, seed=1)
+    assert vm.picture_key(a) == vm.picture_key(saved_again(a)) and len(vm.picture_key(a)) == 64
+    assert vm.picture_key(a) != vm.picture_key(big_png(64, 48, seed=2))
+    assert vm.picture_key(a) != vm.picture_key(big_png(48, 64, seed=1))   # the same bytes in another shape
+    assert vm.picture_key(b"not a picture") == "" and vm.picture_key(b"") == ""
+    assert vm.picture_key(a) != hashlib.sha256(a).hexdigest()
+
+
+def test_a_file_that_is_no_picture_is_known_by_its_bytes_as_before(tmp_path):
+    f, fake, _rows = traced(tmp_path)
+    data = png(9)                                                         # eight bytes of a PNG and no picture
+    path = saved(tmp_path, "odd.png", data)
+    run(f.image("from it", [path]))
+    run(f.image("from it again", [path]))
+    assert len([m for m, d in fake.files.items() if d == data]) == 1      # uploaded once

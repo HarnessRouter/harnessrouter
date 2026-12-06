@@ -322,8 +322,11 @@ class Film:
             self._said.add(text)
             self.notice(text)
 
-    def _remember(self, data: bytes, media_id: str) -> None:
+    def _remember(self, data: bytes, media_id: str, shown: str = "") -> None:
+        """`data` is the media `media_id`, and so is any file that shows the picture `shown` names."""
         self.ledger[hashlib.sha256(data).hexdigest()] = media_id
+        if shown:
+            self.ledger[shown] = media_id
         try:
             self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.ledger_path.with_suffix(".tmp")
@@ -400,10 +403,17 @@ class Film:
         known = self.ledger.get(hashlib.sha256(data).hexdigest())
         if known:
             return known
+        # Not a file the driver handed over or uploaded. It may still be a picture it handed over, saved
+        # again by ViMax: then it is the media server's own that is passed on, and nothing is uploaded.
+        shown = await asyncio.to_thread(picture_key, data)
+        known = self.ledger.get(shown) if shown else None
+        if known:
+            self._remember(data, known)
+            return known
         if self.stopped:
             raise MediaStopped(f"Not sent. {self.stopped}")
         med = await asyncio.to_thread(self.server.upload, data)
-        self._remember(data, med)
+        self._remember(data, med, shown)
         return med
 
     async def _wait(self, job: dict, every: float, limit: float, what: str, progress=None) -> str:
@@ -455,7 +465,7 @@ class Film:
         # What ViMax keeps is the fitted picture, and it is that file's hash the ledger knows the media
         # by: passed on as a reference or a first frame, it is the media server's own that is used.
         data = await asyncio.to_thread(fit_picture, data)
-        self._remember(data, med)
+        self._remember(data, med, await asyncio.to_thread(picture_key, data))
         self.made["images"] += 1
         return data
 
@@ -594,7 +604,8 @@ class Film:
 # request"; pictures were 0.8 to 1.7 MB each, PNG, and a film stopped at its first frame). So a picture
 # over PICTURE_MAX_BYTES is handed to ViMax as a JPEG of the same width and height. The media server
 # keeps what it made: a picture ViMax passes on as a reference or as a clip's first frame is sent by
-# its media id (the ledger), so what a model draws from is never the smaller copy.
+# its media id (the ledger), so what a model draws from is never the smaller copy. That holds for a
+# file ViMax saved again too (picture_key): the frame it chooses is one.
 PICTURE_MAX_BYTES_DEFAULT = 200_000     # ten pictures of this size are 2.7 MB as base64, under what was seen to answer
 _JPEG_QUALITIES = (90, 80, 70, 60)
 
@@ -608,6 +619,30 @@ def picture_max_bytes() -> int:
     except ValueError:
         return PICTURE_MAX_BYTES_DEFAULT
     return n if n >= 0 else PICTURE_MAX_BYTES_DEFAULT
+
+
+def picture_key(data: bytes) -> str:
+    """A name for what a picture shows, whatever file it is in: the same for a file and for that file
+    opened and saved again without loss. "" for what cannot be read as one still picture.
+
+    ViMax does that to the candidate it chooses for a frame: it opens the file it was handed and saves
+    the picture as `first_frame.png`, a new file with other bytes (measured 2026-12-06: candidates of
+    171 KB as handed over, the chosen one 1.09 MB as ViMax saved it). By its bytes the driver did not
+    know that file, uploaded it, and the clip's first frame was the copy and not what the media server
+    made. By this it is known."""
+    try:
+        import io
+
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as opened:
+            if getattr(opened, "is_animated", False):
+                return ""
+            still = opened.convert("RGB")
+        h = hashlib.sha256(b"picture:%dx%d:" % still.size)
+        h.update(still.tobytes())
+        return h.hexdigest()
+    except Exception:  # noqa: BLE001 - not a picture, or no Pillow: it is known by its bytes alone
+        return ""
 
 
 def fit_picture(data: bytes, limit: int | None = None) -> bytes:
