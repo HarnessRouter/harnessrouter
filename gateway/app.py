@@ -23804,7 +23804,15 @@ _SKILLS_SCHEMA = {
               "properties": {"name": {"type": "string"},
                              "files": {"type": "array", "items": _FILE_SCHEMA},
                              "content": {"type": "string", "description": "SKILL.md alone, instead of files"},
-                             "enabled": {"type": "boolean", "default": True}}}}
+                             "enabled": {"type": "boolean", "default": True},
+                             "source": {"type": "object", "description": "A public git source, instead of files: "
+                                        "fetched when the skill is saved without files or content, then stored as "
+                                        "those files with the commit the ref resolved to kept as provenance.",
+                                        "required": ["url"],
+                                        "properties": {"url": {"type": "string", "description": "an https:// or http:// repository url, without credentials"},
+                                                       "ref": {"type": "string", "description": "the branch or tag to fetch; the default branch when absent"},
+                                                       "path": {"type": "string", "description": "the skill's folder in the repository; its root when absent"},
+                                                       "commit": {"type": "string", "description": "the commit a fetch resolved the ref to, kept as provenance"}}}}}}
 _PLUGINS_SCHEMA = {
     "description": "Installed Agent Plugins packages. A new package is {files: [...]} with plugin.json at its root "
                    "(it must name \"$schema\": \"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\"), tools "
@@ -24386,6 +24394,53 @@ async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None 
     return sealed
 
 
+def _skill_source_clean(source, name: str) -> dict:
+    """A skill's source as the harness stores it: {url, ref?, path?, commit?}. Public repositories
+    only for now: http(s), never an address that carries a credential (a token in the URL would be
+    returned by every read). The ref and path are what the fetch uses; commit is provenance the
+    fetch writes back, and one a caller sends back is kept as it was."""
+    if not isinstance(source, dict):
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source must be an object with a url.", "skills")
+    url = str(source.get("url") or "").strip()
+    if not url:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source has no url.", "skills")
+    if not url.startswith(("https://", "http://")):
+        raise uhp_error(400, "invalid_skill_source",
+                        f"skill '{name}': source url must be https:// or http://, for a public repository.", "skills")
+    if "@" in url.split("://", 1)[1].split("/", 1)[0]:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source url cannot carry a credential.", "skills")
+    out = {"url": url}
+    for key in ("ref", "path", "commit"):
+        val = source.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source {key} must be text.", "skills")
+        if val.strip():
+            out[key] = val.strip()
+    return out
+
+
+async def _skill_source_fetch(source: dict, name: str) -> dict:
+    """{commit, files} for one skill's source, fetched by the runner (the process that reaches the
+    network) after this side classifies the git address (_git_url_refused) and pins the clone to it.
+    Configuration-time only: a turn materializes the files this stored, and never fetches."""
+    refused, pin = await _git_url_refused(source["url"])
+    if refused:
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': that source cannot be used: {refused}.", "skills")
+    r = await _env_runner("POST", "/skills/fetch", "skills", timeout=660.0,
+                          params={"url": source["url"], "ref": source.get("ref", ""),
+                                  "path": source.get("path", ""), "git_pin": pin})
+    if r.status_code != 200:
+        try:
+            msg = str((r.json() or {}).get("detail") or "the source could not be read")
+        except (ValueError, AttributeError):
+            msg = "the source could not be read"
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': {msg}", "skills")
+    body = r.json() or {}
+    return {"commit": str(body.get("commit") or ""), "files": body.get("files") or []}
+
+
 async def _skills_prepare(skills: list | None) -> list:
     """Validate + normalize harness skills at config time (HRP-008).
 
@@ -24393,7 +24448,12 @@ async def _skills_prepare(skills: list | None) -> list:
     (_write_skills skips nameless/payload-less entries). Reject them loudly here.
     Large inline bundles are offloaded to the skills/{id}.json blob — the exact
     key _harness_plugins resolves — so the vertex prop carries only
-    {name, enabled, blob} and the bundle actually reaches the runner."""
+    {name, enabled, blob} and the bundle actually reaches the runner.
+
+    A skill may name a `source` ({url, ref?, path?}) instead of carrying files. It is fetched here,
+    at configuration time, and stored as the files an upload stores, keeping the commit the ref
+    resolved to as provenance. A save of that stored entry carries its files and fetches nothing;
+    a source-only save is how it is checked for updates."""
     out: list = []
     for i, sk in enumerate(skills or []):
         if not isinstance(sk, dict):
@@ -24405,8 +24465,18 @@ async def _skills_prepare(skills: list | None) -> list:
             out.append(sk)            # suppress-marker for an inherited built-in: no payload needed
             continue
         files, content, blob = sk.get("files"), sk.get("content"), sk.get("blob")
-        if not (files or content or blob):
-            raise HTTPException(400, f"skill '{name}': no files, content or blob payload")
+        source = sk.get("source")
+        if source is not None:
+            source = _skill_source_clean(source, str(name))
+            sk = {**sk, "source": source}
+        if not (files or content or blob or source):
+            raise HTTPException(400, f"skill '{name}': no files, content, blob or source payload")
+        if source and not (files or content or blob):
+            got = await _skill_source_fetch(source, str(name))
+            files = got["files"]
+            if got["commit"]:
+                source = {**source, "commit": got["commit"]}
+            sk = {**sk, "files": files, "source": source}
         if files:
             if not isinstance(files, list):
                 raise HTTPException(400, f"skill '{name}': files must be a list of {{path, content}}")
