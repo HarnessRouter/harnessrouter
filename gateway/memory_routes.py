@@ -3,6 +3,7 @@ check in memory_plane, and one call to the memory's provider. Nothing here knows
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import json
 import os
@@ -423,9 +424,27 @@ async def observe(mid: str, request: Request) -> dict:
         raise _uhp_error(422, "memory_invalid", "`episodes` is a non-empty list, each with content.", "episodes")
     if any(e.get("attributes") is not None and not isinstance(e["attributes"], dict) for e in eps):
         raise _uhp_error(422, "memory_invalid", "Each episode's `attributes` is an object.", "episodes")
+    for e in eps:
+        t = e.get("time")
+        if t is not None and not isinstance(t, dict):
+            raise _uhp_error(422, "memory_invalid", "Each episode's `time` is an object.", "episodes")
+        v = (t or {}).get("valid_from")
+        if v is not None:
+            try:
+                if not isinstance(v, str):
+                    raise ValueError
+                datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+            except ValueError:
+                raise _uhp_error(422, "memory_invalid", "Each episode's `time.valid_from` is an ISO 8601 date or time.", "episodes") from None
     prov = await mp.provider_of(m)
-    eps = [{"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
-            "attributes": dict(e.get("attributes") or {})} for e in eps]
+    settled = []
+    for e in eps:
+        v = (e.get("time") or {}).get("valid_from")
+        episode = {"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
+                   "attributes": dict(e.get("attributes") or {}),
+                   **({"time": {"valid_from": v}} if v is not None else {})}
+        settled.append(episode)
+    eps = settled
 
     async def write():
         try:
