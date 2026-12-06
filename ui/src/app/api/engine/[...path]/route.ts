@@ -10,6 +10,7 @@
 //   Self-hosted there is no engine at all, and this route refuses outright.
 import type { NextRequest } from 'next/server';
 import { SELF_HOSTED } from '@/lib/edition';
+import { relayUnavailable } from '@/lib/relay-unavailable';
 
 export const dynamic = 'force-dynamic';
 // Allow long-lived SSE run-progress streams + slow engine calls. On Vercel Hobby
@@ -77,11 +78,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       headers: { 'content-type': ctType },
     });
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return new Response(JSON.stringify({ detail: `workflow-engine unreachable: ${msg}` }), {
-      status: 502,
-      headers: { 'content-type': 'application/json' },
-    });
+    // a plain sentence to the caller; the reason (which can hold the address behind this relay) to the log
+    return relayUnavailable('engine', req.method, path || [], e);
   }
 }
 
