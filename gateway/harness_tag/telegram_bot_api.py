@@ -411,8 +411,14 @@ def to_html(markdown: str) -> str:
 
     text = _FENCE.sub(lambda m: hold(f"<pre>{html.escape(m.group(1).rstrip(), quote=False)}</pre>"), markdown or "")
     text = _INLINE_CODE.sub(lambda m: hold(f"<code>{html.escape(m.group(1), quote=False)}</code>"), text)
-    text = _LINK.sub(lambda m: hold(f'<a href="{html.escape(m.group(2), quote=True)}">'
-                                    f'{html.escape(m.group(1), quote=False)}</a>'), text)
+
+    def link(m: re.Match) -> str:
+        # a link can't hold code (Bot API), so code held in its text goes back in as its words alone
+        label = re.sub(r"\x00(\d+)\x00", lambda c: re.sub(r"<[^>]*>", "", held[int(c.group(1))]),
+                       html.escape(m.group(1), quote=False))
+        return hold(f'<a href="{html.escape(m.group(2), quote=True)}">{label}</a>')
+
+    text = _LINK.sub(link, text)
     text = html.escape(text, quote=False)
     text = _HEADING.sub(lambda m: f"<b>{m.group(1).strip()}</b>", text)
     text = _BOLD.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", text)
