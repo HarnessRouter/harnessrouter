@@ -733,7 +733,6 @@ def test_a_link_whose_text_is_code_keeps_its_words():
     assert tg.to_html("`a<b` [`a<b`](https://x.io)") == '<code>a&lt;b</code> <a href="https://x.io">a&lt;b</a>'
 
 
-||||||| base
 def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):
     port = telegram_outbound.TelegramPort(w.make(), TOKEN)
     task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
@@ -750,7 +749,6 @@ def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, 
     assert [p["text"] for p in sent(w, "editMessageText")] == [turns.FAILED]
 
 
-||||||| base
 def test_a_code_block_split_across_messages_is_code_in_each(w):
     acct = w.make()
     task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
