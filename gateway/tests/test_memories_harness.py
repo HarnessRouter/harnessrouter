@@ -111,6 +111,32 @@ def test_an_agent_is_granted_like_a_person_and_the_harness_keeps_two_settings(cl
     assert [m["name"] for m in client.get(url, headers=ADA).json()["data"]] == ["Support", "Agent notes"]
 
 
+def test_default_memory_id_rejects_non_text_without_changing_settings(client, world):
+    hid = client.post("/v1/harnesses", headers=ADA,
+                      json={"name": "Typed default", "base": "claude-code"}).json()["id"]
+    url = f"/v1/harnesses/{hid}/memories"
+    assert _grant(client, world["notes"], hid, ["read", "write"]).status_code == 200
+    assert client.put(url, headers=ADA, json={"default_memory_id": world["notes"]}).status_code == 200
+    for bad in (False, 0, [], {}, 123, True, ["x"], 1.5):
+        r = client.put(url, headers=ADA, json={"default_memory_id": bad})
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["error"]["code"] == "memory_invalid"
+        assert r.json()["error"]["param"] == "default_memory_id"
+        assert client.get(url, headers=ADA).json()["default_memory_id"] == world["notes"]
+
+    before = client.get(url, headers=ADA).json()
+    r = client.put(url, headers=ADA,
+                   json={"default_memory_id": 123, "observe": not before["observe"]})
+    assert r.status_code == 422
+    after = client.get(url, headers=ADA).json()
+    assert after["default_memory_id"] == world["notes"] and after["observe"] == before["observe"]
+
+    cleared = client.put(url, headers=ADA, json={"default_memory_id": None})
+    assert cleared.status_code == 200 and cleared.json()["default_memory_id"] is None
+    restored = client.put(url, headers=ADA, json={"default_memory_id": world["notes"]})
+    assert restored.status_code == 200 and restored.json()["default_memory_id"] == world["notes"]
+
+
 def test_the_agent_is_offered_tools_and_starts_where_it_was_granted(client, world):
     tok = _tok(world["hid"])
     names = [t["name"] for t in _rpc(client, tok, "tools/list")["tools"]]
