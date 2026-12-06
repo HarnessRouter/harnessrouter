@@ -30,7 +30,7 @@ SETTINGS = [UI / "components" / "hrui" / "setup" / "settingsModel.ts", UI / "com
 # The bases that read no workspace file: systemone's and realtime's instructions travel in the job,
 # qoder's with the hosted session it drives, so there is no file to name and the page says so instead
 # of inventing one.
-NO_FILE = {"systemone", "qoder", "realtime"}
+NO_FILE = {"systemone", "qoder", "realtime", "vimax"}
 
 
 def _label_map() -> dict:
