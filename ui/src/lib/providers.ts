@@ -24,6 +24,7 @@ export const PROVIDERS: Provider[] = [
   { id: 'tokenrouter', name: 'TokenRouter', group: 'gateway', logo: '/providers/tokenrouter.png' },
   { id: 'vercel', name: 'Vercel AI Gateway', group: 'gateway', logo: '/providers/vercel.svg' },
   { id: 'llmtr', name: 'LLMTR', group: 'gateway', logo: '/providers/llmtr.svg' },
+  { id: 'orcarouter', name: 'OrcaRouter', group: 'gateway' },
   { id: 'azure-foundry', name: 'Azure OpenAI', group: 'cloud', logo: '/providers/azure.svg' },
   { id: 'bedrock', name: 'AWS Bedrock', group: 'cloud', logo: '/providers/aws.svg' },
   { id: 'custom', name: 'Custom endpoint', group: 'custom' },
