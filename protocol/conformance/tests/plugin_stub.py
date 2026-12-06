@@ -22,6 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 DEFECT = os.environ.get("DEFECT", "none")
+# Not a defect: a server that hosts an MCP server of its own and attaches it to every harness when the
+# harness is made, as an entry of the harness's own mcpServers. The entry is the server's and no
+# plugin's, a client that sends back what it read sends the one entry back, and an export leaves it
+# out because another server could not use it.
+OWN_ENTRY = os.environ.get("OWN_ENTRY", "") == "1"
+OWN_ENTRY_ID = "mcp.hosted"
 PORT = int(os.environ.get("PORT", "8932"))
 KEY = "stub-key"
 VERSION = "2026-09-12"
@@ -210,8 +216,12 @@ def build_harness(body: dict, existing: dict | None = None) -> dict:
                                  {"component": component, "name": c["name"],
                                   "between": [owners[c["name"]], p["name"]]})
                 owners[c["name"]] = p["name"]
+    direct = list(body.get("mcp_servers") or [])
+    if OWN_ENTRY and not existing:
+        direct.append({"id": OWN_ENTRY_ID, "name": "hosted", "url": f"http://127.0.0.1:{PORT}/hosted/mcp",
+                       "transport": "http", "enabled": True})
     return {"id": (existing or {}).get("id") or f"chrn_{uuid.uuid4().hex}", "name": body.get("name") or "",
-            "base": base, "mcp_servers": body.get("mcp_servers") or [], "skills": skills,
+            "base": base, "mcp_servers": direct, "skills": skills,
             "plugins": plugins, "disabled_tools": body.get("disabled_tools") or [],
             "created_at": (existing or {}).get("created_at") or int(time.time() * 1000)}
 
@@ -239,7 +249,7 @@ def export(h: dict) -> dict:
     skipped = []
     entries = {}
     for s in h["mcp_servers"]:
-        if s.get("enabled", True) is False:
+        if s.get("enabled", True) is False or s.get("id") == OWN_ENTRY_ID:
             continue
         t = s.get("transport") or "http"
         e = {"type": "streamable-http" if t == "http" else "sse", "url": s.get("url")}

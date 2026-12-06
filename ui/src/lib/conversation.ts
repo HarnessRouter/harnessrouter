@@ -1196,6 +1196,9 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
   }
 
   return { msgs, busy, loading, stopping, prevId, firstTurn,
+           /** the task's record has been read (or it is a new task): false while it is opening and after a read
+            *  that failed. A task read and found to hold no message is loaded, and is not still opening. */
+           loaded: conv.loaded,
            /** the task's record could not be read on open; `reload` reads it again */
            loadFailed, reload: () => setLoadTry((n) => n + 1),
 

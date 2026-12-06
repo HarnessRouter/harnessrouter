@@ -49,6 +49,20 @@ beforeEach(() => { jest.useFakeTimers(); mockLoad.mockReset(); mockStream.mockRe
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el); });
 afterEach(() => { act(() => root.unmount()); el.remove(); jest.useRealTimers(); });
 
+test('a task whose record holds no turn is loaded, and one still being read is not', async () => {
+  let answer: (v: unknown) => void = () => {};
+  mockLoad.mockReturnValue(new Promise((res) => { answer = res; }));
+  await act(async () => { root.render(<Conv sid="hsessEmpty" />); });
+  await flush();
+  expect(api.loaded).toBe(false);                        // the read has not answered: the page shows it opening
+  expect(api.loading).toBe(true);
+  await act(async () => { answer({ turns: [], lastResponseId: null }); });
+  await flush();
+  expect(api.loaded).toBe(true);                         // read, and empty: not opening any more
+  expect(api.msgs).toEqual([]);
+  expect(api.loadFailed).toBe(false);
+});
+
 test('a read that fails twice writes nothing and says so; Try again reads it', async () => {
   mockLoad.mockRejectedValue(new Error('503'));
   await act(async () => { root.render(<Conv sid="hsessA" />); });
@@ -59,6 +73,7 @@ test('a read that fails twice writes nothing and says so; Try again reads it', a
   expect(mockLoad).toHaveBeenCalledTimes(2);
   expect(api.loadFailed).toBe(true);
   expect(api.loading).toBe(false);
+  expect(api.loaded).toBe(false);
   expect(getConvState('hsessA').msgs).toEqual([]);
   expect(getConvState('hsessA').loaded).toBe(false);      // not opened as a task with no turns
   // nothing is sent from a task whose conversation is not known
