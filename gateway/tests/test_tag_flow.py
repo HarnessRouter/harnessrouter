@@ -231,6 +231,22 @@ def test_stop_cancels_the_work_for_someone_allowed(w):
     assert w.cancelled == [tid]
 
 
+def test_stop_in_a_forum_topic_stops_only_that_topic(w):
+    def in_topic(text, topic, mid):
+        m = msg(w, GROUP, ANA, text, mid=mid)
+        # a topic's message, with the reply to the topic's creation message that parse_update does not count
+        m["message"].update(message_thread_id=topic, is_topic_message=True,
+                            reply_to_message={"message_id": topic, "forum_topic_created": {"name": "t"}})
+        return m
+    w.make()
+    allow_group(w)
+    post(w, in_topic("@acme_helper_bot build the report", 7, 101))
+    post(w, in_topic("@acme_helper_bot run the migration", 9, 102))
+    assert [t["thread_key"] for t in w.started] == ["topic:7", "topic:9"]
+    post(w, in_topic("/stop@acme_helper_bot", 7, 103))
+    assert w.cancelled == [w.started[0]["id"]]
+
+
 
 def test_one_person_added_ahead_by_username_is_its_only_user(w):
     """A personal assistant: a bot whose list holds one person, added ahead by @username."""
@@ -707,6 +723,63 @@ def test_the_port_shows_work_then_the_answer_and_remembers_its_messages(w, monke
     # the progress message and the answer are both the thread's, so a reply to either continues the task
     kept = {v["message_id"]: (v["thread_key"], v["text"]) for v in stored(w)}
     assert kept[pid] == ("topic:7", "") and ("topic:7", "**Done**: <b>x</b>") in kept.values() and len(kept) == 2
+
+
+def test_a_link_whose_text_is_code_keeps_its_words():
+    # a link can't hold code on Telegram, so code in a link's text is its words; elsewhere it stays code
+    url = "https://github.com/o/r/blob/main/app.py"
+    assert tg.to_html(f"Fixed in [`app.py`]({url}).") == f'Fixed in <a href="{url}">app.py</a>.'
+    assert tg.to_html("[the `config` file](https://x.io/c)") == '<a href="https://x.io/c">the config file</a>'
+    assert tg.to_html("`a<b` [`a<b`](https://x.io)") == '<code>a&lt;b</code> <a href="https://x.io">a&lt;b</a>'
+
+
+def test_an_answer_that_cannot_be_sent_leaves_the_progress_message_saying_so(w, monkeypatch):
+    port = telegram_outbound.TelegramPort(w.make(), TOKEN)
+    task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
+            "progress_message_id": "9001"}
+    real = tg.call
+
+    async def sends_fail(token, method, params=None):
+        if method == "sendMessage":
+            raise tg.SendError(tg.RETRIABLE, method, "timed out")
+        return await real(token, method, params)
+    monkeypatch.setattr(tg, "call", sends_fail)
+    run(port.result(task, "the answer", 20))
+    assert not sent(w, "deleteMessage")                  # HTML, then plain text: neither went
+    assert [p["text"] for p in sent(w, "editMessageText")] == [turns.FAILED]
+
+
+def test_a_code_block_split_across_messages_is_code_in_each(w):
+    acct = w.make()
+    task = {"id": "ttask.x", "chat_id": GROUP, "thread_key": "msg:300", "trigger_message_id": "300",
+            "progress_message_id": ""}
+    code = "".join(f"def f{i}(*args, **kwargs):\n    return __name__\n\n" for i in range(150))
+    run(telegram_outbound.TelegramPort(acct, TOKEN).result(task, f"Here it is:\n\n```python\n{code}```", 5))
+    parts = [p["text"] for p in sent(w)]
+    assert len(parts) == 2 and all(p.count("<pre>") == 1 and "<b>" not in p for p in parts)
+    assert "".join(parts).count("**kwargs") == 150 and "".join(parts).count("__name__") == 150
+
+
+def test_a_split_code_block_is_closed_and_opened_again_and_keeps_its_indentation():
+    body = "def f():\n" + "".join(f"    x{i} = {i}\n" for i in range(600))
+    parts = tg.chunk(f"```python\n{body}```")
+    assert len(parts) > 1 and all(tg.text_length(p) <= tg.MAX_TEXT for p in parts)
+    assert all(p.startswith("```python\n    x") and p.endswith("\n```") for p in parts[1:])
+    assert "\n".join(p.removeprefix("```python\n").removesuffix("\n```") for p in parts) + "\n" == body
+
+
+def test_only_a_real_code_block_is_closed_and_opened_again():
+    prose = "".join(f"Plain sentence number {i}.\n" for i in range(300))
+    for reply in (f"```npm i``` installs it.\n{prose}", f"```\nx = 1```\n{prose}",
+                  f"Run: ```\nls\n```\n{prose}```\nls\n```"):
+        parts = tg.chunk(reply, 1000)
+        assert len(parts) > 1 and "\n".join(parts) == reply.strip()
+
+
+def test_text_after_a_closing_fence_is_not_lost_at_any_split():
+    reply = "```\n" + "aaaa\n" * 20 + "``` That is all."
+    for limit in range(20, 120):
+        assert "That is all." in " ".join(" ".join(tg.chunk(reply, limit)).split()), limit
 
 
 # ── the periodic check for cut-off turns ─────────────────────────────────────
