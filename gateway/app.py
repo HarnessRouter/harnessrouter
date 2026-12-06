@@ -1544,6 +1544,13 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # while an unknown path under /v1 answers {"type":"not_found"}.
     ("llmtr", "claude"): "tokenrouter",        ("llmtr", "codex"): "tokenrouter",
     ("llmtr", "hermes"): "openai-api",
+    # OrcaRouter answers on the OpenAI shapes (/v1/chat/completions and /v1/responses) from one
+    # base_url and one key, so the OpenAI-compatible backends reach it through the same runner
+    # providers Vercel and LLMTR use. Read from its own documentation, not yet measured here.
+    ("orcarouter", "codex"): "tokenrouter",    ("orcarouter", "hermes"): "openai-api",
+    ("orcarouter", "pi"): "tokenrouter",       ("orcarouter", "dsh"): "tokenrouter",
+    ("orcarouter", "opencode"): "tokenrouter", ("orcarouter", "qwen"): "tokenrouter",
+    ("orcarouter", "cline"): "tokenrouter",    ("orcarouter", "omp"): "tokenrouter",
     # Pi (earendil-works pi coding agent) is multi-family like hermes: native env auth for the
     # two vendors it speaks directly, a models.json custom provider for everything with a
     # base_url. 'tokenrouter' on the runner again means "OpenAI/Anthropic-compatible, api picked
@@ -7302,6 +7309,17 @@ _PROVIDER_CATALOG: dict[str, dict] = {
         "secret_label": "API Key",
         "key_hint": "llmtr-…",
     },
+    # OrcaRouter: one base_url and one key for a provider-prefixed catalogue like OpenRouter's. It
+    # speaks OpenAI's two shapes and Anthropic's and Gemini's native ones; only the OpenAI shapes
+    # are wired below, from its own documentation (2026-12-07).
+    "orcarouter": {
+        "label": "OrcaRouter",
+        "base_url": "https://api.orcarouter.ai/v1",
+        "fields": [],
+        "secret": "api_key",
+        "secret_label": "API Key",
+        "key_hint": "sk-orca-…",
+    },
     # Media only: it serves no chat model, so it carries no entry in _VENDOR_MODELS and shows no
     # models on its row. It is HERE because the console validates every entry in the integrations
     # document against this table on every write — so with ElevenLabs connected and absent from
@@ -9705,6 +9723,86 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "nemotron-3-ultra":   "nvidia/nemotron-3-ultra-550b-a55b",
         "hunyuan-3":          "tencent/hy3",
         "ling-3.0-flash":     "inclusionai/ling-3.0-flash",
+    },
+    # OrcaRouter labels its ids with the upstream provider, but not always the same prefix
+    # OpenRouter uses (kimi/ for Kimi, grok/ for xAI, meta/ for Meta, z-ai/ for Z.ai, tencent/hy
+    # for Hunyuan), so it gets its own table rather than one derived from another gateway's. This
+    # is the INTERSECTION with _MODEL_CATALOG, the way LLMTR's is: connecting the provider adds no
+    # name to a picker, it only makes models already there reachable through OrcaRouter.
+    #
+    # GET https://api.orcarouter.ai/v1/models needs no key and was read on 2026-12-07. Of its 215
+    # ids, these are the ones already in _MODEL_CATALOG that it publishes for chat completions
+    # with tool calling; gemini-3.1-flash-lite and qwen3.7-max are listed there without `tools`
+    # and are left out, and dated snapshots, embedders and the image/video/speech ids are not chat
+    # models and are never candidates. claude-fable-5.1 and claude-fable-5.2 are folded onto the
+    # canonicals those dots name, and the Hunyuan ids onto the canonicals their tencent/ prefixes
+    # stand for, so one model does not arrive in the picker twice under two names.
+    #
+    # NOT YET MEASURED: no turn has been run through an OrcaRouter connection. A catalogue entry
+    # is an advertisement; a row here is offered until a real turn says otherwise.
+    "orcarouter": {
+        "claude-fable-5":           "anthropic/claude-fable-5",
+        "claude-fable-5-1":         "anthropic/claude-fable-5.1",
+        "claude-fable-5-2":         "anthropic/claude-fable-5.2",
+        "claude-haiku-4.5":         "anthropic/claude-haiku-4.5",
+        "claude-opus-4.7":          "anthropic/claude-opus-4.7",
+        "claude-opus-4.8":          "anthropic/claude-opus-4.8",
+        "claude-opus-5":            "anthropic/claude-opus-5",
+        "claude-opus-5.5":          "anthropic/claude-opus-5.5",
+        "claude-sonnet-4.6":        "anthropic/claude-sonnet-4.6",
+        "claude-sonnet-5":          "anthropic/claude-sonnet-5",
+        "claude-sonnet-5.5":        "anthropic/claude-sonnet-5.5",
+        "deepseek-v4-flash":        "deepseek/deepseek-v4-flash",
+        "deepseek-v4-pro":          "deepseek/deepseek-v4-pro",
+        "deepseek-v4.1-flash":      "deepseek/deepseek-v4.1-flash",
+        "gemini-3-flash-preview":   "google/gemini-3-flash-preview",
+        "gemini-3.1-pro-preview":   "google/gemini-3.1-pro-preview",
+        "gemini-3.5-flash":         "google/gemini-3.5-flash",
+        "gemini-3.5-flash-lite":    "google/gemini-3.5-flash-lite",
+        "gemini-3.6-flash":         "google/gemini-3.6-flash",
+        "gemini-3.8-flash":         "google/gemini-3.8-flash",
+        "gemini-4-carbon":          "google/gemini-4-carbon",
+        "glm-5.3":                  "z-ai/glm-5.3",
+        "glm-5.3-flash":            "z-ai/glm-5.3-flash",
+        "glm-5.4":                  "z-ai/glm-5.4",
+        "gpt-5.2":                  "openai/gpt-5.2",
+        "gpt-5.3-codex":            "openai/gpt-5.3-codex",
+        "gpt-5.4":                  "openai/gpt-5.4",
+        "gpt-5.4-mini":             "openai/gpt-5.4-mini",
+        "gpt-5.5":                  "openai/gpt-5.5",
+        "gpt-5.6-luna":             "openai/gpt-5.6-luna",
+        "gpt-5.6-sol":              "openai/gpt-5.6-sol",
+        "gpt-5.6-terra":            "openai/gpt-5.6-terra",
+        "gpt-6-astra":              "openai/gpt-6-astra",
+        "gpt-6-luna":               "openai/gpt-6-luna",
+        "gpt-6-sol":                "openai/gpt-6-sol",
+        "gpt-6.1-sol":              "openai/gpt-6.1-sol",
+        "gpt-6.1-terra":            "openai/gpt-6.1-terra",
+        "gpt-6.2-astra":            "openai/gpt-6.2-astra",
+        "gpt-6.2-sol":              "openai/gpt-6.2-sol",
+        "grok-4.3":                 "grok/grok-4.3",
+        "grok-4.5":                 "grok/grok-4.5",
+        "grok-4.6":                 "grok/grok-4.6",
+        "grok-4.7":                 "grok/grok-4.7",
+        "hunyuan-3":                "tencent/hy3",
+        "hunyuan-4":                "tencent/hy4",
+        "hunyuan-4-flash":          "tencent/hy4-flash",
+        "hunyuan-4-preview":        "tencent/hy4-preview",
+        "kimi-k2.7-code":           "kimi/kimi-k2.7-code",
+        "kimi-k3":                  "kimi/kimi-k3",
+        "kimi-k3.1-pro":            "kimi/kimi-k3.1-pro",
+        "mimo-v2.6-flash":          "xiaomi/mimo-v2.6-flash",
+        "mimo-v2.6-pro":            "xiaomi/mimo-v2.6-pro",
+        "minimax-m3":               "minimax/minimax-m3",
+        "minimax-m3.1-flash":       "minimax/minimax-m3.1-flash",
+        "muse-spark-1.1":           "meta/muse-spark-1.1",
+        "muse-spark-1.2":           "meta/muse-spark-1.2",
+        "qwen3.7-flash":            "qwen/qwen3.7-flash",
+        "qwen3.7-plus":             "qwen/qwen3.7-plus",
+        "qwen3.8-27b":              "qwen/qwen3.8-27b",
+        "qwen3.8-flash":            "qwen/qwen3.8-flash",
+        "qwen3.8-max":              "qwen/qwen3.8-max",
+        "qwen4-max":                "qwen/qwen4-max",
     },
 }
 
