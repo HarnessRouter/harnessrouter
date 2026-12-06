@@ -231,6 +231,22 @@ def test_stop_cancels_the_work_for_someone_allowed(w):
     assert w.cancelled == [tid]
 
 
+def test_stop_in_a_forum_topic_stops_only_that_topic(w):
+    def in_topic(text, topic, mid):
+        m = msg(w, GROUP, ANA, text, mid=mid)
+        # a topic's message, with the reply to the topic's creation message that parse_update does not count
+        m["message"].update(message_thread_id=topic, is_topic_message=True,
+                            reply_to_message={"message_id": topic, "forum_topic_created": {"name": "t"}})
+        return m
+    w.make()
+    allow_group(w)
+    post(w, in_topic("@acme_helper_bot build the report", 7, 101))
+    post(w, in_topic("@acme_helper_bot run the migration", 9, 102))
+    assert [t["thread_key"] for t in w.started] == ["topic:7", "topic:9"]
+    post(w, in_topic("/stop@acme_helper_bot", 7, 103))
+    assert w.cancelled == [w.started[0]["id"]]
+
+
 
 def test_one_person_added_ahead_by_username_is_its_only_user(w):
     """A personal assistant: a bot whose list holds one person, added ahead by @username."""

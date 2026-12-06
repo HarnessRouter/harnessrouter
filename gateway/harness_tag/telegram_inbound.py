@@ -232,7 +232,7 @@ async def _command(account: dict, token: str, u: tg.Update, thread_key: str) -> 
     if u.command == "/stop":
         stopped = False
         for task in await core.open_tasks(account["id"], u.chat_id):
-            if task["thread_key"] == thread_key or u.is_dm or not u.reply_to_message_id:
+            if task["thread_key"] == thread_key or u.is_dm or not (u.reply_to_message_id or u.topic_id):
                 stopped = await turns.cancel(account, task) or stopped
         await _say(token, u, STOPPING if stopped else NOTHING_TO_STOP)
         return True
