@@ -64,6 +64,7 @@ class Fake:
         self.polls_until_ready = 2
         self.fail_job = ""                           # an error for every clip
         self.usd_per_second: float | None = None     # when set, a video's price is by the length asked about
+        self.usd_with_sound: float | None = None     # when set, the price of a clip asked about with sound
         self.says: dict[str, dict] = {}              # what a generation's answer carries besides its job
         self.caps = {"capabilities": [
             {"name": "text_to_video", "available": True, "limits": {"durations_s": [5, 10], "aspects": ["16:9", "9:16"]}},
@@ -112,6 +113,11 @@ class Fake:
     def _tool(self, name, args):
         self.tools.append((name, args))
         if name == "list_capabilities":
+            if args.get("audio") is True and self.usd_with_sound is not None:
+                priced = json.loads(json.dumps(self.caps))
+                for row in priced["capabilities"]:
+                    row["estimated_usd_per_unit"] = self.usd_with_sound
+                return self._result(priced)
             if self.usd_per_second is None:
                 return self._result(self.caps)
             secs = float(args.get("seconds", 6))     # as the media server: asked about no length, it answers for 6 s
@@ -165,7 +171,7 @@ def no_settings_from_outside(monkeypatch):
     """These tests say what an instance's settings do, so they start from none. Run in a container that
     was started with a cap on clips, they inherited it, and one of them waited for ever for a clip the cap
     refused (hr-verify run 2026-12-02-vimax-text-2)."""
-    for name in ("HR_VIMAX_MAX_CLIPS", "VIMAX_VIDEO_QUERY_TIMEOUT_SECONDS"):
+    for name in ("HR_VIMAX_MAX_CLIPS", "VIMAX_VIDEO_QUERY_TIMEOUT_SECONDS", "VIMAX_SOUND"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -1211,3 +1217,92 @@ def test_a_file_that_is_no_picture_is_known_by_its_bytes_as_before(tmp_path):
     run(f.image("from it", [path]))
     run(f.image("from it again", [path]))
     assert len([m for m, d in fake.files.items() if d == data]) == 1      # uploaded once
+
+
+# ── sound ─────────────────────────────────────────────────────────────────────────────────────
+SOUND = {"default": False, "can_be_set": True}      # what a media server says of a model measured for sound
+
+
+def knows_sound(fake):
+    for row in fake.caps["capabilities"]:
+        row["limits"]["sound"] = dict(SOUND)
+    return fake
+
+
+@pytest.mark.parametrize("value,wanted", [("", False), ("0", False), ("no", False), ("off", False), ("2", False),
+                                          ("1", True), ("true", True), (" On ", True), ("YES", True)])
+def test_sound_is_wanted_only_when_the_setting_says_so(monkeypatch, value, wanted):
+    monkeypatch.setenv("VIMAX_SOUND", value)
+    assert vm.sound_wanted() is wanted
+    monkeypatch.delenv("VIMAX_SOUND")
+    assert vm.sound_wanted() is False
+
+
+def test_a_film_is_silent_unless_sound_is_asked_for_and_says_so_to_a_server_that_takes_the_word(tmp_path):
+    """Measured 2026-12-06: told nothing, one video model's clip is silent and another's has sound. So
+    the film says which it is to be, and by default that is silent."""
+    f, fake = film(tmp_path, knows_sound(Fake()))
+    frame = saved(tmp_path, "f.png", png(1))
+    run(f.video("shot 0", [frame]))
+    run(f.video("an opening with no frame"))
+    assert [a["audio"] for a in fake.called("generate_video")] == [False, False]
+    assert fake.called("list_capabilities") == [{"seconds": 5.0}, {"seconds": 5.0, "audio": False}]
+
+
+def test_with_sound_asked_for_every_clip_is_asked_with_it_and_held_against_its_price(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIMAX_SOUND", "1")
+    notices: list = []
+    f, fake = film(tmp_path, knows_sound(Fake()), notices)
+    fake.usd_with_sound = 3.0                               # 2.00 a silent clip, 3.00 one with sound
+    f.progress("video_clips_start", {"shot_count": 2})
+    frame = saved(tmp_path, "f.png", png(1))
+    for i in range(2):
+        run(f.video(f"shot {i}", [frame]))
+    assert [a["audio"] for a in fake.called("generate_video")] == [True, True]
+    assert {"seconds": 5.0, "audio": True} in fake.called("list_capabilities") and notices == []
+    # nine clips with sound are 27.00 and the session has 25.00: the silent price would have let them start
+    g, other = film(tmp_path / "second", knows_sound(Fake()))
+    other.usd_with_sound = 3.0
+    g.progress("video_clips_start", {"shot_count": 9})
+    with pytest.raises(vm.MediaStopped) as e:
+        run(g.video("shot 0", [frame]))
+    assert "$27.00 at $3.00 a clip" in str(e.value) and other.called("generate_video") == []
+
+
+@pytest.mark.parametrize("setting", ["", "1"])
+def test_a_server_that_does_not_say_sound_is_sent_no_word_about_it(tmp_path, monkeypatch, setting):
+    """A media server from before the word refuses a request that carries it, and a model never
+    measured for sound is skipped when it is given: so nothing is said, and the film says so once when
+    sound was wanted."""
+    monkeypatch.setenv("VIMAX_SOUND", setting)
+    notices: list = []
+    f, fake = film(tmp_path, None, notices)
+    frame = saved(tmp_path, "f.png", png(1))
+    for i in range(2):
+        run(f.video(f"shot {i}", [frame]))
+    assert all("audio" not in a for a in fake.called("generate_video"))
+    assert fake.called("list_capabilities") == [{"seconds": 5.0}]
+    said = [n for n in notices if "Sound was asked for (VIMAX_SOUND)" in n]
+    assert len(said) == (1 if setting else 0)
+
+
+def test_the_word_about_sound_follows_the_model_of_the_clip_being_asked_for(tmp_path):
+    """From a first frame the server's model is measured for sound; from text alone it is not."""
+    fake = Fake()
+    fake.caps["capabilities"][1]["limits"]["sound"] = dict(SOUND)       # image_to_video only
+    f, fake = film(tmp_path, fake)
+    run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    run(f.video("an opening with no frame"))
+    asked = fake.called("generate_video")
+    assert asked[0]["audio"] is False and "audio" not in asked[1]
+
+
+def test_a_clip_of_another_length_is_priced_at_that_length_and_that_sound(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIMAX_SOUND", "1")
+    f, fake = film(tmp_path, knows_sound(Fake()))
+    for row in fake.caps["capabilities"]:
+        row["limits"]["durations_s"] = [6, 10]
+    run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
+    assert fake.called("list_capabilities") == [{"seconds": 5.0}, {"seconds": 5.0, "audio": True},
+                                                {"seconds": 6.0, "audio": True}]
+    assert fake.called("generate_video")[0]["seconds"] == 6.0 and fake.called("generate_video")[0]["audio"] is True

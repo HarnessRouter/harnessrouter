@@ -80,7 +80,22 @@ for an idea is 3 to 5 shots.
 | `HR_MEDIA_SESSION_BUDGET_USD` | `25` | What one session may spend on media. The driver also looks before it starts: if the clips a scene needs cost more than what is left, it starts none of them. |
 | `HR_VIMAX_MAX_CLIPS` | unset, no cap | The most video renders one turn may start: clips and transition videos. |
 | `HR_VIMAX_PICTURE_MAX_BYTES` | `200000` | The size over which a picture is handed to ViMax as a JPEG (below). `0` hands every picture over as it was made. |
+| `VIMAX_SOUND` | unset, silent | `1`, `true`, `on` or `yes`: the film's clips are asked for with sound (below). A clip with sound can cost more. |
 
+- **Sound is asked for, never assumed.** Told nothing, the video models differ: one's clip is
+  silent and another's has a sound track (measured 2026-12-06), so a film cut from both had sound
+  in some shots. The driver says which the film is to be, silent unless `VIMAX_SOUND` asks for
+  sound, and the media server then uses only a model measured for it
+  ([Video models](video-models.md)). The sound is the video model's own, made with the picture
+  from the same prompt: ViMax writes what is heard into each shot's prompt and keeps a clip's
+  sound track when it joins the clips. There is no voice-over and no music added.
+  - With sound, a `kling-v3` clip of 5 seconds is estimated at 0.84 USD (0.168 USD a second)
+    beside 0.56 USD silent, and the look before the start holds the film against that price.
+  - `VIMAX_SOUND` is not an `HR_` name, so a setup can set it among its own environment
+    variables, for that setup. Set in the instance's own environment it holds for every setup,
+    whatever a setup says: that is how an operator keeps films silent, or gives every film sound.
+  - To a media server whose model for the clip does not say what its clip has by itself, the
+    driver says nothing about sound, as before, and says so in the turn when sound was asked for.
 - The look before the start is by the scene. ViMax renders a film of several scenes one after
   another and counts a scene's shots when it reaches it, so each scene is held against what is left
   then. A later scene that does not fit is not started, and the scenes before it are kept.
@@ -175,9 +190,10 @@ for an idea is 3 to 5 shots.
 - **A cut is visible between shots.** ViMax draws a first frame for each shot on its own, and
   each clip starts from its own first frame. In the measured film a boat changes shape and place
   at the cut.
-- **The first measured film has no sound.** The driver asks a clip of the media server with a
-  prompt, a first frame and a length, and nothing about sound. Whether the video models this base
-  reaches can add it has not been measured.
+- **The measured films have no sound.** They were asked for as silent films, and rendered before
+  the driver said anything about sound. A film with `VIMAX_SOUND` on has not been rendered:
+  single clips with sound were (see [Video models](video-models.md)), a film joined from them
+  was not.
 - ViMax draws three portraits for everything it takes for a character, objects included: 9 of
   the 15 pictures of the measured film.
 - A render is one tool call of ViMax's loop, and the two measured films' turns took 531 and 328
@@ -219,8 +235,12 @@ Measured on a self-hosted instance (2026-12-02, 2026-12-03 and 2026-12-06):
 - One film of two shots asked for in the console, in one turn (2026-12-06), with the model and the
   pictures through one provider and the clips through another: 328 seconds, 10 pictures, 2 clips
   of 5 seconds, `final_video.mp4`. Every request was answered. The second shot's frame was drawn
-  from three pictures. 21 files were under `films/` and the turn handed back 21. Whether it plays
-  in the console's page and whether it has sound were not recorded by the run.
+  from three pictures. 21 files were under `films/` and the turn handed back 21.
+- The same film asked for again (2026-12-06): 372 seconds, 13 pictures, 2 clips, estimates of
+  1.62 USD, and 24 files handed back, one under the limit of 25. In the console's page the film,
+  a clip and a picture each open beside the conversation and play or show there, and each
+  downloads. The instance's stores held 15 records of a render and none of an upload: the frame
+  ViMax saved again was passed on as the media server's own.
 - Before that film, five console turns stopped part way, and each cause is fixed here or in the
   media server's catalogue: the rows ViMax's redirected output swallowed, the account's count,
   the size of the pictures in one model request, and image models that were sent one input
@@ -239,8 +259,9 @@ Measured on a self-hosted instance (2026-12-02, 2026-12-03 and 2026-12-06):
 - `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
   fewer clips than the cap.
 - A film of more than two shots, and what its pictures and model calls cost.
-- That the frame ViMax saved again is not uploaded, on a live film. It is covered by tests; the
-  live run's records do not show it.
+- A film with sound (`VIMAX_SOUND`): that every clip comes with a sound track and that the
+  joined film keeps them. Covered by tests as far as what is asked of the media server.
+- Which video model served the measured films' clips. The trace does not record it.
 - A film on an instance whose one provider's image-to-video model takes its first frame as a
   link and which has no public address ([Video models](video-models.md)): by the catalogue such
   an instance draws every picture and has no model for a clip. Not run.

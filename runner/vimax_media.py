@@ -287,8 +287,9 @@ class Film:
         self.made = {"images": 0, "clips": 0, "transitions": 0}
         self.started_clips = 0          # clips asked of the media server in this turn, landed or not
         self.max_clips = max_clips()
+        self.sound = sound_wanted()     # whether the film's clips are to have sound (VIMAX_SOUND)
         self._said: set[str] = set()
-        self._caps: dict[float, dict] = {}
+        self._caps: dict[tuple, dict] = {}
         self._checked = False
         self._checked_scene = None      # the scene the budget was last held against (None: a film of one)
         self._check_lock: asyncio.Lock | None = None
@@ -377,26 +378,45 @@ class Film:
         n = self.made["transitions"]
         return said + (f", and {n} transition video{'' if n == 1 else 's'} ViMax drew a frame from" if n else "")
 
-    async def _capabilities(self, seconds: float = CLIP_SECONDS) -> dict:
+    async def _capabilities(self, seconds: float = CLIP_SECONDS, audio: bool | None = None) -> dict:
         """What the media server can make, asked about a clip of `seconds`: the model it names, that
         model's limits and the price are all for that length (a video is priced by its length, and
-        asked about no length the server answers for one of its own choosing)."""
-        if seconds not in self._caps:
-            self._caps[seconds] = await self._call("list_capabilities", {"seconds": seconds})
-        return self._caps[seconds]
+        asked about no length the server answers for one of its own choosing). With `audio`, for a clip
+        with sound or without: the model and the price can be other ones."""
+        key = (seconds, audio)
+        if key not in self._caps:
+            self._caps[key] = await self._call("list_capabilities", {
+                "seconds": seconds, **({} if audio is None else {"audio": audio})})
+        return self._caps[key]
 
-    async def _clip_offer(self, cap: str) -> tuple[dict, dict, float]:
-        """(what the server said, the capability's row, the length to ask for). Asked again at that
-        length when it is not the one first asked about, so the price is the price of this clip."""
-        caps = await self._capabilities()
-        for _ in range(2):
+    async def _clip_offer(self, cap: str) -> tuple[dict, dict, float, bool | None]:
+        """(what the server said, the capability's row, the length to ask for, what to say about sound).
+        Asked again at that length when it is not the one first asked about, so the price is the price
+        of this clip.
+
+        Sound is said (true or false, as the film is to be) only to a media server whose model for the
+        clip says what its clip has by itself (`limits.sound`): that is a server that takes the word and
+        a model measured for it. The models differ, one silent and one with sound when told nothing, so
+        the film says which it is to be wherever it can. To any other server nothing is said, as before:
+        one that does not know the word refuses a request that carries it."""
+        def row_of(caps: dict) -> tuple[dict, dict]:
             row = next((c for c in caps.get("capabilities") or [] if isinstance(c, dict) and c.get("name") == cap), {})
-            limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
+            return row, row.get("limits") if isinstance(row.get("limits"), dict) else {}
+
+        caps = await self._capabilities()
+        audio = self.sound if isinstance(row_of(caps)[1].get("sound"), dict) else None
+        if audio is None and self.sound:
+            self._say("Sound was asked for (VIMAX_SOUND), and the media server's model for a clip is not one "
+                      "measured for sound. The clips are asked for with no word about sound and may have none.")
+        if audio is not None:
+            caps = await self._capabilities(CLIP_SECONDS, audio)
+        for _ in range(2):
+            row, limits = row_of(caps)
             secs = clip_seconds(limits)
-            if secs in self._caps and self._caps[secs] is caps:
+            if self._caps.get((secs, audio)) is caps:
                 break
-            caps = await self._capabilities(secs)
-        return caps, row, secs
+            caps = await self._capabilities(secs, audio)
+        return caps, row, secs, audio
 
     async def _media_id(self, path: str) -> str:
         data = await asyncio.to_thread(pathlib.Path(path).read_bytes)
@@ -491,7 +511,7 @@ class Film:
         # before it starts them: long enough for that count to have arrived before it is read.
         await self.sleep(0.3)
         self._caps.clear()              # what the session has spent is read now, not as an earlier scene found it
-        caps, row, _secs = await self._clip_offer("image_to_video")
+        caps, row, _secs, _audio = await self._clip_offer("image_to_video")
         unit, session = row.get("estimated_usd_per_unit"), caps.get("session")
         if not self.shots or not isinstance(unit, (int, float)) or unit <= 0 or not isinstance(session, dict):
             return
@@ -518,9 +538,11 @@ class Film:
         scope = scope_of(progress)
         transition = scope.get("artifact") == TRANSITION
         await self._can_finish(scope.get("scene_idx"))
-        _caps, row, secs = await self._clip_offer("image_to_video" if refs else "text_to_video")
+        _caps, row, secs, audio = await self._clip_offer("image_to_video" if refs else "text_to_video")
         limits = row.get("limits") if isinstance(row.get("limits"), dict) else {}
         args: dict = {"prompt": str(prompt or ""), "seconds": secs}
+        if audio is not None:
+            args["audio"] = audio
         # A shape is asked for only of a model that says it can be told one. The media server refuses a
         # shape nothing it has can honour rather than return another, and the models that start a clip
         # from a picture take the picture's shape and no word about it (hr-verify run
@@ -694,6 +716,17 @@ def max_clips() -> int | None:
     whole number of zero or more is no cap, said nowhere: a typo must not stop every film."""
     raw = (os.environ.get("HR_VIMAX_MAX_CLIPS") or "").strip()
     return int(raw) if raw.isdigit() else None
+
+
+def sound_wanted() -> bool:
+    """Whether the film's clips are to have sound: VIMAX_SOUND set to 1, true, on or yes. Anything else,
+    and unset, is no: a clip with sound can cost more (Kling's is 1.5 times its silent one), so it is
+    asked for and never assumed.
+
+    Not an HR_ name, so that a setup can set it among its own environment variables (the runner keeps
+    HR_ names to itself). The instance's own environment wins over a setup's, so an operator who sets
+    it for the instance has decided it for every setup."""
+    return (os.environ.get("VIMAX_SOUND") or "").strip().lower() in ("1", "true", "on", "yes")
 
 
 def _video_wait() -> float:
