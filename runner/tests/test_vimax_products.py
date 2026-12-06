@@ -210,3 +210,27 @@ def test_a_file_that_cannot_be_copied_is_skipped_and_the_rest_are_copied(tmp_pat
 def test_the_runner_is_told_to_keep_vimaxs_own_trees_off_what_a_turn_produced():
     assert set(vimax_backend.OWN_FILES) == {f"{vp.WORKING}/", ".vimax/"}
     assert not any(p.startswith(vp.OUT) for p in vimax_backend.OWN_FILES)
+
+
+# ── a picture's name says what it is ───────────────────────────────────────────────────────────
+JPEG = bytes([0xFF, 0xD8, 0xFF, 0xE0]) + b"jfif" * 20
+PNG = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + b"png" * 20
+
+
+def test_a_picture_is_copied_under_the_extension_of_what_it_is(tmp_path):
+    """Measured 2026-12-06: the front portraits a provider returned were JPEG, in ViMax's front.png."""
+    session = tmp_path / vp.WORKING / "s1" / "idea2video"
+    (session / "portraits").mkdir(parents=True)
+    (session / "portraits" / "front.png").write_bytes(JPEG)
+    (session / "portraits" / "side.png").write_bytes(PNG)
+    (session / "portraits" / "odd.png").write_bytes(b"neither of them")
+    (session / "portraits" / "back.jpeg").write_bytes(JPEG)
+    (session / "story.txt").write_bytes(JPEG)                 # not a picture by its name: left alone
+    out = vp.publish(tmp_path)
+    base = "films/s1/idea2video/"
+    assert sorted(out["copied"]) == sorted([base + "portraits/front.jpg", base + "portraits/side.png",
+                                            base + "portraits/odd.png", base + "portraits/back.jpeg",
+                                            base + "story.txt"])
+    assert (tmp_path / base / "portraits" / "front.jpg").read_bytes() == JPEG
+    assert not (tmp_path / base / "portraits" / "front.png").exists()
+    assert vp.publish(tmp_path)["copied"] == []               # and it is known as copied the next time

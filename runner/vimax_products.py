@@ -16,7 +16,9 @@ selector's output, the camera tree, the portraits' registry), and anything else 
 does not know the name of.
 
 The copies keep ViMax's own layout under the session's name, so a path ViMax names in its answer
-(`.working_dir/<session>/idea2video/final_video.mp4`) is found by the same tail under `films/`.
+(`.working_dir/<session>/idea2video/final_video.mp4`) is found by the same tail under `films/`. One
+thing differs: a picture is given the extension of what it is (`named`), so ViMax's `front.png` that
+holds a JPEG is `front.jpg` here.
 
 A turn hands back a limited number of files, the newest first. The film is therefore made the newest
 of what a turn copies: whatever else is left out of a long film's list, the film is not.
@@ -44,6 +46,38 @@ def wanted(rel: pathlib.PurePosixPath) -> bool:
     if any(part.startswith(".") for part in rel.parts):
         return False
     return rel.suffix.lower() in MEDIA or rel.name in WRITTEN
+
+
+_PICTURES = {".png": ".png", ".jpg": ".jpg", ".jpeg": ".jpg", ".webp": ".webp", ".gif": ".gif"}
+
+
+def _kind(head: bytes) -> str:
+    """The extension a picture's first bytes say it is, "" for anything else."""
+    if head[:3] == bytes([0xFF, 0xD8, 0xFF]):
+        return ".jpg"
+    if head[:8] == bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
+        return ".png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    return ""
+
+
+def named(src: pathlib.Path, rel: pathlib.PurePosixPath) -> pathlib.PurePosixPath:
+    """`rel` with the extension of what the picture is. ViMax names every picture `.png` whatever it was
+    handed (a provider's JPEG, or the JPEG a large picture is kept as: vimax_media.fit_picture), and a
+    person who opens or sends on the copy is told the truth by its name. Anything that is not a
+    picture, or cannot be read, keeps its name."""
+    was = _PICTURES.get(rel.suffix.lower())
+    if not was:
+        return rel
+    try:
+        with open(src, "rb") as f:
+            kind = _kind(f.read(12))
+    except OSError:
+        return rel
+    return rel.with_suffix(kind) if kind and kind != was else rel
 
 
 def _files(root: pathlib.Path) -> list[pathlib.Path]:
@@ -124,8 +158,9 @@ def publish(cwd, now=time.time) -> dict:
         for rel in picked:
             if rel in skip:
                 continue
-            at = (pathlib.PurePosixPath(OUT) / session.name / rel).as_posix()
-            src, dst = session / rel, cwd / at
+            src = session / rel
+            at = (pathlib.PurePosixPath(OUT) / session.name / named(src, rel)).as_posix()
+            dst = cwd / at
             if _same(cwd, src, at):
                 continue
             try:

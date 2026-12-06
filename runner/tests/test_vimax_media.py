@@ -20,6 +20,7 @@ classes back to its own adapter module, are skipped where ViMax is not installed
   every picture and clip asked of the media server is a tool call of the turn, opened when it is sent
       and closed once; a turn that asked for any says how many and what they were estimated at
 """
+import importlib.util
 import asyncio
 import hashlib
 import json
@@ -57,6 +58,7 @@ class Fake:
         self.jobs: dict[str, dict] = {}
         self.in_flight = self.most_in_flight = 0
         self.refuse_from: int | None = None          # the index of the first generation refused for budget
+        self.picture: bytes | None = None            # what a generated picture is, when a test says
         self.fails = None                            # (name, args) -> the error a generation is answered with, or None
         self.generations = 0
         self.polls_until_ready = 2
@@ -133,7 +135,7 @@ class Fake:
             said = dict(self.says.get(name) or {})                         # what the server adds: its model, its estimate
             if name == "generate_image":
                 med = self._id("med_")
-                self.files[med] = png(self._n) + b"made by the server"     # never the bytes of a test's own picture
+                self.files[med] = self.picture or png(self._n) + b"made by the server"     # never the bytes of a test's own picture
                 self.jobs[jid] = {"status": "succeeded", "media_id": med}
                 return self._result({"job_id": jid, "status": "succeeded", "media_id": med, **said})
             self.jobs[jid] = {"status": "running", "polls": 0}
@@ -1016,3 +1018,127 @@ def test_a_vimax_without_the_two_builders_is_not_connected():
     with pytest.raises(RuntimeError) as e:
         vm.connect(Other, None, object, object)
     assert "_build_video_generator" in str(e.value)
+
+
+# ── a picture, as ViMax keeps it ──────────────────────────────────────────────────────────────
+# Pillow is ViMax's own dependency: the base's CI job runs these in ViMax's environment, and the runner's
+# own job, which has no Pillow, skips them.
+needs_pillow = pytest.mark.skipif(importlib.util.find_spec("PIL") is None, reason="needs Pillow, which ViMax's environment has")
+
+
+def big_png(w=1344, h=768, seed=7, alpha=False) -> bytes:
+    """A picture that does not compress: noise, as a photograph's detail does not."""
+    import io
+    import random
+
+    from PIL import Image
+    rnd = random.Random(seed)
+    mode, n = ("RGBA", 4) if alpha else ("RGB", 3)
+    im = Image.frombytes(mode, (w, h), bytes(rnd.getrandbits(8) for _ in range(w * h * n)))
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def opened(data: bytes):
+    import io
+
+    from PIL import Image
+    im = Image.open(io.BytesIO(data))
+    im.load()
+    return im
+
+
+def test_a_small_picture_is_handed_over_as_it_was_made():
+    small = png(3)
+    assert vm.fit_picture(small) is small
+    exact = b"x" * vm.PICTURE_MAX_BYTES_DEFAULT
+    assert vm.fit_picture(exact) is exact                     # at the limit is not over it
+
+
+@needs_pillow
+def test_a_large_picture_is_handed_over_as_a_jpeg_under_the_limit():
+    """Measured 2026-12-06: first-frame candidates of 1.6 MB each, and the request that held two was refused."""
+    import io
+
+    from PIL import Image
+    smooth = Image.linear_gradient("L").resize((1344, 768)).convert("RGB")     # a picture a JPEG holds at full size
+    buf = io.BytesIO()
+    smooth.save(buf, format="BMP")
+    data = buf.getvalue()
+    assert len(data) > 3_000_000
+    out = vm.fit_picture(data)
+    assert out[:2] == bytes([0xFF, 0xD8]) and len(out) <= vm.PICTURE_MAX_BYTES_DEFAULT
+    assert opened(out).size == (1344, 768)                    # the same width and height
+    assert vm.fit_picture(data, len(data)) is data            # at the limit is not over it: a picture that would shrink is left
+    assert vm.fit_picture(data, len(data) - 1) is not data
+
+
+@needs_pillow
+def test_a_picture_no_quality_fits_is_made_smaller_and_keeps_its_shape():
+    data = big_png(1344, 768)
+    out = vm.fit_picture(data, 100_000)
+    im = opened(out)
+    assert len(out) <= 100_000 and im.format == "JPEG"
+    assert im.size[0] < 1344 and abs(im.size[0] / im.size[1] - 1344 / 768) < 0.02
+
+
+@needs_pillow
+def test_a_transparent_picture_is_put_on_white():
+    import io
+
+    from PIL import Image
+    im = Image.new("RGBA", (900, 700), (255, 0, 0, 0))        # red that cannot be seen
+    noise = opened(big_png(900, 700, alpha=True))
+    im.paste(noise.crop((0, 0, 450, 700)), (0, 0))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    out = opened(vm.fit_picture(buf.getvalue(), 50_000))
+    assert out.mode == "RGB"
+    r, g, b = out.getpixel((out.size[0] - 5, out.size[1] // 2))
+    assert min(r, g, b) > 235                                 # white, not the red under the transparency
+
+
+@needs_pillow
+def test_what_is_not_a_still_picture_is_handed_over_as_it_came(monkeypatch):
+    junk = b"not a picture " * 40_000
+    assert vm.fit_picture(junk) is junk
+    import io
+
+    from PIL import Image
+    frames = [Image.new("RGB", (600, 600), (i * 60, 0, 0)) for i in range(3)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:])
+    moving = buf.getvalue() + b""
+    assert vm.fit_picture(moving, 100) is moving
+
+
+@needs_pillow
+def test_the_limit_is_the_operators_and_zero_turns_it_off(monkeypatch):
+    data = big_png(400, 300)
+    monkeypatch.setenv("HR_VIMAX_PICTURE_MAX_BYTES", "0")
+    assert vm.picture_max_bytes() == 0 and vm.fit_picture(data) is data
+    monkeypatch.setenv("HR_VIMAX_PICTURE_MAX_BYTES", "50000")
+    assert vm.picture_max_bytes() == 50000 and len(vm.fit_picture(data)) <= 50000
+    for bad in ("many", "-5", ""):
+        monkeypatch.setenv("HR_VIMAX_PICTURE_MAX_BYTES", bad)
+        assert vm.picture_max_bytes() == vm.PICTURE_MAX_BYTES_DEFAULT
+
+
+@needs_pillow
+def test_the_picture_vimax_keeps_is_the_fitted_one_and_passes_on_as_the_media_servers_own(tmp_path):
+    """The copy ViMax keeps is for its model to look at. A model that draws from it is sent the media id."""
+    f, fake, _rows = traced(tmp_path)
+    original = big_png(1344, 768)
+    fake.picture = original
+    kept = run(f.image("a first frame"))
+    assert kept != original and len(kept) <= vm.PICTURE_MAX_BYTES_DEFAULT and kept[:2] == bytes([0xFF, 0xD8])
+    made = [m for m, d in fake.files.items() if d == original]
+    assert len(made) == 1                                     # the media server still has what it made
+    frame = saved(tmp_path, "first_frame.png", kept)          # as ViMax writes it
+    before = len(fake.files)
+    run(f.image("the next frame", [frame]))
+    asked = [a for n, a in fake.tools if n == "generate_image"][-1]
+    assert asked["from_image"] == made[0]                     # by its id: nothing was uploaded again
+    assert not [1 for m, d in fake.files.items() if d == kept]
+    assert len(fake.files) == before + 1                      # only the new picture

@@ -74,6 +74,7 @@ default for an idea is 3 to 5 shots.
 |---|---|---|
 | `HR_MEDIA_SESSION_BUDGET_USD` | `25` | What one session may spend on media. The driver also looks before it starts: if the clips a scene needs cost more than what is left, it starts none of them. |
 | `HR_VIMAX_MAX_CLIPS` | unset, no cap | The most video renders one turn may start: clips and transition videos. |
+| `HR_VIMAX_PICTURE_MAX_BYTES` | `200000` | The size over which a picture is handed to ViMax as a JPEG (below). `0` hands every picture over as it was made. |
 
 - The look before the start is by the scene. ViMax renders a film of several scenes one after
   another and counts a scene's shots when it reaches it, so each scene is held against what is left
@@ -93,6 +94,20 @@ default for an idea is 3 to 5 shots.
   the task's workspace, under `.vimax/` and `.working_dir/`. It rides the normal checkpoint, so
   a second turn remembers the first and a film can be changed in a later turn. Those two folders
   are ViMax's own and are not among the files a turn hands back.
+- **A large picture is kept as a JPEG.** ViMax puts the pictures it chooses among into one request
+  to its model: up to eight references and a frame's candidates. Measured through one provider
+  (2026-12-06), a request holding 2.9 MB of pictures was answered and one holding 4.4 MB was
+  refused, in words about something else ("missing or empty model in request"); the pictures
+  were 0.8 to 1.7 MB each and the film stopped at its first frame. So the driver hands ViMax a
+  picture over `HR_VIMAX_PICTURE_MAX_BYTES` as a JPEG of the same width and height (a smaller
+  picture only when no quality fits). Ten pictures at the default are 2.7 MB in a request.
+  - The media server keeps what it made. A picture ViMax passes on, as a reference for the next
+    picture or as a clip's first frame, is sent by its media id, so what a model draws from is
+    the original and not the smaller copy.
+  - What ViMax's model looks at, and what `films/` holds, is the JPEG.
+  - This is our choice (the driver's, not ViMax's): ViMax writes a picture as it is handed over
+    and does not resize it. Where the provider's limit lies was not measured, only that it is
+    between those two sizes.
 - **What a film leaves.** When a turn ends, however it ended, the driver copies what a person
   would look at into `films/<ViMax's session name>/`, in ViMax's own layout
   (`runner/vimax_products.py`):
@@ -100,6 +115,9 @@ default for an idea is 3 to 5 shots.
     was chosen among, the frames), and any transition video;
   - what was written on the way: `story.txt`, `script.json`, `storyboard.json`,
     `characters.json` and each shot's `shot_description.json`.
+
+  A picture is copied under the extension of what it is: ViMax names every picture `.png`,
+  and one that holds a JPEG (a provider's, or the one above) is `.jpg` under `films/`.
 
   ViMax's records of its own run stay where they are (`render_status.json`, `selection.json`,
   the selector's output, the camera tree, the portraits' registry). A scene's own cut of a

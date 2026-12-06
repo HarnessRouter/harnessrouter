@@ -452,6 +452,9 @@ class Film:
             row.close(str(e), failed=True)
             raise
         row.close({**job, "status": "succeeded", "media_id": med})
+        # What ViMax keeps is the fitted picture, and it is that file's hash the ledger knows the media
+        # by: passed on as a reference or a first frame, it is the media server's own that is used.
+        data = await asyncio.to_thread(fit_picture, data)
         self._remember(data, med)
         self.made["images"] += 1
         return data
@@ -581,6 +584,71 @@ class Film:
         whom = "them" if not (self.unpriced or no_image or no_video) else f"{priced} of them"
         said += f". The media server's estimate for {whom} is ${self.estimate:.2f}"
         return said + (f"; it gave none for the other {self.unpriced}." if self.unpriced else ".")
+
+
+# ── a picture, as ViMax keeps it ──────────────────────────────────────────────────────────────
+# ViMax writes a picture to its tree as it was handed over, and later puts the files it chooses among
+# into one request to its model, base64: up to eight references and the candidates of a frame. A
+# provider refuses a request that large in words that name something else (measured 2026-12-06 through
+# TokenRouter: 2.9 MB of pictures in a request answered, 4.4 MB refused as "missing or empty model in
+# request"; pictures were 0.8 to 1.7 MB each, PNG, and a film stopped at its first frame). So a picture
+# over PICTURE_MAX_BYTES is handed to ViMax as a JPEG of the same width and height. The media server
+# keeps what it made: a picture ViMax passes on as a reference or as a clip's first frame is sent by
+# its media id (the ledger), so what a model draws from is never the smaller copy.
+PICTURE_MAX_BYTES_DEFAULT = 200_000     # ten pictures of this size are 2.7 MB as base64, under what was seen to answer
+_JPEG_QUALITIES = (90, 80, 70, 60)
+
+
+def picture_max_bytes() -> int:
+    """HR_VIMAX_PICTURE_MAX_BYTES: the size over which a picture is handed to ViMax as a JPEG. 0 hands
+    every picture over as the media server made it. Not a number, or a negative one: the default."""
+    raw = os.environ.get("HR_VIMAX_PICTURE_MAX_BYTES", "").strip()
+    try:
+        n = int(raw) if raw else PICTURE_MAX_BYTES_DEFAULT
+    except ValueError:
+        return PICTURE_MAX_BYTES_DEFAULT
+    return n if n >= 0 else PICTURE_MAX_BYTES_DEFAULT
+
+
+def fit_picture(data: bytes, limit: int | None = None) -> bytes:
+    """`data` as it is when it is no larger than the limit, else a JPEG of the same picture that is: the
+    same width and height at a lower quality first, a smaller picture only when no quality fits.
+    Whatever cannot be read as one still picture (or Pillow is not there) is returned as it came: a
+    film is never failed for this."""
+    limit = picture_max_bytes() if limit is None else limit
+    if limit <= 0 or len(data) <= limit:
+        return data
+    try:
+        import io
+
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as opened:
+            if getattr(opened, "is_animated", False):
+                return data
+            opened.load()
+            if opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info:
+                rgba = opened.convert("RGBA")
+                still = Image.new("RGB", rgba.size, (255, 255, 255))       # JPEG has no transparency: on white
+                still.paste(rgba, mask=rgba.getchannel("A"))
+            else:
+                still = opened.convert("RGB")
+        best = data
+        for _ in range(6):                                              # at most five halvings of the area
+            for quality in _JPEG_QUALITIES:
+                out = io.BytesIO()
+                still.save(out, format="JPEG", quality=quality, optimize=True)
+                made = out.getvalue()
+                if len(made) < len(best):
+                    best = made
+                if len(made) <= limit:
+                    return made
+            w, h = still.size
+            if min(w, h) <= 64:
+                break
+            still = still.resize((max(1, int(w * 0.7071)), max(1, int(h * 0.7071))), Image.LANCZOS)
+        return best
+    except Exception:  # noqa: BLE001 - an unreadable picture is ViMax's to refuse, in its own words
+        return data
 
 
 ERROR_SHOWN = 240       # characters of the first error the account quotes
