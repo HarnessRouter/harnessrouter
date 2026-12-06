@@ -66,7 +66,8 @@
           "shape": "vercel-video",
           "params": [
             "prompt",
-            "duration"
+            "duration",
+            "audio"
           ],
           "in": [
             "text"
@@ -81,6 +82,10 @@
           "latency_s": 144.0,
           "quota_measured": true,
           "usd_per_second": 0.102508,
+          "sound": {
+            "default": true,
+            "measured": "2026-12-06, from text, 4 s at 480p. The request as it is sent with nothing about sound: a clip with a sound track (AAC, 4.06 s; listened to: it fits the picture). The same request with generateAudio = false at the top of the body: a clip with no sound track. Neither answer carried a cost, so what a silent clip costs is not known and it has no estimate; usd_per_second is the clip with sound."
+          },
           "price": "2026-12-04: per rendered second, not the flat $0.5182759 one 5 s clip measured (a 10 s clip billed as 5 s). Rate = that measurement / 5.056 s, which is Vercel's $10.70 per 1M generated tokens at 480p (tokens = s x W x H x fps / 1024). This is the price quoted before the call (the hosted service bills Vercel's own reported cost once the render lands).",
           "measured": "verified e2e 2026-08-16 against the live gateway on the Future HR key: asked for 5 s at 480p and got back a presigned url to a 3,617,186 byte mp4, 854x480, h264 with an aac track it was not asked for. It HONOURS duration (5 asked, 5.056 delivered), unlike the tokenrouter seedance entry. Cost is the gateway's own number from providerMetadata.gateway.cost, not an estimate: $0.5182759 for those 48,437 completion tokens. Took 116 s inside the submit, so it is synchronous and never enters the poll walk. It takes a NAMED resolution tier, not WxH, and seedance-2.5 publishes only 480p and 720p. Declaring `size` as a tunable let the chain compute an arithmetic frame for the asked aspect (896x504 for 16:9 off this entry's own numbers), which the provider refused outright \u2014 the first live run through the kit fell back to the relay because of it. Nothing was billed: a refusal is free. `size` is therefore NOT a tunable here; the shape is fixed at the one tier that was verified, and a request for another aspect skips this candidate with a reason rather than being silently reframed. ASYNC, verified live 2026-08-16: POST /v4/ai/video-model/start answers in 0.5 s with {operation:{gatewayJobId}}, and POST /v4/ai/video-model/status posts that handle back until status goes pending -> completed (144 s for this clip), returning the same 854x480 h264+aac file. The synchronous endpoint renders inside the request instead, which is ~116 s and longer than a tool call waits: the first kit run reached this model and timed out at the transport with no job id, leaving a render nobody could poll or claim. latency_s is the RENDER time and is not the submit budget.",
           "verification": "verified"
@@ -288,7 +293,8 @@
             "prompt",
             "duration",
             "image",
-            "mode"
+            "mode",
+            "audio"
           ],
           "in": [
             "text",
@@ -308,6 +314,11 @@
           "quota": 840000,
           "quota_measured": true,
           "usd_per_second": 0.112,
+          "sound": {
+            "default": false,
+            "other_usd_per_second": 0.168,
+            "measured": "2026-12-06, from a first frame, 5 s. With metadata.sound = \"on\" added to the request the clip came with a sound track (AAC, 5.09 s beside 5.04 s of picture; listened to: water and wind, as the prompt asked) and the relay's quota for it was 420000, $0.84 at the rate the 15 s clip was measured at (840000 for $1.68): $0.168 a second, 1.5 times the $0.112 without. Told nothing about sound: the four clips of two films rendered through this entry's chain the same day have no sound track (listened to; the model that served them was not recorded, and this entry is the chain's first). \"off\" was never sent: a silent clip is asked for by saying nothing."
+          },
           "price": "2026-12-04: per requested second. TokenRouter's quota measured $1.68 (840000) for a 15 s clip, $0.112/s, Kling 3.0's list rate at 1080p without audio. Had been billed $1.68 whatever the length (a 5 s clip at three times its cost).",
           "latency_s": 240,
           "output_url_expires": true,

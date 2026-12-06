@@ -19440,14 +19440,15 @@ _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
                      "to, its limits and roughly what a unit costs. Video capabilities also list "
-                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "the models you can request explicitly. Pass seconds, aspect and audio to check "
                      "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
      "inputSchema": {"type": "object", "properties": {
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15},
-                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean"}},
                      "additionalProperties": False}},
 
     {"name": "generate_video",
@@ -19479,6 +19480,15 @@ _MEDIA_MCP_TOOLS = [
                                                         "can do this and the tool says which one "
                                                         "it used.")},
                          "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean",
+                                   "description": ("true for a clip with a sound track the model "
+                                                   "makes with the picture, false for a silent one. "
+                                                   "Omit it and each model does what it does by "
+                                                   "itself: some are silent, some have sound "
+                                                   "(list_capabilities says which, under "
+                                                   "limits.sound). Sound can cost more. Only a "
+                                                   "model measured for sound is used when this is "
+                                                   "given.")},
                          "allow_watermark": {"type": "boolean", "default": False},
                          "shot": {"type": "string", "maxLength": 60,
                                   "description": ("A label, e.g. 'Shot 3'. Groups the clip with "
@@ -19907,6 +19917,8 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             probe = {"seconds": float(args.get("seconds", 6))} if video else {}
             if video and args.get("aspect"):
                 probe["aspect"] = str(args["aspect"])
+            if video and isinstance(args.get("audio"), bool):
+                probe["audio"] = args["audio"]
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
@@ -19961,6 +19973,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # of the same params, so the second candidate is filtered by the same rule as the
                 # first and cannot quietly hand back a landscape clip.
                 params["aspect"] = str(args["aspect"])
+            if isinstance(args.get("audio"), bool):
+                # Carried in `params` like the aspect, so a chain that advances holds the next
+                # candidate to the same answer: a film asked to be silent stays silent.
+                params["audio"] = args["audio"]
             cap = "text_to_video"
         elif name == "generate_image":
             size = str(args.get("size") or "1024x1024")
@@ -20084,6 +20100,14 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
               and "aspect" in media_plane.declared_params(cand)):
             notes.append(f"{cand['model']} keeps the starting picture's own shape"
                          + (f", at {cand['tier']}." if cand.get("tier") else "."))
+        if name == "generate_video" and isinstance(params.get("audio"), bool):
+            # What the clip will have, and whether the model was told or gives it by itself.
+            out["audio"] = params["audio"]
+            told = media_plane.sound_told(cand, params)
+            notes.append(f"{cand['model']} "
+                         + (f"was asked for a clip {'with' if told else 'without'} sound."
+                            if told is not None else
+                            f"makes a clip {'with' if params['audio'] else 'without'} sound by itself."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which

@@ -27,6 +27,29 @@ per listed length (MiniMax: 6 s or 10 s). A length a model has no listed price f
 model with no known price. This server bills nothing itself: the vendor bills the owner of the key the deployment is
 connected with. The estimates are what an agent plans with (`list_capabilities`) and what a job records.
 
+## Sound
+
+Asked the same way, the models differ: a Kling clip is silent and a Seedance clip has a sound track the model makes with
+the picture (measured 2026-12-06). `generate_video` takes `audio` to say which is wanted:
+
+- **Left out:** each model does what it does by itself, as before. A film cut from clips of two models can have sound in
+  some shots and none in others.
+- **`audio: true` or `audio: false`:** the clip has sound, or has none, or the request is refused. Only a model measured
+  for sound is used. Another is skipped, as a model that cannot hold an asked shape is.
+
+`list_capabilities` takes `audio` too, and answers with the model and the estimate for that request. A measured model's
+`limits.sound` says what its clip has by itself (`default`).
+
+| Model | By itself | The other state | Price |
+|---|---|---|---|
+| `kling-v3`, image to video | silent | sound, with `audio: true` | $0.112 per second silent; $0.168 per second with sound |
+| `bytedance/seedance-2.5`, text to video | sound | silent, with `audio: false` | $0.102508 per second with sound; no estimate for silent |
+
+The provider is told about sound only when the state asked for is not the one the model gives by itself, in the field
+measured for it. Not measured, so skipped when `audio` is given: `kling-v3` from text, `kling-v2-6`,
+`bytedance/seedance-2.5` from a starting picture, and every other video model. What a silent Seedance clip costs is not
+known: its answer carries no cost.
+
 ## Seedance image to video
 
 `bytedance/seedance-2.5` (through Vercel AI Gateway) is listed for both `text_to_video` and `image_to_video`. They are
