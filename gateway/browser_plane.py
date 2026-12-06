@@ -29,6 +29,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import socket
 import time
 import urllib.parse
@@ -115,6 +116,23 @@ class BrowserRefused(RuntimeError):
 
 class BrowserToolError(RuntimeError):
     """A call that ran and failed in a way the agent can act on."""
+
+
+def _whole(args: dict, key: str, default: int) -> int:
+    value = args.get(key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return default
+    if isinstance(value, bool):
+        raise BrowserToolError(f"{key} must be a whole number")
+    if isinstance(value, int):
+        whole = value
+    elif isinstance(value, float) and value.is_integer():
+        whole = int(value)
+    elif isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]{1,20}", value.strip()):
+        whole = int(value)
+    else:
+        raise BrowserToolError(f"{key} must be a whole number")
+    return default if isinstance(value, (int, float)) and value == 0 else whole
 
 
 def _flag(args: dict, key: str) -> bool:
@@ -702,7 +720,7 @@ def _fmt_snapshot(rows: list[dict]) -> str:
 
 
 async def _snapshot(s: Session, max_elements: int) -> str:
-    rows = await s.page.evaluate(_SNAPSHOT_JS, max(1, min(int(max_elements or SNAPSHOT_CAP), 500)))
+    rows = await s.page.evaluate(_SNAPSHOT_JS, max(1, min(int(max_elements), 500)))
     return _fmt_snapshot(rows or [])
 
 
@@ -785,10 +803,11 @@ async def call(s: Session, name: str, args: dict):
     if name == "get_url":
         return await _where(s)
     if name == "snapshot":
-        return f"{await _where(s)}\n\n{await _snapshot(s, args.get('max_elements') or SNAPSHOT_CAP)}"
+        max_elements = _whole(args, "max_elements", SNAPSHOT_CAP)
+        return f"{await _where(s)}\n\n{await _snapshot(s, max_elements)}"
     if name == "extract_text":
         selector = str(args.get("selector") or "").strip() or "body"
-        cap = max(200, min(int(args.get("max_chars") or TEXT_CAP), TEXT_CAP))
+        cap = max(200, min(_whole(args, "max_chars", TEXT_CAP), TEXT_CAP))
         try:
             text = await page.locator(selector).first.inner_text()
         except Exception as e:  # noqa: BLE001
@@ -825,13 +844,12 @@ async def call(s: Session, name: str, args: dict):
         await _settled(s)
         return f"Pressed {key}. Now at {await _where(s)}"
     if name == "scroll":
-        px = max(50, min(int(args.get("pixels") or 600), 5000))
+        px = max(50, min(_whole(args, "pixels", 600), 5000))
         dy = -px if str(args.get("direction") or "down") == "up" else px
         await page.mouse.wheel(0, dy)
         return f"Scrolled {'up' if dy < 0 else 'down'} {abs(dy)} pixels."
     if name == "wait_for":
         text, selector = str(args.get("text") or "").strip(), str(args.get("selector") or "").strip()
-        ms = int(args.get("ms") or 0)
         budget = int(CALL_CAP_S * 1000) - 2000
         try:
             if text:
@@ -842,6 +860,7 @@ async def call(s: Session, name: str, args: dict):
                 return f"{selector} is on the page."
         except Exception:  # noqa: BLE001
             raise BrowserToolError("It did not appear within the wait.") from None
+        ms = _whole(args, "ms", 0)
         if ms > 0:
             await asyncio.sleep(min(ms, budget) / 1000)
             return f"Waited {min(ms, budget)} ms."
@@ -871,7 +890,7 @@ async def call(s: Session, name: str, args: dict):
         return "\n".join(rows) or "(no tabs)"
     if name == "switch_tab":
         pages = s.context.pages
-        i = int(args.get("index") or 0)
+        i = _whole(args, "index", 0)
         if i < 0 or i >= len(pages):
             raise BrowserToolError(f"There is no tab {i}; there are {len(pages)}.")
         s.page = pages[i]
