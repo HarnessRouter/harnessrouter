@@ -65,10 +65,15 @@ reason.
 
 A film is paid for by the shot, and a turn that rendered says what it asked for and what that was
 estimated at. A clip is priced by its length ([Video models](video-models.md)):
-a `kling-v3` clip of 5 seconds is estimated at 0.56 USD (0.112 USD a second). The one measured film
-had two such clips, so 1.12 USD by that estimate. Its run recorded 3.36 USD, at the 1.68 USD a clip
-the catalogue then gave every length. Its pictures and its model calls were not measured. ViMax's own
-default for an idea is 3 to 5 shots.
+a `kling-v3` clip of 5 seconds is estimated at 0.56 USD (0.112 USD a second). ViMax's own default
+for an idea is 3 to 5 shots.
+
+- A film of two shots rendered through the console (2026-12-06) asked for 10 pictures and 2 clips
+  of 5 seconds, and the media server's estimates for them came to 1.50 USD. Its model calls are
+  not in that figure and were not measured.
+- The first measured film (2026-12-02) had two such clips, so 1.12 USD by today's estimate. Its
+  run recorded 3.36 USD, at the 1.68 USD a clip the catalogue then gave every length. Its 15
+  pictures and its model calls were not measured.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -154,8 +159,8 @@ default for an idea is 3 to 5 shots.
   scene, its shot, and whether it is a clip or a transition. Asking after a job is not shown.
   - These rows count against the harness's step budget like any tool call. By ViMax's code, a
     film asks for three portraits for each character, two candidate frames for each shot and a
-    clip for each shot: 15 requests for the measured film of two shots, which was rendered
-    before the rows existed, so the count on a live film is not measured yet. The default
+    clip for each shot. Measured on a film of two shots and two characters (2026-12-06): 12
+    rows, 10 pictures and 2 clips, beside ViMax's own two tool calls. The default
     budget is 400 steps; a budget set below what a film needs stops the render part way, with
     what was already made kept and paid for.
   - When the turn ends it says how many pictures and videos it asked for and the sum of the media
@@ -170,17 +175,18 @@ default for an idea is 3 to 5 shots.
 - **A cut is visible between shots.** ViMax draws a first frame for each shot on its own, and
   each clip starts from its own first frame. In the measured film a boat changes shape and place
   at the cut.
-- **The measured film has no sound.** Whether the video models this base reaches can add it has
-  not been looked at.
+- **The first measured film has no sound.** The driver asks a clip of the media server with a
+  prompt, a first frame and a length, and nothing about sound. Whether the video models this base
+  reaches can add it has not been measured.
 - ViMax draws three portraits for everything it takes for a character, objects included: 9 of
   the 15 pictures of the measured film.
-- A render is one tool call of ViMax's loop, and the measured film's turn took 531 seconds, most
-  of it inside that call. What the trace shows meanwhile is every picture and clip the driver asks
+- A render is one tool call of ViMax's loop, and the two measured films' turns took 531 and 328
+  seconds, most of it inside that call. What the trace shows meanwhile is every picture and clip the driver asks
   the media server for, each as a tool call of its own: see
   [Sessions, tools and skills](#sessions-tools-and-skills). The steps between them (the script,
   the storyboard, choosing a frame) are model calls and are not shown.
-- A turn hands back at most 25 files (`HARNESS_RESP_MAX_FILES`), the newest first. The measured
-  film of two shots leaves 24. A longer film leaves more: the film itself is always among those
+- A turn hands back at most 25 files (`HARNESS_RESP_MAX_FILES`), the newest first. A film of two
+  shots and two characters left 21 (measured 2026-12-06), and the turn handed back all 21. A longer film leaves more: the film itself is always among those
   handed back, and the rest are in the workspace under `films/`.
 
 ## Verification
@@ -204,12 +210,21 @@ The relay and route tests import the runner and run on Linux only. `test_vimax_t
 its MCP client against a real local HTTP server, in both forms a server answers in (JSON and
 SSE). None of these needs a provider credential or pays for anything.
 
-Measured on a self-hosted instance (2026-12-02 and 2026-12-03):
+Measured on a self-hosted instance (2026-12-02, 2026-12-03 and 2026-12-06):
 
 - Text turns: the instructions reach ViMax's prompt, usage is reported, and a second turn
   remembers the first.
 - One film of two shots in one turn: 531 seconds, 15 pictures, 2 clips of 5 seconds, a film of
   10 seconds at 1284x716.
+- One film of two shots asked for in the console, in one turn (2026-12-06), with the model and the
+  pictures through one provider and the clips through another: 328 seconds, 10 pictures, 2 clips
+  of 5 seconds, `final_video.mp4`. Every request was answered. The second shot's frame was drawn
+  from three pictures. 21 files were under `films/` and the turn handed back 21. Whether it plays
+  in the console's page and whether it has sound were not recorded by the run.
+- Before that film, five console turns stopped part way, and each cause is fixed here or in the
+  media server's catalogue: the rows ViMax's redirected output swallowed, the account's count,
+  the size of the pictures in one model request, and image models that were sent one input
+  picture where three were asked for.
 - The UHP conformance suite, class `full`, with the fixture memory provider: 110 pass, 0 fail,
   1 skip. The skip is ME-11, which needs a memory provider that declares `holds`. The 110
   include a change to the suite's P-02 and P-05 that is proposed separately; on the released
@@ -224,7 +239,10 @@ Measured on a self-hosted instance (2026-12-02 and 2026-12-03):
 - `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
   fewer clips than the cap.
 - A film of more than two shots, and what its pictures and model calls cost.
-- The files a film's turn hands back, the rows a render shows and the account a turn gives of
-  what it asked for, on a live film. They are covered by tests.
+- That the frame ViMax saved again is not uploaded, on a live film. It is covered by tests; the
+  live run's records do not show it.
+- A film on an instance whose one provider's image-to-video model takes its first frame as a
+  link and which has no public address ([Video models](video-models.md)): by the catalogue such
+  an instance draws every picture and has no model for a clip. Not run.
 - A film of more than one scene, a transition video, and a turn stopped by its step budget part
   way through a render.
