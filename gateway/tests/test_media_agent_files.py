@@ -894,6 +894,24 @@ def test_with_the_catalogue_as_measured_several_images_have_one_model_and_no_oth
     assert "takes 1 input image and 3 were sent" in _text(res)
 
 
+def test_vercels_two_gemini_image_models_are_sent_several_images_as_measured():
+    """Measured 2026-12-06 through Vercel AI Gateway, 1 to 6 input images each. Before it, a call with
+    three had no model on an instance whose one provider is Vercel."""
+    cands = [c for c in media_plane.capability("image_to_image")["candidates"] if c.get("provider") == "vercel"]
+    assert sorted(c["model"] for c in cands) == ["google/gemini-2.5-flash-image", "google/gemini-3.1-flash-lite-image"]
+    base = media_plane.provider_meta("vercel")["base_url"]
+    params = {"prompt": "p", "images": ["AAAA", "BBBB", "CCCC"], "image_mimes": ["image/png"] * 3}
+    for cand in cands:
+        assert media_plane.input_images_max(cand) == 6, cand["model"]
+        assert media_plane.can_serve(cand, params) == "", cand["model"]
+        sub = media_plane.build_submit(cand, base, params)
+        parts = sub.body["messages"][0]["content"]
+        assert [x["image_url"]["url"][-4:] for x in parts if x.get("type") == "image_url"] == ["AAAA", "BBBB", "CCCC"]
+        assert sub.url.startswith(base) and sub.tunables.get("images") == 3
+        seven = {"prompt": "p", "images": ["A"] * 7, "image_mimes": ["image/png"] * 7}
+        assert "takes 6 input images and 7 were sent" in media_plane.can_serve(cand, seven)
+
+
 def test_every_entry_that_claims_several_is_on_a_shape_that_carries_them():
     cat = media_plane.catalog()
     caps = cat.get("capabilities") or cat

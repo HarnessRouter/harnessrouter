@@ -743,6 +743,9 @@
             "text"
           ],
           "accepts_input_image": true,
+          "max_input_images": 6,
+          "input_method": "an image_url content part in the user message, one part for each image",
+          "input_images_measured": "Several input images measured 2026-12-06 through Vercel AI Gateway: six calls with 1, 2, 3, 4, 5 and 6 input images, each a square of one plain colour, asked for a row of squares in those colours in order. Every call answered 200 with a picture that shows every colour sent, in the order sent. Prompt tokens grew with each image (283, 573, 831, 1089, 1347, 1605). usage.cost $0.0391 to $0.0395 a call. 8.3 to 12.4 s. More than 6 was not tried: 6 is the tool's own limit.",
           "quota_measured": true,
           "usd": 0.039,
           "price": "Google's list through Vercel AI Gateway: $0.039 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
@@ -773,11 +776,14 @@
             "text"
           ],
           "accepts_input_image": true,
+          "max_input_images": 6,
+          "input_method": "an image_url content part in the user message, one part for each image",
+          "input_images_measured": "Several input images measured 2026-12-06 through Vercel AI Gateway: six calls with 1, 2, 3, 4, 5 and 6 input images, each a square of one plain colour, asked for a row of squares in those colours in order. Every call answered 200 with a picture that shows every colour sent, in the order sent. Prompt tokens grew with each image (1145, 2297, 3417, 4537, 5657, 6777). usage.cost $0.0343 to $0.0357 a call. 6.3 to 8.1 s. More than 6 was not tried: 6 is the tool's own limit.",
           "quota_measured": true,
           "usd": 0.034,
           "price": "Google's list through Vercel AI Gateway: $0.034 per image; the estimate quoted before the call. Vercel reports the render's own cost as usage.cost.",
-          "measured": "Its text-to-image verified 2026-12-04 on the same route; an edit not rendered separately.",
-          "verification": "inferred",
+          "measured": "Its text-to-image verified 2026-12-04 on the same route.",
+          "verification": "verified",
           "aspects": [
             "9:16",
             "16:9",
