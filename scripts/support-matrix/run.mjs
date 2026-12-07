@@ -147,7 +147,12 @@ try {
   for (const h of process.env.HARNESSES.split(',')) {
     // Tasks run on a setup (Studio): one of this base with nothing of its own (no instructions, tools or
     // plugins), which is the base as it comes, made for the column and deleted after it.
-    const hid = await page.evaluate(async (base) => { const r = await fetch('/api/harness/v1/harnesses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `matrix ${base} ${Date.now()}`, base }) }); return r.ok ? (await r.json()).id : ''; }, h).catch(() => '');
+    // memory: 'none' — a new agent gets a memory of its own by default and keeps each finished task there, so on a
+    // worker that runs pair after pair on one setup the RECYCLE question was answered from the PREVIOUS pair's
+    // memory rather than from the conversation (0.44.0-rc.1, 2026-12-07: zcode|gpt-5.4-mini answered M1-gpt-6-luna,
+    // read from AGENTS.md's "kept 3 minutes ago from your earlier conversations"). The five scenarios measure the
+    // conversation itself; memory is measured by its own column (memories/).
+    const hid = await page.evaluate(async (base) => { const r = await fetch('/api/harness/v1/harnesses', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: `matrix ${base} ${Date.now()}`, base, memory: 'none' }) }); return r.ok ? (await r.json()).id : ''; }, h).catch(() => '');
     if (!hid) { log(`HARNESS ${h} could not be made into a setup`); continue; }
     await openNewTask(hid);
     // the menu starts from the console's placeholder list and takes the gateway's catalog when it
