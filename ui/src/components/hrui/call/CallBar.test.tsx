@@ -1,0 +1,224 @@
+/** @jest-environment jsdom */
+// The call bar in a voice setup's composer place, the text composer's box: between calls the model picker and a round
+// green Start call; while one rings, Calling… and Hang up; live, where it stands, the microphone's level, the model it
+// is on, Mute and a red Hang up; a failure said in the bar with Try again; nothing ever pops up.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+jest.mock('@/lib/hfetch', () => ({ harnessFetch: jest.fn() }));
+jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({}), basesDoc: jest.fn() }));
+
+import type { CallAudio } from './callAudio';
+import type { Placed, CallDeps } from './voiceCall';
+import { CallBar, useVoiceCall } from './CallBar';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  readyState = 0; binaryType = ''; bufferedAmount = 0; closedWith: number | null = null;
+  onopen: (() => void) | null = null; onmessage: ((m: { data: unknown }) => void) | null = null; onclose: ((e: { code: number }) => void) | null = null;
+  constructor(public url: string) { FakeSocket.all.push(this); }
+  send() { /* sent */ }
+  close(code?: number) { this.closedWith = code ?? 1005; this.readyState = 3; }
+  open() { this.readyState = 1; this.onopen?.(); }
+  bytes() { this.onmessage?.({ data: new ArrayBuffer(4800) }); }
+  drop(code: number) { this.readyState = 3; this.onclose?.({ code }); }
+}
+
+let root: Root; let el: HTMLElement;
+const over: (string | null)[] = [];
+const placed: string[] = [];
+const asked: (string | null)[] = [];
+const voices: (string | null)[] = [];
+function deps(o: { placed?: Placed; mic?: () => Promise<unknown> } = {}): CallDeps {
+  const t = { enabled: true, stop() {} };
+  return {
+    getUserMedia: (() => (o.mic ? o.mic() : Promise.resolve({ getTracks: () => [t], getAudioTracks: () => [t] }))) as unknown as CallDeps['getUserMedia'],
+    startAudio: async () => ({ play() {}, clear() {}, setMuted() {}, close() {}, level: () => 0.7 }) as CallAudio,
+    placeCall: async (_h, _s, model, voice) => {
+      asked.push(model ?? null); voices.push(voice ?? null);
+      return o.placed || { ok: true, sid: 'sess_1', connectUrl: 'wss://v.example/c', token: 't', maxMinutes: 10, model: model || 'gpt-realtime-2.1', ...(voice ? { voice } : {}) };
+    },
+    endCall: () => {},
+    events: (_s, _on, signal) => new Promise<void>((ok) => signal.addEventListener('abort', () => ok())),
+    socket: (url) => new FakeSocket(url) as unknown as WebSocket,
+  };
+}
+const pick = { model: '', voice: '', shown: '' };
+function Bar({ d, off }: { d: CallDeps; off?: boolean }) {
+  const v = useVoiceCall({ harnessId: 'chrn_v', sid: () => null, model: () => pick.model, voice: () => pick.voice, deps: d,
+    onPlaced: (s, m, vo) => placed.push(`${s} on ${m}${vo ? ` in ${vo}` : ''}`), onOver: (s) => over.push(s) });
+  return <CallBar v={v} off={off} hint="Call Front desk" model={pick.model || 'gpt-realtime-2.1'} voice={pick.shown || undefined}
+    picker={<div className="pg-opts in-bar" data-testid="picker"><button type="button" className="nw-pk">{pick.model || 'Same model'}</button></div>} />;
+}
+const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
+const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+async function draw(d: CallDeps, off?: boolean) {
+  el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
+  await act(async () => { root.render(<Bar d={d} off={off} />); });
+}
+const alerts = jest.fn();
+beforeEach(() => {
+  FakeSocket.all = []; over.length = 0; placed.length = 0; asked.length = 0; voices.length = 0; pick.model = ''; pick.voice = ''; pick.shown = '';
+  for (const k of ['alert', 'confirm', 'prompt'] as const) (window as unknown as Record<string, unknown>)[k] = alerts;
+});
+afterEach(() => { act(() => root.unmount()); el.remove(); expect(alerts).not.toHaveBeenCalled(); });
+
+test('between calls the bar is the text composer’s box: what it does, the model picker, and a round green Start call', async () => {
+  await draw(deps());
+  const bar = q('call-bar')!;
+  expect(bar.className).toBe('uac-composer call-bar');
+  expect(bar.getAttribute('data-phase')).toBe('idle');
+  // the top line says what the bar does where a text box's words are; it is not a field
+  expect(bar.querySelector('.call-top')!.textContent).toBe('Call Front desk');
+  expect(el.querySelector('textarea, input')).toBeNull();
+  // the row: the picker at its left, then the call button where the send button is
+  const row = bar.querySelector('.uac-composer-row')!;
+  expect(Array.from(row.children).map((c) => c.getAttribute('data-testid') || c.className))
+    .toEqual(['picker', 'uac-composer-sp', 'call-start']);
+  const b = q('call-start') as HTMLButtonElement;
+  expect([b.className, b.getAttribute('aria-label'), b.getAttribute('title')]).toEqual(['call-c go', 'Start call', 'Start call']);
+  expect(b.querySelector('svg')).not.toBeNull();
+});
+
+test('each call is placed on the model chosen beside it, and says while it is on which one that is', async () => {
+  pick.model = 'gemini-3.8-live';
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(asked).toEqual(['gemini-3.8-live']);
+  expect(placed).toEqual(['sess_1 on gemini-3.8-live']);
+  // no picker during a call: the model it is on, in the picker's place, as words
+  expect(q('picker')).toBeNull();
+  expect(q('call-model')!.textContent).toBe('gemini-3.8-live');
+  expect(q('call-model')!.tagName).toBe('SPAN');
+  await act(async () => { FakeSocket.all[0].open(); FakeSocket.all[0].bytes(); });
+  expect(q('call-model')!.textContent).toBe('gemini-3.8-live');
+  await act(async () => { (q('call-hangup') as HTMLButtonElement).click(); });
+  // the picker is back once the call is over
+  expect(q('picker')).not.toBeNull();
+  expect(q('call-model')).toBeNull();
+  // with nothing chosen, the call names none: the setup's own model
+  pick.model = '';
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(asked).toEqual(['gemini-3.8-live', null]);
+});
+
+test('a call is placed in the voice chosen beside the model, and says while it is on which voice that is', async () => {
+  pick.model = 'gemini-3.8-live'; pick.voice = 'Kore'; pick.shown = 'Kore';
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect([asked, voices]).toEqual([['gemini-3.8-live'], ['Kore']]);
+  expect(placed).toEqual(['sess_1 on gemini-3.8-live in Kore']);
+  // the model and the voice it is on, in the picker's place, as words: the voice quieter, after the model
+  expect(q('call-model')!.querySelector('b')!.textContent).toBe('gemini-3.8-live');
+  expect(q('call-voice')!.textContent).toBe('·\u00a0Kore');
+  expect(q('call-model')!.getAttribute('title')).toBe('This call is on gemini-3.8-live, in the voice Kore');
+  await act(async () => { (q('call-hangup') as HTMLButtonElement).click(); });
+  // the setup's own voice, left to the service: the bar says the one placing it answered, capitalised as a name
+  pick.voice = ''; pick.shown = '';
+  const d = deps({ placed: { ok: true, sid: 'sess_1', connectUrl: 'wss://v.example/c', token: 't', maxMinutes: 10, model: 'gpt-realtime-2.1', voice: 'marin' } });
+  act(() => root.unmount()); el.remove();
+  await draw(d);
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(voices).toEqual(['Kore', null]);
+  expect(q('call-voice')!.textContent).toBe('·\u00a0Marin');
+});
+
+test('a call: calling, then live with its length and the microphone’s level, Mute, and Hang up back to Start call', async () => {
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(placed).toEqual(['sess_1 on gpt-realtime-2.1']);
+  expect(q('call-state')!.textContent).toBe('Calling…');
+  // calling: Hang up is the only button, so nothing beside it reads as answer or decline; the call can be let go
+  // before it is answered
+  expect(Array.from(el.querySelectorAll('.call-row button')).map((b) => b.getAttribute('data-testid'))).toEqual(['call-hangup']);
+  expect(q('call-mute')).toBeNull();
+  expect(q('call-start')).toBeNull();
+  expect([q('call-hangup')!.getAttribute('aria-label'), q('call-hangup')!.className]).toEqual(['Hang up', 'call-c end']);
+  expect(document.activeElement).toBe(q('call-hangup'));             // the focus followed the action
+  await act(async () => { FakeSocket.all[0].open(); FakeSocket.all[0].bytes(); });
+  expect(q('call-state')!.textContent).toBe('Live');
+  expect(q('call-clock')!.textContent).toBe('0:00');
+  expect(q('call-level')).not.toBeNull();
+  expect(Array.from(el.querySelectorAll('.call-row button')).map((b) => b.getAttribute('data-testid'))).toEqual(['call-mute', 'call-hangup']);
+  // live: the dot, Live and its length, and the level on the top line; the model, Mute and Hang up on the row
+  expect(Array.from(el.querySelector('.call-top')!.children).map((c) => c.getAttribute('data-testid') || c.className))
+    .toEqual(['dot ok', 'call-state', 'call-clock', 'call-level', 'call-type']);
+  const row = el.querySelector('.call-bar .uac-composer-row')!;
+  expect(Array.from(row.querySelectorAll('[data-testid]')).map((c) => c.getAttribute('data-testid'))).toEqual(['call-model', 'call-mute', 'call-hangup']);
+  const mute = q('call-mute') as HTMLButtonElement;
+  expect(mute.className).toBe('call-c neutral');
+  expect([mute.disabled, mute.getAttribute('aria-pressed'), mute.getAttribute('aria-label')]).toEqual([false, 'false', 'Mute']);
+  await act(async () => { mute.click(); });
+  expect([mute.getAttribute('aria-pressed'), mute.getAttribute('aria-label'), q('call-state')!.textContent]).toEqual(['true', 'Unmute', 'Muted']);
+  expect(q('call-level')).toBeNull();
+  // every control keeps its words as its name, for the phone's icon-only bar
+  for (const b of Array.from(el.querySelectorAll('.call-bar button'))) expect(b.getAttribute('aria-label')).toBeTruthy();
+  await act(async () => { (q('call-hangup') as HTMLButtonElement).click(); });
+  expect(FakeSocket.all[0].closedWith).toBe(1000);
+  expect(q('call-start')).not.toBeNull();
+  expect(q('call-why')).toBeNull();                                  // a hang-up of your own needs no words
+  expect(over).toEqual(['sess_1']);
+  expect(document.activeElement).toBe(q('call-start'));
+});
+
+test('a refused microphone is said in the bar, with Try again; Dismiss brings Start call back', async () => {
+  await draw(deps({ mic: () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })) }));
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(q('call-error')!.textContent).toMatch(/^Microphone access is blocked/);
+  expect(q('call-error')!.getAttribute('role')).toBe('alert');
+  // the same box: the words on its top line, the picker still at the row's left, Try again the green button
+  expect(q('call-error')!.parentElement!.className).toBe('call-top');
+  expect(q('picker')).not.toBeNull();
+  expect([q('call-again')!.getAttribute('aria-label'), q('call-again')!.className]).toEqual(['Try again', 'call-c go']);
+  expect(over).toEqual([null]);
+  await act(async () => { (q('call-dismiss') as HTMLButtonElement).click(); });
+  expect(q('call-start')).not.toBeNull();
+});
+
+test('a call refused for good has no Try again; one whose connection is lost has', async () => {
+  await draw(deps({ placed: { ok: false, error: 'Calls are turned off on this instance.', retry: false } }));
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(q('call-error')!.textContent).toBe('Calls are turned off on this instance.');
+  expect(q('call-again')).toBeNull();
+  act(() => root.unmount()); el.remove();
+
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  await act(async () => { FakeSocket.all[0].open(); FakeSocket.all[0].bytes(); FakeSocket.all[0].drop(1006); });
+  expect(q('call-error')!.textContent).toBe('The connection was lost.');
+  expect(q('call-again')).not.toBeNull();
+});
+
+test('a call the other side ended says why above Start call', async () => {
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  await act(async () => { FakeSocket.all[0].open(); FakeSocket.all[0].onmessage?.({ data: JSON.stringify({ type: 'realtime.session.ended', reason: 'budget' }) }); });
+  expect(q('call-why')!.textContent).toBe('The call reached its 10-minute limit.');
+  expect(q('call-start')).not.toBeNull();
+});
+
+test('an instance that takes no calls says so in the composer’s place', async () => {
+  await draw(deps(), true);
+  expect(q('call-off')!.textContent).toBe('Calls are turned off on this instance.');
+  expect(q('call-start')).toBeNull();
+});
+
+test('the bar going away ends the call', async () => {
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  act(() => root.unmount());
+  expect(FakeSocket.all[0].closedWith).toBe(1000);
+  root = createRoot(el);
+});

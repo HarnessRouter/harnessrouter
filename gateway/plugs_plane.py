@@ -8,7 +8,8 @@ how one call maps onto the vendor's API. The credential arrives as `fields` reso
 every tool answers data, never the token that fetched it.
 
 Tool names are the vendor's own where a vendor MCP server exists (GitHub's, verbatim), so an agent
-package written against the vendor's server works unchanged under `github.<name>`. Vercel and
+package written against the vendor's server works unchanged under `github.<name>`. Telem's calls
+are forwarded to Telem's own server, which names its tools as the agent sees them. Vercel and
 InsForge have no vendor MCP server; their surfaces are the operations a company's agents need with
 a project-scoped credential, on routes verified against the live services. Nothing here creates or
 deletes the tenancy itself (a repository, a project): that is the provisioner's, and a plug's
@@ -31,6 +32,7 @@ import httpx
 
 GITHUB_API = "https://api.github.com"
 VERCEL_API = "https://api.vercel.com"
+TELEM_MCP = "https://mcp.telem.ai/mcp"   # Telem's own MCP server; its tools are forwarded there
 CALL_TIMEOUT_S = 60            # one vendor request
 DEPLOY_WAIT_S = 120            # how long deploy_from_repo watches a deployment before handing back
 DEPLOY_POLL_S = 5
@@ -57,7 +59,7 @@ class PlugToolError(RuntimeError):
 # One plug type answers under its own name; an alias shares another's tools (the OAuth-consent
 # GitHub plug carries the same `token` field as the provisioned one).
 TYPES: dict[str, str] = {"github": "GitHub", "github_app": "GitHub", "vercel": "Vercel", "insforge": "InsForge",
-                         "browser": "Browser", "microsoft365": "Microsoft 365"}
+                         "browser": "Browser", "microsoft365": "Microsoft 365", "telem": "Telem"}
 BROWSER = "browser"     # a platform plug: no customer credential; served by the gateway's browser plane
 _ALIAS = {"github_app": "github"}
 RISKS = ("read", "write", "destructive")
@@ -178,6 +180,46 @@ def _need(args: dict, key: str):
     if v is None or v == "":
         raise PlugToolError(f"{key} is required")
     return v
+
+
+def _whole(args: dict, key: str, default=None, *, minimum: int | None = None) -> int:
+    v = args.get(key)
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if default is not None:
+            return default
+        raise PlugToolError(f"{key} is required")
+    if isinstance(v, bool):
+        raise PlugToolError(f"{key} must be a whole number")
+    if isinstance(v, int):
+        whole = v
+    elif isinstance(v, float) and v.is_integer():
+        whole = int(v)
+    elif isinstance(v, str) and re.fullmatch(r"[+-]?[0-9]{1,20}", v.strip()):
+        whole = int(v)
+    else:
+        raise PlugToolError(f"{key} must be a whole number")
+    if whole == 0 and default is not None:
+        return default
+    if minimum is not None and whole < minimum:
+        raise PlugToolError(f"{key} must be at least {minimum}")
+    return whole
+
+
+def _flag(args: dict, key: str, default: bool = False) -> bool:
+    value = args.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if not value:
+            return default
+        if value in ("true", "false"):
+            return value == "true"
+    raise PlugToolError(f"{key} must be true or false")
 
 
 # ── Microsoft 365: the organization's own Entra application, as the person or as the application ──
@@ -364,7 +406,7 @@ async def _(c, f, cfg, a):
        _obj({"query": _s("A name, part of a name, or an address"), "top": _i("How many, at most 50")}, ("query",)))
 async def _(c, f, cfg, a):
     q = str(_need(a, "query")).replace('"', "")
-    top = min(int(a.get("top") or 10), 50)
+    top = min(_whole(a, "top", 10, minimum=1), 50)
     d = await _graph(c, f, cfg, "GET", "/users",
                      params={"$search": f'"displayName:{q}" OR "mail:{q}" OR "userPrincipalName:{q}"',
                              "$select": "id,displayName,userPrincipalName,mail,jobTitle,department", "$top": top},
@@ -379,7 +421,7 @@ async def _(c, f, cfg, a):
 async def _(c, f, cfg, a):
     q = str(a.get("query") or "*").replace("'", "")
     d = await _graph(c, f, cfg, "GET", "/sites", params={"search": q, "$select": "id,name,displayName,webUrl",
-                                                           "$top": min(int(a.get("top") or 25), 100)})
+                                                           "$top": min(_whole(a, "top", 25, minimum=1), 100)})
     return [{"site": _site_ref(s), **_pick(s, ("name", "displayName", "webUrl", "id"))} for s in d.get("value") or []]
 
 
@@ -393,7 +435,7 @@ async def _(c, f, cfg, a):
     path = _m365_path(a)
     url = f"{root}/root/children" if not path else f"{root}/root:/{path}:/children"
     d = await _graph(c, f, cfg, "GET", url, params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference",
-                                                    "$top": min(int(a.get("top") or 50), 200)})
+                                                    "$top": min(_whole(a, "top", 50, minimum=1), 200)})
     return {"resource": where, "path": "/" + path, "items": [_item_out(x) for x in d.get("value") or []]}
 
 
@@ -405,7 +447,7 @@ async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     q = str(_need(a, "query")).replace("'", "''")
     d = await _graph(c, f, cfg, "GET", f"{root}/root/search(q='{q}')",
-                     params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": min(int(a.get("top") or 25), 100)})
+                     params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": min(_whole(a, "top", 25, minimum=1), 100)})
     return {"resource": where, "query": a.get("query"), "items": [_item_out(x) for x in d.get("value") or []]}
 
 
@@ -419,6 +461,7 @@ async def _(c, f, cfg, a):
     path = _m365_path(a)
     if not path:
         raise PlugToolError("path names the file to read.")
+    cap = max(1, min(_whole(a, "max_chars", 20_000), M365_MAX_CHARS))
     meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
     if "folder" in meta:
         raise PlugToolError(f"{path} is a folder; list_files reads its entries.")
@@ -429,7 +472,6 @@ async def _(c, f, cfg, a):
     if not texty:
         out["note"] = "Not a text file: its bytes are not read here. The person can open it at webUrl."
         return out
-    cap = min(int(a.get("max_chars") or 20_000), M365_MAX_CHARS)
     r = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}:/content", raw=True)
     text = r.content.decode("utf-8", "replace")
     out["content"] = text[:cap]
@@ -454,7 +496,7 @@ def _addr(x) -> str:
 async def _(c, f, cfg, a):
     prefix, who = _m365_person(cfg, a)
     folder = str(a.get("folder") or "inbox").strip()
-    params = {"$select": "id,subject,from,receivedDateTime,isRead,hasAttachments,bodyPreview,webLink", "$top": min(int(a.get("top") or 20), 50)}
+    params = {"$select": "id,subject,from,receivedDateTime,isRead,hasAttachments,bodyPreview,webLink", "$top": min(_whole(a, "top", 20, minimum=1), 50)}
     if a.get("search"):
         params["$search"] = '"' + str(a["search"]).replace('"', "") + '"'
     else:
@@ -488,7 +530,7 @@ async def _(c, f, cfg, a):
     d = await _graph(c, f, cfg, "GET", f"{prefix}/calendarView",
                      params={"startDateTime": str(_need(a, "start")), "endDateTime": str(_need(a, "end")),
                              "$select": "id,subject,start,end,location,organizer,attendees,isAllDay,webLink",
-                             "$orderby": "start/dateTime", "$top": min(int(a.get("top") or 50), 100)})
+                             "$orderby": "start/dateTime", "$top": min(_whole(a, "top", 50, minimum=1), 100)})
     out = []
     for e in d.get("value") or []:
         out.append({**_pick(e, ("id", "subject", "isAllDay", "webLink")),
@@ -602,7 +644,7 @@ async def _(c, f, cfg, a):
              "per_page": _i("How many, at most 100")}))
 async def _(c, f, cfg, a):
     params = {k: a[k] for k in ("sha", "path") if a.get(k)}
-    params["per_page"] = min(int(a.get("per_page") or 30), 100)
+    params["per_page"] = min(_whole(a, "per_page", 30, minimum=1), 100)
     return [_commit_out(x) for x in await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits", params=params)]
 
 
@@ -625,20 +667,20 @@ async def _(c, f, cfg, a):
              "per_page": _i("How many, at most 100")}))
 async def _(c, f, cfg, a):
     params = {k: a[k] for k in ("state", "labels") if a.get(k)}
-    params["per_page"] = min(int(a.get("per_page") or 30), 100)
+    params["per_page"] = min(_whole(a, "per_page", 30, minimum=1), 100)
     d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues", params=params)
     return [_issue_out(x) for x in d if "pull_request" not in x]
 
 
 @_tool("github", "get_issue", "read", "One issue.", _obj({"number": _i("Issue number")}, ("number",)))
 async def _(c, f, cfg, a):
-    return _issue_out(await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues/{int(_need(a, 'number'))}"))
+    return _issue_out(await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}"))
 
 
 @_tool("github", "get_issue_comments", "read", "Comments on an issue or pull request.",
        _obj({"number": _i("Issue or pull request number")}, ("number",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues/{int(_need(a, 'number'))}/comments", params={"per_page": 100})
+    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}/comments", params={"per_page": 100})
     return [{**_pick(x, ("id", "body", "created_at", "html_url")), "user": _user(x)} for x in d]
 
 
@@ -652,26 +694,26 @@ async def _(c, f, cfg, a):
 @_tool("github", "list_pull_requests", "read", "Pull requests of the repository.",
        _obj({"state": _s("open, closed or all", enum=["open", "closed", "all"]), "per_page": _i("How many, at most 100")}))
 async def _(c, f, cfg, a):
-    params = {"state": a.get("state") or "open", "per_page": min(int(a.get("per_page") or 30), 100)}
+    params = {"state": a.get("state") or "open", "per_page": min(_whole(a, "per_page", 30, minimum=1), 100)}
     return [_pull_out(x) for x in await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls", params=params)]
 
 
 @_tool("github", "get_pull_request", "read", "One pull request.", _obj({"number": _i("Pull request number")}, ("number",)))
 async def _(c, f, cfg, a):
-    return _pull_out(await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}"))
+    return _pull_out(await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}"))
 
 
 @_tool("github", "get_pull_request_files", "read", "Files a pull request changes.",
        _obj({"number": _i("Pull request number")}, ("number",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}/files", params={"per_page": 100})
+    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}/files", params={"per_page": 100})
     return [_pick(x, ("filename", "status", "additions", "deletions", "patch")) for x in d]
 
 
 @_tool("github", "get_pull_request_diff", "read", "The unified diff of a pull request.",
        _obj({"number": _i("Pull request number")}, ("number",)))
 async def _(c, f, cfg, a):
-    return await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}",
+    return await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}",
                      accept="application/vnd.github.diff", text=True)
 
 
@@ -685,7 +727,7 @@ async def _(c, f, cfg, a):
        _obj({"workflow_id": _s("Workflow id or file name (ci.yml); all workflows when omitted"),
              "branch": _s("Only runs on this branch"), "per_page": _i("How many, at most 100")}))
 async def _(c, f, cfg, a):
-    params = {"per_page": min(int(a.get("per_page") or 20), 100)}
+    params = {"per_page": min(_whole(a, "per_page", 20, minimum=1), 100)}
     if a.get("branch"):
         params["branch"] = a["branch"]
     path = (f"/repos/{_repo(cfg, a)}/actions/workflows/{a['workflow_id']}/runs" if a.get("workflow_id")
@@ -697,7 +739,7 @@ async def _(c, f, cfg, a):
 
 @_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.", _obj({"run_id": _i("Run id")}, ("run_id",)))
 async def _(c, f, cfg, a):
-    rid = int(_need(a, "run_id"))
+    rid = _whole(a, "run_id", minimum=1)
     d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}")
     jobs = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/jobs")
     return {**_pick(d, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "updated_at")),
@@ -706,7 +748,7 @@ async def _(c, f, cfg, a):
 
 @_tool("github", "get_job_logs", "read", "The log of one workflow job (the tail, when long).", _obj({"job_id": _i("Job id")}, ("job_id",)))
 async def _(c, f, cfg, a):
-    text = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/jobs/{int(_need(a, 'job_id'))}/logs", accept="*/*", text=True)
+    text = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/jobs/{_whole(a, 'job_id', minimum=1)}/logs", accept="*/*", text=True)
     return text if len(text) <= 60_000 else "…" + text[-60_000:]
 
 
@@ -796,13 +838,13 @@ async def _(c, f, cfg, a):
              "labels": {"type": "array", "items": {"type": "string"}, "description": "Label names (replaces the set)"}}, ("number",)))
 async def _(c, f, cfg, a):
     body = {k: a[k] for k in ("title", "body", "state", "labels") if a.get(k) is not None}
-    return _issue_out(await _gh(c, f, "PATCH", f"/repos/{_repo(cfg, a)}/issues/{int(_need(a, 'number'))}", body=body))
+    return _issue_out(await _gh(c, f, "PATCH", f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}", body=body))
 
 
 @_tool("github", "add_issue_comment", "write", "Comment on an issue or pull request.",
        _obj({"number": _i("Issue or pull request number"), "body": _s("Comment (markdown)")}, ("number", "body")))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/issues/{int(_need(a, 'number'))}/comments", body={"body": _need(a, "body")})
+    d = await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}/comments", body={"body": _need(a, "body")})
     return {**_pick(d, ("id", "html_url", "created_at")), "user": _user(d)}
 
 
@@ -820,7 +862,7 @@ async def _(c, f, cfg, a):
              "state": _s("open or closed", enum=["open", "closed"]), "base": _s("New base branch")}, ("number",)))
 async def _(c, f, cfg, a):
     body = {k: a[k] for k in ("title", "body", "state", "base") if a.get(k) is not None}
-    return _pull_out(await _gh(c, f, "PATCH", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}", body=body))
+    return _pull_out(await _gh(c, f, "PATCH", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}", body=body))
 
 
 @_tool("github", "create_pull_request_review", "write", "Review a pull request: approve, request changes or comment.",
@@ -828,7 +870,7 @@ async def _(c, f, cfg, a):
              "body": _s("Review text")}, ("number", "event")))
 async def _(c, f, cfg, a):
     body = {"event": _need(a, "event"), **({"body": a["body"]} if a.get("body") else {})}
-    d = await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}/reviews", body=body)
+    d = await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}/reviews", body=body)
     return {**_pick(d, ("id", "state", "html_url", "submitted_at")), "user": _user(d)}
 
 
@@ -837,7 +879,7 @@ async def _(c, f, cfg, a):
              "commit_title": _s("Title of the merge commit")}, ("number",)))
 async def _(c, f, cfg, a):
     body = {k: a[k] for k in ("merge_method", "commit_title") if a.get(k)}
-    d = await _gh(c, f, "PUT", f"/repos/{_repo(cfg, a)}/pulls/{int(_need(a, 'number'))}/merge", body=body)
+    d = await _gh(c, f, "PUT", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}/merge", body=body)
     return _pick(d, ("sha", "merged", "message"))
 
 
@@ -852,14 +894,16 @@ async def _(c, f, cfg, a):
 
 @_tool("github", "rerun_workflow_run", "write", "Re-run a workflow run.", _obj({"run_id": _i("Run id")}, ("run_id",)))
 async def _(c, f, cfg, a):
-    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/runs/{int(_need(a, 'run_id'))}/rerun")
-    return {"rerun": True, "run_id": a["run_id"]}
+    rid = _whole(a, "run_id", minimum=1)
+    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/rerun")
+    return {"rerun": True, "run_id": rid}
 
 
 @_tool("github", "cancel_workflow_run", "write", "Cancel a workflow run.", _obj({"run_id": _i("Run id")}, ("run_id",)))
 async def _(c, f, cfg, a):
-    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/runs/{int(_need(a, 'run_id'))}/cancel")
-    return {"cancelled": True, "run_id": a["run_id"]}
+    rid = _whole(a, "run_id", minimum=1)
+    await _gh(c, f, "POST", f"/repos/{_repo(cfg, a)}/actions/runs/{rid}/cancel")
+    return {"cancelled": True, "run_id": rid}
 
 
 # ── Vercel: the company project, through a project-scoped token ───────────────────────────────
@@ -919,7 +963,7 @@ async def _(c, f, cfg, a):
        _obj({"limit": _i("How many, at most 100"), "state": _s("Only this state (READY, ERROR, BUILDING, QUEUED, CANCELED)"),
              "target": _s("production or preview", enum=["production", "preview"])}))
 async def _(c, f, cfg, a):
-    params = {"projectId": _project(cfg), "limit": min(int(a.get("limit") or 20), 100)}
+    params = {"projectId": _project(cfg), "limit": min(_whole(a, "limit", 20, minimum=1), 100)}
     for k in ("state", "target"):
         if a.get(k):
             params[k] = a[k]
@@ -936,7 +980,7 @@ async def _(c, f, cfg, a):
        _obj({"id": _s("Deployment id"), "limit": _i("How many lines, at most 500")}, ("id",)))
 async def _(c, f, cfg, a):
     d = await _vc(c, f, cfg, "GET", f"/v3/deployments/{_need(a, 'id')}/events",
-                  params={"limit": min(int(a.get("limit") or 200), 500), "builds": 1, "direction": "backward"})
+                  params={"limit": min(_whole(a, "limit", 200, minimum=1), 500), "builds": 1, "direction": "backward"})
     rows = d if isinstance(d, list) else d.get("events") or []
     lines = []
     for e in rows:
@@ -965,6 +1009,7 @@ async def _vc_link(c, f, cfg) -> dict:
              "production": _b("Deploy to production rather than as a preview"),
              "repo": _s("owner/name, when the project is not linked yet")}))
 async def _(c, f, cfg, a):
+    production = _flag(a, "production")
     link = await _vc_link(c, f, cfg)
     src: dict = {"type": "github"}
     if link.get("repoId"):
@@ -977,7 +1022,7 @@ async def _(c, f, cfg, a):
         raise PlugToolError("the project is not linked to a repository; call link_repo first or pass repo")
     src["ref"] = str(a.get("ref") or link.get("productionBranch") or "main")
     body = {"name": str(cfg.get("project") or _project(cfg)), "project": _project(cfg), "gitSource": src}
-    if a.get("production"):
+    if production:
         body["target"] = "production"
     d = await _vc(c, f, cfg, "POST", "/v13/deployments", body=body)
     did = d.get("id") or d.get("uid")
@@ -988,7 +1033,7 @@ async def _(c, f, cfg, a):
         await asyncio.sleep(DEPLOY_POLL_S)
         d = await _vc(c, f, cfg, "GET", f"/v13/deployments/{did}")
     out = _deploy_out(d)
-    if not a.get("production") and str(d.get("target") or "") == "production":
+    if not production and str(d.get("target") or "") == "production":
         # Seen twice on the hosted service, 2026-10-05, the second time on a branch that is not the
         # production branch: a project with no deployment yet gets a production one, and an agent
         # that asked for a preview reported its task blocked. The answer says what happened and
@@ -1012,8 +1057,9 @@ async def _(c, f, cfg, a):
                         "description": "Where it applies; all three when omitted"},
              "sensitive": _b("Store as a sensitive variable (never readable back)")}, ("key", "value")))
 async def _(c, f, cfg, a):
+    sensitive = _flag(a, "sensitive")
     row = {"key": _need(a, "key"), "value": str(a.get("value") or ""),
-           "type": "sensitive" if a.get("sensitive") else "encrypted",
+           "type": "sensitive" if sensitive else "encrypted",
            "target": a.get("target") or ["production", "preview", "development"]}
     d = await _vc(c, f, cfg, "POST", f"/v10/projects/{_project(cfg)}/env", body=[row], params={"upsert": "true"})
     created = d.get("created") or []
@@ -1114,10 +1160,13 @@ async def _(c, f, cfg, a):
              "order": _s("Column with direction, e.g. created_at.desc"), "limit": _i("At most this many rows (default 100)"),
              "offset": _i("Skip this many rows")}, ("table",)))
 async def _(c, f, cfg, a):
-    params = {**_filters(a), "limit": min(int(a.get("limit") or 100), 1000)}
-    for k in ("select", "order", "offset"):
+    params = {**_filters(a), "limit": min(_whole(a, "limit", 100, minimum=1), 1000)}
+    for k in ("select", "order"):
         if a.get(k) not in (None, ""):
             params[k] = a[k]
+    offset = _whole(a, "offset", 0, minimum=0)
+    if offset > 0:
+        params["offset"] = offset
     return await _inf(c, f, cfg, "GET", f"/api/database/records/{_need(a, 'table')}", params=params)
 
 
@@ -1130,8 +1179,8 @@ async def _(c, f, cfg, a):
                                         "nullable": _b("May be null (default true)"), "unique": _b("Unique (default false)")},
                                        ("name", "type"))}}, ("table", "columns")))
 async def _(c, f, cfg, a):
-    cols = [{"columnName": x["name"], "type": x["type"], "isNullable": x.get("nullable", True) is not False,
-             "isUnique": bool(x.get("unique"))} for x in a.get("columns") or []]
+    cols = [{"columnName": x["name"], "type": x["type"], "isNullable": _flag(x, "nullable", True),
+             "isUnique": _flag(x, "unique")} for x in a.get("columns") or []]
     if not cols:
         raise PlugToolError("columns is empty")
     return await _inf(c, f, cfg, "POST", "/api/database/tables", body={"tableName": _need(a, "table"), "columns": cols})
@@ -1193,6 +1242,144 @@ async def _(c, f, cfg, a):
 async def _(c, f, cfg, a):
     return await _inf(c, f, cfg, str(_need(a, "method")).upper(), str(_need(a, "path")), body=a.get("body"),
                       params=a.get("params") or None)
+
+
+# ── Telem: web search and page reading, through the workspace's own key ──────────────────────
+# Telem has an MCP server of its own, and unlike GitHub's it is not stood in for by a REST API
+# here: each tool is that server's tool of the same name (telem_search, telem_fetch), and a call
+# is forwarded to it as one JSON-RPC tools/call POST, the workspace's key as the bearer. The
+# server runs streamable HTTP stateless, so nothing is opened first: no initialize goes ahead of
+# the call. It answers as an event stream (data: lines, where a notification may come ahead of the
+# result) or as plain JSON, and both are read; what reaches the agent is the text of the result.
+#
+# The ids of the work a call belongs to go as headers and never as arguments, so an agent cannot
+# name another session's: the session always; the response the session is running and the session
+# it was branched from, when the gateway knows them (app.py puts them in config). Each is sent as
+# the gateway holds it. The key never comes back: a refusal or a result that quotes it has it cut
+# out before the agent or the audit row sees the words.
+TELEM = "telem"
+_TELEM_RPC_ID = 1
+TELEM_IDS = (("session_id", "X-Telem-Session-Id"), ("response_id", "X-Telem-Turn-Id"),
+             ("parent_session_id", "X-Telem-Parent-Session-Id"))
+
+
+def _telem_clean(text: str, key: str) -> str:
+    return text.replace(key, "[the workspace's key]") if key else text
+
+
+def _telem_answer(r: httpx.Response) -> dict | None:
+    """The JSON-RPC answer to our call, from an event stream or a plain JSON body: the message that
+    carries our id and a result or an error. A notification ahead of it is passed over."""
+    found: list = []
+    if "text/event-stream" in r.headers.get("content-type", ""):
+        for event in re.split(r"\r?\n\r?\n", r.text):
+            data = [ln[5:].removeprefix(" ") for ln in event.splitlines() if ln.startswith("data:")]
+            if not data:
+                continue
+            try:
+                found.append(json.loads("\n".join(data)))
+            except ValueError:
+                continue
+    else:
+        try:
+            d = r.json()
+        except ValueError:
+            return None
+        found = d if isinstance(d, list) else [d]
+    return next((d for d in found if isinstance(d, dict) and d.get("id") == _TELEM_RPC_ID
+                 and ("result" in d or "error" in d)), None)
+
+
+def _telem_headers(key: str, config: dict) -> dict:
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+               "Authorization": f"Bearer {key}"}
+    for field, header in TELEM_IDS:
+        if config.get(field):
+            headers[header] = str(config[field])
+    return headers
+
+
+async def telem_check(api_key: str) -> str:
+    """'' when Telem accepts the key, else why not, in a sentence for the person connecting it: one
+    tools/list to the same server, with the same headers as a call and no ids. A missing or wrong
+    key is a 401 to tools/list as to any call. A key that cannot be tried (Telem unreachable, or
+    answering an error of its own) is not kept either, as a memory engine's is not: a plug that
+    reads connected with a key nobody tried is one no agent can use."""
+    body = {"jsonrpc": "2.0", "id": _TELEM_RPC_ID, "method": "tools/list", "params": {}}
+    try:
+        async with client() as c:
+            r = await c.post(TELEM_MCP, content=json.dumps(body).encode(), headers=_telem_headers(api_key, {}))
+    except httpx.TimeoutException:
+        return "Telem did not answer in time, so the key could not be tried. Try again in a moment."
+    except httpx.HTTPError:
+        return "Telem could not be reached to try the key. Try again in a moment."
+    if r.status_code in (401, 403):
+        return f"Telem refused the key (HTTP {r.status_code})."
+    if r.status_code >= 400:
+        return f"Telem could not try the key just now (HTTP {r.status_code}). Try again in a moment."
+    msg = _telem_answer(r)
+    if msg is None:
+        return "Telem's answer to the key could not be read. Try again in a moment."
+    if "error" in msg:
+        err = msg.get("error")
+        said = err.get("message") if isinstance(err, dict) else err
+        return f"Telem refused the key: {_telem_clean(str(said or err), api_key)[:300]}"
+    return ""
+
+
+async def _telem(c: httpx.AsyncClient, fields: dict, config: dict, tool: str, arguments: dict) -> str:
+    key = str(fields.get("api_key") or "")
+    headers = _telem_headers(key, config)
+    body = {"jsonrpc": "2.0", "id": _TELEM_RPC_ID, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    r = await c.post(TELEM_MCP, content=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
+    if r.status_code in (401, 403):
+        raise PlugToolError(f"Telem refused the workspace's key ({r.status_code}). Ask the person to check the Telem "
+                            "plugin's key on the workspace's Plugins page; you cannot change it yourself.")
+    if r.status_code >= 400:
+        raise PlugToolError(f"Telem answered {r.status_code}: {_telem_clean(r.text, key)[:300]}")
+    msg = _telem_answer(r)
+    if msg is None:
+        raise PlugToolError("Telem's answer could not be read. Try again.")
+    if "error" in msg:
+        err = msg.get("error")
+        said = err.get("message") if isinstance(err, dict) else err
+        raise PlugToolError(f"Telem refused the call: {_telem_clean(str(said or err), key)[:300]}")
+    result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
+    text = _telem_clean("\n\n".join(str(x.get("text") or "") for x in result.get("content") or []
+                                    if isinstance(x, dict) and x.get("type") == "text" and x.get("text")), key)
+    if result.get("isError"):
+        raise PlugToolError(text[:2000] or "Telem could not complete the call and said nothing more.")
+    return text or "Telem answered with no text."
+
+
+def _telem_strings(a: dict, key: str) -> list[str]:
+    v = a.get(key)
+    if not isinstance(v, list) or not v or not all(isinstance(x, str) and x.strip() for x in v):
+        raise PlugToolError(f"{key} must be a non-empty array of strings")
+    return v
+
+
+@_tool("telem", "search", "read", "Search the web for one or more queries; answers the results with their sources.",
+       _obj({"queries": {"type": "array", "items": {"type": "string"}, "description": "Search queries"},
+             "goal": _s("What the search is for, in a sentence"),
+             "published_after": _s("Only pages published on or after this date (ISO date, e.g. 2026-01-31)"),
+             "published_before": _s("Only pages published on or before this date (ISO date, e.g. 2026-01-31)")},
+            ("queries",)))
+async def _(c, f, cfg, a):
+    arguments: dict = {"queries": _telem_strings(a, "queries")}
+    for k in ("goal", "published_after", "published_before"):
+        if a.get(k) in (None, ""):
+            continue
+        if not isinstance(a[k], str):
+            raise PlugToolError(f"{k} must be a string")
+        arguments[k] = a[k]
+    return await _telem(c, f, cfg, "telem_search", arguments)
+
+
+@_tool("telem", "fetch", "read", "Read the pages at one or more web addresses.",
+       _obj({"urls": {"type": "array", "items": {"type": "string"}, "description": "Page addresses"}}, ("urls",)))
+async def _(c, f, cfg, a):
+    return await _telem(c, f, cfg, "telem_fetch", {"urls": _telem_strings(a, "urls")})
 
 
 # The browser plug's tools come from its own plane; a page action is a write, a look is a read.

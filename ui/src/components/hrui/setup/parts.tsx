@@ -1,6 +1,6 @@
 'use client';
 // The setup page's shared pieces (docs/uxuidesign/console-91, agentHead / towerHtml / sideTog): the
-// one bar on top (back, name, what it runs, the setup's actions, Tasks · Settings at its right end) and
+// one bar on top (back, name, what it runs, the setup's actions, Tasks · Settings · Publish at its right end) and
 // the Agent stack column beside the work, its 56 px head on the same line as every other column's.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import { tabKeys } from '../tabKeys';
 import { ago, healthOf, type SetupRow } from '../setups';
 import { SkLine } from '../Skel';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
+import { oobById, oobDefaultModel, useModelCatalogRead } from '@/lib/harness';
 import { liveTower, runningNames } from './stackLive';
 import { recordNames } from './setupParts';
 import type { LayerKey } from './settingsModel';
@@ -18,16 +19,21 @@ import { OVERLAY_MAX, readFold, stackOff, STACK_KEY, toggled, writeFold, type Fo
 import { DeployCloud } from './DeployCloud';
 import { Markup } from '../Markup';
 
-export type SetupTab = 'tasks' | 'settings';
-const SETUP_TABS: readonly SetupTab[] = ['tasks', 'settings'];
+export type SetupTab = 'tasks' | 'settings' | 'publish';
+const SETUP_TABS: readonly SetupTab[] = ['tasks', 'settings', 'publish'];
+/** The tab an address's ?tab= opens: Settings or Publish by name; anything else is Tasks. */
+export function tabOf(raw: string | null): SetupTab {
+  return raw === 'settings' || raw === 'publish' ? raw : 'tasks';
+}
 
-// the tabs' icons (the hosted console's setup page redesign): Tasks a list, Settings a gear; the building page's bar draws
-// the same (start/BuildPage: one bar for a setup, before it exists and after)
+// the tabs' icons (the hosted console's setup page redesign): Tasks a list, Settings a gear, Publish a rocket; the
+// building page's bar draws the same (start/BuildPage: one bar for a setup, before it exists and after)
 const TAB_SVG = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 export const TASKS_IC = <svg {...TAB_SVG}><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></svg>;
 export const SETTINGS_IC = <svg {...TAB_SVG}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 // the bar's action as an icon, on a phone: Connect your app (a plug)
 const PLUG_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" /></svg>;
+export const PUBLISH_IC = <svg {...TAB_SVG}><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" /><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" /><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" /><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /></svg>;
 /** The design's BACK_IC: a chevron pointing left (the bar's back, a task's back on a phone). */
 export const BACK_IC = <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>;
 
@@ -44,16 +50,21 @@ export function HealthPill({ r }: { r: SetupRow }) {
 
 /** The setup page's one bar (agentHead, as the hosted console's setup page redesign draws it): back to
  *  Harness Studio; the name on the first line, its agent harness and model on the second (the Harness ID
- *  is the first row of Settings › Agent harness); the setup's two actions, Deploy to Cloud
- *  (DeployCloud.tsx) and Connect your app; and Tasks · Settings at the bar's right end, each with its
- *  icon, where the building page's bar draws them too. */
+ *  is the first row of Settings › Agent harness; while a task is open, the model is its latest turn's or call's,
+ *  `taskModel`, the one its replies' lines name); the setup's actions, Deploy to Cloud (DeployCloud.tsx) and
+ *  Connect your app (a voice setup is called from its task, where the composer would be: call/CallBar.tsx); and
+ *  Tasks · Settings · Publish at the bar's right end, each with its icon, where the building page's bar
+ *  draws them too. Publish is where a chat app reaches it (setup/Publish.tsx). */
 // A tab chosen with the keyboard keeps the keyboard on it. The page changes its address for the new tab and
 // draws the bar again, often as a new tree, so the focus tabKeys gave the new tab was lost to the page body
 // (audit, 10-21): the bar that draws next puts it back on the selected tab.
 let refocusTab = false;
 
-export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
-  r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void; onSetUpApp: () => void; dirty?: boolean;
+export function AgentHead({ r, tab, onTab, onSetUpApp, dirty, taskModel }: {
+  r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void; onSetUpApp: () => void;
+  dirty?: boolean;
+  /** the open task's model, its latest turn's or call's ('' with no task open, or none run yet: the setup's own) */
+  taskModel?: string;
 }) {
   const logo = harnessLogoSrc(r.h.base);
   const tabsRef = useRef<HTMLDivElement | null>(null);
@@ -62,13 +73,13 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
     refocusTab = false;
     tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }, [tab]);
-  const model = r.h.defaultModel || '';
+  const model = taskModel || r.h.defaultModel || '';
   const tb = (k: SetupTab, icon: React.ReactNode, label: React.ReactNode) => (
     <button type="button" role="tab" aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} className={tab === k ? 'on' : ''} onClick={() => onTab(k)}>{icon}{label}</button>
   );
-  const act = (label: string, icon: React.ReactNode, onClick?: () => void, primary = false) => (
+  const act = (label: string, icon: React.ReactNode, onClick?: () => void, primary = false, testId?: string) => (
     <button type="button" className={`btn small ag-act${primary ? ' primary' : ''}`} aria-label={label} title={label}
-      onClick={onClick}>{icon}<span className="ag-act-l">{label}</span></button>
+      data-testid={testId} onClick={onClick}>{icon}<span className="ag-act-l">{label}</span></button>
   );
   return (
     <header className="ag-bar ag-rt">
@@ -85,16 +96,16 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, dirty }: {
         </div>
       </div>
       <div className="ag-right">
-        {/* the setup's two actions: where it runs (Deploy to Cloud), and connecting your app to it
-            (Connect your app, the primary one). They sit before the tabs, so Tasks · Settings keep the
-            bar's right end. On a phone each folds to its icon (its words stay its name and tooltip),
-            so the setup's name keeps the row */}
+        {/* the setup's actions: where it runs (Deploy to Cloud), and connecting your app to it (Connect
+            your app, the primary one). They sit before the tabs, so the tabs keep the bar's right end. On a
+            phone each folds to its icon (its words stay its name and tooltip), so the setup's name keeps the row */}
         <DeployCloud id={r.h.id} name={r.h.name} />
         {act('Connect your app', PLUG_IC, onSetUpApp, true)}
       </div>
       <div ref={tabsRef} className="tabs inline ag-tabs" role="tablist" onKeyDown={(e) => tabKeys(e, SETUP_TABS, tab, (k) => { refocusTab = true; onTab(k); })}>
         {tb('tasks', TASKS_IC, 'Tasks')}
         {tb('settings', SETTINGS_IC, <>Settings{dirty ? <i className="dirty-dot" role="img" aria-label="Unsaved changes" /> : null}</>)}
+        {tb('publish', PUBLISH_IC, 'Publish')}
       </div>
     </header>
   );
@@ -161,14 +172,23 @@ const PART_FAM: Record<string, string> = { plugin: 'plugin', skill: 'skill', mcp
  *  `off` and `onToggle`: folded or open, as the page decides (sideTog); `focus`: beside Settings,
  *  the open layer, whose brick stays solid while the rest step back (setSide).
  *  While a new setup is being set up (start/build.ts): `now` is the status line the save says
- *  ("Saving · your setup"), and `drops` the bricks landing as each save answers. */
-export function StackPanel({ r, live, off, onToggle, focus, now, drops }: {
+ *  ("Saving · your setup"), and `drops` the bricks landing as each save answers.
+ *  `taskModel`: beside an open task, its latest turn's or call's model, which the model brick and the Model row
+ *  name instead of the setup's own, as the bar does. */
+export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskModel }: {
   r: SetupRow; live?: string[] | null;
   off: boolean; onToggle: () => void; focus?: LayerKey;
   now?: React.ReactNode; drops?: Drops | null;
+  taskModel?: string;
 }) {
   const memories = useHarnessMemories(r.h.id);
-  const set = memories ? withMemories(r.tower, memories.length) : r.tower;
+  const own = taskModel ? { ...r.tower, model: taskModel } : r.tower;
+  const set = memories ? withMemories(own, memories.length) : own;
+  const model = taskModel || r.h.defaultModel;
+  // a setup with no model of its own runs on its harness's default: the Model row names it ("gpt-realtime-2.1 ·
+  // default"), as the task's bar and Settings do in their longer words, which the row's width would cut
+  useModelCatalogRead();
+  const harnessDefault = model ? '' : oobDefaultModel(oobById(r.h.base));
   const tower = live ? liveTower(set, live) : set;
   const st = tower.st;
   const built = LAYERS.filter((L) => st[L.key] === 'built' || st[L.key] === 'run').length;
@@ -224,7 +244,8 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops }: {
       <div className="zones">
         {zr('run', 'HarnessRouter', st.backend === 'run' ? 'Running a task' : `Included · ${subsOn} parts`, st.backend === 'run' ? 'run' : '', 'backend')}
         {zr('you', 'Agent harness', r.baseName ? <>{logo ? <img className="h-logo" src={logo} alt="" /> : null}{r.baseName}</> : 'Not chosen yet', '', 'b-runtime')}
-        {zr('mdl', 'Model', r.h.defaultModel ? <span className="mono">{r.h.defaultModel}</span> : 'Harness default', '', 'model')}
+        {zr('mdl', 'Model', model ? <span className="mono">{model}</span>
+          : harnessDefault ? <><span className="mono">{harnessDefault}</span> · default</> : 'Harness default', '', 'model')}
       </div>
     </aside>
   );

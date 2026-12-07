@@ -23,9 +23,13 @@
 // The builder and every setup run on this instance's own model keys: with no key that runs a model,
 // the line under the box says to connect one, and Save waits (the hosted console's request check and
 // free requests are not part of this edition).
+//
+// The Realtime base is a harness you talk to by voice (its tasks are calls: call/CallBar.tsx). The list offers it
+// only where this instance takes calls (GET /v1/bases `voiceCalls`), says what it is for in a few words, and Auto
+// never picks it (the server's composer does not either).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
-import { offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { isVoiceBase, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
@@ -39,6 +43,7 @@ import { DEMOS, baseName, demoPick, runnableModels } from './start/demos';
 import { Handoff } from './start/Handoff';
 import { tooShort } from './start/names';
 import { useHtml } from './Markup';
+import { useVoiceCalls } from './call/voiceCall';
 
 export interface NewSetupPre { job?: string; demo?: number }
 
@@ -74,7 +79,9 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const bases = basesRead.value;
   const catalog = catalogRead.value;
   const providers = useModelProviders();
-  const offered = offeredOob(bases);
+  // the voice base where this instance takes calls; until it is known, not offered (nothing appears to be taken back)
+  const calls = useVoiceCalls();
+  const offered = offeredOob(bases).filter((o) => !isVoiceBase(o.id) || calls === true);
   const demo = pre?.demo != null && DEMOS[pre.demo] ? pre.demo : null;
   const [job, setJob] = useState(() => (demo != null ? DEMOS[demo].instr : pre?.job || ''));
   // Auto unless a demo names its pair; a demo's model lands with the catalog
@@ -127,7 +134,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const hAuto = h === AUTO, mAuto = m === AUTO;
   const hName = h && !hAuto ? baseName(h, bases) : '';
   // the harnesses Auto may pick, as the server's composer reads them
-  const autoBases = useMemo(() => offeredOob(bases).filter((o) => bases?.[o.id]?.takesSkills !== false && !OWN_TOKEN_ONLY.includes(o.id)).map((o) => o.id), [bases]);
+  const autoBases = useMemo(() => offeredOob(bases).filter((o) => bases?.[o.id]?.takesSkills !== false && !OWN_TOKEN_ONLY.includes(o.id) && !isVoiceBase(o.id)).map((o) => o.id), [bases]);
   // the models on offer: the harness's own, or with the harness on Auto every model one of Auto's harnesses runs
   const models = useMemo(() => {
     if (!catalog) return [];

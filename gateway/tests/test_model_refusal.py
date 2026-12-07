@@ -2,6 +2,7 @@
 default and the run billed as another model; a row adding a model newer than the release was
 accepted and ignored; a write without model_map answered 422; a skill the server set aside was
 visible only in the console."""
+import ast
 import asyncio
 import json
 import sys
@@ -35,7 +36,17 @@ def test_a_model_the_base_cannot_serve_is_refused_not_replaced(monkeypatch):
 
 def test_the_response_never_claims_a_fallback():
     src = Path(gw.__file__).read_text()
-    assert "model_fallback" not in src and "requested_model" not in src
+    assert "model_fallback" not in src
+    # `requested_model` is said by the media tools alone: a video request may name its model, the job
+    # keeps the name, and the result reports it beside the model that ran, which is always that same
+    # model (a named model runs or is refused, never substituted). Anywhere else the word would be a
+    # chat response admitting it served something other than what was asked, so every occurrence must
+    # sit inside these three functions and nowhere else.
+    tree = ast.parse(src)
+    segs = {n.name: ast.get_source_segment(src, n) or "" for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and "requested_model" in (ast.get_source_segment(src, n) or "")}
+    assert set(segs) == {"_media_generate", "_media_job_billable_failure", "_media_tool_call"}
+    assert sum(s.count("requested_model") for s in segs.values()) == src.count("requested_model")
 
 
 def test_a_row_for_a_model_the_table_does_not_list_adds_it_on_a_current_document():

@@ -41,7 +41,7 @@ MAX_PLUGINS = 4
 MAX_NEEDS = 3
 # Plugins a person can connect for a workspace themselves, named when a job cannot work without
 # one. Not here: Microsoft 365, which comes with the workspace's own Entra application.
-CONNECTABLE = ("github", "vercel", "insforge", "browser")
+CONNECTABLE = ("github", "vercel", "insforge", "browser", "telem")
 # The media server a harness attaches as one of its servers (_hosted_media_attach), offered as a
 # plugin under this id, in the console's own words for it.
 MEDIA_ID = "media"

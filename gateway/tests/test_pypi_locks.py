@@ -6,6 +6,8 @@ installed unlocked, with an "unverified" stamp and one WARN line. So a pin bumpe
 in the .in (or the other way round) would not fail anything: every volume would quietly go back to an
 unverified install. These tests evaluate the script's own default pins and hold them to the .in files,
 and hold each lock to what --require-hashes on the image's pip can actually install."""
+import hashlib
+import os
 import pathlib
 import re
 import subprocess
@@ -19,6 +21,7 @@ PINNED = {
     "aider": "AIDER_REQS", "qoder": "QODER_REQS", "cheetahclaws": "CHEETAHCLAWS_REQS",
     "systemone": "SYSTEMONE_REQS", "openhands": "OPENHANDS_REQS", "opensquilla": "OPENSQUILLA_REQS",
     "nanobot": "NANOBOT_REQS", "dsh": "DSH_REQS", "hermes": "HERMES_REQS",
+    "realtime": "REALTIME_REQS",
 }
 LOCKED = sorted(p.name[: -len(".lock.txt")] for p in LOCKS.glob("*.lock.txt"))
 REQ = re.compile(r"^(\S+?)(?:==(\S+)| @ (\S+))(.*?)(?: \\)?$")
@@ -131,9 +134,11 @@ def test_no_lock_names_another_index_or_an_unnamed_url():
     """A lock line is a distribution and its hashes, nothing else: an --index-url, --extra-index-url,
     --find-links or --trusted-host in a lock would move where pip fetches from, under the same hashes'
     authority. A direct URL is allowed only for the two distributions that have no PyPI release here:
-    opensquilla's release wheel and systemone's commit archive, both on github.com and both hashed."""
+    the release wheels of opensquilla, systemone and the Realtime Harness, all on github.com and
+    all hashed."""
     named = {"opensquilla": "https://github.com/TokenRhythm/opensquilla/releases/download/",
-             "systemone-harness": "https://github.com/HarnessRouter/SystemOneHarness/archive/"}
+             "systemone-harness": "https://github.com/HarnessRouter/SystemOneHarness/releases/download/",
+             "realtime-harness": "https://github.com/HarnessRouter/RealtimeHarness/releases/download/"}
     for path in sorted(LOCKS.glob("*.lock.txt")):
         for line in path.read_text().splitlines():
             s = line.strip()
@@ -142,3 +147,74 @@ def test_no_lock_names_another_index_or_an_unnamed_url():
             m = re.match(r"^(\S+?)(?:\[[^\]]*\])? @ (\S+)", s)
             if m:
                 assert m.group(1) in named and m.group(2).startswith(named[m.group(1)]), f"{path.name}: {s}"
+
+
+def _func(name: str) -> str:
+    m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", ENTRY, re.S | re.M)
+    if not m:
+        m = re.search(rf"^{name}\(\) \{{.*?\}}\n", ENTRY, re.M)
+    assert m, f"docker/entrypoint.sh has no {name}()"
+    return m.group(0)
+
+
+def test_a_volume_holding_the_previous_realtime_harness_is_replaced_from_the_lock(tmp_path):
+    """The lock moved to the Realtime Harness 0.2.1 while the script's default stayed 0.2.0, so every volume kept
+    installing 0.2.0, unlocked and unverified (the test instance's venv reported 0.2.0). With the default the lock was
+    compiled from: a volume stamped with the 0.2.0 install is not current, its venv is installed again from
+    realtime.lock.txt by hash, and a venv whose package reports another version than the pin is refused and removed.
+    The installs themselves are stand-ins here (the real one fetches); everything that decides is the script's own.
+    Moved on with each release: the previous image is the one before this lock's (0.2.6, before 0.2.7)."""
+    assignments = "\n".join(l for l in ENTRY.splitlines() if re.match(r"^REALTIME_[A-Z_]+=", l))
+    funcs = "".join(_func(f) for f in ("file_sha", "lock_reqs", "is_locked", "pinned_ident", "current",
+                                       "install_pinned_venv", "install_realtime"))
+    tools, stamps, log = tmp_path / "tools", tmp_path / "stamps", tmp_path / "log"
+    stamps.mkdir()
+    script = f"""
+TOOLS={tools}; STAMPS={stamps}; HR_LOCKS_DIR={LOCKS}
+{funcs}
+backend_bin() {{ echo "$TOOLS/realtime-venv/bin/python"; }}
+iu() {{ "$@"; }}
+# a venv as the install's checks see it: its imports pass, and its realtime_harness reports $1
+venv_reporting() {{
+  mkdir -p "$TOOLS/realtime-venv/bin"; : > "$TOOLS/realtime-venv/bin/rth"; chmod +x "$TOOLS/realtime-venv/bin/rth"
+  cat > "$TOOLS/realtime-venv/bin/python" <<PY
+#!/bin/sh
+[ "\\$1" = "-I" ] || exit 0
+exec python3 -c 'import sys, types; sys.modules["realtime_harness"] = types.SimpleNamespace(__version__="'$1'"); code = sys.argv[1]; sys.argv = ["-c", *sys.argv[2:]]; exec(code)' "\\$3" "\\$4"
+PY
+  chmod +x "$TOOLS/realtime-venv/bin/python"
+}}
+install_locked_venv() {{ echo "locked $4" >> {log}; venv_reporting "$WHEEL"; }}
+install_unlocked_venv() {{ echo "unlocked $4" >> {log}; venv_reporting "$WHEEL"; }}
+
+# the volume as the previous image left it: 0.2.4, stamped as that image stamped it
+HR_REALTIME_VERSION=0.2.6
+{assignments}
+WHEEL=0.2.6 install_realtime || exit 10
+pinned_ident realtime "${{REALTIME_REQS[@]}}" > "$STAMPS/realtime"
+echo "before $(cat "$STAMPS/realtime")"
+unset HR_REALTIME_VERSION HR_REALTIME_SPEC
+# this image's defaults
+{assignments}
+want="$(pinned_ident realtime "${{REALTIME_REQS[@]}}")"
+echo "want $want"
+current realtime "$want" && echo "current" || echo "stale"
+: > {log}
+WHEEL=0.2.7 install_realtime && echo "installed $REALTIME_PIN" || echo "refused"
+# a wheel that reports another version than the one pinned is refused, and leaves no venv
+WHEEL=0.2.6 install_realtime && echo "installed a mismatch" || echo "mismatch refused"
+[ -e "$TOOLS/realtime-venv" ] && echo "venv left" || echo "venv removed"
+"""
+    out = subprocess.run(["env", "-i", f"PATH={os.environ['PATH']}", "bash", "-c", script],
+                         capture_output=True, text=True)
+    lines = out.stdout.splitlines()
+    assert out.returncode == 0, out.stderr
+    before = next(l for l in lines if l.startswith("before "))
+    assert "/v0.2.6/" in before and before.endswith(" unverified")
+    want = next(l for l in lines if l.startswith("want "))
+    assert want == f"want {' '.join(_requirement_lines((LOCKS / 'realtime.in').read_text()))} lock:" \
+        + hashlib.sha256((LOCKS / "realtime.lock.txt").read_bytes()).hexdigest()
+    assert "stale" in lines and "current" not in lines
+    assert "installed 0.2.7" in lines
+    assert log.read_text().splitlines() == ["locked realtime.lock.txt", "locked realtime.lock.txt"]
+    assert "mismatch refused" in lines and "venv removed" in lines

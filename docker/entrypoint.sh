@@ -349,6 +349,9 @@ backend_bin() {
     # runner/qoder_driver.py on Qoder's SDK, in a venv of its own (install_qoder). The venv's
     # interpreter is what "installed" means here.
     qoder) echo "$TOOLS/qoder-venv/bin/python" ;;
+    # realtime has no binary of its own either: the turn process is runner/realtime_driver.py on
+    # the Realtime Harness, in a venv of its own (install_realtime).
+    realtime) echo "$TOOLS/realtime-venv/bin/python" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
     roder)  echo "$TOOLS/bin/roder" ;;
     jcode)  echo "$TOOLS/bin/jcode" ;;
@@ -449,7 +452,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder jiuwenswarm "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime jiuwenswarm "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -934,13 +937,11 @@ GROK_SHA="$(pin_sha GROK 1.0.41 "$GROK_PIN" "$(by_arch \
 # docker/locks/systemone.lock.txt, rebuilt when the pin or the lock moves. The executable is the
 # venv's python, which the runner hands runner/systemone_driver.py.
 SYSTEMONE_PIN="${HR_SYSTEMONE_VERSION:-0.4.0}"; SYSTEMONE_PIN="${SYSTEMONE_PIN#v}"
-# The COMMIT the v0.4.0 tag pointed at (2026-11-07), not the tag: a tag can be moved, a commit
-# cannot, and the tag is ours to move by mistake. An overridden version is fetched by its tag. It is
-# GitHub's source archive of that commit, not a git checkout, because --require-hashes takes a file
-# with a digest and no VCS requirement; the lock holds the archive's sha256, and it is the one
-# distribution of this lock that is built here (setuptools, from build.lock.txt). A wheel published
-# with the release would remove even that.
-if [ "$SYSTEMONE_PIN" = "0.4.0" ]; then SYSTEMONE_REF=3266a17537e283dc5539439835c0b4cab02bf5c0; else SYSTEMONE_REF="v$SYSTEMONE_PIN"; fi
+# THE WHEEL COMES FROM THE GITHUB RELEASE (the opensquilla precedent): SystemOneHarness publishes no
+# PyPI release, and its release workflow attaches a wheel built on the runner. The lock names that
+# asset by URL with its sha256, so a re-uploaded or moved asset fails the install rather than
+# reaching a volume. A wheel, so nothing of this lock is built here; until 0.4.0's wheel existed,
+# GitHub's source archive of the tagged commit was built by the install uid against setuptools.
 # Playwright drives the browser environments; the version a fresh volume resolved on 0.38.2.
 SYSTEMONE_PLAYWRIGHT_PIN="${HR_SYSTEMONE_PLAYWRIGHT_VERSION:-1.64.1}"
 # HR_SYSTEMONE_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
@@ -948,7 +949,7 @@ SYSTEMONE_PLAYWRIGHT_PIN="${HR_SYSTEMONE_PLAYWRIGHT_VERSION:-1.64.1}"
 # brings Browser Use, and with it the page and game environments; the Chromium they drive is
 # installed beside the venv on the data volume (Playwright's, world-readable), because the image
 # ships no browser and a session process cannot read root's cache.
-SYSTEMONE_SPEC="${HR_SYSTEMONE_SPEC:-systemone-harness[browser] @ https://github.com/HarnessRouter/SystemOneHarness/archive/${SYSTEMONE_REF}.tar.gz}"
+SYSTEMONE_SPEC="${HR_SYSTEMONE_SPEC:-systemone-harness[browser] @ https://github.com/HarnessRouter/SystemOneHarness/releases/download/v${SYSTEMONE_PIN}/systemone_harness-${SYSTEMONE_PIN}-py3-none-any.whl}"
 SYSTEMONE_REQS=("$SYSTEMONE_SPEC" "playwright==$SYSTEMONE_PLAYWRIGHT_PIN")
 export PLAYWRIGHT_BROWSERS_PATH="$TOOLS/ms-playwright"
 # The libraries that Chromium links against live in the container, not on the volume the browser
@@ -1044,7 +1045,7 @@ chromium_download() {
 install_systemone() {
   # A failed install leaves NO venv behind: the executable is the definition of installed, and a
   # venv whose pip step failed reported the base as available on a box where it could not run.
-  install_pinned_venv systemone "${HR_SYSTEMONE_BASE_PYTHON:-python3}" "$TOOLS/systemone-venv" systemone-harness "${SYSTEMONE_REQS[@]}" \
+  install_pinned_venv systemone "${HR_SYSTEMONE_BASE_PYTHON:-python3}" "$TOOLS/systemone-venv" "" "${SYSTEMONE_REQS[@]}" \
     || { rm -rf "$TOOLS/systemone-venv"; return 1; }
   chromium_current || chromium_download || { rm -rf "$TOOLS/systemone-venv"; return 1; }
   chromium_libs || { rm -rf "$TOOLS/systemone-venv"; return 1; }
@@ -1058,6 +1059,47 @@ have = systemone_harness.__version__
 if have != sys.argv[1]:
     print(f"systemone-harness {have} installed, {sys.argv[1]} pinned", file=sys.stderr); sys.exit(1)
 ' "$SYSTEMONE_PIN" || { rm -rf "$TOOLS/systemone-venv"; return 1; }
+}
+
+# The Realtime Harness (github.com/HarnessRouter/RealtimeHarness, Apache-2.0): a harness for
+# realtime speech models, on Pipecat (BSD-2-Clause). The realtime base runs one text turn of it per
+# process, runner/realtime_driver.py, and relayed voice calls run on it beside the gateway. OPT-IN: it is
+# not in the default HR_BACKENDS above, because its tree is Pipecat's (numpy, numba, onnxruntime among
+# them) and an instance that runs no realtime model should not carry it; add `realtime` to HR_BACKENDS.
+# Its own venv, for the reason systemone has one and one more: its MCP SDK is a major version ahead of
+# the runner's. From docker/locks/realtime.lock.txt: the release wheel by URL and sha256, as systemone's,
+# and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
+# two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
+# "License"), so the venv holds none of them.
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.2.7}"; REALTIME_PIN="${REALTIME_PIN#v}"
+# HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
+# copied into a derived image), unlocked.
+# The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
+REALTIME_SPEC="${HR_REALTIME_SPEC:-realtime-harness[gemini] @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v${REALTIME_PIN}/realtime_harness-${REALTIME_PIN}-py3-none-any.whl}"
+REALTIME_REQS=("$REALTIME_SPEC")
+install_realtime() {
+  # A failed install leaves NO venv behind: the executable is the definition of installed.
+  install_pinned_venv realtime "${HR_REALTIME_BASE_PYTHON:-python3}" "$TOOLS/realtime-venv" "" "${REALTIME_REQS[@]}"     || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  # Every name runner/realtime_driver.py takes from the package, and the two libraries a turn
+  # runs on: an install that cannot import them is a base that dies on its first turn.
+  iu "$TOOLS/realtime-venv/bin/python" -c '
+from realtime_harness.config import HarnessConfig, McpServer  # noqa: F401
+from realtime_harness.credentials import Connection  # noqa: F401
+from realtime_harness.textturn import Listener, TurnResult, run_text_turn  # noqa: F401
+from realtime_harness.tools import ToolExecutor  # noqa: F401
+import mcp, pipecat, websockets  # noqa: F401
+import google.genai  # noqa: F401  # a call on a Gemini Live model
+from realtime_harness import gemini  # noqa: F401  # a typed turn on one
+' || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  # the version it reports is the one pinned (an override says it is unverified, and is still checked), and
+  # the command a relayed call's harness is started with is there
+  iu "$TOOLS/realtime-venv/bin/python" -I -c '
+import sys, realtime_harness
+have = realtime_harness.__version__
+if have != sys.argv[1]:
+    sys.exit(f"realtime-harness reports {have}, wanted {sys.argv[1]}")
+' "$REALTIME_PIN" || { rm -rf "$TOOLS/realtime-venv"; return 1; }
+  [ -x "$TOOLS/realtime-venv/bin/rth" ] || { echo "realtime: no rth command in the venv"; rm -rf "$TOOLS/realtime-venv"; return 1; }
 }
 
 # Agent Zero, MIT (agent0ai/agent-zero), pinned to v2.13 — a FRAMEWORK, not a CLI.
@@ -1524,8 +1566,8 @@ for name in ("Nanobot", "STREAM_EVENT_TEXT_DELTA", "STREAM_EVENT_REASONING_DELTA
 # pinned by version AND by the sha256 of each of its files, installed with `pip --require-hashes
 # --no-deps --only-binary=:all:`. A file whose bytes differ, or a dependency the lock does not name,
 # fails the install, and a base that failed to install is not offered. Wheels only, so no package's
-# build code runs here, except for the few distributions a base names that publish no wheel (an sdist,
-# or systemone's source archive); those are built by the base's install uid, never by root, with
+# build code runs here, except for the few distributions a base names that publish no wheel (an sdist);
+# those are built by the base's install uid, never by root, with
 # --no-build-isolation against setuptools from build.lock.txt, because pip's isolated build would
 # fetch its backend fresh and unhashed. The pins are part of the reviewed, digest-pinned image;
 # nothing about them is fetched at boot except the files themselves (#623, step 2).
@@ -2183,6 +2225,11 @@ install_backends() {
     install_base qoder "Qoder SDK" install_qoder || true
   fi
   [ -x "$TOOLS/qoder-venv/bin/python" ] && export HR_QODER_PYTHON="$TOOLS/qoder-venv/bin/python"
+  if wanted realtime && ! current realtime "$(pinned_ident realtime "${REALTIME_REQS[@]}")"; then
+    echo "[harnessrouter] installing the Realtime Harness $REALTIME_PIN (Apache-2.0)…"
+    install_base realtime "Realtime Harness" install_realtime || true
+  fi
+  [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
   # The archive's digest and the lock its dependencies come from. The lock is used only when the
   # archive yields the requirements it was compiled from, which the pinned archive does (its digest
   # is checked first), so the pin and the default ipython are what decide it here.
@@ -2334,7 +2381,9 @@ if [ -d "$TOOLS/venv/bin" ]; then export PATH="$TOOLS/venv/bin:$PATH"; fi
 export NODE_PATH="$TOOLS/lib/node_modules"
 
 pids=()
-cleanup() { trap - TERM INT; for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
+# Processes stopped with the others but never waited on: one of them exiting does not end the container.
+pids_side=()
+cleanup() { trap - TERM INT; for p in "${pids[@]:-}" "${pids_side[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup TERM INT EXIT
 
 avail=""; missing=""
@@ -2377,6 +2426,45 @@ install -d -m 700 -o root -g root "$RUNNER_KEY_DIR"
 ( cd /app/runner && runner_env_only && exec env HR_INTERNAL_KEY_FILE="$RUNNER_KEY_DIR/internal-key" \
     HR_SESSION_UIDS=1 "$PY" -m uvicorn server:app --host 127.0.0.1 --port 8081 --log-level warning ) &
 pids+=($!)
+
+# The Realtime Harness, beside the gateway, for the voice calls it relays (docs/realtime.md, "Voice calls").
+# Started only when the operator turned calls on (HR_REALTIME=1) and left them on the harness, their default
+# (HR_REALTIME_PROVIDER unset or harness), named no harness of their own (HR_REALTIME_HARNESS_URL), and only
+# when the realtime base is installed: its venv holds the harness. The operator key is made here at every
+# start and handed to the two processes that use it, so nobody types it and no disk holds it. The harness
+# holds no provider key and no harness file: each call the gateway creates brings both. It runs as nobody,
+# with no privilege to gain and nothing in its environment but that key, and it listens on every interface
+# of the container at HR_REALTIME_HARNESS_PORT (8790), because a person's device connects to it there:
+# publish that port behind TLS and give its address as HR_REALTIME_HARNESS_PUBLIC_URL. A harness that
+# exits is started again: a voice call failing must not take the console and the text turns down with it.
+if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
+  if [ -x "$TOOLS/realtime-venv/bin/rth" ]; then
+    RTH_PORT="${HR_REALTIME_HARNESS_PORT:-8790}"
+    HR_REALTIME_HARNESS_KEY="$("$PY" -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
+    export HR_REALTIME_HARNESS_KEY HR_REALTIME_HARNESS_URL="http://127.0.0.1:$RTH_PORT"
+    RTH_HOME=/run/realtime-harness     # its own: /run/harnessrouter is root's alone (700), so nobody could not reach it
+    install -d -m 700 -o 65534 -g 65534 "$RTH_HOME"
+    [ -n "${HR_REALTIME_HARNESS_PUBLIC_URL:-}" ] \
+      || echo "[harnessrouter] WARN: HR_REALTIME_HARNESS_PUBLIC_URL is not set: a device has no address to reach the Realtime Harness at, so relayed calls are refused"
+    (
+      rth_restarts=0
+      while :; do
+        env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RTH_HOME" NUMBA_CACHE_DIR="$RTH_HOME/numba" \
+          RTH_OPERATOR_KEYS="$HR_REALTIME_HARNESS_KEY" \
+          setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
+          "$TOOLS/realtime-venv/bin/rth" serve --host 0.0.0.0 --port "$RTH_PORT"
+        rth_status=$?
+        rth_restarts=$((rth_restarts + 1))
+        echo "[harnessrouter] the Realtime Harness exited with status $rth_status; starting it again (restart #$rth_restarts)"
+        sleep 5
+      done
+    ) &
+    pids_side=($!)
+    echo "[harnessrouter] Realtime Harness for relayed voice calls on :$RTH_PORT"
+  else
+    echo "[harnessrouter] WARN: voice calls are on (HR_REALTIME=1), but the realtime base is not installed (add realtime to HR_BACKENDS): calls cannot be placed"
+  fi
+fi
 
 # gateway (loopback only), as the product. umask 077: what it creates on the volume (databases,
 # blobs, the secret store) is its alone.

@@ -21,6 +21,8 @@ Three rules shape everything here:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import datetime
 import hashlib
 import io
@@ -147,6 +149,20 @@ class MemoryError(Exception):
     def __init__(self, status: int, code: str, message: str, param: str | None = None):
         super().__init__(message)
         self.status, self.code, self.message, self.param = status, code, message, param
+
+
+def cursor_at(req: dict, first: int = 0) -> int:
+    """A cursor is the `next` an earlier page returned."""
+    cursor = req.get("cursor")
+    if cursor is None or cursor == "":
+        return first
+    cursor = str(cursor)
+    if not cursor.isascii() or not cursor.isdecimal() or len(cursor) > 10:
+        raise MemoryError(422, "memory_invalid", "A cursor is the `next` an earlier page returned.", "cursor")
+    at = int(cursor)
+    if at < first or at > 2**31 - 1:
+        raise MemoryError(422, "memory_invalid", "A cursor is the `next` an earlier page returned.", "cursor")
+    return at
 
 
 # ── a memory's workspace: where it is reached from ─────────────────────────────────────────────
@@ -457,10 +473,41 @@ def _anc(memory: dict) -> list[str]:
     return [x for x in str(memory.get("anc") or "").split(",") if x]
 
 
+# One listing's own read of the organization's memories: a list (roots, children, given) reads them all once, and the
+# walks it makes for each one (its chain, its parent, its ancestors) take each memory from that same read instead of asking
+# the store again, one ancestor at a time. Only for the length of that one listing; the same checks apply to a row taken
+# from it as to one read alone.
+_LOADED: contextvars.ContextVar[dict | None] = contextvars.ContextVar("memory_loaded", default=None)
+# ...and the organization's grants indexed by the memory they are on, from one read for that same listing: each check
+# takes the grants on its own chain from the index instead of scanning every grant of the organization
+_GRANT_IX: contextvars.ContextVar[dict | None] = contextvars.ContextVar("memory_grant_index", default=None)
+
+
+@contextlib.contextmanager
+def _listing(rows: list[dict], grants: list[dict]):
+    """One listing's reads, for as long as it runs: each memory taken from `rows` (the organization's memories, read
+    once), and each check given the grants on its own chain from `grants` (the organization's, read once). The checks
+    are the same ones, on the same rows: only where a row comes from changes."""
+    token = _LOADED.set({str(m["id"]): dict(m) for m in rows if m.get("id")})
+    ix: dict[str, list] = {}
+    for g in grants:
+        ix.setdefault(str(g.get("memory_id") or ""), []).append(g)
+    index = _GRANT_IX.set(ix)
+    try:
+        yield
+    finally:
+        _GRANT_IX.reset(index)
+        _LOADED.reset(token)
+
+
 async def _load(org: str, mid: str) -> dict | None:
     if not mid or not _MID.fullmatch(mid):
         return None
-    v = await GRAPH.get(mid, label="Memory")
+    seen = _LOADED.get()
+    # a copy each time, as a read from the store is: nothing a walk writes into one row reaches another check
+    v = dict(seen[mid]) if seen is not None and mid in seen else None
+    if v is None:
+        v = await GRAPH.get(mid, label="Memory")
     if not v or str(v.get("org") or "") != org or str(v.get("deleted") or "0") == "1":
         return None
     return v
@@ -554,7 +601,9 @@ async def effective(org: str, memory: dict, principals: list[str]) -> list[str]:
         creator = creator_principal(m.get("created_by"))
         if creator and creator in principals:
             return list(PRIVILEGES)
-    for g in await _org_grants(org):
+    ix = _GRANT_IX.get()
+    # in a listing, only the grants on this memory's chain (the listing's one index of them); elsewhere, every grant
+    for g in ([g for mid in ids for g in ix.get(mid, ())] if ix is not None else await _org_grants(org)):
         if str(g.get("memory_id") or "") in ids and str(g.get("principal") or "") in principals \
                 and str(g.get("deleted") or "0") != "1":
             privs.update(p for p in json.loads(g.get("privileges") or "[]") if p in PRIVILEGES)
@@ -999,13 +1048,58 @@ def within_budget(rows: list[dict], budget: int) -> dict:
     return {"records": kept, "tokens": used, "truncated": cut}
 
 
+def _provider_key(memory: dict) -> tuple[str, str, str]:
+    return (str(memory.get("provider") or ""), str(memory.get("org") or ""), str(memory.get("workspace") or "") or "default")
+
+
+async def _cancel_tasks(tasks: list[asyncio.Task]) -> None:
+    if not tasks:
+        return
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+# How many memories prime reads at once. A set can hold up to RECALL_MAX_MEMORIES; read one by one before, they now
+# overlap, and an engine (a vendor's API, a small self-hosted server) should not get 200 reads from one turn at once.
+PRIME_CONCURRENCY = 8
+
+
+async def _gather_ordered(coros) -> list:
+    """Run coroutines concurrently, returning results in input order; on the first error in
+    input order (or cancellation), cancel and drain unfinished siblings before raising."""
+    tasks = [asyncio.create_task(c) for c in coros]
+    try:
+        return [await t for t in tasks]
+    finally:
+        await _cancel_tasks(tasks)
+
+
 async def prime(org: str, memories: list[dict], budget: int) -> dict:
     """The standing records of a set of memories, newest first, cut to one budget: each provider
     is asked for its own, then the whole is ordered by when each was written and cut again, the
     first always kept. Each record names the memory it is in."""
+    bind_tasks: dict[tuple[str, str, str], asyncio.Task] = {}
+    tasks: list[asyncio.Task] = []
+    slots = asyncio.Semaphore(PRIME_CONCURRENCY)
+
+    async def _prime_one(m: dict, bind_task: asyncio.Task) -> dict:
+        prov = await asyncio.shield(bind_task)
+        async with slots:
+            return await prov.prime(str(m["id"]), budget)
+
+    try:
+        # Read-only bind reuse: Announced._above is only consulted on writes.
+        for m in memories:
+            k = _provider_key(m)
+            if k not in bind_tasks:
+                bind_tasks[k] = asyncio.create_task(provider_of(m))
+        tasks = [asyncio.create_task(_prime_one(m, bind_tasks[_provider_key(m)])) for m in memories]
+        answers = [await t for t in tasks]
+    finally:
+        await _cancel_tasks([*tasks, *bind_tasks.values()])
     rows, truncated = [], False
-    for m in memories:
-        got = await (await provider_of(m)).prime(str(m["id"]), budget)
+    for m, got in zip(memories, answers):
         truncated = truncated or bool(got.get("truncated"))
         # every provider's answer, whichever way it was read (a relayed server's among them): nothing an engine drew
         rows += [(r, str(m["id"])) for r in got.get("records") or [] if not drawn_by_the_engine(r)]
@@ -1024,17 +1118,20 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
 async def recall(org: str, memories: list[dict], req: dict) -> dict:
     """One question over a set of memories the caller may read: grouped by the provider that keeps
     each, asked once per provider, merged into one ranking. Each result names the memory it is in."""
-    groups: dict[tuple, tuple[Provider, list[str]]] = {}
+    first: dict[tuple[str, str, str], dict] = {}
+    mids_by_key: dict[tuple[str, str, str], list[str]] = {}
     for m in memories:
-        key = (str(m.get("provider") or ""), str(m.get("workspace") or "") or "default")
-        if key not in groups:
-            groups[key] = (await provider_of(m), [])
-        groups[key][1].append(str(m["id"]))
+        k = _provider_key(m)
+        first.setdefault(k, m)
+        mids_by_key.setdefault(k, []).append(str(m["id"]))
+    # Read-only bind reuse: Announced._above is only consulted on writes.
+    bound = dict(zip(first, await _gather_ordered(provider_of(m) for m in first.values())))
+    groups = [(bound[k], mids) for k, mids in mids_by_key.items()]
+    answers = await _gather_ordered(prov.recall_many(mids, req) for prov, mids in groups)
     results, degraded, abstains = [], [], []
     asked = [s for s in ("query", "text", "filters") if req.get(s)]
-    for prov, mids in groups.values():
+    for (prov, _), res in zip(groups, answers):
         signals = (prov.capabilities().get("recall") or {}).get("signals") or []
-        res = await prov.recall_many(mids, req)
         results += res.get("results") or []
         for d in (res.get("degraded") or []) + [f"{s}:not_supported" for s in asked if s not in signals]:
             if d not in degraded:
@@ -1043,27 +1140,37 @@ async def recall(org: str, memories: list[dict], req: dict) -> dict:
     results = [r for r in results if not is_probe(r.get("record") or {})]
     results.sort(key=lambda x: -(x.get("score") or 0))
     results = results[: int(req.get("limit") or 8)]
-    return {"results": results + await _other_sides(memories, results), "degraded": degraded,
+    return {"results": results + await _other_sides(memories, results, bound), "degraded": degraded,
             "abstain": bool(abstains) and all(abstains)}
 
 
-async def _other_sides(memories: list[dict], results: list[dict]) -> list[dict]:
+async def _other_sides(memories: list[dict], results: list[dict], bound: dict) -> list[dict]:
     """A hit on one side of a disagreement brings the other, whichever provider keeps them, marked as
     brought along and not counted against the limit: a reader should not act on half of one (§6.3)."""
     by_id = {str(m["id"]): m for m in memories}
     have = {str((r.get("record") or {}).get("id")) for r in results}
-    out: list[dict] = []
+    wanted: dict[tuple[str, str], None] = {}
     for r in results:
         here = str(r.get("memory_id") or "")
         for ref in (r.get("record") or {}).get("references") or []:
             other = str(ref.get("record_id") or "")
             where = str(ref.get("memory_id") or here)
-            if ref.get("rel") != "contradicts" or other in have or where not in by_id:
+            if ref.get("rel") == "contradicts" and other not in have and where in by_id:
+                wanted.setdefault((where, other))
+    tasks: list[asyncio.Task] = []
+    out: list[dict] = []
+    try:
+        tasks = [asyncio.create_task(bound[_provider_key(by_id[w])].get(w, o)) for w, o in wanted]
+        for (where, other), task in zip(wanted, tasks):
+            if other in have:
+                task.cancel()
                 continue
-            rec = await (await provider_of(by_id[where])).get(where, other)
+            rec = await task
             if rec and rec.get("status") == "active":
                 have.add(other)
                 out.append({"record": rec, "memory_id": where, "score": None, "why": ["contradicts"]})
+    finally:
+        await _cancel_tasks(tasks)
     return out
 
 
@@ -1499,37 +1606,67 @@ async def _outs(org: str, pairs: list[tuple[dict, list[str]]], principals: list[
     return sorted(res, key=lambda x: (x["name"].casefold(), x["id"]))
 
 
+# How many memories a list (roots, children) checks at once. Each check is answered from the list's one read of the
+# memories and one of the grants (_listing), so nothing goes out to the store; the gate only bounds what runs together.
+# One after another, each check reading every ancestor and parent again, an organization of 131 memories took 38-40 s
+# to list on the hosted service (12-03).
+CHECK_AT_ONCE = 16
+
+
+async def _each(items: list, check) -> list:
+    """`await check(x)` for each item, at most CHECK_AT_ONCE at once, the answers in the items' order. A check that
+    failed is raised once all are done (the first in that order), so none is left running behind the answer."""
+    gate = asyncio.Semaphore(CHECK_AT_ONCE)
+
+    async def one(x):
+        async with gate:
+            return await check(x)
+    got = await asyncio.gather(*(one(x) for x in items), return_exceptions=True)
+    for g in got:
+        if isinstance(g, BaseException):
+            raise g
+    return got
+
+
+async def _org_now(org: str) -> tuple[list[dict], list[dict]]:
+    """The organization's memories and its grants, read side by side: what one listing checks everything against."""
+    rows, grants = await asyncio.gather(GRAPH.find("Memory", {"org": org}), _org_grants(org))
+    return rows, grants
+
+
 async def roots(org: str, principals: list[str], count: bool = True) -> list[dict]:
     """Where a caller enters the tree: every memory it holds a privilege on whose parent it cannot
-    see. A caller granted one branch enters at that branch, not at a root it has no part in."""
-    everything = await GRAPH.find("Memory", {"org": org})
-    pairs = []
-    for m in everything:
-        if str(m.get("deleted") or "0") == "1":
-            continue
-        privs = await effective(org, m, principals)
-        if not privs:
-            continue
-        pid = str(m.get("parent_id") or "")
-        if pid:
-            p = await _load(org, pid)
-            if p and await effective(org, p, principals):
-                continue
-        pairs.append((m, privs))
-    return await _outs(org, pairs, principals, everything, count)
+    see. A caller granted one branch enters at that branch, not at a root it has no part in. Every memory is checked
+    against one read of the memories and one of the grants (_listing)."""
+    everything, grants = await _org_now(org)
+    with _listing(everything, grants):
+        async def entry(m: dict) -> tuple[dict, list[str]] | None:
+            privs = await effective(org, m, principals)
+            if not privs:
+                return None
+            pid = str(m.get("parent_id") or "")
+            if pid:
+                p = await _load(org, pid)
+                if p and await effective(org, p, principals):
+                    return None
+            return m, privs
+        live = [m for m in everything if str(m.get("deleted") or "0") != "1"]
+        pairs = [x for x in await _each(live, entry) if x]
+        return await _outs(org, pairs, principals, everything, count)
 
 
 async def children(org: str, mid: str, principals: list[str], count: bool = True) -> list[dict]:
-    m, _ = await need(org, mid, principals, "read")
-    everything = await GRAPH.find("Memory", {"org": org})
-    pairs = []
-    for k in everything:
-        if str(k.get("parent_id") or "") != str(m["id"]) or str(k.get("deleted") or "0") == "1":
-            continue
-        kp = await effective(org, k, principals)
-        if kp:
-            pairs.append((k, kp))
-    return await _outs(org, pairs, principals, everything, count)
+    """The memories directly below one the caller may read, each as `out` gives it, checked as roots checks them."""
+    everything, grants = await _org_now(org)
+    with _listing(everything, grants):
+        m, _ = await need(org, mid, principals, "read")
+
+        async def entry(k: dict) -> tuple[dict, list[str]] | None:
+            kp = await effective(org, k, principals)
+            return (k, kp) if kp else None
+        below = [k for k in everything if str(k.get("parent_id") or "") == str(m["id"]) and str(k.get("deleted") or "0") != "1"]
+        pairs = [x for x in await _each(below, entry) if x]
+        return await _outs(org, pairs, principals, everything, count)
 
 
 # ── grants ────────────────────────────────────────────────────────────────────────────────────
@@ -1595,16 +1732,18 @@ async def given(org: str, principals: list[str]) -> list[dict]:
     terms of what the caller may do, never of how access is stored, so a server that lets someone
     in by a role and one that keeps a grant per memory give the same answer."""
     res = []
-    for m in await GRAPH.find("Memory", {"org": org}):
-        if str(m.get("deleted") or "0") == "1":
-            continue
-        privs = await effective(org, m, principals)
-        if not privs:
-            continue
-        p = await _load(org, str(m.get("parent_id") or "")) if m.get("parent_id") else None
-        above = await effective(org, p, principals) if p else []
-        if sorted(above) != sorted(privs):
-            res.append((len(await _chain(org, m)), str(m.get("name") or "").casefold(), str(m["id"]), await out(org, m, principals, privs)))
+    rows, grants = await _org_now(org)
+    with _listing(rows, grants):
+        for m in rows:
+            if str(m.get("deleted") or "0") == "1":
+                continue
+            privs = await effective(org, m, principals)
+            if not privs:
+                continue
+            p = await _load(org, str(m.get("parent_id") or "")) if m.get("parent_id") else None
+            above = await effective(org, p, principals) if p else []
+            if sorted(above) != sorted(privs):
+                res.append((len(await _chain(org, m)), str(m.get("name") or "").casefold(), str(m["id"]), await out(org, m, principals, privs)))
     return [o for *_, o in sorted(res, key=lambda x: x[:3])]
 
 
@@ -1814,6 +1953,22 @@ async def settle_files(org: str, parts: list[dict], provider: "Provider") -> lis
     return parts
 
 
+def record_shape(body: dict) -> None:
+    """Refuse a record field of the wrong shape, for a new record and a revision alike."""
+    # each field's shape is checked before it is read: a list taken as attributes, or a string as references,
+    # was read wrong or answered 500
+    if body.get("attributes") is not None and not isinstance(body["attributes"], dict):
+        raise MemoryError(422, "memory_invalid", "A record's `attributes` is an object.", "attributes")
+    if body.get("references") is not None and not isinstance(body["references"], list):
+        raise MemoryError(422, "memory_invalid", "A record's `references` is a list.", "references")
+    if body.get("time") is not None and not isinstance(body["time"], dict):
+        raise MemoryError(422, "memory_invalid", "A record's `time` is an object with valid_from and valid_to.", "time")
+    for k in ("valid_from", "valid_to"):
+        v = (body.get("time") or {}).get(k)
+        if v is not None and not isinstance(v, (str, int, float)) or isinstance(v, bool):
+            raise MemoryError(422, "memory_invalid", f"A record's `time.{k}` is a date or a time.", f"time.{k}")
+
+
 def _record_in(body: dict) -> dict:
     typ = str(body.get("type") or "fact")
     if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*", typ):
@@ -1821,6 +1976,7 @@ def _record_in(body: dict) -> dict:
     title = title_of(body.get("title"))
     content = parts_of(body.get("content") if body.get("content") is not None else [],
                        empty_ok=(bool(title) or typ == "link" or typ not in CORE_TYPES))
+    record_shape(body)
     refs = []
     for ref in body.get("references") or []:
         if not isinstance(ref, dict) or not ref.get("record_id"):

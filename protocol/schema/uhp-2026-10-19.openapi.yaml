@@ -1291,6 +1291,24 @@ paths:
               schema: { $ref: '#/components/schemas/ModelCatalog' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
+  /v1/bases:
+    get:
+      tags: [Harnesses]
+      operationId: listBases
+      summary: The bases a harness can be built on, with their models and tools
+      description: |
+        One entry per base this server knows, installed or not. A base this server does not hold is
+        listed with `status` `not_installed` and a reason in words, so a client can show it and not
+        offer it. `models` is the same computed view `GET /v1/models` gives for the base's backend,
+        and `tools` are the base's own tool names, the values `disabled_tools` takes.
+      responses:
+        '200':
+          description: Every base, with the defaults a task gets when it sets no limit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BaseCatalog' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/harnesses/{harness_id}/models:
     parameters:
       - $ref: '#/components/parameters/HarnessId'
@@ -1305,6 +1323,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/HarnessModels' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /v1/harnesses/{harness_id}/realtime/sessions:
+    parameters:
+      - $ref: '#/components/parameters/HarnessId'
+    post:
+      tags: [Tasks]
+      operationId: createRealtimeSession
+      summary: Place a voice call on a harness whose model speaks (optional; `voiceCalls` in GET /v1/bases)
+      description: |
+        A call is a task placed by voice: a session of the harness, each spoken exchange one of its
+        turns (Tasks §8). `model`, then `voice`, are checked before anything is made: a refused call
+        creates no session and changes none. The voice cascades from the model: the one asked for must
+        be the call's model's; without one, the harness's voice where the model has it, else the
+        model's default.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RealtimeSessionCreate' }
+      responses:
+        '201':
+          description: The call, and where the device connects
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RealtimeSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          description: |
+            `model_unavailable` (`param: model`) or `voice_unavailable` (`param: voice`, with
+            `detail.model` and `detail.available`, the model's voices)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /v1/responses:
     post:
@@ -1896,10 +1949,15 @@ components:
           type: string
           description: |
             The environment (`henv_`) this harness's tasks read, mounted read-only at its `mount`;
-            empty when none. A task may name another with its own `environment` field.
+            empty when none. A task may name another in `metadata.environment`.
         disabledTools: { type: array, items: { type: string } }
         maxStep: { type: [integer, 'null'] }
         timeoutSeconds: { type: [integer, 'null'] }
+        voice:
+          type: string
+          description: |
+            The voice the harness's voice calls speak in, for a harness whose model speaks: one of that
+            model's `voices` (`Voice.id`). Empty for the model's default (Tasks §8).
         createdAt: { type: integer, description: Unix milliseconds }
       additionalProperties: true
 
@@ -2030,14 +2088,59 @@ components:
       required: [name]
       description: |
         An Agent Plugins package installed into a harness: `plugin.json` at the root, MCP servers in
-        `mcp.json`, skills under `skills/`. A client writes `files` (or passes back `blob`) and
-        optionally `name` and `enabled`; the server derives `manifest`, `mcpServers`, `skills` and
-        `skipped` from the package on every write and ignores those fields on input. A refused
+        `mcp.json`, skills under `skills/`. Returned on reads (`Harness.plugins`,
+        `exportHarnessPlugin`) with server-derived `name`, `manifest`, `mcpServers`, `skills` and
+        `skipped`. Writes (`HarnessCreate.plugins`) use `PluginWrite`, where `name` is optional.
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z0-9]+(?:(?:\.(?:-\.)*-?|-(?:\.-)*\.?)[a-z0-9]+)*$'
+          maxLength: 64
+          description: The manifest's `name`. Present on read; optional on write via `PluginWrite` (if sent it must equal the manifest's).
+        enabled:
+          type: boolean
+          default: true
+          description: false keeps the plugin installed and inert; nothing in it is materialised or contacted.
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/SkillFile' }
+          description: The package. Must contain `plugin.json` at its root.
+        blob:
+          type: string
+          description: |
+            Server-assigned handle for a package stored out of line. A client passes it back unchanged
+            and reads the files from the plugin files endpoint.
+        manifest: { $ref: '#/components/schemas/PluginManifest' }
+        mcpServers:
+          type: array
+          items: { $ref: '#/components/schemas/PluginMcpServer' }
+          description: |
+            Derived from `mcp.json`. Placeholders are reported unexpanded; `enabled` is always true,
+            the plugin's own `enabled` governs.
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/PluginSkill' }
+          description: Derived from `skills/`, one entry per immediate child directory with a SKILL.md.
+        skipped:
+          type: array
+          items: { $ref: '#/components/schemas/PluginSkipped' }
+          description: |
+            What the server found and could not load. Present on every plugin object the server
+            returns, empty when nothing was skipped.
+      additionalProperties: true
+
+    PluginWrite:
+      type: object
+      description: |
+        Write shape of `Plugin` in `HarnessCreate.plugins`: a client sends `files` (or passes back
+        a `blob` handle) and optionally `name` and `enabled`. If `name` is sent it must equal the
+        manifest's `name`; the server derives `name`, `manifest`, `mcpServers`, `skills` and
+        `skipped` from the package on every write and ignores derived fields on input. A refused
         package leaves the harness unchanged.
       properties:
         name:
           type: string
-          pattern: '^(?!.*(--|\.\.))[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+          pattern: '^[a-z0-9]+(?:(?:\.(?:-\.)*-?|-(?:\.-)*\.?)[a-z0-9]+)*$'
           maxLength: 64
           description: The manifest's `name`. Optional on write; if sent it must equal the manifest's.
         enabled:
@@ -2086,7 +2189,7 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          pattern: '^(?!.*(--|\.\.))[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+          pattern: '^[a-z0-9]+(?:(?:\.(?:-\.)*-?|-(?:\.-)*\.?)[a-z0-9]+)*$'
         version: { type: string }
         description: { type: string }
         author:
@@ -2110,7 +2213,7 @@ components:
       type: object
       required: [name]
       properties:
-        name: { type: string, description: The SKILL.md frontmatter name, equal to the directory name. }
+        name: { type: string, description: "The SKILL.md frontmatter name, equal to the directory name." }
         description: { type: string }
       additionalProperties: true
 
@@ -2137,12 +2240,18 @@ components:
         skills: { type: array, items: { $ref: '#/components/schemas/Skill' } }
         plugins:
           type: array
-          items: { $ref: '#/components/schemas/Plugin' }
+          items: { $ref: '#/components/schemas/PluginWrite' }
           description: Requires the `plugins` capability. Each item needs `files` or `blob`.
-        environment: { type: string, description: An environment id of the caller's scope, or empty. Requires the `environments` capability. }
+        environment: { type: string, description: "An environment id of the caller's scope, or empty. Requires the `environments` capability." }
         disabled_tools: { type: array, items: { type: string } }
         max_step: { type: [integer, 'null'] }
         timeout_seconds: { type: [integer, 'null'] }
+        voice:
+          type: string
+          description: |
+            One of the harness model's `voices` (its `default_model`, else its base's default), any case;
+            empty for the model's default. Any other, or one on a harness whose model does not speak, is
+            `422 voice_unavailable` (Harnesses §5.1).
       additionalProperties: true
 
     ModelCatalog:
@@ -2190,6 +2299,193 @@ components:
             now. Listing a model as available and then failing the task is the worst outcome for a
             client, because a user has already chosen it.
         default: { type: boolean }
+        voices:
+          type: array
+          items: { $ref: '#/components/schemas/Voice' }
+          description: |
+            For a model that speaks (one a voice call can be placed on), the voices it speaks in, in its
+            vendor's order, exactly one marked `default`. Absent for a model that does not speak
+            (Harnesses §3).
+      additionalProperties: true
+
+    Voice:
+      type: object
+      required: [id]
+      description: One voice a model that speaks can speak in (Harnesses §3).
+      properties:
+        id:
+          type: string
+          description: |
+            The value a call's and a harness's `voice` take, written as the model's vendor writes it
+            (`marin`, `Kore`).
+          examples: [marin, cedar, Puck, Kore]
+        label: { type: string, description: The name a person is shown. }
+        default:
+          type: boolean
+          description: The voice a call on this model speaks in when neither it nor its harness names one the model has.
+      additionalProperties: true
+
+    BaseCatalog:
+      type: object
+      required: [bases]
+      properties:
+        bases: { type: array, items: { $ref: '#/components/schemas/Base' } }
+        runtimeDefaults:
+          type: object
+          description: The limits a task gets when neither the request nor the harness sets one.
+          properties:
+            maxStep: { type: integer }
+            timeoutSeconds: { type: integer }
+          additionalProperties: true
+        capabilities:
+          type: object
+          description: |
+            What every base on this server takes, the same booleans `GET /v1/uhp` reports under
+            these names.
+          properties:
+            input_history: { type: boolean }
+            input_requests: { type: boolean }
+          additionalProperties: true
+        voiceCalls:
+          type: [object, 'null']
+          description: |
+            Whether a harness here takes voice calls (Tasks §8): how a device carries one and the bases
+            whose harnesses take one, or null where this server places none.
+          properties:
+            transport: { type: string, examples: [websocket] }
+            bases: { type: array, items: { type: string } }
+          additionalProperties: true
+      additionalProperties: true
+
+    Base:
+      type: object
+      required: [id, object, label, backend, status, models, tools]
+      properties:
+        id: { type: string, description: 'The value a harness names in `base`. Opaque to a client (Harnesses §2).' }
+        object: { type: string, const: harness.base }
+        label: { type: string }
+        backend:
+          type: string
+          description: The key this base's models are grouped under in `GET /v1/models`.
+        status:
+          type: string
+          description: |
+            `ready` when this server can run a task on the base, `not_installed` when it does not
+            hold it. A client treats any other value as not ready.
+          examples: [ready, not_installed]
+        statusReason: { type: string, description: "Why the base is not ready, in words. Present only when `status` is not `ready`." }
+        systemPrompt: { type: string, description: The base's own system prompt. }
+        defaultModel: { type: string, description: 'The model a harness on this base runs when it names none; empty when the server has no default for it.' }
+        models: { type: array, items: { $ref: '#/components/schemas/BaseModel' } }
+        tools: { type: array, items: { $ref: '#/components/schemas/BaseTool' } }
+        builtinSkills: { type: array, items: { $ref: '#/components/schemas/BaseSkill' } }
+        builtinSkillsEnumerable:
+          type: boolean
+          description: |
+            False when the base also discovers skills of its own at run time that cannot be listed
+            from outside a task, so `builtinSkills` is not everything the agent has.
+        takesSkills: { type: boolean, description: 'Whether a harness on this base takes `skills`.' }
+        takesEnvironments: { type: boolean, description: 'Whether a harness on this base takes an `environment`; a task that names one on a base that does not is refused.' }
+        takesInputRequests: { type: boolean, description: 'Whether a task on this base can end by asking the person (Tasks §3.2).' }
+      additionalProperties: true
+
+    BaseModel:
+      type: object
+      required: [id, available]
+      properties:
+        id: { type: string }
+        available: { type: boolean, description: "Computed, as on `Model`." }
+        default: { type: boolean }
+        reasoning:
+          type: array
+          items: { type: string }
+          description: The reasoning levels the model takes, lowest first; empty when none is known.
+        voices:
+          type: array
+          items: { $ref: '#/components/schemas/Voice' }
+          description: For a model that speaks, its voices, as on `Model`. Absent for a model that does not speak.
+      additionalProperties: true
+
+    RealtimeSessionCreate:
+      type: object
+      description: |
+        Places a voice call on a harness whose model speaks (Tasks §8). Every field is optional.
+      properties:
+        session_id: { type: string, description: A session of this harness to continue; without it the call starts a new one. }
+        model:
+          type: string
+          description: |
+            One of the harness's models that speaks and is available; without it, the harness's own.
+            Anything else is `422 model_unavailable`.
+        voice:
+          type: string
+          description: |
+            One of the call's model's `voices` (`Voice.id`, any case). Without it, the harness's `voice`
+            where the call's model has it, else the model's default. Anything else is
+            `422 voice_unavailable`, checked before anything is made.
+        time_zone: { type: string, description: "The caller's IANA time zone; one the server does not know, or none, is UTC." }
+        languages:
+          description: |
+            The languages the caller speaks, as their device lists them: BCP-47 codes, the most likely
+            first (or one comma-separated string). A hint for the server's transcript of what the caller
+            says, which it may use in part or not at all. A code that is not one is `422 invalid_input`
+            naming `languages`, checked before anything is made.
+          oneOf:
+            - { type: array, items: { type: string } }
+            - { type: string }
+        max_minutes: { type: integer, minimum: 1, description: How long the call may last. }
+        max_cost_usd: { type: number, exclusiveMinimum: 0, description: Where the call stops once what it used reaches this figure. }
+        metadata: { type: object, additionalProperties: true }
+      additionalProperties: true
+
+    RealtimeSession:
+      type: object
+      required: [session_id, connect, model, voice]
+      description: A voice call, as placing it answers (Tasks §8).
+      properties:
+        session_id: { type: string, description: The session the call is a task of. }
+        call_id: { type: string, description: The call's own id. }
+        continued: { type: boolean, description: True when the call continues the session the request named. }
+        connect:
+          type: object
+          required: [transport, url, token]
+          description: |
+            Where the device connects, with a token good for one connection for a short time. How the
+            device carries the call's audio and events there is the server's own in this version.
+          properties:
+            transport: { type: string, examples: [websocket] }
+            url: { type: string }
+            token: { type: string }
+            expires_at: { type: string, format: date-time }
+          additionalProperties: true
+        model: { type: string, description: The model the call runs on. }
+        voice: { type: string, description: "The voice the call speaks in, after the cascade, as the model's vendor writes it." }
+        max_minutes: { type: integer }
+      additionalProperties: true
+
+    BaseTool:
+      type: object
+      required: [name, enforcement]
+      properties:
+        name: { type: string, description: 'The tool''s own name, the value `disabled_tools` takes.' }
+        label: { type: string }
+        enforcement:
+          type: string
+          enum: [hard, instruction]
+          description: |
+            `hard`: a disabled tool is withheld from the agent. `instruction`: the agent is told
+            not to use it, and can.
+      additionalProperties: true
+
+    BaseSkill:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        title: { type: string }
+        description: { type: string }
+        defaultEnabled: { type: boolean }
+        origin: { type: string }
       additionalProperties: true
 
     CreateResponseRequest:
@@ -2352,7 +2648,7 @@ components:
           items: { type: object, additionalProperties: true }
         call_id: { type: string }
         name: { type: string }
-        arguments: { type: string, description: JSON, as a string }
+        arguments: { type: string, description: "JSON, as a string" }
         output: { type: string }
         kind:
           type: string
@@ -2499,6 +2795,8 @@ components:
           description: |
             When the turn ended, in Unix seconds. `null` while the turn is running, and when the
             server does not know when it ended. An imported turn carries the time it was imported.
+        realtime: { type: boolean, description: "A spoken exchange of a voice call (Tasks §8)." }
+        voice: { type: string, description: "On a spoken exchange, the voice the call spoke in." }
       additionalProperties: true
 
     Environment:
@@ -2524,7 +2822,7 @@ components:
         mount:
           type: string
           description: Where a session finds the environment, read-only. `/env/<slug>` on the reference server.
-        version: { type: [integer, 'null'], description: The active build, the one sessions read; null until one is ready. }
+        version: { type: [integer, 'null'], description: "The active build, the one sessions read; null until one is ready." }
         latestVersion: { type: [integer, 'null'] }
         files:
           type: object
@@ -2685,7 +2983,7 @@ components:
       required: [entries]
       properties:
         entries: { type: array, items: { $ref: '#/components/schemas/EnvironmentFileEntry' } }
-        count: { type: integer, description: Files, not directories. }
+        count: { type: integer, description: "Files, not directories." }
         bytes: { type: integer }
       additionalProperties: true
 
@@ -2708,7 +3006,7 @@ components:
       type: object
       properties:
         written: { type: integer }
-        skipped: { type: integer, description: Members that must not land (links, escapes) and were dropped. }
+        skipped: { type: integer, description: "Members that must not land (links, escapes) and were dropped." }
         count: { type: integer }
         bytes: { type: integer }
       additionalProperties: true
@@ -2731,7 +3029,7 @@ components:
               minimum: 1
               description: Where that response stood in its session, counting from 1 (Sessions §3).
           additionalProperties: false
-        environment: { type: string, description: The environment the session's turns read, when one did. }
+        environment: { type: string, description: "The environment the session's turns read, when one did." }
         title: { type: string }
         status: { type: string }
         created_at: { type: integer }
@@ -2817,6 +3115,7 @@ components:
             - file_too_large
             - model_unavailable
             - model_not_available
+            - voice_unavailable
             - unsupported_base
             - plugin_invalid
             - unsupported_plugin_schema

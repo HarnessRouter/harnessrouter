@@ -1,0 +1,69 @@
+/* The call bar (CallBar.tsx): a Realtime setup's task has it in the composer's place, and it IS the text composer's
+   box (reifyui's .uac-composer, in the console's tokens: setup/agent-turns.css), the same size and shape: a top line
+   where the text box's words are, and the composer's row (.uac-composer-row) under it, the model at its left (the
+   text composer's own picker, .pg-opts.in-bar) and the call's round buttons at its right, where the send button is.
+   The round buttons are a phone's: green to call, red to hang up, Mute neutral. Colours are the hrui tokens, so dark
+   mode follows (the icon is the page's colour on the button's, white on a light theme). */
+#hrui .call-bar{
+  /* a round button is a finger's width (44 pt, Apple's least tap target) at every width */
+  --call-tap:44px;
+  /* the box keeps the text composer's height: its words' line and the row's send button with the composer's gap
+     between them is this line and this row's taller buttons with none, the line keeping the 4 px above its words
+     that the text box keeps (reifyui .uac-composer textarea), so the words sit where the placeholder does */
+  --call-pad:4px;
+  gap:0;
+}
+#hrui .call-top{display:flex;align-items:center;gap:8px;min-width:0;padding:var(--call-pad) 2px 0;
+  font-size:var(--uac-font-md);line-height:1.5;color:var(--fg)}
+#hrui .call-row{min-height:var(--call-tap);gap:10px}
+/* between calls: what the bar does, in the placeholder's quiet colour; it is not a field */
+#hrui .call-hint{min-width:0;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hrui .call-st{font-weight:600;white-space:nowrap}
+#hrui .call-clock{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+#hrui .call-top .dot{flex:none}
+/* during a call, the rest of the top line takes typed words, set as the text composer's box is */
+#hrui .call-type{flex:1 1 auto;min-width:0;margin-left:4px;padding:0;border:0;outline:0;background:transparent;
+  font:inherit;color:var(--fg)}
+#hrui .call-type::placeholder{color:var(--faint)}
+#hrui .call-err{flex:1 1 auto;min-width:0;color:var(--bad);text-wrap:pretty}
+/* the model a call is on: the picker's words in the picker's place, nothing to press while the call is on */
+#hrui .call-on-model .nw-pk,
+#hrui .call-on-model .nw-pk:hover{cursor:default;background:none}
+/* the round buttons */
+#hrui .call-c{flex:none;width:var(--call-tap);height:var(--call-tap);display:grid;place-items:center;padding:0;border:0;
+  border-radius:50%;cursor:pointer;transition:transform .1s,filter .15s,background-color .15s}
+#hrui .call-c svg{flex:none}
+#hrui .call-c:active:not(:disabled){transform:scale(.94)}
+#hrui .call-c:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#hrui .call-c:disabled{cursor:not-allowed;opacity:.5}
+#hrui .call-c.go{background:var(--ok);color:var(--bg)}
+/* Start call beside the text composer's send: the send button's own size and shape (reifyui .uac-send), green */
+#hrui .uac-send.call-go,#hrui .uac-send.call-go:hover:not(:disabled){background:var(--ok);color:var(--bg)}
+#hrui .uac-send.call-go:disabled{opacity:.5}
+#hrui .call-c.end{background:var(--bad);color:var(--bg)}
+#hrui .call-c.go:hover:not(:disabled),
+#hrui .call-c.end:hover:not(:disabled){filter:brightness(.94)}
+#hrui .call-c.neutral{background:var(--surface-2);color:var(--fg)}
+#hrui .call-c.neutral:hover:not(:disabled){background:var(--line)}
+/* muted: Mute pressed, the microphone struck through */
+#hrui .call-c.neutral[aria-pressed="true"],
+#hrui .call-c.neutral[aria-pressed="true"]:hover:not(:disabled){background:var(--fg);color:var(--bg)}
+/* the microphone's level: four bars that rise with --lv (0 to 1), each a little differently, like a voice */
+#hrui .call-lv{flex:none;display:inline-flex;align-items:center;gap:2px;height:16px;--lv:0}
+#hrui .call-lv i{display:block;width:3px;height:16px;border-radius:2px;background:var(--accent);transform-origin:center;
+  transform:scaleY(max(.2,calc(var(--lv) * var(--k))));transition:transform 80ms linear}
+#hrui .call-lv i:nth-child(1){--k:.6}
+#hrui .call-lv i:nth-child(2){--k:1}
+#hrui .call-lv i:nth-child(3){--k:.8}
+#hrui .call-lv i:nth-child(4){--k:.45}
+/* no calls on this instance: said in the composer's place, as a recorded task's bar is (.readonly) */
+#hrui .call-off{color:var(--muted)}
+#hrui .tk-newp .ac-hero .uac-notice{margin:0 0 8px}
+@media (max-width:560px){
+  /* a phone's text box writes at 16 px (so the phone does not zoom into it): the line keeps its height */
+  #hrui .call-top{font-size:16px}
+}
+@media (prefers-reduced-motion:reduce){
+  #hrui .call-lv i{transition:none}
+  #hrui .call-c{transition:none}
+}

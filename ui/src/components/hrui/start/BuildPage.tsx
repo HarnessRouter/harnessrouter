@@ -15,7 +15,7 @@ import { AgentComposer, AgentConversation, WorkingIndicator } from 'reifyui/agen
 import type { CustomHarness } from '@/lib/harness';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { rowOf } from '../setups';
-import { BACK_IC, SETTINGS_IC, StackPanel, TASKS_IC, useSideOff } from '../setup/parts';
+import { BACK_IC, PUBLISH_IC, SETTINGS_IC, StackPanel, TASKS_IC, useSideOff } from '../setup/parts';
 import { NewTaskHead } from '../setup/TaskDetail';
 import { harnessMark } from '../setup/AgentTurns';
 import { NewSetup } from '../NewSetup';
@@ -97,6 +97,7 @@ export function BuildPage() {
         <div className="tabs inline ag-tabs" role="tablist">
           <button type="button" role="tab" aria-selected tabIndex={0} className="on">{TASKS_IC}Tasks</button>
           <button type="button" role="tab" aria-selected={false} tabIndex={-1} disabled>{SETTINGS_IC}Settings</button>
+          <button type="button" role="tab" aria-selected={false} tabIndex={-1} disabled>{PUBLISH_IC}Publish</button>
         </div>
       </header>
       <div className="tk-split has-side show-d">

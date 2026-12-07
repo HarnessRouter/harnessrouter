@@ -125,6 +125,24 @@ export function SheetTop({ id, title, sub, onClose }: { id: string; title: React
   );
 }
 
+/** A notice that must be read before going on (a key its provider refused was a line under the field, easy to
+ *  miss): a title that says what did not happen, the service's own reason, and one button back to the form. An
+ *  alertdialog, as the confirm below is, drawn with the same sheet, title row, body and footer. */
+export function NoticeSheet({ id, title, body, actionLabel, onClose }: {
+  id: string; title: ReactNode; body: ReactNode; actionLabel: string; onClose: () => void;
+}) {
+  const go = useRef<HTMLButtonElement | null>(null);
+  return (
+    <Sheet onClose={onClose} labelledBy={`${id}h`} describedBy={`${id}p`} className="small-sheet" alert initialFocus={go}>
+      <SheetTop id={`${id}h`} title={title} onClose={onClose} />
+      <p className="del-p" id={`${id}p`}>{body}</p>
+      <div className="del-act">
+        <button ref={go} type="button" className="btn primary" onClick={onClose}>{actionLabel}</button>
+      </div>
+    </Sheet>
+  );
+}
+
 /** A destructive confirm, as the design draws every one (`.del-sheet`): a title, what happens,
  *  Cancel and the red button. `refused`: the service's own answer that this person can't do it (who
  *  can, by role), said in the sheet in place of the red button, with Close. `tone: 'primary'`: a

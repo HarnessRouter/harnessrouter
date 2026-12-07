@@ -110,7 +110,7 @@ jobs:
       # boto3 at the version the image ships for Hermes (docker/locks/hermes.in): an unpinned install took botocore
       # 1.44.0 the day it came out (2026-11-10), which refuses a bearer token on a plain-http endpoint, and the relay
       # test then failed on a library the image doesn't carry
-      - run: pip install -r runner/requirements.txt pytest pytest-asyncio httpx "boto3==1.43.126" "botocore==1.43.126" "systemone-harness @ https://github.com/HarnessRouter/SystemOneHarness/archive/3266a17537e283dc5539439835c0b4cab02bf5c0.tar.gz" "cheetahclaws==3.5.88" "qca-sdk==0.6.0"
+      - run: pip install -r runner/requirements.txt pytest pytest-asyncio httpx "boto3==1.43.126" "botocore==1.43.126" "systemone-harness @ https://github.com/HarnessRouter/SystemOneHarness/releases/download/v0.4.0/systemone_harness-0.4.0-py3-none-any.whl" "cheetahclaws==3.5.88" "httpx2==2.16.0" "qca-sdk==0.6.0"
       - run: python -m pytest runner/tests -q
       # The tests that hold the runner's work in a session's tree to the session's own identity, and the ones
       # that sample every session process's environment, need root on Linux and skip anywhere else, so the
@@ -119,6 +119,21 @@ jobs:
       # skip, so this step can never quietly go back to skipping; -p no:cacheprovider leaves no root-owned
       # cache in the checkout.
       - run: sudo -E env "PATH=$PATH" HR_REQUIRE_ROOT_TESTS=1 python -m pytest runner/tests/test_root_writes_stay_in_the_session.py runner/tests/test_session_spawn_env.py -q -rs -p no:cacheprovider
+      # The realtime base's driver runs on the Realtime Harness, whose MCP SDK is a major version ahead of the
+      # runner's, so its tests skip in the steps above. They run here on a venv built from the base's own lock
+      # the way docker/entrypoint.sh builds it (install_locked_venv): hashes required, no dependency resolved,
+      # wheels only, with none of Pipecat's two LGPL packages (the lock leaves them out).
+      # So this step also proves the lock installs. The import comes first because the tests skip without the
+      # package, and a venv that failed to hold it would otherwise read as a green step.
+      - name: The realtime driver's tests, on the venv its lock builds
+        run: |
+          python -m venv "$RUNNER_TEMP/realtime-venv"
+          rt="$RUNNER_TEMP/realtime-venv/bin"
+          "$rt/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/realtime.lock.txt
+          # what the lock left out is looked for before realtime_harness is imported: its stand-in for soxr then sits in sys.modules
+          "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, mcp, pipecat"
+          "$rt/pip" install -q --disable-pip-version-check pytest pytest-asyncio
+          "$rt/python" -m pytest runner/tests/test_realtime_driver.py -q -rs -p no:cacheprovider
 
   integration:
     runs-on: ubuntu-latest

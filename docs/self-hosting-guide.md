@@ -12,6 +12,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 - [Plugins](#plugins)
 - [Memories](#memories)
 - [Environments](#environments)
+- [Chat apps](#chat-apps)
 - [What it is](#what-it-is)
 - [Why self-host](#why-self-host)
 - [The Unified Harness Protocol](#the-unified-harness-protocol)
@@ -364,6 +365,24 @@ keys redacted. Rows are matched by `name`, so a `PUT` with an existing name repl
 the product's own table for that vendor, and a `models` row there only changes the wire id of a
 model that table already lists. `model_map` routes a model id to the integration that serves it;
 a model with no route goes to the first integration that can serve it.
+
+**Each key is tried before it is saved.** A key typed now (a new connection, a new key, or a key typed
+again for a new address), and a model routed now to a key, is tried once with the vendor's smallest
+request: one token on Chat Completions (on Messages for Anthropic), or, for ElevenLabs, a read of the
+account's subscription, which spends nothing. The save is refused with `400` and the vendor's own words
+when the key is refused, when its account has no credit or quota left, or when a model routed to a key
+that was already saved is refused for it. A new key is never refused for a model: the next one is tried,
+and a refused routed model is named in the answer. A timeout, a rate limit, an answer that can't be read,
+AWS Bedrock, Qoder, Microsoft Entra and a custom endpoint in the Anthropic Messages or Responses format
+save as before, untried. The answer's `key_tests` lists what was tried, each
+`{"connection", "provider", "result": "ok" | "untested", "model", "refused_models"}`. A route sent back
+as it was read tries nothing. So the save never answers whether a key someone holds is live, the tries
+are counted per instance and per caller address, an hour and a day (`HR_KEY_TEST_ORG_HOUR` 20,
+`HR_KEY_TEST_ORG_DAY` 100, `HR_KEY_TEST_SRC_HOUR` 20, `HR_KEY_TEST_SRC_DAY` 100, in Redis when
+`HARNESS_REDIS_URL` is set); past one, a key saves untried and `key_tests` says `"limited": true`.
+The caller address is read from `X-Forwarded-For`, so the per-address cap assumes a trusted reverse proxy in front
+that sets that header; without one a caller chooses its own address, and only the per-instance cap holds.
+`HR_KEY_TEST=off` turns the tries off, and `HR_KEY_TEST_TIMEOUT_S` (default 10) bounds each one.
 
 **Request headers.** A gateway in front of the provider often wants a header beside the key:
 Cloudflare AI Gateway's `cf-aig-authorization`, Helicone's `Helicone-Auth`, Portkey's `x-portkey-*`,
@@ -795,6 +814,7 @@ Disabled, Not connected), what it costs, and how many harnesses include it.
 | Vercel | The connected project: deployments and domains. | An access token, the project id and team id. |
 | InsForge | The connected backend: its tables and records. | The API key and the backend's address. |
 | Microsoft 365 | SharePoint sites, OneDrive files, Outlook mail and calendar and the directory's people, read as each signed-in person or as your own application. Nine read tools. | Your organization's Microsoft Entra application (directory id, application id, client secret); then each person signs in with Microsoft once. |
+| Telem | Web search and page reading: `telem_search` and `telem_fetch`, forwarded to Telem's own server with each call's session id, and its response id and branched-from session id when known (`X-Telem-Session-Id`, `X-Telem-Turn-Id`, `X-Telem-Parent-Session-Id`). Two read tools. | Your own Telem API key. |
 
 **Your own browser.** `HR_BROWSER_CDP_URL` on the container (`-e HR_BROWSER_CDP_URL=http://host.docker.internal:9222`
 for a Chrome started on the host with `--remote-debugging-port=9222`, or any Chrome DevTools
@@ -1019,10 +1039,24 @@ Where it lives: `/data/environments/<id>/` on the data volume (`source/`, `versi
 `active`), with the `/env/<slug>` links remade after a restart. A build runs in the runner with the
 image's own `python3` and `npm` and the network, for at most `HR_ENV_BUILD_TIMEOUT` seconds
 (1800); an import may be `HR_ENV_IMPORT_MAX_BYTES` (512 MiB) and a file `HR_ENV_FILE_MAX_BYTES`
-(64 MiB). System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a
-`setup.sh` runs with the build's privileges, so it is yours to trust. The API is under
+(64 MiB). An archive or a git repository may unpack to `HR_ENV_ARCHIVE_MAX_BYTES` (2 GiB) in
+`HR_ENV_ARCHIVE_MAX_MEMBERS` entries (100,000), and a git clone may download `HR_ENV_GIT_MAX_BYTES`
+(2 GiB). The source as a whole may hold `HR_ENV_SOURCE_MAX_BYTES` (2 GiB) in
+`HR_ENV_SOURCE_MAX_ENTRIES` entries (100,000), across every write and import; past it a change is
+refused and the source stays as it was. While a git import checks out, its download and its tree are
+both in `/tmp`: up to `HR_ENV_GIT_MAX_BYTES` plus `HR_ENV_ARCHIVE_MAX_BYTES` (4 GiB) per import. A
+git import needs git 2.36 or newer where the runner runs; the image has it, and a runner run from
+source on an older git refuses every git import ("the commit's tree could not be read").
+System packages are the image's (`ffmpeg`, LibreOffice, Playwright are there); a `setup.sh` runs with the build's privileges, so it is yours to trust. The API is under
 `/v1/environments`, in the [API reference](#using-the-api) and in the
 [Environments chapter](../protocol/versions/2026-09-28/environments.md) of the protocol.
+
+## Chat apps
+
+A harness can answer as its own bot in Telegram, Slack and WhatsApp: someone @-mentions it in a group, or writes to it
+directly, and it acknowledges, shows its progress, and posts the answer in the chat. It needs the instance on a public
+https address, set as `HARNESS_PUBLIC_BASE_URL` (behind the console: `https://<your host>/api/harness`). How to connect
+each app, what each needs from you, and the webhook addresses: [Harness Tag](harness-tag.md).
 
 ## What it is
 
@@ -1184,6 +1218,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 | `HR_WORKSPACE_TTL_HOURS` | `72` | Idle session workspaces are removed after this. They rehydrate from their checkpoint, so this costs time, not work. `0` keeps them forever. |
 | `HR_RELAY_UPSTREAM_TIMEOUT_S` | `600` | How long one model call may go without sending anything before the task is told the provider did not answer. Several model APIs send nothing while a model thinks (OpenAI's Chat Completions sends nothing at all), so a shorter wait cuts long thinking off. Lower it only if you would rather end a stuck call sooner than wait out a long think. It was `180` in 0.31.0 only. |
 | `HR_ENTRA_AUTHORITY` | `https://login.microsoftonline.com` | Where an Azure connection that signs in with Microsoft Entra asks for its token. A sovereign cloud names its own. |
+| `HR_REALTIME` | off | `1` serves voice calls on Realtime setups: a call is a task of the setup, relayed by the Realtime Harness beside the gateway (needs `realtime` in `HR_BACKENDS` and `HR_REALTIME_HARNESS_PUBLIC_URL`), streamed while it happens and kept turn by turn. Off, placing one answers `403`. See [Voice calls](realtime.md#voice-calls). |
 | `HARNESS_RESP_HOLD_S` | `3` | How long the gateway lets the runner hold a request for a turn's events. `0` asks every 1.2 s as before 0.30.1. |
 | `HARNESS_INTERNAL_KEY` | generated | Per-container; never leaves the process tree. |
 
@@ -1458,6 +1493,12 @@ console.example.com {
 The `flush_interval -1` matters: without it a proxy buffers the event stream and the console
 looks frozen until the turn ends.
 
+A harness connected to Telegram, Slack or WhatsApp (its **Publish** tab) hears from those apps at
+`/api/harness/v1/tag/hooks/…` on this address, so they need to reach it from the internet. That
+prefix is the one path the sign-in gate leaves open to callers without a session: each request is
+checked against its app's secret or signature over the exact body before anything runs. If your
+proxy filters paths, let that prefix through, and do not rewrite request bodies.
+
 Pin the tag, and do not run `0.1.x` or `0.2.0`: they have no sign-in gate at all, so an instance
 running them is open to anyone who can reach the port. `0.3.0` is the first release with one.
 
@@ -1550,3 +1591,12 @@ Set `HR_BACKENDS=roder` for a Roder-only installation. Roder uses its native app
 and a Responses connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, or a custom
 endpoint with `api_format=responses`). See [Roder setup and verification](roder.md) for
 installation, session state, tool policy, MCP, and qualification limits.
+
+### Realtime Harness
+
+Add `realtime` to `HR_BACKENDS` to install the Realtime Harness, which runs a text turn on a
+realtime speech model. It is opt-in, and needs an Azure OpenAI connection with an API key. It is
+not a coding agent: its tools are the harness's MCP servers' and `run_command`, one shell command in
+the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
+[Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
+and what is not measured yet.

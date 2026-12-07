@@ -22,6 +22,9 @@ const LOGO: Record<string, string> = {
   grok: '/logos/grok.png',       // Grok's own app icon (grok.com/icon-512x512.png, scaled to 192 px)
   agentzero: '/logos/agentzero.png',   // Agent Zero's own mark (docs/res/favicon_round.png in the MIT agent0ai/agent-zero repository, scaled to 192 px)
   systemone: '/logos/systemone.png',   // the System One Harness's own mark (the project has no vendor logo; Jev is TypeSafe's model, not the harness)
+  // The Realtime Harness's own mark (2026-12-01): five voice-level bars stepping from SystemOne's black to its blue. A dark
+  // theme draws realtime-dark.svg (white to blue) instead, swapped in hrui.css so every place that draws this mark follows.
+  realtime: '/logos/realtime.svg',
   // The five bases of open source 0.33.0, with the marks it ships (each one's source is noted there)
   qoder: '/logos/qoder.png',     // Qoder's own app icon (the apple-touch icon qoder.com serves, scaled to 192 px)
   jcode: '/logos/jcode.png',     // jcode's own app icon (MIT 1jehuang/jcode); a black mark on transparency, upstream ships no light variant

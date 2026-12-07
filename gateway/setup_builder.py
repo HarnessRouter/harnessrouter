@@ -31,9 +31,11 @@ catalog, so `find_apps` is never offered.)
 WHAT IT WRITES is one call of `configure_harness`: a name; standing instructions written for serving
 each end user's request (never the person's sentence pasted: an answer that only repeats it is
 refused and asked for again); the agent harness and model where the person left Auto; the plugins,
-skills, servers and environment to attach, from the inventory; what the job needs that is not
-connected; one example request. The language rules are the composer's (setup_compose): the person's
-language is read on this server and named, and an answer in another is asked for again.
+skills, servers and environment to attach, from the inventory (an environment only on a base that
+takes one: on another, every task would be refused, so the builder is not offered one and an answer
+naming one is saved without it); what the job needs that is not connected; one example request.
+The language rules are the composer's (setup_compose): the person's language is read on this server
+and named, and an answer in another is asked for again.
 
 WHERE IT IS SAVED: the server saves it into the person's current workspace itself (app.py's
 _setup_build_save: the setup record through the ordinary create, then its media tools and plugins,
@@ -201,6 +203,15 @@ def _items(inv: dict, part: str, prefix: str = "") -> list[dict]:
             for k, v in sorted((inv.get(part) or {}).items())]
 
 
+def takes_environment(inv: dict, base_req: str, model_req: str) -> bool:
+    """Whether the setup being built can take an environment: the base the person chose takes one, or with Auto, one
+    of the bases Auto may pick does (settle drops it for a chosen base that takes none). A base that takes none
+    (/v1/bases' takesEnvironments: false, a remote runtime) refuses every task that names one, so the builder is
+    neither shown the workspace's environments nor offered the field for it."""
+    among = sx._auto_bases(inv, model_req) if base_req == AUTO else [base_req]
+    return any(inv["bases"].get(b, {}).get("environments", True) for b in among)
+
+
 def given(job: str, inv: dict, base_req: str, model_req: str) -> dict:
     """The builder's first message: the job, the choices, and the workspace."""
     out: dict = {"what_it_should_do_for_users": job}
@@ -213,8 +224,11 @@ def given(job: str, inv: dict, base_req: str, model_req: str) -> dict:
     if model_req != AUTO:
         out["model"] = model_req
     ws: dict = {}
+    takes_env = takes_environment(inv, base_req, model_req)
     for key, part, prefix in (("plugins", "plugins", ""), ("apps", "apps", APP), ("skills", "skills", ""),
                               ("mcp_servers", "mcp", ""), ("environments", "environments", "")):
+        if part == "environments" and not takes_env:
+            continue
         rows = _items(inv, part, prefix)
         if rows:
             ws[key] = rows
@@ -264,7 +278,7 @@ def configure_schema(inv: dict, base_req: str, model_req: str, seen: dict) -> di
         props["skills"] = _arr(sorted(inv["skills"]), "Skills the job uses.", MAX_SKILLS)
     if inv.get("mcp"):
         props["mcp_servers"] = _arr(sorted(inv["mcp"]), "MCP servers the job uses.", MAX_SERVERS)
-    if inv.get("environments"):
+    if inv.get("environments") and takes_environment(inv, base_req, model_req):
         props["environment"] = {"type": "string", "enum": ["", *sorted(inv["environments"])],
                                 "description": "The environment the job runs in, or empty for none."}
     if inv.get("connect"):
@@ -355,7 +369,8 @@ def settle(args: dict, inv: dict, base_req: str, model_req: str, seen: dict, job
     apps = sx._pick(_apps_of(args.get("apps")), inv.get("apps") or {}, MAX_APPS)
     servers = sx._pick(args.get("mcp_servers"), inv.get("mcp") or {}, MAX_SERVERS)
     env = str(args.get("environment") or "")
-    env = env if env in (inv.get("environments") or {}) else ""
+    # never on a base that takes none: every task of the setup would be refused (_backend_takes_environments)
+    env = env if env in (inv.get("environments") or {}) and b.get("environments", True) else ""
     # nothing is asked for while the part it would be connected in could not be read: it may be there
     need_plugs = ([] if "plugins" in unread else
                   sx._pick(args.get("connections_needed"), inv.get("connect") or {}, MAX_NEEDS, set(plugins)))
@@ -603,6 +618,9 @@ class _Records:
         now = time.time()
         for k in [k for k, (exp, _r) in self.rows.items() if exp < now]:
             self.rows.pop(k, None)
+        for k, ev in [(k, ev) for k, ev in self.events.items() if k not in self.rows]:
+            if self.events.get(k) is ev and k not in self.rows:
+                self.events.pop(k).set()
 
     def get(self, rk: str) -> dict | None:
         self._sweep()

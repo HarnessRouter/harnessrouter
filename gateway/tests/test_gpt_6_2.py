@@ -29,6 +29,7 @@ DEFAULTS = {
     # jiuwenswarm arrived after the 6.2 line and takes the same default the four bases above it
     # take; the 6.2 ids are offered on it and none has been measured there.
     "jiuwenswarm": "gpt-5.4",
+    "realtime": "gpt-realtime-2.1",
 }
 
 
@@ -62,7 +63,8 @@ def test_the_prices_read_on_release_day_are_written_beside_the_catalog():
 
 def test_the_line_leads_the_openai_family_newest_first():
     o = gw._MODEL_ORDER
-    assert list(o[:4]) == [ASTRA, SOL, "gpt-6.1-sol", "gpt-6-astra"]
+    # gpt-6.1-terra (2026-11-29) sits after its line's sol, before gpt-6-astra
+    assert list(o[:5]) == [ASTRA, SOL, "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra"]
 
 
 def test_each_is_offered_exactly_where_its_predecessor_is():
@@ -79,7 +81,8 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
             assert models.index(SOL) + 1 == models.index("gpt-6.1-sol"), base
         if ASTRA in models:
             assert models.index(ASTRA) + 1 == models.index(SOL), base
-            assert models.index("gpt-6.1-sol") + 1 == models.index("gpt-6-astra"), base
+            # gpt-6.1-terra (2026-11-29) sits between them wherever gpt-6-astra is offered
+            assert models.index("gpt-6.1-sol") + 2 == models.index("gpt-6-astra"), base
     # and the same exclusions: a base that does not offer the predecessor excludes the successor too
     for base, gone in gw._NOT_OFFERED.items():
         for m, pred in PRED.items():

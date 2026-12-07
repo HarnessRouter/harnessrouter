@@ -34,6 +34,7 @@ import errno
 import grp
 import hashlib
 import json
+import lzma
 import mimetypes
 import platform
 import pwd
@@ -44,6 +45,7 @@ import sys
 import os
 import pathlib
 import shutil
+import signal
 import stat
 import subprocess
 import tarfile
@@ -54,6 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -64,6 +67,18 @@ ENV_MOUNT = os.environ.get("HR_ENV_MOUNT", "/env")
 BUILD_TIMEOUT = int(os.environ.get("HR_ENV_BUILD_TIMEOUT", "1800"))     # the whole build, seconds
 LOG_MAX = 200_000                                                        # characters of build log kept
 TREE_MAX = 20_000                                                        # entries a tree listing returns
+# What one archive import may unpack to. The upload's own size says little (a zip of zeros is ~1000:1),
+# and extraction stages under /tmp, which on a shared runner is every organization's disk.
+ARCHIVE_MAX_BYTES = int(os.environ.get("HR_ENV_ARCHIVE_MAX_BYTES", str(2 * 1024 ** 3)))   # unpacked bytes
+ARCHIVE_MAX_MEMBERS = int(os.environ.get("HR_ENV_ARCHIVE_MAX_MEMBERS", "100000"))          # entries
+# What one environment's source may hold in all, across every write, merge and import: each of those
+# is capped on its own, and without a total, repeated ones grow the source without limit.
+SOURCE_MAX_BYTES = int(os.environ.get("HR_ENV_SOURCE_MAX_BYTES", str(2 * 1024 ** 3)))     # file bytes
+SOURCE_MAX_ENTRIES = int(os.environ.get("HR_ENV_SOURCE_MAX_ENTRIES", "100000"))            # files + dirs
+# What a git import may download (its .git, under /tmp). The tree it checks out is one import, held
+# to ARCHIVE_MAX_BYTES and ARCHIVE_MAX_MEMBERS as an archive is.
+GIT_MAX_BYTES = int(os.environ.get("HR_ENV_GIT_MAX_BYTES", str(2 * 1024 ** 3)))
+GIT_TIMEOUT = 600                                                        # the whole git import, seconds
 # Dependency and cache directories never copied from the source into a build: the build installs
 # its own, from the manifests, in the image's own toolchain (a venv copied from a laptop is the
 # thing SPI-001 says not to trust).
@@ -96,6 +111,9 @@ _builds_lock = threading.Lock()
 _builds: dict[str, threading.Thread] = {}   # "<id>:<n>" -> the thread building it
 _source_locks: dict[str, threading.Lock] = {}
 _source_locks_guard = threading.Lock()
+# Exact (entries, bytes) totals by source path, guarded by that environment's _source_lock.
+# Recounted after restart, import, or a failed change.
+_source_totals: dict[str, tuple[int, int]] = {}
 
 
 def _source_lock(env_id: str) -> threading.Lock:
@@ -343,6 +361,94 @@ def source_stat(env_id: str) -> dict:
     return {"count": n, "bytes": b}
 
 
+def _usage(root: pathlib.Path | str) -> tuple[int, int]:
+    """(entries, bytes) under root: every file, directory and other entry, and the bytes of the
+    regular files. Not tree(): that stops at TREE_MAX, and a quota must count everything. Links
+    are counted as entries and never followed."""
+    n = b = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        n += len(dirnames)
+        for f in filenames:
+            n += 1
+            try:
+                st = os.lstat(os.path.join(dirpath, f))
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                b += st.st_size
+    return n, b
+
+
+def _source_usage(src: pathlib.Path | str) -> tuple[int, int]:
+    key = str(src)
+    if key not in _source_totals:
+        _source_totals[key] = _usage(src)
+    return _source_totals[key]
+
+
+def _merged_usage(src: pathlib.Path, staged: str, replace: bool) -> tuple[int, int]:
+    """What the source holds once `staged` is copied in: the staged tree alone on a replace, else
+    the source plus every staged entry it does not have yet, with a file it does have counted at
+    its new size. A staged link is not counted: _copy_without_links leaves it behind."""
+    merge = not replace and src.is_dir()
+    n, b = _usage(src) if merge else (0, 0)
+    for dirpath, dirnames, filenames in os.walk(staged):
+        rel = os.path.relpath(dirpath, staged)
+        for name in dirnames:
+            if not os.path.islink(os.path.join(dirpath, name)) and not (merge and os.path.lexists(src / rel / name)):
+                n += 1
+        for name in filenames:
+            try:
+                st = os.lstat(os.path.join(dirpath, name))
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue                                  # a link, a fifo: left behind by the copy
+            try:
+                ost = os.lstat(src / rel / name) if merge else None
+            except OSError:
+                ost = None
+            if ost is None:
+                n, b = n + 1, b + st.st_size
+            else:
+                b += st.st_size - (ost.st_size if stat.S_ISREG(ost.st_mode) else 0)
+    return n, b
+
+
+def _check_quota(before: tuple[int, int], after: tuple[int, int]) -> None:
+    """413 when the change takes the source past a cap and grows it. A source that is already
+    past one (the cap was lowered) can still shrink and be overwritten; it only cannot grow."""
+    if after[1] > SOURCE_MAX_BYTES and after[1] > before[1]:
+        raise HTTPException(413, f"the environment's source would hold more than {SOURCE_MAX_BYTES} bytes")
+    if after[0] > SOURCE_MAX_ENTRIES and after[0] > before[0]:
+        raise HTTPException(413, f"the environment's source would hold more than {SOURCE_MAX_ENTRIES} entries")
+
+
+def _missing_dirs(src: pathlib.Path, p: pathlib.Path) -> int:
+    """How many directories from src down to p (p included) do not exist yet. p is resolved
+    (_safe_rel), so src is too: under a linked ENV_ROOT the two never compare equal otherwise."""
+    src, n = src.resolve(), 0
+    while p != src and p != p.parent and not os.path.lexists(p):
+        n += 1
+        p = p.parent
+    return n
+
+
+def _refuse_file_conflict(src: pathlib.Path, p: pathlib.Path, target: pathlib.Path) -> None:
+    """Make a file blocking mkdir a 400 instead of an OSError becoming a 500."""
+    root = src.resolve()
+    q = p
+    while q != root and not os.path.lexists(q):
+        q = q.parent
+    if q != root and not q.is_dir():
+        conflict = q.relative_to(root)
+        target_rel = target.relative_to(root)
+        detail = f"a file is at `{conflict}`"
+        if conflict != target_rel:
+            detail += f", so `{target_rel}` cannot be made"
+        raise HTTPException(400, detail)
+
+
 def read_file(env_id: str, rel: str) -> tuple[bytes, str]:
     p = _safe_rel(source_dir(env_id), rel)
     if not p.is_file():
@@ -351,35 +457,75 @@ def read_file(env_id: str, rel: str) -> tuple[bytes, str]:
 
 
 def write_file(env_id: str, rel: str, data: bytes) -> dict:
-    src = _source(env_id)
-    p = _safe_rel(src, rel)
-    if p.is_dir():
-        raise HTTPException(409, "a directory is at that path")
     with _source_lock(env_id):
-        p.parent.mkdir(parents=True, exist_ok=True)
+        src = _source(env_id)
+        key = str(src)
+        p = _safe_rel(src, rel)
+        if p.is_dir():
+            raise HTTPException(409, "a directory is at that path")
+        _refuse_file_conflict(src, p.parent, p)
+        before = _source_usage(src)
+        try:
+            ost = os.lstat(p)
+            n, old = before[0], (ost.st_size if stat.S_ISREG(ost.st_mode) else 0)
+        except OSError:
+            n, old = before[0] + 1 + _missing_dirs(src, p.parent), 0
+        after = (n, before[1] - old + len(data))
+        _check_quota(before, after)
         tmp = p.with_name(p.name + ".hr-tmp")
+        tmp_existed = os.path.lexists(tmp)
+        # A failed write may have made parents or left its temporary file behind, so recount it.
+        _source_totals.pop(key, None)
+        p.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(data)
         os.replace(tmp, p)
+        # Replacing a user's existing temporary-name file removes an entry the estimate includes.
+        if not tmp_existed:
+            _source_totals[key] = after
     return {"path": rel.strip("/"), "bytes": len(data)}
 
 
 def make_dir(env_id: str, rel: str) -> dict:
-    src = _source(env_id)
-    p = _safe_rel(src, rel)
     with _source_lock(env_id):
+        src = _source(env_id)
+        key = str(src)
+        p = _safe_rel(src, rel)
+        _refuse_file_conflict(src, p, p)
+        before = _source_usage(src)
+        after = (before[0] + _missing_dirs(src, p), before[1])
+        _check_quota(before, after)
+        # mkdir can fail after making some parents, so only keep a count after it succeeds.
+        _source_totals.pop(key, None)
         p.mkdir(parents=True, exist_ok=True)
+        _source_totals[key] = after
     return {"path": rel.strip("/"), "dir": True}
 
 
 def delete_path(env_id: str, rel: str) -> dict:
-    p = _safe_rel(source_dir(env_id), rel)
     with _source_lock(env_id):
-        if p.is_dir() and not p.is_symlink():
-            shutil.rmtree(p)
-        elif p.exists() or p.is_symlink():
-            p.unlink()
-        else:
+        src = source_dir(env_id)
+        key = str(src)
+        p = _safe_rel(src, rel)
+        directory = p.is_dir() and not p.is_symlink()
+        if not directory and not (p.exists() or p.is_symlink()):
             raise HTTPException(404, "nothing at that path")
+        below_source = p != src.resolve()
+
+        # A failed removal can leave part of a directory tree behind, so recount it next time.
+        kept = _source_totals.pop(key, None)
+        if kept is not None and below_source:
+            if directory:
+                inside = _usage(p)
+                removed = (inside[0] + 1, inside[1])
+            else:
+                st = os.lstat(p)
+                removed = (1, st.st_size if stat.S_ISREG(st.st_mode) else 0)
+        if directory:
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+        if kept is not None and below_source:
+            _source_totals[key] = (kept[0] - removed[0], kept[1] - removed[1])
     return {"path": rel.strip("/"), "deleted": True}
 
 
@@ -409,25 +555,51 @@ def _member_ok(name: str) -> str | None:
     return n.strip("/")
 
 
-def import_archive(env_id: str, data_path: str, *, replace: bool = False) -> dict:
-    """Extract a zip or tar archive into the source. Only regular files and directories land:
-    symlinks, hard links, devices and any member that names a path outside the source are
-    dropped and counted, never written. A single wrapping directory is stripped.
-
-    The lock is held from the replace through the last member, so a build snapshotting while this
-    runs waits instead of copying a tree half-refilled. The wait is bounded by the archive."""
-    with _source_lock(env_id):
-        return _import_archive(env_id, data_path, replace=replace)
+_ARCHIVE_ERRORS = (zipfile.BadZipFile, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError)
 
 
-def _import_archive(env_id: str, data_path: str, *, replace: bool = False) -> dict:
-    src = source_dir(env_id)
-    if replace and src.exists():
-        shutil.rmtree(src)
-    src = _source(env_id)
+class _Budget:
+    """The bytes an archive may still unpack to, counted as they are written: a member's declared size
+    is the archive's own claim and is not trusted."""
+
+    def __init__(self) -> None:
+        self.left = ARCHIVE_MAX_BYTES
+
+    def copy(self, fin, fout) -> None:
+        while True:
+            chunk = fin.read(1024 * 1024)
+            if not chunk:
+                return
+            self.left -= len(chunk)
+            if self.left < 0:
+                raise HTTPException(413, f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes")
+            fout.write(chunk)
+
+
+def _too_many_members() -> HTTPException:
+    return HTTPException(413, f"the archive holds more than {ARCHIVE_MAX_MEMBERS} entries")
+
+
+def _tar_members(tf: tarfile.TarFile) -> list[tarfile.TarInfo]:
+    """The members, read one header at a time and stopped past the cap: getmembers() reads every
+    header first, and a small compressed tar can hold millions."""
+    out = []
+    while (m := tf.next()) is not None:
+        out.append(m)
+        if len(out) > ARCHIVE_MAX_MEMBERS:
+            raise _too_many_members()
+    return out
+
+
+def _extract_archive(data_path: str, dst: pathlib.Path) -> tuple[int, int]:
+    """Extract a zip or tar archive into a private staging directory, at most ARCHIVE_MAX_MEMBERS
+    entries and ARCHIVE_MAX_BYTES unpacked."""
     written = skipped = 0
+    budget = _Budget()
     if zipfile.is_zipfile(data_path):
         with zipfile.ZipFile(data_path) as zf:
+            if len(zf.infolist()) > ARCHIVE_MAX_MEMBERS:
+                raise _too_many_members()
             names = [i.filename for i in zf.infolist()]
             root = _strip_common_root(names)
             for info in zf.infolist():
@@ -442,19 +614,21 @@ def _import_archive(env_id: str, data_path: str, *, replace: bool = False) -> di
                 if stat.S_ISLNK(mode):
                     skipped += 1
                     continue
-                dest = _safe_rel(src, rel)
+                dest = _safe_rel(dst, rel)
                 if info.is_dir():
                     dest.mkdir(parents=True, exist_ok=True)
                     continue
+                if info.flag_bits & 0x1:
+                    raise HTTPException(400, "encrypted zip archives are not supported")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(info) as fin, open(dest, "wb") as fout:
-                    shutil.copyfileobj(fin, fout)
+                    budget.copy(fin, fout)
                 if mode & 0o111:
                     os.chmod(dest, 0o755)
                 written += 1
     elif tarfile.is_tarfile(data_path):
         with tarfile.open(data_path) as tf:
-            members = tf.getmembers()
+            members = _tar_members(tf)
             root = _strip_common_root([m.name for m in members])
             for m in members:
                 rel = _member_ok(m.name)
@@ -467,7 +641,7 @@ def _import_archive(env_id: str, data_path: str, *, replace: bool = False) -> di
                 if not (m.isreg() or m.isdir()):
                     skipped += 1
                     continue
-                dest = _safe_rel(src, rel)
+                dest = _safe_rel(dst, rel)
                 if m.isdir():
                     dest.mkdir(parents=True, exist_ok=True)
                     continue
@@ -477,18 +651,75 @@ def _import_archive(env_id: str, data_path: str, *, replace: bool = False) -> di
                     skipped += 1
                     continue
                 with fin, open(dest, "wb") as fout:
-                    shutil.copyfileobj(fin, fout)
+                    budget.copy(fin, fout)
                 if m.mode & 0o111:
                     os.chmod(dest, 0o755)
                 written += 1
     else:
         raise HTTPException(400, "the upload is neither a zip nor a tar archive")
-    return {"written": written, "skipped": skipped, **source_stat(env_id)}
+    return written, skipped
+
+
+def import_archive(env_id: str, data_path: str, *, replace: bool = False) -> dict:
+    """Extract a zip or tar archive into the source. Only regular files and directories land:
+    symlinks, hard links, devices and any member that names a path outside the source are
+    dropped and counted, never written. A single wrapping directory is stripped.
+
+    Extraction runs in a private staging directory outside the source lock so an invalid,
+    corrupt or self-conflicting upload fails with 400 without touching the existing source and a
+    build snapshot never waits on decompression."""
+    _check_id(env_id)
+    with tempfile.TemporaryDirectory(prefix="hr-env-archive-") as tmp:
+        stage = pathlib.Path(tmp) / "stage"
+        stage.mkdir(mode=0o700)
+        try:
+            written, skipped = _extract_archive(data_path, stage)
+        except (*_ARCHIVE_ERRORS, NotImplementedError) as e:
+            raise HTTPException(400, f"the archive is corrupt or unreadable: {e}")
+        except (FileExistsError, IsADirectoryError, NotADirectoryError):
+            raise HTTPException(400, "the archive contains conflicting file and directory paths")
+        except OSError as e:
+            # Corrupt gzip (BadGzipFile) and bz2 streams raise OSError with errno=None.
+            # Real disk errors carry an errno.
+            if e.errno is None:
+                raise HTTPException(400, f"the archive is corrupt or unreadable: {e}")
+            raise
+        with _source_lock(env_id):
+            src = source_dir(env_id)
+            _source_totals.pop(str(src), None)
+            _check_quota(_usage(src), _merged_usage(src, str(stage), replace))
+            if replace and src.exists():
+                shutil.rmtree(src)
+            # Member counts come from extraction. _copy_without_links checks containment and skips links.
+            _copy_without_links(str(stage), _source(env_id))
+            stat_out = source_stat(env_id)
+    return {"written": written, "skipped": skipped, **stat_out}
+
+
+def _import_conflict_detail(name: str) -> str:
+    safe_name = name.encode("utf-8", "backslashreplace").decode("utf-8")
+    return f"the import conflicts with existing path {safe_name}"
 
 
 def _copy_without_links(src_root: str, dst: pathlib.Path) -> tuple[int, int]:
     """Copy a tree's regular files and directories into dst; a link, a device or a fifo is counted
     and left behind, never followed. Returns (written, skipped)."""
+    # Check every destination path up front so an escaping symlink already in dst refuses the
+    # whole copy instead of writing outside dst or leaving partial files behind.
+    for dirpath, dirnames, filenames in os.walk(src_root):
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+        rel = os.path.relpath(dirpath, src_root)
+        if rel != ".":
+            target = _safe_rel(dst, rel)
+            # The copy replaces a link at a file path, but follows one at a directory path.
+            if os.path.lexists(target) and not target.is_dir():
+                raise HTTPException(400, _import_conflict_detail(rel))
+        for f in filenames:
+            if stat.S_ISREG(os.lstat(os.path.join(dirpath, f)).st_mode):
+                file_rel = f if rel == "." else os.path.join(rel, f)
+                path = (dst if rel == "." else _safe_rel(dst, rel)) / f
+                if path.is_dir() and not path.is_symlink():
+                    raise HTTPException(400, _import_conflict_detail(file_rel))
     written = skipped = 0
     for dirpath, dirnames, filenames in os.walk(src_root):   # os.walk does not descend a linked directory
         keep = []
@@ -499,7 +730,7 @@ def _copy_without_links(src_root: str, dst: pathlib.Path) -> tuple[int, int]:
                 keep.append(d)
         dirnames[:] = keep
         rel = os.path.relpath(dirpath, src_root)
-        out = dst if rel == "." else dst / rel
+        out = dst if rel == "." else _safe_rel(dst, rel)
         out.mkdir(parents=True, exist_ok=True)
         for f in filenames:
             p = os.path.join(dirpath, f)
@@ -520,28 +751,195 @@ def _copy_without_links(src_root: str, dst: pathlib.Path) -> tuple[int, int]:
 def _git_pin_args(url: str, pin: str) -> list[str]:
     """`git -c` settings that make the clone connect to the address the gateway classified.
 
-    `pin` is "<host>:<port>:<address>" from the gateway, on a deployment shared by several
-    organizations; empty otherwise. Without it git resolved the name again when it connected, so a
-    name that answered a public address to the gateway's check and an internal one a moment later
-    reached the internal one. Over http(s), curl is told the address for that host and port, and
-    redirects are not followed (one to another host would be resolved afresh); over ssh, ssh
-    connects to the address and still checks the host key under the name."""
+    `pin` is "<host>:<port>:<address>" (with an IPv6 host bracketed as "[<host>]:<port>:<address>")
+    from the gateway, on a deployment shared by several organizations; empty otherwise. Without it
+    git resolved the name again when it connected, so a name that answered a public address to the
+    gateway's check and an internal one a moment later reached the internal one. Over http(s), curl
+    is told the address for that host and port (unless the URL host is already a matching IPv6
+    literal, which curl rejects in CURLOPT_RESOLVE and does not resolve via DNS), and redirects are
+    not followed (one to another host would be resolved afresh); over ssh, ssh connects to the
+    address and still checks the host key under the name."""
     if not pin:
         return []
-    host, _, rest = pin.partition(":")
-    port, _, addr = rest.partition(":")
+    if "%" in pin:
+        # ipaddress takes ANY text after an IPv6 "%" as a zone id ("2606::1%$(id)" parses), and
+        # core.sshCommand below is run by a shell. The gateway never pins a zone id; refuse one.
+        raise HTTPException(400, "git pin is not host:port:address")
+    if pin.startswith("["):
+        host, sep, rest = pin[1:].partition("]:")
+        try:
+            host_ip = ipaddress.ip_address(host) if sep else None
+        except ValueError:
+            host_ip = None
+        if host_ip is None or host_ip.version != 6:
+            raise HTTPException(400, "git pin is not host:port:address")
+    else:
+        host, sep, rest = pin.partition(":")
+        if not sep:
+            raise HTTPException(400, "git pin is not host:port:address")
+        host_ip = None
+    port, sep2, addr = rest.partition(":")
     try:
         ip = ipaddress.ip_address(addr)
     except ValueError:
         raise HTTPException(400, "git pin is not host:port:address")
-    if not (host and port.isdigit()):
+    if not (host and sep2 and port.isdigit() and 1 <= int(port) <= 65535):
         raise HTTPException(400, "git pin is not host:port:address")
     if url.startswith(("https://", "http://")):
+        if host_ip is not None:
+            try:
+                p = urllib.parse.urlparse(url)
+                url_ip = ipaddress.ip_address(p.hostname or "")
+                url_port = p.port or (80 if p.scheme == "http" else 443)
+            except ValueError:
+                raise HTTPException(400, "git pin does not match git url")
+            if url_ip != host_ip or ip != host_ip or p.port == 0 or url_port != int(port):
+                raise HTTPException(400, "git pin does not match git url")
+            return ["-c", "http.followRedirects=false"]
         shown = f"[{ip}]" if ip.version == 6 else str(ip)
         return ["-c", f"http.curloptResolve={host}:{port}:{shown}", "-c", "http.followRedirects=false"]
+    if host_ip is not None:
+        return ["-c", f"core.sshCommand=ssh -o HostName={ip} -o HostKeyAlias={host_ip}"]
     if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
         raise HTTPException(400, "git pin names an invalid host")
     return ["-c", f"core.sshCommand=ssh -o HostName={ip} -o HostKeyAlias={host}"]
+
+
+_GIT_POLL = 0.25   # seconds between two looks at a running clone's download
+
+
+def _git_step(cmd: list[str], env: dict, deadline: float, err_path: str, *, watch: str = "",
+              watch_max: int = 0) -> int:
+    """Run one git command in its own process group, stdout dropped and stderr to a file (a pipe
+    nobody reads fills and stalls git). With `watch`, the bytes under that directory are measured
+    every _GIT_POLL seconds and the group is killed past `watch_max`: git has no cap on what a
+    clone downloads (receive.maxInputSize is the server's, on a push). Past the deadline the group
+    is killed too. Whatever happens, the group is gone when this returns. The watch is a poll, so a
+    fast link can land up to one interval's worth of bytes past `watch_max` before the kill."""
+    with open(err_path, "wb") as err:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                env=env, start_new_session=True)
+    try:
+        while True:
+            try:
+                code = proc.wait(timeout=_GIT_POLL)
+            except subprocess.TimeoutExpired:
+                code = None
+            # measured once more after it ends: a fast link finishes between two looks
+            if watch and _usage(watch)[1] > watch_max:
+                raise HTTPException(413, f"the repository is more than {watch_max} bytes to download")
+            if code is not None:
+                return code
+            if time.monotonic() > deadline:
+                raise HTTPException(504, "git clone did not finish in 10 minutes")
+    finally:
+        _kill_group(proc)
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """Kill a git step still running, with every process it started (git-remote-https, index-pack,
+    ssh), and reap it. One that ended on its own is left: its group id may already be reused."""
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _git_err(err_path: str) -> str:
+    """The end of what git wrote to stderr: only the end is read, since a remote may send gigabytes."""
+    try:
+        with open(err_path, "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 400))
+            return f.read(400).decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def _repo_within_caps(entries: int, size: int) -> None:
+    if entries > ARCHIVE_MAX_MEMBERS:
+        raise HTTPException(413, f"the repository holds more than {ARCHIVE_MAX_MEMBERS} entries")
+    if size > ARCHIVE_MAX_BYTES:
+        raise HTTPException(413, f"the repository checks out to more than {ARCHIVE_MAX_BYTES} bytes")
+
+
+def _tree_within_caps(repo: str, env: dict, deadline: float) -> bool:
+    """Read the commit's tree as `git ls-tree` lists it, every entry with its blob's size, before
+    a single file is checked out, and refuse it past ARCHIVE_MAX_MEMBERS or ARCHIVE_MAX_BYTES as an
+    archive is. The listing is read as it comes and cut off at the cap: a tree that names one tree
+    ten times, ten levels deep, downloads in a few kilobytes and lists ten billion entries.
+    `ls-tree --format` needs git 2.36 or newer (the image has 2.47); older git cannot read the tree.
+    False for a repository with no commit, which has nothing to check out."""
+    try:
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", "HEAD^{tree}"],
+                              capture_output=True, env=env, timeout=max(1.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "git clone did not finish in 10 minutes")
+    if head.returncode != 0:
+        return False
+    # Type and size only, never the path: a chain of 4,000 directories with long names makes every
+    # path tens of kilobytes, and listing them was gigabytes through this pipe for a small tree.
+    proc = subprocess.Popen(["git", "-C", repo, "ls-tree", "-r", "-t", "--full-tree",
+                             "--format=%(objecttype) %(objectsize)", "HEAD"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            env=env, start_new_session=True)
+    entries = size = 0
+    rest = b""
+    try:
+        while chunk := proc.stdout.read1(64 * 1024):   # what is there now, not a full 64 KiB
+            records = (rest + chunk).split(b"\n")
+            rest = records.pop()
+            for rec in records:
+                kind, _, n = rec.partition(b" ")
+                entries += 1
+                if kind == b"blob" and n.isdigit():
+                    size += int(n)
+            _repo_within_caps(entries, size)
+            if time.monotonic() > deadline:
+                raise HTTPException(504, "git clone did not finish in 10 minutes")
+        try:
+            code = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "git clone did not finish in 10 minutes")
+        if code != 0:
+            raise HTTPException(400, "git clone failed: the commit's tree could not be read")
+    finally:
+        _kill_group(proc)
+        proc.stdout.close()
+    return True
+
+
+# Every path checked out as the blob holds it: no filter (an LFS smudge would download again, past
+# every cap here), no end-of-line or working-tree-encoding conversion (UTF-16 doubles a file). The
+# repository's own .gitattributes cannot undo it: info/attributes is read after it and wins.
+_CHECKOUT_ATTRIBUTES = "* -text -eol -filter -ident -working-tree-encoding\n"
+
+
+def _fetch_repo(cmd: list[str], *, env: dict) -> None:
+    """Run a `git clone --no-checkout` command line (its last argument is the directory) and check
+    the tree out only once its entries and bytes are known to be within the caps. The download is
+    held to GIT_MAX_BYTES while it runs, and the whole of it to GIT_TIMEOUT."""
+    repo = cmd[-1]
+    # git's, curl's and ssh's own temporary files land in the directory being measured, as does
+    # stderr (a remote can send any amount of it), so all of it counts against GIT_MAX_BYTES
+    env = {**env, "TMPDIR": os.path.dirname(repo)}
+    deadline = time.monotonic() + GIT_TIMEOUT
+    err = os.path.join(os.path.dirname(repo), "git-stderr")
+    if _git_step(cmd, env, deadline, err, watch=os.path.dirname(repo), watch_max=GIT_MAX_BYTES) != 0:
+        raise HTTPException(400, f"git clone failed: {_git_err(err)}")
+    if not _tree_within_caps(repo, env, deadline):
+        return
+    info = pathlib.Path(repo, ".git", "info")
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "attributes").write_text(_CHECKOUT_ATTRIBUTES)
+    checkout = ["git", "-C", repo, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+                "-c", "submodule.recurse=false", "checkout", "--quiet", "--force", "HEAD"]
+    if _git_step(checkout, env, deadline, err) != 0:
+        raise HTTPException(400, f"git clone failed: {_git_err(err)}")
 
 
 def import_git(env_id: str, url: str, ref: str = "", *, replace: bool = False, pin: str = "") -> dict:
@@ -550,24 +948,32 @@ def import_git(env_id: str, url: str, ref: str = "", *, replace: bool = False, p
     counted, never followed. The copy runs as root, and following a committed link (say, to
     /proc/self/environ) wrote what it pointed at into the source, where the files route reads it
     back (reported privately, GHSA-mw9j-m5jf-5r56). The clone runs with the environment a build's
-    commands get, without the runner's own secrets."""
+    commands get, without the runner's own secrets. What it downloads, the tree it checks out and
+    the source it leaves are each capped (_fetch_repo, _check_quota), and past any cap the source
+    is as it was."""
     if not str(url).startswith(("https://", "http://", "git@", "ssh://")):
         raise HTTPException(400, "git url must be https://, http://, ssh:// or git@")
     with tempfile.TemporaryDirectory(prefix="hr-env-git-") as tmp:
-        cmd = (["git"] + _git_pin_args(url, pin) + ["clone", "--depth", "1", "--quiet"]
+        # --no-tags: one loose ref file per tag on the commit, and a repository can carry a million.
+        # --template= and hooksPath: none of the host's hooks run on someone else's repository.
+        # unpackLimit=1: below 100 objects git runs unpack-objects, which holds each object in memory
+        # and writes nothing the watch can see until it ends (measured over smart HTTP, git 2.47);
+        # index-pack writes the pack as it arrives.
+        cmd = (["git"] + _git_pin_args(url, pin)
+               + ["clone", "--depth", "1", "--no-checkout", "--no-tags", "--template=", "--quiet",
+                  "--config", "core.hooksPath=/dev/null", "--config", "transfer.unpackLimit=1",
+                  "--config", "fetch.unpackLimit=1"]
                + (["--branch", ref] if ref else []) + [url, tmp + "/repo"])
-        try:
-            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=600,
-                           env={**_tool_env(), "GIT_TERMINAL_PROMPT": "0"})
-        except subprocess.CalledProcessError as e:
-            raise HTTPException(400, f"git clone failed: {(e.stderr or '')[-400:].strip()}")
-        except subprocess.TimeoutExpired:
-            raise HTTPException(504, "git clone did not finish in 10 minutes")
+        _fetch_repo(cmd, env={**_tool_env(), "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"})
         shutil.rmtree(tmp + "/repo/.git", ignore_errors=True)
+        # Checked again on disk, whatever git did: the listing is the plan, this is what landed.
+        _repo_within_caps(*_usage(tmp + "/repo"))
         # The clone ran outside the lock, into its own temporary directory, so a slow network never
         # holds up a build. Only swapping the source in needs ordering against a snapshot.
         with _source_lock(env_id):
             src = source_dir(env_id)
+            _source_totals.pop(str(src), None)
+            _check_quota(_usage(src), _merged_usage(src, tmp + "/repo", replace))
             if replace and src.exists():
                 shutil.rmtree(src)
             written, skipped = _copy_without_links(tmp + "/repo", _source(env_id))
@@ -1224,9 +1630,11 @@ def drop_mount(slug: str, env_id: str = "") -> None:
 def delete_environment(env_id: str, slug: str = "") -> dict:
     if slug:
         drop_mount(slug, env_id)
-    d = env_dir(env_id)
-    if d.exists():
-        shutil.rmtree(d, ignore_errors=True)
+    with _source_lock(env_id):
+        d = env_dir(env_id)
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+        _source_totals.pop(str(source_dir(env_id)), None)
     return {"id": env_id, "deleted": True}
 
 

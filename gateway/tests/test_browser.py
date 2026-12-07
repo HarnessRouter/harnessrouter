@@ -181,7 +181,7 @@ class Page:
 
     def __init__(self, ctx):
         self.ctx, self.url, self.dom, self.text = ctx, "about:blank", {}, ""
-        self.clicks, self.pressed, self.history = [], [], []
+        self.clicks, self.pressed, self.history, self.screenshots = [], [], [], []
         self.keyboard, self.mouse = Keyboard(self), Mouse()
         self.slow = 0.0
 
@@ -199,7 +199,7 @@ class Page:
             raise RuntimeError(f"net::ERR_BLOCKED_BY_CLIENT at {url}")
         self.history.append(self.url)
         self.url = url
-        self.dom = dict(SITES.get(url, {}).get("dom", {}))
+        self.dom = {selector: dict(element) for selector, element in SITES.get(url, {}).get("dom", {}).items()}
         self.text = SITES.get(url, {}).get("text", "")
 
     async def go_back(self, wait_until=None):
@@ -235,6 +235,7 @@ class Page:
         pass
 
     async def screenshot(self, type="png", full_page=False):
+        self.screenshots.append(full_page)
         return _png()
 
 
@@ -494,6 +495,115 @@ def test_a_turn_browses_and_the_session_is_priced_metered_and_stopped(client, wo
     asyncio.run(gw._browser_close(sid, "turn_end"))
 
 
+def test_whole_number_tool_arguments_are_validated_before_the_browser_acts(client, world):
+    reg, _, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+    tok = gw._mint_hosted_cred(hid, sid, _key(hid))
+    assert _call(client, tok, "navigate", url="https://example.com/")["isError"] is False
+    context = browsers[-1].contexts[0]
+    page = context.pages[0]
+    other = asyncio.run(context.new_page())
+    asyncio.run(other.goto("https://www.iana.org/domains/example"))
+
+    def error(tool, message, **args):
+        out = _call(client, tok, tool, **args)
+        assert out["isError"] and out["content"][0]["text"] == message
+
+    for index in (True, 1.9, "abc"):
+        error("switch_tab", "index must be a whole number", index=index)
+        tabs = _call(client, tok, "list_tabs")["content"][0]["text"]
+        assert tabs.splitlines()[0] == "0 * https://example.com/ (Example Domain)"
+
+    for pixels in ("abc", [300], True):
+        error("scroll", "pixels must be a whole number", pixels=pixels)
+    for pixels in ("300", 300.0):
+        assert _call(client, tok, "scroll", pixels=pixels)["content"][0]["text"] == "Scrolled down 300 pixels."
+    assert _call(client, tok, "scroll", pixels="0")["content"][0]["text"] == "Scrolled down 50 pixels."
+    assert _call(client, tok, "scroll", pixels=0)["content"][0]["text"] == "Scrolled down 600 pixels."
+    assert _call(client, tok, "scroll")["content"][0]["text"] == "Scrolled down 600 pixels."
+    assert page.mouse.wheels == [(0, 300), (0, 300), (0, 50), (0, 600), (0, 600)]
+
+    for ms in ("soon", 1.5):
+        error("wait_for", "ms must be a whole number", ms=ms)
+    assert _call(client, tok, "wait_for", ms="10")["content"][0]["text"] == "Waited 10 ms."
+    # ms is read only when there is no text or selector to wait for
+    assert _call(client, tok, "wait_for", text="examples", ms=1.5)["content"][0]["text"] == '"examples" is on the page.'
+
+    error("extract_text", "max_chars must be a whole number", max_chars="lots")
+    error("snapshot", "max_elements must be a whole number", max_elements="all")
+    snapshot = _call(client, tok, "snapshot", max_elements="5")
+    assert snapshot["isError"] is False and snapshot["content"][0]["text"].startswith("https://example.com/")
+    # "0" is read as 0 and clamped to one element; a numeric 0 or no value is the default
+    assert "\ne2 " not in _call(client, tok, "snapshot", max_elements="0")["content"][0]["text"]
+    assert "\ne2 " in _call(client, tok, "snapshot", max_elements=0)["content"][0]["text"]
+    assert "\ne2 " in _call(client, tok, "snapshot")["content"][0]["text"]
+
+    assert browser_plane._whole({"n": ""}, "n", 11) == 11
+    assert browser_plane._whole({"n": "   "}, "n", 11) == 11
+    assert browser_plane._whole({"n": None}, "n", 11) == 11
+    assert browser_plane._whole({"n": "+7"}, "n", 11) == 7
+    assert browser_plane._whole({"n": " 7 "}, "n", 11) == 7
+    assert browser_plane._whole({"n": "0"}, "n", 11) == 0
+    assert browser_plane._whole({"n": 0}, "n", 11) == 11
+    assert browser_plane._whole({"n": 0.0}, "n", 11) == 11
+    asyncio.run(gw._browser_close(sid, "turn_end"))
+
+
+@pytest.mark.parametrize("tool,value,expected", [
+    ("type", False, False),
+    ("type", True, True),
+    ("type", "false", False),
+    ("type", "FALSE ", False),
+    ("type", "true", True),
+    ("type", "junk", None),
+    ("type", 0, False),
+    ("type", 1, True),
+    ("type", 2, None),
+    ("type", "", False),
+    ("screenshot", False, False),
+    ("screenshot", True, True),
+    ("screenshot", 0, False),
+    ("screenshot", 1, True),
+    ("screenshot", "", False),
+    ("screenshot", "false", False),
+    ("screenshot", "FALSE ", False),
+    ("screenshot", "true", True),
+    ("screenshot", "junk", None),
+    ("screenshot", 2, None),
+])
+def test_boolean_tool_arguments_are_parsed_before_the_browser_acts(client, world, tool, value, expected):
+    reg, _, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+    tok = gw._mint_hosted_cred(hid, sid, _key(hid))
+    assert _call(client, tok, "navigate", url="https://example.com/")["isError"] is False
+    page = browsers[-1].contexts[0].pages[0]
+
+    if tool == "type":
+        page.dom["input#q"]["value"] = ""
+        page.pressed.clear()
+        out = _call(client, tok, tool, selector="input#q", text="hello", submit=value)
+        if expected is None:
+            assert out["isError"] and out["content"][0]["text"] == "submit must be true or false"
+            assert page.dom["input#q"]["value"] == "" and page.pressed == []
+        else:
+            assert out["isError"] is False
+            assert page.dom["input#q"]["value"] == "hello"
+            assert page.pressed == (["Enter"] if expected else [])
+    else:
+        out = _call(client, tok, tool, full_page=value)
+        if expected is None:
+            assert out["isError"] and out["content"][0]["text"] == "full_page must be true or false"
+            assert page.screenshots == []
+        else:
+            assert out["isError"] is False and page.screenshots == [expected]
+
+
 def test_the_vendor_figure_missing_bills_the_table(client, world):
     reg, ven, posted = world
     reg.record = _record()
@@ -682,7 +792,7 @@ def test_the_page_reads_the_price_and_the_tools_from_here(client, world):
                                                  "rounding": "up to the minute, one-minute minimum", "session_cap_minutes": 20,
                                                  "session_estimate_usd": 0.006667}
     rows = client.get("/internal/plugs/pricing", headers=hdr).json()["pricing"]
-    assert [x["type"] for x in rows] == ["browser", "github", "vercel", "insforge", "microsoft365"] and rows[1]["usd_per_unit"] == 0.0
+    assert [x["type"] for x in rows] == ["browser", "github", "vercel", "insforge", "microsoft365", "telem"] and rows[1]["usd_per_unit"] == 0.0
     r = client.get("/internal/plugs/tools", params={"type": "browser"}, headers=hdr)
     assert r.status_code == 200 and r.json()["label"] == "Browser" and len(r.json()["tools"]) == 13
     assert r.json()["tools"][0] == {"name": "navigate", "description": "Open a web address in the current tab and read what is on the page.", "risk": "write"}
@@ -729,6 +839,263 @@ def test_two_first_calls_at_once_open_one_browser(client, world, monkeypatch):
     stops = [r for r in _rows(hid) if r["tool"] == "session"]
     assert len(stops) == 1 and json.loads(stops[0]["detail"])["vendor_session"] == "bu_1"
     assert sid not in gw._browser_open_locks
+
+
+def _open_waiter_queued(sid: str) -> bool:
+    entry = gw._browser_open_locks.get(sid)
+    return isinstance(entry, list) and entry[1] == 2
+
+
+async def _wait_until(pred) -> None:
+    while not pred():
+        await asyncio.sleep(0)
+
+
+def test_failed_browser_open_does_not_leak_open_lock(client, world, monkeypatch):
+    """A refused or failing open must not leave an entry in _browser_open_locks."""
+    reg, ven, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid1, sid2 = _session_of(hid), _session_of(hid)
+    cfg = {"allow_domains": [], "deny_domains": []}
+
+    async def go():
+        ven.refuse = 402
+        r_refused = await gw._browser_plug_call(
+            1, hid, sid1, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        )
+        assert json.loads(r_refused.body)["result"]["isError"] is True
+        assert sid1 not in gw._browser_open_locks
+        await gw._browser_close(sid1, "turn_end")
+        assert sid1 not in gw._browser_open_locks
+
+        r_retry = await gw._browser_plug_call(
+            2, hid, sid1, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        )
+        assert json.loads(r_retry.body)["result"]["isError"] is False
+        assert len(ven.created) == 1
+        assert sid1 not in gw._browser_open_locks
+        await gw._browser_close(sid1, "turn_end")
+
+        async def boom(*a, **kw):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(browser_plane, "open_session", boom)
+        r_err = await gw._browser_plug_call(
+            3, hid, sid2, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        )
+        assert json.loads(r_err.body)["result"]["isError"] is True
+        assert sid2 not in gw._browser_open_locks
+        await gw._browser_close(sid2, "turn_end")
+        assert sid2 not in gw._browser_open_locks
+
+    asyncio.run(go())
+
+
+def test_browser_open_lock_is_not_leaked_when_another_replica_closes(client, world):
+    """If another replica deletes the browser record first, closing here still leaves no lock behind."""
+    reg, _, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid = _session_of(hid)
+    cfg = {"allow_domains": [], "deny_domains": []}
+
+    async def go():
+        r = await gw._browser_plug_call(
+            1, hid, sid, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        )
+        assert json.loads(r.body)["result"]["isError"] is False
+        assert await browser_plane.registry.delete(sid) is True
+        await gw._browser_close(sid, "turn_end")
+        assert sid not in gw._browser_open_locks
+        assert sid not in browser_plane.sessions()
+
+    asyncio.run(go())
+
+
+def test_cancelled_browser_open_waiter_and_holder_clean_up_lock(client, world, monkeypatch):
+    """Cancelling either a queued waiter or the lock holder cleans up _browser_open_locks cleanly."""
+    reg, ven, _ = world
+    reg.record = _record()
+    hid = _harness(client)
+    _include(client, hid)
+    sid1, sid2 = _session_of(hid), _session_of(hid)
+    cfg = {"allow_domains": [], "deny_domains": []}
+    real = browser_plane.vendor_create
+
+    async def go():
+        entered1, release1, gated1 = asyncio.Event(), asyncio.Event(), False
+
+        async def slow_vendor_1(*a, **kw):
+            nonlocal gated1
+            if not gated1:
+                gated1 = True
+                entered1.set()
+                await asyncio.wait_for(release1.wait(), timeout=1.0)
+            return await real(*a, **kw)
+
+        monkeypatch.setattr(browser_plane, "vendor_create", slow_vendor_1)
+        t1 = asyncio.create_task(gw._browser_plug_call(
+            1, hid, sid1, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        ))
+        await asyncio.wait_for(entered1.wait(), timeout=1.0)
+        t2 = asyncio.create_task(gw._browser_plug_call(
+            2, hid, sid1, ORG, WS, "screenshot", plugs_plane.find("browser", "screenshot"),
+            {}, cfg, time.time(),
+        ))
+        await asyncio.wait_for(_wait_until(lambda: _open_waiter_queued(sid1)), timeout=1.0)
+        t2.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(t2, timeout=1.0)
+        release1.set()
+        res1 = await asyncio.wait_for(t1, timeout=1.0)
+        assert json.loads(res1.body)["result"]["isError"] is False
+        assert len(ven.created) == 1
+        assert gw._browser_open_locks == {}
+        await gw._browser_close(sid1, "turn_end")
+
+        created_before = len(ven.created)
+        entered2, release2, gated2 = asyncio.Event(), asyncio.Event(), False
+
+        async def slow_vendor_2(*a, **kw):
+            nonlocal gated2
+            if not gated2:
+                gated2 = True
+                entered2.set()
+                await asyncio.wait_for(release2.wait(), timeout=1.0)
+            return await real(*a, **kw)
+
+        monkeypatch.setattr(browser_plane, "vendor_create", slow_vendor_2)
+        h1 = asyncio.create_task(gw._browser_plug_call(
+            3, hid, sid2, ORG, WS, "navigate", plugs_plane.find("browser", "navigate"),
+            {"url": "example.com"}, cfg, time.time(),
+        ))
+        await asyncio.wait_for(entered2.wait(), timeout=1.0)
+        h2 = asyncio.create_task(gw._browser_plug_call(
+            4, hid, sid2, ORG, WS, "screenshot", plugs_plane.find("browser", "screenshot"),
+            {}, cfg, time.time(),
+        ))
+        await asyncio.wait_for(_wait_until(lambda: _open_waiter_queued(sid2)), timeout=1.0)
+        h1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(h1, timeout=1.0)
+        res2 = await asyncio.wait_for(h2, timeout=1.0)
+        assert json.loads(res2.body)["result"]["isError"] is False
+        assert len(ven.created) - created_before == 1
+        assert gw._browser_open_locks == {}
+        await gw._browser_close(sid2, "turn_end")
+
+    asyncio.run(go())
+
+
+def test_browser_open_lock_handoff_serializes_same_tick_callers():
+    """Same-tick arrival during lock release must keep the queued waiter first and preserve mutual exclusion."""
+    async def go():
+        gw._browser_open_locks.clear()
+        events: list[tuple[str, str]] = []
+        a_in = asyncio.Event()
+        release_a = asyncio.Event()
+
+        async def hold_a():
+            async with gw._browser_open_lock("s"):
+                events.append(("enter", "a"))
+                a_in.set()
+                await asyncio.wait_for(release_a.wait(), timeout=1.0)
+                events.append(("exit", "a"))
+
+        async def run(tag: str):
+            async with gw._browser_open_lock("s"):
+                events.append(("enter", tag))
+                await asyncio.sleep(0)
+                events.append(("exit", tag))
+
+        ta = asyncio.create_task(hold_a())
+        await asyncio.wait_for(a_in.wait(), timeout=1.0)
+        tb = asyncio.create_task(run("b"))
+        await asyncio.wait_for(
+            _wait_until(lambda: gw._browser_open_locks.get("s", [None, 0])[1] == 2),
+            timeout=1.0,
+        )
+        release_a.set()
+        tc = asyncio.create_task(run("c"))
+        await asyncio.wait_for(asyncio.gather(ta, tb, tc), timeout=1.0)
+        assert events == [("enter", "a"), ("exit", "a"),
+                          ("enter", "b"), ("exit", "b"),
+                          ("enter", "c"), ("exit", "c")]
+        assert gw._browser_open_locks == {}
+
+        a2_in, release_a2 = asyncio.Event(), asyncio.Event()
+
+        async def hold_stale():
+            async with gw._browser_open_lock("s2"):
+                a2_in.set()
+                await asyncio.wait_for(release_a2.wait(), timeout=1.0)
+
+        t_stale = asyncio.create_task(hold_stale())
+        await asyncio.wait_for(a2_in.wait(), timeout=1.0)
+        gw._browser_open_locks.clear()
+        t_new_in, release_new = asyncio.Event(), asyncio.Event()
+
+        async def hold_new():
+            async with gw._browser_open_lock("s2"):
+                t_new_in.set()
+                await asyncio.wait_for(release_new.wait(), timeout=1.0)
+
+        t_new = asyncio.create_task(hold_new())
+        await asyncio.wait_for(t_new_in.wait(), timeout=1.0)
+        release_a2.set()
+        await asyncio.wait_for(t_stale, timeout=1.0)
+        assert "s2" in gw._browser_open_locks
+        release_new.set()
+        await asyncio.wait_for(t_new, timeout=1.0)
+        assert gw._browser_open_locks == {}
+
+        m_events: list[tuple[str, str]] = []
+        m0_in, release_m0 = asyncio.Event(), asyncio.Event()
+
+        async def hold_m0():
+            async with gw._browser_open_lock("s3"):
+                m_events.append(("enter", "m0"))
+                m0_in.set()
+                await asyncio.wait_for(release_m0.wait(), timeout=1.0)
+                m_events.append(("exit", "m0"))
+
+        async def m_waiter(tag: str):
+            async with gw._browser_open_lock("s3"):
+                m_events.append(("enter", tag))
+                await asyncio.sleep(0)
+                m_events.append(("exit", tag))
+
+        m0 = asyncio.create_task(hold_m0())
+        await asyncio.wait_for(m0_in.wait(), timeout=1.0)
+        w1 = asyncio.create_task(m_waiter("w1"))
+        w2 = asyncio.create_task(m_waiter("w2"))
+        w3 = asyncio.create_task(m_waiter("w3"))
+        await asyncio.wait_for(
+            _wait_until(lambda: gw._browser_open_locks.get("s3", [None, 0])[1] == 4),
+            timeout=1.0,
+        )
+        w2.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(w2, timeout=1.0)
+        release_m0.set()
+        await asyncio.wait_for(asyncio.gather(m0, w1, w3), timeout=1.0)
+        assert m_events == [("enter", "m0"), ("exit", "m0"),
+                            ("enter", "w1"), ("exit", "w1"),
+                            ("enter", "w3"), ("exit", "w3")]
+        assert gw._browser_open_locks == {}
+
+    try:
+        asyncio.run(go())
+    finally:
+        gw._browser_open_locks.clear()
 
 
 def test_a_call_that_lands_on_another_replica_reaches_the_same_browser(client, world):

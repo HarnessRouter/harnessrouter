@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import json
 import posixpath
 import os
@@ -29,6 +30,7 @@ import zipfile
 
 import base64
 import contextlib
+import contextvars
 import difflib
 import functools
 import hashlib
@@ -54,6 +56,9 @@ from pydantic_core import PydanticCustomError
 import backing               # pluggable graph/blob/secret stores (vg | local)
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
+import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
+import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
+import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -69,6 +74,7 @@ import memory_reme
 import memory_relay      # memory vendors' servers call the model relay with a service credential
 import memory_choice     # which memory engine an agent gets, from what it is for
 import control_store  # durable transactional control state (idempotency / lease / monotonic cancel)
+from harness_tag import routes as harness_tag_routes   # Harness Tag: a harness as its own bot in a chat app
 import setup_compose         # New setup: the rules every built configuration is held to
 import setup_builder         # New setup: the built-in builder, saving into the person's workspace
 
@@ -1085,12 +1091,46 @@ def _internal_only(request: Request, x_harness_internal: str = Header(default=""
 # ── Vault: connection registry + org→global fallback ─────────────────────────────
 # Backed by SecretStore (backing.py): the vault service in production, env/file locally so an
 # open clone can supply provider keys without any vault.
+_VAULT_CACHE: contextvars.ContextVar[dict[tuple[str, str], asyncio.Task[str | None]] | None] = (
+    contextvars.ContextVar("vault_cache", default=None)
+)
+
+
+@contextlib.contextmanager
+def _vault_read_scope():
+    """Coalesce duplicate _vault_get calls for one read-only catalog pass."""
+    if _VAULT_CACHE.get() is not None:
+        yield
+        return
+    cache: dict[tuple[str, str], asyncio.Task[str | None]] = {}
+    tok = _VAULT_CACHE.set(cache)
+    try:
+        yield
+    finally:
+        _VAULT_CACHE.reset(tok)
+        for task in cache.values():
+            if not task.done():
+                task.cancel()
+
+
 async def _vault_get(tenant: str, name: str) -> str | None:
-    return await BACKING.secrets.get(tenant, name)
+    cache = _VAULT_CACHE.get()
+    if cache is None:
+        return await BACKING.secrets.get(tenant, name)
+    key = (tenant, name)
+    task = cache.get(key)
+    if task is None:
+        task = asyncio.create_task(BACKING.secrets.get(tenant, name))
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        cache[key] = task
+    return await asyncio.shield(task)
 
 
 async def _vault_put(tenant: str, name: str, value: str) -> None:
     await BACKING.secrets.put(tenant, name, value)
+    cache = _VAULT_CACHE.get()
+    if cache is not None:
+        cache.pop((tenant, name), None)
 
 
 async def _vault_put_credential(tenant: str, name: str, value: str, param: str | None = None) -> None:
@@ -1114,6 +1154,9 @@ async def _vault_put_credential(tenant: str, name: str, value: str, param: str |
 
 async def _vault_delete(tenant: str, name: str) -> None:
     await BACKING.secrets.delete(tenant, name)
+    cache = _VAULT_CACHE.get()
+    if cache is not None:
+        cache.pop((tenant, name), None)
 
 
 _VAULT_TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
@@ -1222,7 +1265,13 @@ _NATIVE_ONLY_BACKENDS = {"gemini",
                          # qoder: the driver speaks Qoder's own control API (sessions, events, files),
                          # which the broker's model doors do not carry; the runner's loopback relay is
                          # its credential boundary, and that needs the connection's key on the box
-                         "qoder"}
+                         "qoder",
+                         # realtime: the model is reached over a WebSocket on the provider's own host,
+                         # opened with a client secret the provider mints for the connection's key
+                         # (runner/realtime_backend.py). The broker carries neither the mint nor a
+                         # socket, so a brokered connection (Microsoft Entra sign-in included) is
+                         # refused in words rather than dialled at the broker's address
+                         "realtime"}
 
 
 # ── A harness that drives another harness ─────────────────────────────────────────────────────
@@ -1725,6 +1774,12 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # qoder runs on Qoder's own hosted runtime and bills through Qoder's model access: a connection
     # carries a Qoder PAT or SAT and nothing else drives it, so the one pair is its own provider.
     ("qoder", "qoder"): "qoder",
+    # realtime speaks a provider's realtime WebSocket: the OpenAI realtime wire on Azure OpenAI (Realtime
+    # Harness design §1.7, gpt-realtime-2.1) and Gemini Live on a Google AI Studio key (design §1.8,
+    # gemini-3.8-live, its realtime checks run live 2026-11-30). No aggregator carries either socket and no
+    # custom format names one, so these are its rows until another provider has a column.
+    ("azure-foundry", "realtime"): "azure",
+    ("google", "realtime"): "google",
     ("tokenrouter", "openhands"): "tokenrouter", ("vercel", "openhands"): "tokenrouter",
     ("llmtr", "openhands"): "tokenrouter",
     ("custom", "openhands"): "openai-api",
@@ -3298,7 +3353,9 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
 # server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here.
+# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
+# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
+# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
 _TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
@@ -3309,10 +3366,11 @@ def _turn_tool_output(text) -> str:
     return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
 
 
-def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[dict]]:
+def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
-    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL)."""
+    render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -3335,7 +3393,7 @@ def _output_to_turn_fields(output: list[dict]) -> tuple[str, list[dict], list[di
         elif t == "function_call":
             tool = {"name": o.get("name"), "arguments": o.get("arguments", "")}
             said = answers.get(str(o.get("call_id") or ""))
-            if said is not None and _MEMORY_TOOL.search(str(o.get("name") or "")):
+            if said is not None and (every_answer or _MEMORY_TOOL.search(str(o.get("name") or ""))):
                 tool["output"] = _turn_tool_output(said)
             tools.append(tool)
     return "\n\n".join(asst_parts), tools, files
@@ -4384,10 +4442,17 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 print(f"[mcp] '{s.get('name')}' on {harness_id} points here but names no record "
                       f"this server holds — not offered this turn.", flush=True)
                 continue
-            mcp_out.append({"name": s.get("name") or s.get("id") or "mcp",
-                            "url": _own_origins()[0] + hosted,
-                            "transport": s.get("transport") or "http",
-                            "auth": _mint_hosted_cred(harness_id, sid, key)})
+            entry = {"name": s.get("name") or s.get("id") or "mcp",
+                     "url": _own_origins()[0] + hosted,
+                     "transport": s.get("transport") or "http",
+                     "auth": _mint_hosted_cred(harness_id, sid, key)}
+            if hosted == _HOSTED_MCP_PREFIX + _MEMORIES_SERVER:
+                # Said on the entry, for the runner: the relay gives every server a loopback address of its own, after
+                # which the address no longer says this is the platform's memory, and a base that cannot use it
+                # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
+                # person's own server never carries it.
+                entry["platform"] = _MEMORIES_SERVER
+            mcp_out.append(entry)
             continue
 
         # Same rule the console's Test connection applies. Enforced here too, because this is the
@@ -4455,11 +4520,13 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
             suppressed.append(name)   # present-and-disabled → suppress the inherited built-in of this name
             continue
         files = sk.get("files")
+        title = ""
         # An entry naming a built-in and carrying no files of its own is the harness switching that
         # built-in ON (it is stored only when the answer differs from the image's default). Its
         # content comes from the image, so a Harness never holds a stale copy of a bundled skill.
         if not files and not sk.get("content") and not sk.get("blob") and name in builtins:
             files = builtins[name]["files"]
+            title = str(builtins[name].get("title") or "")
         # Large skill bundles (the Agent Skills folders exceed the 64k vertex-prop cap) live in a
         # blob; the vertex prop carries only {name, enabled, blob}. Resolve the full files here.
         if not files and sk.get("blob"):
@@ -4471,7 +4538,7 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                     files = None
         if not (files or sk.get("content")):
             continue
-        skills_out.append({"name": name, "files": files, "content": sk.get("content")})
+        skills_out.append({"name": name, "files": files, "content": sk.get("content"), **({"title": title} if title else {})})
 
     # Installed plugins (Plugins §4, §6): each enabled package contributes its skills and its MCP
     # servers, and travels whole to the runner so a stdio server has a root to run from. The
@@ -5242,21 +5309,156 @@ def _with_provider_base(conn: dict | None) -> dict | None:
     return conn
 
 
-_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
-                                  r"insufficient_quota|rate limit|quota|forbidden", re.IGNORECASE)
+_PROVIDER_REFUSAL_RE = re.compile(r"\b(401|402|403|429)\b|unauthori[sz]ed|incorrect api key|invalid_api_key|invalid api key|"
+                                  r"insufficient_quota|rate[ _-]?limit|quota|forbidden|payment required|"
+                                  r"credit balance is too low|insufficient (?:credits?|balance|funds)|out of credits?",
+                                  re.IGNORECASE)
+# ("too many requests" alone is not on it: Entra's own throttling answers a 502 with "AADSTS90055: Too many
+# requests.", which is the sign-in failing, not the provider turning the key down, and moves on as before.)
+# Of the provider's answers that match above, three are not the key being refused, and saying they were sends people
+# to check a key that works: an account with no quota or credit left, a rate limit (it passes if the person waits),
+# and the provider taking the key and refusing this model for it (the same key works on another model). The word
+# "quota" alone does not tell the first two apart: OpenAI's empty account is a 429 insufficient_quota, while Gemini's
+# per-minute limit is a 429 RESOURCE_EXHAUSTED that says "You exceeded your current quota ... Please retry in 41s"
+# and passes in 41 seconds. So the signals are read strongest first (_provider_failure_kind).
+_PROVIDER_NO_CREDIT_RE = re.compile(r"insufficient_(?:\w+_)?quota|out of credits?|credit balance is too low|"
+                                    r"insufficient (?:credits?|balance|funds)", re.I)
+# HTTP's own word for an account that has to pay first: read on the first line only (a status there is the answer's).
+_PROVIDER_PAYMENT_RE = re.compile(r"\b402\b|payment required", re.I)
+# How far past the first line a no-credit code is read: the runner's reason is often the CLI's "Error code: 429" (or 403)
+# line with the provider's JSON body on the lines under it, and TokenRouter's member cap (insufficient_user_quota) or
+# OpenAI's empty account (insufficient_quota) is only in that body. Only a no-credit code is read there,
+# and only when the first line is the provider refusing: a diagnostic further down never makes a refusal.
+_PROVIDER_NO_CREDIT_SPAN = 2000
+_PROVIDER_PLAN_QUOTA_RE = re.compile(r"exceeded your (?:current )?quota|check your plan and billing", re.I)
+_PROVIDER_NO_QUOTA_RE = re.compile(r"\bquota\b", re.I)
+_PROVIDER_RATE_LIMIT_RE = re.compile(r"\b429\b|rate[ _-]?limit|too many requests|throttl|resource[ _]exhausted", re.I)
+_PROVIDER_MODEL_REFUSED_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
+                                        r"(?:no|not have|lacks?) access to (?:the )?model|"
+                                        r"not (?:allowed|permitted|authori[sz]ed|entitled) to (?:use|access) (?:this |the )?model|"
+                                        r"model\W{0,3}[\w./:-]{0,80}\W{0,3}(?:is not available|not available to|is not allowed|"
+                                        r"not enabled|access denied|permission denied|does not exist or you do not have access)", re.I)
+# "retry after 20s", "Retry-After: 20", "try again in 1.5s", "please retry in 20 seconds", "try again in 120ms"
+_PROVIDER_RETRY_AFTER_RE = re.compile(r"(?:retry[ _-]?after|(?:try again|retry) in)\W{0,3}(\d+(?:\.\d+)?)\s*"
+                                      r"(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?)?\b", re.I)
+# What each one is called in a failed response's error.detail.reason, and whether running the task again can succeed.
+_PROVIDER_FAILURE_REASONS = {"refused": ("provider_key_refused", False), "model": ("provider_model_refused", False),
+                             "quota": ("provider_quota_exhausted", False), "rate_limit": ("provider_rate_limited", True)}
 
 
-def _provider_refused(err: str) -> bool:
-    """Whether a failure on the org's own connection is the provider refusing the key. Judged on
-    the first line only: that is the line the runner chose as the provider's answer, and a
-    diagnostic further down (a retry, a JSON body, an earlier label) must not turn a Codex
-    compaction failure or a bad request into "your key was refused"."""
+def _provider_failure_kind(err: str) -> str:
+    """What the provider's answer on the org's own connection was: "refused" (it would not take the key),
+    "model" (it took the key and refused this model for it), "quota" (the account behind it has no quota or
+    credit), "rate_limit" (too many requests for now), or "" (not the provider turning the request down).
+    Judged on the first line only: that is the line the runner chose as the provider's answer, and a
+    diagnostic further down (a retry, a JSON body, an earlier label) must not turn a Codex compaction
+    failure or a bad request into "your key was refused"."""
     first = (err or "").split("\n", 1)[0]
     # A 401 from the runner's own MCP relay (an address under /hr-mcp-) is not the provider refusing the
     # key: OpenHands' follow-ups read "Your vercel key was refused" over the relay's "unknown relay token" (#714).
-    if "/hr-mcp-" in first:
-        return False
-    return bool(_PROVIDER_REFUSAL_RE.search(first))
+    # The runner's loopback relay for the provider says the same thing when a turn's token is not (or no longer) routed:
+    # '401 {"error": "unknown relay token"}' on a 127.0.0.1 address, which is never the provider and never the key.
+    if "/hr-mcp-" in first or "unknown relay token" in first.lower() or not _PROVIDER_REFUSAL_RE.search(first):
+        return ""
+    if _PROVIDER_PAYMENT_RE.search(first) or _PROVIDER_NO_CREDIT_RE.search((err or "")[:_PROVIDER_NO_CREDIT_SPAN]):
+        return "quota"                                 # a status or code that can only mean no credit
+    if _PROVIDER_RETRY_AFTER_RE.search(first):        # a provider names a wait only when waiting helps
+        return "rate_limit"
+    if _PROVIDER_PLAN_QUOTA_RE.search(first):         # the plan's quota, with no wait named
+        return "quota"
+    if _PROVIDER_RATE_LIMIT_RE.search(first):
+        return "rate_limit"
+    if _PROVIDER_NO_QUOTA_RE.search(first):
+        return "quota"
+    if _PROVIDER_MODEL_REFUSED_RE.search(first):
+        return "model"
+    return "refused"
+
+
+def _provider_refused(err: str) -> bool:
+    """Whether the provider turned the org's own connection down (any of _provider_failure_kind's four). The turn
+    stops there rather than move on to another connection, as it always has; only what it says differs by kind."""
+    return bool(_provider_failure_kind(err))
+
+
+def _provider_retry_after(err: str) -> float | None:
+    """The wait, in seconds, the provider's first line asks for, when it names one."""
+    m = _PROVIDER_RETRY_AFTER_RE.search((err or "").split("\n", 1)[0])
+    if not m:
+        return None
+    n, unit = float(m.group(1)), (m.group(2) or "s").lower()
+    return n / 1000 if unit.startswith("ms") or unit.startswith("milli") else n * 60 if unit.startswith("m") else n
+
+
+def _provider_failure_detail(err: str, kind: str = "", extra: dict | None = None) -> dict:
+    """The error.detail fields that say why the provider turned the turn down and whether a retry can succeed,
+    so a client with automatic retries stops on a refused key or an empty account instead of matching words
+    in the message. Empty when the provider's line is not one of the four. None of the provider's text.
+    `kind` is the model-call door's own reading of the provider's answer when it saw one (_relay_refusal_kind),
+    which wins over reading the runner's line; `extra` adds what that door knew of the call (_relay_refusal_extra):
+    the provider's name, the HTTP status it answered, the model it refused and the name of the connection."""
+    kind = kind or _provider_failure_kind(err)
+    if kind not in _PROVIDER_FAILURE_REASONS:
+        return {}
+    reason, retryable = _PROVIDER_FAILURE_REASONS[kind]
+    out: dict = {"reason": reason, "retryable": retryable}
+    wait = _provider_retry_after(err) if kind == "rate_limit" else None
+    if wait is not None:
+        out["retry_after_seconds"] = wait
+    out.update({k: val for k, val in (extra or {}).items() if val not in (None, "") and k not in out})
+    return out
+
+
+# The key's own characters a provider's words may echo ("Incorrect API key provided: sk-…") are taken out before those
+# words are shown: the person who reads a failed task need not be one who may read the instance's keys (the
+# hosted twin's _without_key). Any run of _SCRUB_MIN or more of the key's characters is caught as the key is.
+_SCRUB_MIN = 8
+
+
+def _without_key(text: str, key: str) -> str:
+    """`text` with the connection's key, and any run of _SCRUB_MIN or more of its characters, replaced by "…". Every
+    _SCRUB_MIN-character window of the key is found and the runs they cover are replaced whole."""
+    text, key = str(text or ""), str(key or "")
+    if text and len(key) >= _SCRUB_MIN:
+        hit = bytearray(len(text))
+        for w in {key[i:i + _SCRUB_MIN] for i in range(len(key) - _SCRUB_MIN + 1)}:
+            at = text.find(w)
+            while at != -1:
+                hit[at:at + _SCRUB_MIN] = b"\x01" * _SCRUB_MIN
+                at = text.find(w, at + 1)
+        if any(hit):
+            out, i = [], 0
+            while i < len(text):
+                if hit[i]:
+                    while i < len(text) and hit[i]:
+                        i += 1
+                    out.append("…")
+                else:
+                    out.append(text[i])
+                    i += 1
+            text = "".join(out)
+    return text
+
+
+# The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
+# provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
+# hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
+_PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": "OpenAI", "google": "Google AI",
+                    "gemini": "Google AI", "typesafe": "TypeSafe AI", "qoder": "Qoder", "openrouter": "OpenRouter",
+                    "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
+                    "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
+                    "bedrock": "AWS Bedrock", "deepseek": "DeepSeek", "harnessrouter": "HarnessRouter"}
+
+
+def _provider_brand(label: str) -> str:
+    """A provider's name as a person knows it (_PROVIDER_BRANDS), or the label as it is."""
+    return _PROVIDER_BRANDS.get(str(label or "").strip().lower(), str(label or "").strip() or "your provider")
+
+
+def _as_sentence(text: str) -> str:
+    """`text` ended as a sentence, so the next step reads as its own sentence after the provider's words."""
+    t = str(text or "").strip()
+    return t if t.endswith((".", "!", "?")) else f"{t}."
 
 
 # A Responses provider refusing a replayed history: OpenAI's encrypted reasoning items are opened
@@ -5283,16 +5485,42 @@ def _history_refusal(rec: dict, reason: str) -> str:
             f"produced under another route). Start a new task for {model}{keep}.")
 
 
-def _refusal_message(conn: dict | None, err: str) -> str:
+def _conn_vendor_label(conn: dict | None) -> str:
+    """The provider a person knows a connection by. The vendor the operator connected, not the name the runner speaks it
+    as: an integration's connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
+    custom endpoint on some bases) and keeps the vendor in `_vendor`. A custom endpoint has no vendor's name to give, and
+    "add credit with custom" names nobody: it is called by the name the person gave the connection."""
+    provider = str((conn or {}).get("_vendor") or (conn or {}).get("provider") or "your provider")
+    if provider == "custom":
+        cname = str((conn or {}).get("name") or "")
+        provider = (cname.split(":", 1)[1] if cname.startswith("integration:") else cname).strip() or "custom endpoint"
+    return provider
+
+
+def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     """What a turn says when the provider refused the org's own connection. A connection that signs
     in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
-    directory, id or secret) or by the resource (no role on it), and the provider's words say which."""
-    # The vendor the operator connected, not the name the runner speaks it as: an integration's
-    # connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
-    # custom endpoint on some bases) and keeps the vendor in `_vendor`.
-    provider = str((conn or {}).get("_vendor") or (conn or {}).get("provider") or "your provider")
+    directory, id or secret) or by the resource (no role on it), and the provider's words say which.
+    It says what the provider answered, then what the person can do about it: a task that names its failure and not its
+    way out left a hosted customer's scheduled runs failing for a week (11-28). `kind` is the model-call door's
+    own reading of the provider's answer (_relay_refusal_kind) when it saw one."""
+    p = _provider_brand(_conn_vendor_label(conn))
     what = "connection" if str((conn or {}).get("auth") or "").strip().lower() == "entra" else "key"
-    return f"Your {provider} {what} was refused: {err or 'the provider returned an error'}"
+    said = _as_sentence(err or "the provider returned an error")
+    kind = kind or _provider_failure_kind(err)
+    if kind == "rate_limit":
+        wait = _provider_retry_after(err)
+        when = (f"It asked to wait {wait:g} s before trying again." if wait is not None and wait < 120
+                else f"It asked to wait {wait / 60:.0f} min before trying again." if wait is not None
+                else "Wait a minute and try again.")
+        return f"{p} rate-limited this task (too many requests for now; your {what} was not refused). {when} {said}"
+    if kind == "quota":
+        return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
+                f"or replace or remove this {what} under Bring Your Own Key.")
+    if kind == "model":
+        return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
+                f"Choose another model, or enable this one for your account with {p}.")
+    return f"Your {p} {what} was refused: {said} Check this {what} with {p}, or replace or remove it under Bring Your Own Key."
 
 
 def _failure_detail(rec: dict) -> dict:
@@ -5307,6 +5535,8 @@ def _failure_detail(rec: dict) -> dict:
     tool = str((rec.get("error_detail") or {}).get("tool") or "")
     if tool:
         detail["tool"] = tool
+    # why the provider turned the org's own connection down, and whether a retry can succeed
+    detail.update(rec.get("provider_failure") or {})
     return detail
 
 
@@ -5617,6 +5847,208 @@ async def _broker_send(rc: httpx.AsyncClient, req: httpx.Request, org_supplied: 
         raise HTTPException(403, f"This connection's address can't be used: {why.removeprefix('that address cannot be used: ')}.") from None
 
 
+# ── a provider's refusal of the instance's own connection, read where the agent's model calls pass ──────────────────────
+# Every model call a sandbox makes passes this door, so here a provider's answer is known as it was given: its HTTP status
+# and its own error body. A turn's failure used to be read from the agent's account of it instead (the runner's line from
+# the CLI's output), so its reason was whatever each CLI printed, and an agent that retried, stopped quietly or answered
+# "I couldn't reach the model" left the task's top-level error saying nothing of the key. A hosted customer's scheduled
+# runs failed for a week on a TokenRouter key that answered 403, each reading only "the model provider refused the
+# request" (11-21..11-28). So a refusal no retry can change is recorded here, on the task, for the turn to stop on and
+# say (_turn_relay_refusal): the key refused (401, 403), no credit left (402, an empty account's code on 400/403/429), or
+# this model refused for the key (a model-not-found code). A rate limit is not recorded: it passes on its own, and the
+# agent's own backoff is the right answer to it. On a self-hosted install every key is the operator's own.
+_RELAY_REFUSAL_STATUSES = frozenset({400, 401, 402, 403, 404, 429})
+_relay_refusals: dict[str, dict] = {}       # sid -> the last refusal this process recorded for that task
+_RELAY_REFUSALS_KEEP = 5000
+_relay_refusal_counts = _OpsDrops("relay_refusals", 300, ("refused", "model", "quota", "unshared", "turn_stopped",
+                                                          "turn_said"))
+# A provider's own code for a model it does not serve this key (the hosted twin's save-time model check reads the same).
+_OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
+                                    r"does not exist or you do not have access", re.I)
+_VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
+
+
+# A regional inference-profile name for a model: <geo>.<vendor>.<model> (global.openai.gpt-6-luna). An aggregator can answer
+# with one for a call it served through such a profile; it is the asked model, so it must read as the same one, and any
+# other model under the prefix still reads as different.
+_GEO_PROFILE_RE = re.compile(r"^(?:global|us|eu|apac)\.([a-z0-9][a-z0-9-]*)\.(.+)$")
+
+
+def _served_canonical(m: str) -> str:
+    """<vendor>/<model> for a regional inference-profile name (global.openai.gpt-6-luna -> openai/gpt-6-luna); any other
+    name as it was."""
+    s = (m or "").strip()
+    hit = _GEO_PROFILE_RE.match(s.lower())
+    return f"{hit.group(1)}/{hit.group(2)}" if hit else s
+
+
+def _same_model(asked: str, served: str) -> bool:
+    """Whether two names are one model, allowing the vendor prefix an aggregator adds or drops (google/gemini-3.8-flash
+    is gemini-3.8-flash), a regional inference-profile prefix (global.openai.gpt-6-luna is openai/gpt-6-luna) and a dated
+    or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
+    def norm(m: str) -> str:
+        m = _served_canonical((m or "").strip().lower()).split("/")[-1]
+        return m.replace(".", "-")
+    a, s = norm(asked), norm(served)
+    if not a or not s:
+        return False
+    if a == s:
+        return True
+    long, short = (s, a) if len(s) > len(a) else (a, s)
+    return long.startswith(short + "-") and _VERSION_SUFFIX_RE.match(long[len(short):]) is not None
+
+
+def _provider_error_said(body: bytes) -> str:
+    """The provider's own words for a refusal, from its error body: `error.message` with its code or type in front when
+    it names one (OpenAI, Anthropic, TokenRouter, OpenRouter, Google's `error.status`), a top-level `message`, `detail`
+    or `error` string, else the body's text. One line, at most 400 characters; the key is taken out by the caller."""
+    raw = (body or b"")[:20000].decode("utf-8", "replace")
+    text = ""
+    try:
+        doc = json.loads(raw)
+    except Exception:  # noqa: BLE001 — not JSON: the text itself
+        doc = None
+    if isinstance(doc, list) and doc and isinstance(doc[0], dict):     # Google answers some errors as a one-item list
+        doc = doc[0]
+    if isinstance(doc, dict):
+        err = doc.get("error")
+        if isinstance(err, dict):
+            msg = str(err.get("message") or "").strip()
+            code = str(err.get("code") or err.get("type") or err.get("status") or "").strip()
+            text = f"{code}: {msg}" if code and msg and code not in msg else (msg or code)
+        elif isinstance(err, str):
+            text = err
+        det = doc.get("detail")
+        if not text and isinstance(det, dict):                           # TypeSafe: {"detail": {"message": ...}}
+            text = str(det.get("message") or det.get("status") or "")
+        if not text:
+            text = str(doc.get("message") or doc.get("Message") or (det if isinstance(det, str) else "")  # AWS: Message
+                       or doc.get("error_description") or "")
+    return " ".join((text or raw).split())[:400]
+
+
+# A key refused with a 400. Google's Gemini API answers a key it does not know with 400 INVALID_ARGUMENT ("API key not
+# valid. Please pass a valid API key.", reason API_KEY_INVALID; "Invalid Auth key." for the newer AQ. keys), where every
+# other vendor answers 401 or 403 (a made-up key sent to each: OpenAI, Anthropic, Alibaba Cloud, OpenRouter, Vercel,
+# TokenRouter, LLMTR, TypeSafe and Qoder 401; Bedrock 403; Google 400). Read as anything else, a made-up Google key
+# saved untested.
+_KEY_REFUSED_400_RE = re.compile(r"API_KEY_INVALID|API key not valid|pass a valid API key|Invalid Auth key|"
+                                 r"invalid[_ -]api[_ -]?key|incorrect api key", re.I)
+
+
+def _relay_refusal_kind(status: int, said: str) -> str:
+    """What a provider's answer to a model call says no retry can change: "refused" (the key), "quota" (no credit or
+    quota left), "model" (this model, for this key), or "" (anything else, a rate limit among them). Read from the status
+    the provider answered and its own words (_provider_error_said), never a CLI's."""
+    line = f"{status} {said}"
+    if status == 402:
+        return "quota"
+    if status in (400, 404):
+        if _PROVIDER_NO_CREDIT_RE.search(line):           # Anthropic answers an empty account 400 "credit balance is too low"
+            return "quota"
+        if status == 400 and _KEY_REFUSED_400_RE.search(line):
+            return "refused"                               # Google refuses a key with a 400 (above)
+        return "model" if _OWN_KEY_MODEL_GONE_RE.search(line) else ""
+    kind = _provider_failure_kind(line)
+    if status == 429:
+        return "quota" if kind == "quota" else ""          # a rate limit passes; only an account with nothing left is final
+    if status in (401, 403):
+        return "" if kind == "rate_limit" else (kind or "refused")
+    return ""
+
+
+async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: str, native: str, status: int,
+                              body: bytes) -> dict | None:
+    """Record, for the task `sid`, a provider's refusal of a model call that no retry can change (_relay_refusal_kind);
+    None when the answer is not one. Kept in this process and in the control store, so the turn's own loop sees it on
+    whichever replica it runs (_turn_relay_refusal). The provider's words go without the connection's key
+    (_without_key). Never raises: the answer goes back to the agent as it came either way."""
+    try:
+        said = _provider_error_said(body)
+        kind = _relay_refusal_kind(int(status), said)
+        if not kind:
+            return None
+        rec = {"at": time.time(), "kind": kind, "status": int(status), "provider": str(provider or ""),
+               "conn": str(conn_name or ""), "model": str(native or ""),
+               "said": _without_key(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))[:400]}
+        if len(_relay_refusals) >= _RELAY_REFUSALS_KEEP:
+            _relay_refusals.clear()
+        _relay_refusals[sid] = rec
+        _relay_refusal_counts.bump(kind)
+        print(f"[broker] the provider refused the connection provider={provider} status={int(status)} kind={kind} "
+              f"model={native!r} sid={sid}", flush=True)
+        if control_store.enabled():
+            try:
+                await control_store.refusal_put(sid, rec)
+            except Exception as e:  # noqa: BLE001 — this process still has it; the turn's end reads the agent's own account
+                _relay_refusal_counts.bump("unshared")
+                print(f"[broker] refusal not shared ({type(e).__name__}) sid={sid}", flush=True)
+        return rec
+    except Exception as e:  # noqa: BLE001
+        print(f"[broker] refusal not recorded ({type(e).__name__}) sid={sid}", flush=True)
+        return None
+
+
+_FINAL_REFUSALS = ("refused", "model", "quota")
+
+
+async def _turn_relay_refusal(sid: str, conn_name: str, models: tuple[str, ...], since: float, *,
+                              check_store: bool = True) -> dict | None:
+    """The refusal (_note_relay_refusal) a turn stops on and says, or None: one made since the turn started, on the
+    connection the turn runs on, of the model it runs, by any name it goes by (the one asked for, the one the connection
+    calls it; _same_model allows an aggregator's vendor prefix). A refusal of another model (an agent's side call to a small
+    model the key may not reach) is not the turn's: it goes on. This process's record first, the control store's when
+    `check_store`; a store that can't be read is no refusal (the agent's own account stands, as before)."""
+    def fits(r) -> bool:
+        return (isinstance(r, dict) and str(r.get("kind") or "") in _FINAL_REFUSALS
+                and float(r.get("at") or 0) >= since and str(r.get("conn") or "") == conn_name
+                and any(_same_model(str(r.get("model") or ""), m) for m in models))
+    r = _relay_refusals.get(sid)
+    if fits(r):
+        return r
+    if check_store and control_store.enabled():
+        try:
+            r = await control_store.refusal_get(sid)
+        except Exception:  # noqa: BLE001
+            return None
+        if fits(r):
+            return r
+    return None
+
+
+def _turn_had_output(translator: "_RespTranslator") -> bool:
+    """Whether a turn that says it completed had anything from the model: output tokens when the agent reported its usage,
+    else any words of the agent's own. An agent that "completed" with neither, after the provider refused its model,
+    completed nothing. Words with no usage are taken as an answer: an answered turn is never overruled on a guess."""
+    usage = getattr(translator, "usage", None) or {}
+    if isinstance(usage, dict) and usage:
+        try:
+            return int(usage.get("output_tokens") or 0) > 0
+        except (TypeError, ValueError):
+            return True
+    return bool(getattr(translator, "any_text", False) or getattr(translator, "output", None))
+
+
+def _relay_refusal_extra(ref: dict, provider: str, conn_name: str) -> dict:
+    """error.detail's account of whose and which call it was, beside its reason: the provider by the name a person knows
+    it by, the connection's own name (an integration's, without its "integration:"), and, when the model-call door saw the
+    answer, the HTTP status the provider gave and the model it refused. None of its words."""
+    name = str(conn_name or "")
+    out: dict = {"provider": _provider_brand(provider), "connection": name.split(":", 1)[1] if name.startswith("integration:") else name}
+    if ref:
+        out["status"] = ref.get("status")
+        out["model"] = str(ref.get("model") or "")
+    return out
+
+
+def _unread(up: httpx.Response, data: bytes) -> httpx.Response:
+    """An answer whose body was read here, as if unread, so the pass-through below hands it on exactly as it came.
+    aread() returns the decoded body, so the encoding and length headers do not travel with it."""
+    headers = [(k, val) for k, val in up.headers.items() if k.lower() not in ("content-encoding", "content-length")]
+    return httpx.Response(up.status_code, headers=headers, stream=httpx.ByteStream(data), request=up.request,
+                          extensions=up.extensions)
+
+
 @app.api_route("/v1/llm/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def llm_broker(path: str, request: Request):
     if _broker_token(request).startswith(memory_relay.PREFIX):
@@ -5674,6 +6106,19 @@ async def llm_broker(path: str, request: Request):
     rc = _relay_checked_client() if org_supplied else _relay_client()
     req = rc.build_request(request.method, url, headers=headers, content=body or None)
     up = await _broker_send(rc, req, org_supplied, sid)
+    # a refusal no retry can change is recorded for the task's turn to stop on and say: every key here is the
+    # operator's own, and only a model call (a POST that names its model) is one
+    native = _body_model_name(body) if request.method == "POST" else ""
+    notes_refusal = bool(native)
+
+    async def handed_back(resp: httpx.Response, refused: bytes) -> Response:
+        """A provider's 400 handed back to the agent as read, recorded first when it is one no retry can change."""
+        if notes_refusal:
+            await _note_relay_refusal(sid, conn, conn_name, provider, native, resp.status_code, refused)
+        return Response(content=refused, status_code=400, media_type=resp.headers.get("content-type"),
+                        headers={k: val for k, val in resp.headers.items()
+                                 if k.lower() not in ("content-length", "transfer-encoding", "connection",
+                                                      "content-encoding")})
     if provider == "google" and up.status_code == 400:
         # Google's OpenAI-compatible endpoint refuses a request that names any field it does not
         # know ("Unknown name \"store\": Cannot find field."), and the harnesses send OpenAI's
@@ -5699,10 +6144,7 @@ async def llm_broker(path: str, request: Request):
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
             # to process error response") instead of reading the refusal, 2026-09-06.
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
     if up.status_code == 400 and body and b"reasoning_effort" in body:
         # An aggregator that turns `reasoning_effort` into Anthropic's legacy thinking block is
         # refused by the newer Claude models; the request goes again without the effort, at the
@@ -5716,10 +6158,12 @@ async def llm_broker(path: str, request: Request):
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:
-            return Response(content=refused, status_code=400, media_type=up.headers.get("content-type"),
-                            headers={k: val for k, val in up.headers.items()
-                                     if k.lower() not in ("content-length", "transfer-encoding", "connection",
-                                                          "content-encoding")})
+            return await handed_back(up, refused)
+    if notes_refusal and up.status_code in _RELAY_REFUSAL_STATUSES:
+        # the provider's own answer, read once and passed on unchanged (_unread), recorded when no retry can change it
+        refused = await up.aread()
+        up = _unread(up, refused)
+        await _note_relay_refusal(sid, conn, conn_name, provider, native, up.status_code, refused)
     # A Google answer's tool calls carry the signatures the next request must replay.
     tap = _GoogleSigTap(up.headers.get("content-type", "")) if (provider == "google" and up.status_code < 400) else None
 
@@ -5810,9 +6254,11 @@ UHP_CAPABILITIES = {
     "resume": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
-# The bases the runner serves `ask_user` to and ends a turn at its call (runner/ask_user_mcp.py).
-# One base end to end is the reference; the others ask in prose until each gets its own wiring.
-_INPUT_REQUEST_BASES = {"claude"}
+# The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
+# (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
+# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
+# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -5978,6 +6424,7 @@ async def readyz(response: Response) -> dict:
     checks["redis"] = {"configured": bool(REDIS_URL), **_redis_ok}   # reported, not gating
     checks["bus_drops"] = dict(_bus_drops.counts)   # cumulative live-event drops (HR-INF-018 visibility)
     checks["billing_drops"] = dict(_billing_drops.counts)   # lost usage reports (HR-INF-023 visibility)
+    checks["relay_refusals"] = dict(_relay_refusal_counts.counts)   # connections the provider refused, turns stopped on it
     checks["turns_reads"] = dict(_turns_reads.counts)   # conversation reads that failed; turns taken from their session
     checks["identity"] = {"mode": HR_IDENTITY_MODE, **_identity_obs.counts}   # LIVE-B rollout visibility
     checks["credit"] = {"mode": HR_CREDIT_GATE, **_credit_obs.counts}   # HR-INF-023 admission-gate rollout
@@ -6337,6 +6784,10 @@ async def cancel_session(sid: str, request: Request) -> dict:
     runner_turn_id, so any replica can do it), mark the session cancelled in the
     vertex + manifest, and broadcast a terminal event so open Workbenches settle."""
     org, v = await _owned_session(request, sid)
+    if str(v.get("rt_call") or "") and await REALTIME.live_call(v):
+        # a call live on the task: Stop hangs it up, as its end route does (metered, its last turns kept)
+        figures = await REALTIME.end(await _principal(request), sid)
+        return {"session_id": sid, "status": "done", "cancelled": True, "call_ended": True, **figures}
     # A follow-up turn leaves the PREVIOUS turn's terminal turn_status on the vertex until the
     # new turn's first upsert — so check BOTH fields for a live turn, else Stop during warmup
     # of turn N+1 reads turn N's "done" and refuses ("no running turn") while the CLI spins up.
@@ -6552,6 +7003,9 @@ async def delete_trace(sid: str, request: Request) -> dict:
     # follow-up that reached the tombstone rewrote the card as "?", 2026-09-07), and this button
     # is the only way a person has to remove it; refusing the second delete with 404 left the
     # ghost in the list for good. Every step below is idempotent.
+    # A voice call still open is metered now: the delete keeps only a marker of the session, and the
+    # marker no longer says the call was open, so the sweep would never find it.
+    await REALTIME.settle(sid, v, "deleted")
     # The tombstone goes down FIRST. Stopping a live turn below triggers its finalize, and a
     # reconcile can land at any moment; both write session cards, and the indexer drops a write
     # whose session is tombstoned. Written last, the tombstone missed exactly those writes and
@@ -7382,11 +7836,375 @@ class IntegrationsBody(BaseModel):
     media_policy: dict | None = None
 
 
+# ── a key is tried once before it is saved ──────────────────────────────────────────────────────────────────────────
+# A key that could not spend used to be found by the first task, after whoever added it had gone. So a key typed now,
+# and a model routed to a key now, is tried once with the vendor's smallest request (one token) before the document is
+# written. Only a clear answer stops the save: the key refused, the account with no credit or quota left, or a model
+# routed to a key that was already saved refused for it. A new key is never refused for a model (the account may never
+# use the one tried, so the next is tried, and a refused routed model is said in the answer). A timeout, a rate limit,
+# an answer this cannot read, or a connection this does not know how to try (Microsoft Entra, a custom endpoint in
+# Anthropic's format, Bedrock signed with access keys) saves as before, and the answer says it was not tried. Every
+# vendor a key can be added for is tried: the chat vendors with a one-token call, Bedrock's API key with a one-token
+# Converse call, TypeSafe and Qoder by an authenticated read that spends nothing (_KEY_TEST_READ), ElevenLabs by its
+# account (key_check). The key is in no message and no log line. HR_KEY_TEST=off turns it off.
+_KEY_TEST_OFF = os.environ.get("HR_KEY_TEST", "on").strip().lower() in ("0", "off", "false", "no")
+_KEY_TEST_TIMEOUT_S = float(os.environ.get("HR_KEY_TEST_TIMEOUT_S", "10"))
+_KEY_TEST_ROUTED_MAX = 3                 # routed models tried for one key in one save
+# The models a key is tried on when nothing is routed to it yet, in order: inexpensive ones each vendor serves to most
+# accounts. A vendor not named here is tried on the first model it serves.
+_KEY_TEST_MODELS = {
+    "openai": ("gpt-5.4-mini", "gpt-6-luna"),
+    "anthropic": ("claude-haiku-4.5", "claude-haiku-5.5"),
+    "google": ("gemini-3.5-flash-lite", "gemini-3.5-flash"),
+    "azure-foundry": ("gpt-5.4-mini", "gpt-4.1-mini"),
+    "openrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "tokenrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "vercel": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "llmtr": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "harnessrouter": ("gpt-5.4-mini", "claude-haiku-4.5", "gemini-3.5-flash"),
+    "bedrock": ("claude-haiku-4.5", "claude-haiku-5.5"),
+}
+# Vendors whose key is tried by an authenticated read that spends nothing, their model calls not being chat completions:
+# TypeSafe's GET /v1/models, which answers 401 to a key it refuses, and Qoder's Managed API GET /agents (401
+# TOKEN_INVALID to a made-up token). TypeSafe's address when the connection names none.
+_KEY_TEST_READ = {"typesafe": "models", "qoder": "agents"}
+_KEY_TEST_READ_BASE = {"typesafe": "https://api.typesafe.ai/v1"}
+# An AWS region as AWS names one: the only part of a Bedrock key's address a person types, so nothing else can be in it.
+_AWS_REGION_RE = re.compile(r"[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-\d{1,2}")
+# A key the vendor took, refused for the model tried (Bedrock's 403 AccessDeniedException "You don't have access to the
+# model with the specified model ID."): the model's, never the key's, so a new key goes on to the next model.
+_KEY_TEST_MODEL_ACCESS_RE = re.compile(r"(?:do not|don't|don\u2019t) have access to the model|"
+                                       r"not authorized to (?:invoke|access) (?:this )?model", re.I)
+# A key scoped to some endpoints only (OpenAI's restricted keys) answers 401 "insufficient permissions ... Missing
+# scopes" on the one it lacks: the try's chat completions, while the turn's own endpoint may be granted. No refusal.
+_OWN_KEY_SCOPED_RE = re.compile(r"missing scopes?|insufficient permissions", re.I)
+# How many keys may be tried, so the save is never an oracle that says whether a key someone holds is live and funded:
+# per instance and per caller address, an hour and a day. Past a cap the save goes ahead UNTESTED, with no try and no
+# verdict. Counted in the shared store when there is one (one INCRBY per key, never MULTI: a store may be clustered),
+# else in this process; a count that cannot be read tries nothing.
+_KEY_TEST_CAPS = {"org-hour": int(os.environ.get("HR_KEY_TEST_ORG_HOUR", "20")),
+                  "org-day": int(os.environ.get("HR_KEY_TEST_ORG_DAY", "100")),
+                  "src-hour": int(os.environ.get("HR_KEY_TEST_SRC_HOUR", "20")),
+                  "src-day": int(os.environ.get("HR_KEY_TEST_SRC_DAY", "100"))}
+_KEY_TEST_ORG = "local"                  # this edition's one keys document: the instance's own windows
+_key_test_mem: dict[str, tuple[float, int]] = {}       # without a shared store: key -> (expires at, count)
+_key_test_redis = None
+
+
+def _key_test_store():
+    global _key_test_redis
+    if _key_test_redis is None:
+        _key_test_redis = aioredis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=3)
+    return _key_test_redis
+
+
+def _key_test_who(kind: str, value: str) -> str:
+    """A counter's name: never the address itself (an address is masked, never an unkeyed hash)."""
+    return hmac.new((INTERNAL_KEY or "hr-key-test").encode(), f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()[:20]
+
+
+def _key_test_source(request) -> str:
+    """The caller's address the counts are kept per: the last hop the ingress saw (a caller writes everything before
+    it in x-forwarded-for), else the connection's own peer; "" with no request."""
+    if request is None:
+        return ""
+    hops = [x.strip() for x in ",".join(request.headers.getlist("x-forwarded-for")).split(",") if x.strip()]
+    return hops[-1] if hops else (request.client.host if request.client else "")
+
+
+async def _key_test_take(org: str, source: str, n: int) -> str:
+    """Count `n` tries for the instance and the caller's address; "" when every cap still holds, else the window that
+    is full (nothing is counted then). A count that cannot be read answers "unread": nothing is tried."""
+    now = time.time()
+    windows = [("org-hour", "org", org, 3600, int(now // 3600)), ("org-day", "org", org, 86400, int(now // 86400))]
+    if source:
+        windows += [("src-hour", "src", source, 3600, int(now // 3600)), ("src-day", "src", source, 86400, int(now // 86400))]
+    keys = [(w, f"hr:keytest:{w}:{_key_test_who(kind, v)}:{b}", ttl) for w, kind, v, ttl, b in windows]
+    try:
+        if REDIS_URL:
+            r = _key_test_store()
+            counts = [int(await r.get(k) or 0) for _, k, _ in keys]
+        else:
+            counts = [(_key_test_mem.get(k) or (0.0, 0))[1] if (_key_test_mem.get(k) or (0.0, 0))[0] > now else 0
+                      for _, k, _ in keys]
+    except Exception:  # noqa: BLE001
+        return "unread"
+    for (w, _, _), c in zip(keys, counts):
+        if c + n > _KEY_TEST_CAPS[w]:
+            return w
+    try:
+        for (w, k, ttl), c in zip(keys, counts):
+            if REDIS_URL:
+                if await r.incrby(k, n) == n:
+                    await r.expire(k, ttl + 60)
+            else:
+                exp = (_key_test_mem.get(k) or (0.0, 0))[0]
+                _key_test_mem[k] = (exp if exp > now else now + ttl, c + n)
+        if len(_key_test_mem) > 20000:
+            _key_test_mem.clear()
+    except Exception:  # noqa: BLE001
+        return "unread"
+    return ""
+
+
+def _own_key_check_request(conn: dict, model: str) -> tuple[str, dict, dict] | None:
+    """(url, headers, body) of the smallest request that tells whether the provider serves `model` to this key, in the
+    shape its vendor answers, with the connection's own request headers beside the key; None for a connection this
+    does not know how to ask (Entra sign-in, Bedrock, Qoder, no key, no address, a custom endpoint in Anthropic's
+    format)."""
+    c = _with_provider_base(conn)
+    if not c or _entra_conn(c):
+        return None
+    vendor = str(c.get("_integration_provider") or c.get("provider") or "").strip().lower()
+    key = str(c.get("api_key") or "").strip()
+    if not key or vendor in ("bedrock", "qoder"):
+        return None
+    base = _provider_base_url(vendor, str(c.get("base_url") or _PROVIDER_BASE.get(vendor) or ""))
+    if not base or "?" in base or "#" in base:
+        # an address that carries its own query (an Azure base pasted with ?api-version=) would put the path after it,
+        # and the 404 that answers would read as the model refused: such a connection is not asked
+        return None
+    pid = str(c.get("model") or model)
+    msg = [{"role": "user", "content": "ok"}]
+    extra = _conn_headers(c)
+    if vendor == "custom":
+        # a custom endpoint is asked only in OpenAI's format: its base is the prefix the wire path joins (or, with
+        # full_url, the whole request address)
+        if str(c.get("api_format") or "openai").lower() != "openai":
+            return None
+        full = str(c.get("full_url") or "").strip().lower() in ("1", "true", "on", "yes")
+        return (base if full else f"{base}/chat/completions", {**extra, "authorization": f"Bearer {key}"},
+                {"model": pid, "messages": msg, "max_tokens": 16})
+    if vendor == "anthropic":
+        return (f"{base}/messages", {**extra, "x-api-key": key, "anthropic-version": "2023-06-01"},
+                {"model": pid, "max_tokens": 1, "messages": msg})
+    header = {"api-key": key} if vendor in ("azure", "azure-foundry") else {"authorization": f"Bearer {key}"}
+    # OpenAI's own models (and Azure's deployments of them) refuse max_tokens on the reasoning models with a 400 that is
+    # about the parameter, not the model; max_completion_tokens is the name both take for every model
+    cap = "max_completion_tokens" if vendor in ("openai", "azure", "azure-foundry") else "max_tokens"
+    return f"{base}/chat/completions", {**extra, **header}, {"model": pid, "messages": msg, cap: 16}
+
+
+def _key_test_verdict(status: int, said: str) -> str:
+    """What a vendor's answer to the try says: "ok", "refused" (the key), "quota" (no credit or quota left), "model"
+    (that model, for this key), or "" (nothing a save can stand on: a rate limit, an answer this cannot read). Read as
+    a refused model call is read (_relay_refusal_kind); a key scoped to other endpoints than the try's is not read."""
+    if 200 <= status < 300:
+        return "ok"
+    if status in (401, 403) and _OWN_KEY_SCOPED_RE.search(f"{status} {said}"):
+        return ""
+    if status in (400, 403, 404) and _KEY_TEST_MODEL_ACCESS_RE.search(said):
+        return "model"
+    return _relay_refusal_kind(status, said)
+
+
+def _key_test_client():
+    return _relay_client() if _pool_is_local() else _relay_checked_client()
+
+
+async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tuple[str, int, str]:
+    """One try of `cfg`'s key on `model` (`pid` on the wire): (verdict, status, the vendor's words without the key).
+    Status 0 when nothing was asked or nothing answered in time."""
+    if provider == "bedrock":
+        req = _key_test_bedrock_request(cfg, pid)
+    else:
+        req = _own_key_check_request({**cfg, "provider": provider, "_integration_provider": provider, "model": pid}, model)
+    if not req:
+        return "", 0, ""
+    url, headers, body = req
+    if not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
+        return "", 0, ""
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()),
+                        str(cfg.get("api_key") or cfg.get("aws_bearer_token") or ""))
+    return _key_test_verdict(r.status_code, said), r.status_code, said
+
+
+def _key_test_bedrock_request(cfg: dict, pid: str) -> tuple[str, dict, dict] | None:
+    """A Bedrock API key (its bearer token) tried with a one-token Converse call in its own region; None for a
+    connection signed some other way (access keys), or a region that is not one (it is the only typed part of the
+    address)."""
+    token = str(cfg.get("aws_bearer_token") or "").strip()
+    region = str(cfg.get("aws_region") or "").strip().lower()
+    if not token or not pid or not _AWS_REGION_RE.fullmatch(region):
+        return None
+    return (f"https://bedrock-runtime.{region}.amazonaws.com/model/{urllib.parse.quote(pid, safe=':')}/converse",
+            {"authorization": f"Bearer {token}"},
+            {"messages": [{"role": "user", "content": [{"text": "ok"}]}], "inferenceConfig": {"maxTokens": 1}})
+
+
+async def _key_test_read(provider: str, cfg: dict) -> tuple[str, int, str]:
+    """A key tried by an authenticated read that spends nothing (_KEY_TEST_READ): (verdict, status, the vendor's words
+    without the key). A 2xx is the key working; a 401 or 403 the key refused; a 402 no credit; anything else unread."""
+    key = str(cfg.get("api_key") or "").strip()
+    base = str(cfg.get("base_url") or _PROVIDER_BASE.get(provider) or _KEY_TEST_READ_BASE.get(provider) or "").strip().rstrip("/")
+    if not key or not base.startswith("https://") or "?" in base or "#" in base:
+        return "", 0, ""
+    url = f"{base}/{_KEY_TEST_READ[provider]}"
+    if not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().get(url, headers={"authorization": f"Bearer {key}"}), _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 - no answer in time leaves the key untested, never refused
+        return "", 0, ""
+    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), key)
+    if 200 <= r.status_code < 300:
+        return "ok", r.status_code, ""
+    if r.status_code in (401, 403) and not _OWN_KEY_SCOPED_RE.search(said):
+        return "refused", r.status_code, said
+    return ("quota" if r.status_code == 402 else ""), r.status_code, said
+
+
+async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
+    """A provider that serves no chat model is tried by reading its account, as its catalog entry's `key_check` says
+    (media_catalog.json's $key_check: a GET that spends nothing, signed as the catalog signs that provider)."""
+    meta = media_plane.provider_meta(provider)
+    check, key = meta.get("key_check") or {}, str(cfg.get("api_key") or "").strip()
+    if not key or not check.get("path"):
+        return "", 0, ""
+    url = f"{str(cfg.get('base_url') or meta.get('base_url') or '').rstrip('/')}{check['path']}"
+    if not url.startswith("https://") or not _pool_is_local() and _org_endpoint_problem(url):
+        return "", 0, ""
+    try:
+        r = await asyncio.wait_for(_key_test_client().get(url, headers=media_plane.auth_headers({**meta, "api_key": key})),
+                                   _KEY_TEST_TIMEOUT_S)
+    except Exception:  # noqa: BLE001
+        return "", 0, ""
+    text = str(r.text or "")[:20000]
+    try:
+        doc = json.loads(text)
+    except Exception:  # noqa: BLE001
+        doc = None
+    if r.status_code == 200 and isinstance(doc, dict):
+        used, limit = doc.get(str(check.get("used") or "")), doc.get(str(check.get("limit") or ""))
+        if isinstance(used, int) and isinstance(limit, int) and 0 < limit <= used:
+            return "quota", 200, f"{used:,} of {limit:,} {check.get('unit') or 'units'} used this period"
+        return "ok", 200, ""
+    det = doc.get("detail") if isinstance(doc, dict) else None
+    said = _without_key(" ".join(str(det.get("message") or det.get("status") or "").split())[:400] if isinstance(det, dict)
+                        else _provider_error_said(text.encode()), key)
+    if r.status_code == 401 and not (check.get("not_a_refusal") and str(check["not_a_refusal"]) in text):
+        return "refused", 401, said
+    return "", r.status_code, said
+
+
+def _key_test_candidates(provider: str, served: dict[str, str]) -> list[str]:
+    """The models a key with nothing routed to it is tried on (_KEY_TEST_MODELS), among those it serves."""
+    want = [m for m in _KEY_TEST_MODELS.get(provider, ()) if m in served]
+    return want or list(served)[:1]
+
+
+def _key_test_refusal(name: str, brand: str, kind: str, said: str, model: str = "") -> str:
+    """The refusal a person reads where they saved the key: what happened, the vendor's own words, and what to do."""
+    # the vendor's words without a bare status in front (Google's error code is the HTTP status: "400: Please pass a valid
+    # API key"), which tells a person nothing; only this message drops it, the readings above keep their input
+    words = _as_sentence(re.sub(r"^\d{3}:\s*", "", str(said or "")) or "no reason given")
+    if kind == "quota":
+        msg = (f"your {brand} key was accepted, but your {brand} account has no credit or quota left for it: {words} "
+               f"Add credit with {brand}, then save the key again.")
+    elif kind == "model":
+        msg = (f"{brand} refused {model} for this key when we tried it (the key itself was accepted): {words} "
+               f"Enable {model} for your {brand} account, or route {model} to another key.")
+    else:
+        msg = (f"your {brand} key didn't work when we tried it: {words} Check that the key is complete and still active "
+               f"with {brand}, and that your {brand} account has credit, then save it again.")
+    return f"integration '{name}': {msg}"
+
+
+async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
+    """Try one connection (see above): its routed models first, then, for a new key nothing answered for yet, its
+    candidates until one answers. Returns {connection, provider, result, model, refused_models, refuse}; `refuse` is
+    the message when the save must stop."""
+    name, provider, cfg = str(integ["name"]), str(integ["provider"]), integ.get("config") or {}
+    # a custom endpoint has no vendor's name ("add credit with custom" names nobody): it is called by its own
+    brand = name if provider == "custom" else _provider_brand(provider)
+    rec = {"connection": name, "provider": brand, "result": "untested", "model": "", "refused_models": [], "refuse": ""}
+    if _entra_conn(cfg):
+        return rec                               # signing in is checked where the connection is used
+
+    def note(model: str, verdict: str, status: int) -> None:
+        print(f"[key-test] connection={name!r} provider={provider} model={model} status={status} "
+              f"verdict={verdict or 'unread'}", flush=True)
+
+    if media_plane.provider_meta(provider).get("key_check"):
+        v, st, said = await _key_test_account(provider, cfg)
+        note("account", v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+        elif v == "ok":
+            rec["result"] = "ok"
+        return rec
+    if provider in _KEY_TEST_READ:
+        v, st, said = await _key_test_read(provider, cfg)
+        note("account", v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+        elif v == "ok":
+            rec["result"] = "ok"
+        return rec
+    served = _integration_models(integ)
+    if not served:
+        return rec                               # a vendor that serves no chat model, and that this cannot try
+    pid_of = lambda m: served.get(m) or served.get(m.lower()) or ""  # noqa: E731
+    for m in [x for x in routed if pid_of(x)][:_KEY_TEST_ROUTED_MAX]:
+        v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+        note(m, v, st)
+        if v in ("refused", "quota"):
+            rec["refuse"] = _key_test_refusal(name, brand, v, said)
+            return rec
+        if v == "model":
+            if not fresh:                        # a model routed to a key that already works: the person chose it
+                rec["refuse"] = _key_test_refusal(name, brand, v, said, m)
+                return rec
+            rec["refused_models"].append(m)
+        elif v == "ok" and not rec["model"]:
+            rec.update(result="ok", model=m)
+    if fresh and not rec["model"]:
+        for m in [x for x in _key_test_candidates(provider, served) if x not in rec["refused_models"]]:
+            v, st, said = await _key_test_call(provider, cfg, m, pid_of(m))
+            note(m, v, st)
+            if v in ("refused", "quota"):
+                rec["refuse"] = _key_test_refusal(name, brand, v, said)
+                return rec
+            if v == "ok":
+                rec.update(result="ok", model=m)
+                break
+            if v != "model" and st not in (400, 404):
+                break                            # no answer in time, a rate limit: the key stays untested
+    return rec
+
+
+async def _key_tests(out: list[dict], fresh: set[str], routed: dict[str, list[str]], source: str = "") -> list[dict]:
+    """Try every connection with a new key or a newly routed model, all at once; raise the first refusal (400, the
+    connection named first, as this document's other refusals are); return what was tried, for the answer. Past a cap
+    (_key_test_take) nothing is tried and every one saves untested, said as limited."""
+    if _KEY_TEST_OFF:
+        return []
+    todo = [i for i in out if i["name"] in fresh or routed.get(i["name"])]
+    if not todo:
+        return []
+    full = await _key_test_take(_KEY_TEST_ORG, source, len(todo))
+    if full:
+        print(f"[key-test] limited window={full} keys={len(todo)}: saved untested", flush=True)
+        brand = lambda i: str(i["name"]) if i["provider"] == "custom" else _provider_brand(str(i["provider"]))  # noqa: E731
+        return [{"connection": str(i["name"]), "provider": brand(i), "result": "untested", "model": "",
+                 "refused_models": [], "limited": True} for i in todo]
+    done = await asyncio.gather(*(_key_test_one(i, i["name"] in fresh, routed.get(i["name"], [])) for i in todo))
+    for r in done:
+        if r["refuse"]:
+            raise HTTPException(400, r["refuse"])
+    return [{k: v for k, v in r.items() if k != "refuse"} for r in done]
+
+
 @app.put("/v1/admin/integrations")
 async def admin_integrations_put(body: IntegrationsBody, request: Request) -> dict:
     await _require_integrations_admin(request)
     stored = {str(i.get("name") or ""): i for i in await _integrations_doc()}
     out: list[dict] = []
+    fresh: set[str] = set()                  # connections whose key was typed now: each is tried before saving
     for i in body.integrations:
         name = str(i.get("name") or "").strip()
         provider = str(i.get("provider") or "").lower()
@@ -7516,6 +8334,12 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         # mark was written by a version that stored the whole derived list, and its unlisted rows
         # are a stale snapshot; _integration_models keeps ignoring those.
         out.append({"name": name, "provider": provider, "config": cfg, "models": models, "rows_v": 2})
+        # a key typed now (a new connection, a new key, or its key typed again for a new address) is tried
+        field = next((k for k in _INTEGRATION_SECRET_FIELDS if cfg.get(k)), "")
+        if field and cfg.get("auth") != "entra" and field not in carried and (
+                name not in stored or str(cfg[field]) != str(prior_cfg.get(field) or "")
+                or str(cfg.get("base_url") or "").strip() != str(prior_cfg.get("base_url") or "").strip()):
+            fresh.add(name)
     names = {i["name"] for i in out}
     if len(names) != len(out):
         raise HTTPException(400, "integration names must be unique")
@@ -7536,6 +8360,16 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
         for model, iname in imm.items():
             if iname and iname not in names:
                 raise HTTPException(400, f"image model '{model}' maps to unknown integration '{iname}'")
+    # Before anything is written: every key typed now, and every model routed now to a key, is tried once. A route is
+    # new when it differs from what the console was shown (the effective map, claims included), so a save that sends
+    # the shown routes back unchanged tries nothing.
+    routed: dict[str, list[str]] = {}
+    if mm and not _KEY_TEST_OFF:
+        shown = await _effective_model_map()
+        for model, iname in mm.items():
+            if iname and str(shown.get(model) or "") != iname:
+                routed.setdefault(iname, []).append(model)
+    key_tests = await _key_tests(out, fresh, routed, _key_test_source(request))
     # Only EXPLICIT routes are stored. Claiming every servable model here is what froze the map:
     # a model added to the source table afterwards had no entry and read as "no provider", while
     # the console showed a full list and no way to tell anything was missing. _effective_model_map
@@ -7582,7 +8416,9 @@ async def admin_integrations_put(body: IntegrationsBody, request: Request) -> di
     # every model claimed on read, and the console renders this straight into the picker.
     return {"ok": True, "integrations": [_integration_public(i) for i in out],
             "model_map": await _effective_model_map(),
-            "image_model_map": await _effective_image_model_map()}
+            "image_model_map": await _effective_image_model_map(),
+            # what was tried now: {connection, provider, result "ok"|"untested", model, refused_models}
+            "key_tests": key_tests}
 
 
 @app.post("/v1/admin/integrations/restore")
@@ -7743,6 +8579,25 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
             word = "server" if len(names) == 1 else "servers"
             out.append(("text", f"\n\n_Note: the MCP {word} {quoted} could not be reached, so this "
                                 "reply ran without those tools._\n"))
+    elif t == "system" and ev.get("subtype") == "skills_unavailable":
+        # A base that cannot use a skill it was given (on a realtime turn without run_command, a skill
+        # that runs scripts is not offered to the model) says which, and why, in the driver's own
+        # words: without this a person sees a skill enabled on the harness and never used.
+        # Not the image's own default skills: every harness carries them, and on a turn with no shell the
+        # ones that run scripts are always left out (docs/realtime.md). Named on every reply, they were a
+        # paragraph in front of each answer, read by every API client as part of it (sslip, 2026-11-29). A
+        # skill the person gave the harness is still named when it is left out.
+        try:
+            builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+        except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+            builtin = set()
+        left = [(str(s.get("name") or ""), str(s.get("reason") or "")) for s in ev.get("skills") or []
+                if isinstance(s, dict) and s.get("name") and str(s.get("name")) not in builtin]
+        if left:
+            said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
+            more = f", and {len(left) - 12} more" if len(left) > 12 else ""
+            word = "skill was" if len(left) == 1 else "skills were"
+            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}{more}._\n"))
     return out
 
 
@@ -8037,11 +8892,7 @@ class _RespTranslator:
             if not (self.cur and self.cur["kind"] == "message"):
                 evs += self._close_cur()
                 evs += self._open_message()
-            self.cur["annotations"] = [
-                {"type": "container_file_citation", "container_id": f["container_id"],
-                 "file_id": f["file_id"], "filename": f["filename"],
-                 "download_url": _file_url(f["container_id"], f["file_id"]),
-                 "start_index": 0, "end_index": len(self.cur["text"])} for f in files]
+            self.cur["annotations"] = _file_citations(files, self.cur["text"])
         evs += self._close_cur()
         if big:
             evs += self._open_message()
@@ -8076,25 +8927,92 @@ class _RespTranslator:
         # 2026-08-20). The error EVENT mirrors error.code, so the two never disagree.
         self.error = error or {"type": "harness_error", "code": "turn_failed", "message": message}
         evs = self._close_cur()
-        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None))
+        # The error event carries the error's detail too (why, whether a retry can succeed, whose call): a client reading
+        # the stream knew only the code and the words, and had to wait for the response to know what to do.
+        evs.append(self._ev("error", code=self.error["code"], message=self.error["message"], param=None,
+                            **({"detail": self.error["detail"]} if self.error.get("detail") else {})))
         evs.append(self._ev("response.failed", response=self._response_obj("failed")))
         return evs
 
 
 # ── input parsing (string | array of items with input_text/input_file/input_image) ──────
+def _given_filename(p: dict) -> str | None:
+    """The name a part gives its file, or None: a value that is not a name (a number, an object, blank) is no name,
+    rather than something the turn later joins into its prompt as if it were one."""
+    name = p.get("filename")
+    return name if isinstance(name, str) and name.strip() else None
+
+
+def _b64_or_none(b64: str) -> str | None:
+    """The base64 payload with any line breaks taken out, or None when it does not decode. The runner writes what
+    decodes and skips what does not, while the prompt still says the file is there, so a payload that is not
+    base64 is refused at the parse, where the caller is told, not dropped in the runner."""
+    b64 = "".join(b64.split())
+    try:
+        return b64 if b64 and base64.b64decode(b64, validate=True) else None
+    except ValueError:
+        return None
+
+
 def _decode_input_file(p: dict) -> tuple[str | None, str | None, str | None, str | None]:
     """→ (filename, base64, media_type, file_id). base64/file_id are mutually exclusive sources."""
-    fname = p.get("filename")
+    fname = _given_filename(p)
     fd = p.get("file_data")
     if isinstance(fd, str) and fd:
         media, b64 = "application/octet-stream", fd
         if fd.startswith("data:"):
             head, _, b64 = fd.partition(",")
             media = head[5:].split(";")[0] or media
-        return fname, b64, media, None
+        # An inline file used to be dropped in silence when it had no name or its bytes did not decode: the
+        # request answered 200 and the agent never saw it, as an input_image was.
+        if not fname:
+            raise uhp_error(400, "invalid_input", "An input_file sent inline (file_data) carries a filename: "
+                                                  "the name the agent finds it under.", "input")
+        payload = "".join(b64.split())
+        # A zero-byte file is a file (the console sends one for an empty attachment) and is kept as before; only
+        # a payload that is there and does not decode is refused.
+        if payload and _b64_or_none(payload) is None:
+            raise uhp_error(400, "invalid_input", "An input_file's file_data is base64, as a data URL "
+                                                  "(data:application/pdf;base64,...) or on its own.", "input")
+        return fname, payload, media, None
     if p.get("file_id"):
         return fname, None, None, p["file_id"]
-    return fname, None, None, None
+    raise uhp_error(400, "invalid_input", "An input_file carries file_data (inline) or file_id.", "input")
+
+
+# An input_image reaches the agent the way an input_file does: as a file in its working directory. It used to be
+# kept in the turn's record and nowhere else, so the agent never saw it, the request still answered 200 with
+# ignored_fields [], and the agent said no image was attached. Tasks §2 says an image comes inline or by file_id;
+# a URL is not fetched (the server would be reaching an address the caller picked), and a part that can't be read
+# is refused by name.
+_INPUT_IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif",
+                    "image/webp": "webp", "image/heic": "heic", "image/heif": "heif"}
+
+
+def _decode_input_image(p: dict) -> tuple[str | None, str | None, str | None, str | None]:
+    """→ (filename, base64, media_type, file_id), as _decode_input_file. Inline: a data URL, as a string or
+    as {"url": ...} (the Chat Completions spelling), named from its bytes so the same image under two turns
+    is one file. By file_id: the name comes from the upload's sidecar unless the part names one."""
+    url = p.get("image_url")
+    if isinstance(url, dict):
+        url = url.get("url")
+    given = _given_filename(p)
+    if isinstance(url, str) and url:
+        if not url.startswith("data:"):
+            raise uhp_error(400, "invalid_input", "An input_image is sent inline as a data URL (data:image/png;base64,...) "
+                                                  "or by file_id from POST /v1/files; an image URL is not fetched.", "input")
+        head, _, b64 = url.partition(",")
+        media = head[5:].split(";")[0].lower()
+        ext = _INPUT_IMAGE_EXT.get(media)
+        b64 = _b64_or_none(b64) or ""
+        if not ext or ";base64" not in head or not b64:
+            raise uhp_error(400, "invalid_input", "An input_image's data URL is a base64 image "
+                                                  f"({', '.join(sorted(set(_INPUT_IMAGE_EXT.values())))}).", "input")
+        name = given or f"image-{hashlib.sha256(b64.encode()).hexdigest()[:12]}.{ext}"
+        return name, b64, media, None
+    if p.get("file_id"):
+        return given, None, None, p["file_id"]
+    raise uhp_error(400, "invalid_input", "An input_image carries image_url (a data URL) or file_id.", "input")
 
 
 def _parse_input(inp) -> tuple[str, list[dict], list[dict]]:
@@ -8129,7 +9047,10 @@ def _parse_input(inp) -> tuple[str, list[dict], list[dict]]:
                     files.append({"filename": fname, "content_b64": b64, "file_id": file_id, "media_type": media})
                 parts.append({"type": "input_file", "filename": fname, "file_id": file_id})
             elif pt == "input_image":
-                parts.append({"type": "input_image", "image_url": p.get("image_url"), "file_id": p.get("file_id")})
+                fname, b64, media, file_id = _decode_input_image(p)
+                files.append({"filename": fname, "content_b64": b64, "file_id": file_id, "media_type": media})
+                # the record keeps the name, as an input_file's does, not the bytes
+                parts.append({"type": "input_image", "filename": fname, "file_id": file_id})
         items_norm.append({"role": role, "content": parts})
     return "\n\n".join(t for t in texts if t).strip(), files, items_norm
 
@@ -8564,6 +9485,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-6.2-sol":   "gpt-6.2-sol",
         "gpt-6-astra":   "gpt-6-astra",
         "gpt-6.1-sol":     "gpt-6.1-sol",
+        "gpt-6.1-terra": "gpt-6.1-terra",   # 2026-11-29 additions, see the catalog's note
         "gpt-6-sol":     "gpt-6-sol",
         "gpt-6-luna":    "gpt-6-luna",
         "gpt-5.6-sol":   "gpt-5.6-sol",
@@ -8596,6 +9518,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-6.2-sol":        "openai/gpt-6.2-sol",
         "gpt-6-astra":        "openai/gpt-6-astra",
         "gpt-6.1-sol":          "openai/gpt-6.1-sol",
+        "gpt-6.1-terra":      "openai/gpt-6.1-terra",   # 2026-11-29 additions, see the catalog's note
         "gpt-6-sol":          "openai/gpt-6-sol",
         "gpt-6-luna":         "openai/gpt-6-luna",
         "gpt-5.6-sol":        "openai/gpt-5.6-sol",
@@ -8628,19 +9551,31 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gemini-3.5-flash":      "google/gemini-3.5-flash",
         "gemini-3.5-flash-lite": "google/gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite": "google/gemini-3.1-flash-lite",
-        "gemini-4-argon":        "google/gemini-4-argon",
+        "gemini-4-neon":         "google/gemini-4-neon",       # 2026-11-29 additions, see the catalog's note
+        "gemini-4-hydrogen":     "google/gemini-4-hydrogen",
+        "gemini-4-carbon":       "google/gemini-4-carbon",
         "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
         "gemini-3-flash-preview": "google/gemini-3-flash-preview",
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
         "deepseek-v4-flash":  "deepseek/deepseek-v4-flash",
         "kimi-k3":            "moonshotai/kimi-k3",
+        # glm-5.4 added 2026-12-03, once Z.ai opened it on its API: z-ai/glm-5.4 on OpenRouter's /v1/models and
+        # TokenRouter's public /api/pricing, zai/glm-5.4 on Vercel's (_VERCEL_RESLUG), all read 2026-12-03.
+        "glm-5.4":            "z-ai/glm-5.4",
         "glm-5.3":            "z-ai/glm-5.3",
         "glm-5.3-flash":      "z-ai/glm-5.3-flash",
         "qwen3.7-max":        "qwen/qwen3.7-max",
         "qwen3.8-max":        "qwen/qwen3.8-max",
+        "qwen4-max":          "qwen/qwen4-max",     # 2026-11-16, see the catalog's note
+        # qwen4-35b-a3b added 2026-12-05, the day after Alibaba released it: qwen/qwen4-35b-a3b on OpenRouter's
+        # /v1/models, alibaba/qwen4-35b-a3b on Vercel's (_VERCEL_RESLUG), both read 2026-12-05.
+        "qwen4-35b-a3b":      "qwen/qwen4-35b-a3b",
         "kimi-k2.7-code":     "moonshotai/kimi-k2.7-code",
         "mistral-medium-3.5": "mistralai/mistral-medium-3-5",
         "step-3.7-flash":     "stepfun/step-3.7-flash",
+        # minimax-m4 added 2026-12-03, the day MiniMax launched it: the same slug on OpenRouter's and Vercel's
+        # /v1/models and TokenRouter's public /api/pricing, all read 2026-12-03.
+        "minimax-m4":         "minimax/minimax-m4",
         "minimax-m3.1-flash": "minimax/minimax-m3.1-flash",
         "minimax-m3":         "minimax/minimax-m3",
         "nemotron-3-ultra":   "nvidia/nemotron-3-ultra-550b-a55b",
@@ -8668,7 +9603,11 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         # the slug with grok-4.3 at grok-4.3's price (docs.x.ai/developers/migration/may-15-retirement);
         # TokenRouter's answers name grok-4.3, Vercel's echo the asked id. A retired id served by
         # another model is a substitution whatever the aggregator reports.
-        "grok-build-0.1":     "x-ai/grok-build-0.1",
+        # grok-build-0.1 is NOT listed since 2026-11-29, by the same rule: xAI says it "reached end of
+        # life on November 19, 2026 and is no longer served on the API" and its alias grok-build-latest
+        # now resolves to grok-4.5 (docs.x.ai/developers/release-notes, read 2026-11-29). OpenRouter
+        # dropped x-ai/grok-build-0.1 on 2026-11-20 and Vercel no longer lists spacexai/grok-build-0.1;
+        # only TokenRouter's price list still names it.
         # Muse Wonder (2026-10-14): Meta's own API and Vercel name it muse-wonder-1.0, OpenRouter
         # meta/muse-wonder (_OPENROUTER_RESLUG); each answers as the id it was asked for, with whole
         # tool arguments streamed and not. TokenRouter and llmtr do not list it. Muse Wonder Full has
@@ -8680,6 +9619,33 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "muse-glimmer-30b":   "meta/muse-glimmer-30b",
         "llama-4-maverick":   "meta-llama/llama-4-maverick",
         "llama-3.3-70b":      "meta-llama/llama-3.3-70b-instruct",
+        # Added 2026-11-29 from each vendor's own pages and the aggregators' own lists (OpenRouter's and
+        # Vercel's /v1/models, TokenRouter's public /api/pricing), every one listed with tools; the
+        # vendor ids, list prices and the providers that carry each are in the catalog's note. The
+        # name here is TokenRouter's where it lists the model (the shared rule above), else OpenRouter's;
+        # the other aggregators' names are in their rename tables, and an aggregator that lists none is
+        # in its no-channel set. NOT YET MEASURED.
+        "grok-4.7":           "x-ai/grok-4.7",
+        "muse-ember-1.0":     "meta/muse-ember",          # OpenRouter and Vercel both, no versioned name
+        "kimi-k3.1-pro":      "moonshotai/kimi-k3.1-pro",
+        "qwen3.8-2.4t-a95b":  "qwen/qwen3.8-2.4t-a95b",
+        "qwen3.8-omni-flash": "qwen/qwen3.8-omni-flash",
+        "glm-5.3-flashx":     "z-ai/glm-5.3-flashx",
+        "mistral-large-4":    "mistralai/mistral-large-4-0",
+        # step-5 added 2026-12-01: StepFun's general release of step-5-preview, the same slug on OpenRouter
+        # and Vercel (their /v1/models, read 2026-12-01); TokenRouter's public /api/pricing lists neither.
+        "step-5":             "stepfun/step-5",
+        "step-5-preview":     "stepfun/step-5-preview",
+        "hunyuan-4":          "tencent/hy4",
+        "hunyuan-4-flash":    "tencent/hy4-flash",
+        "mimo-v2.6-pro":      "xiaomi/mimo-v2.6-pro",
+        "mimo-v2.6-flash":    "xiaomi/mimo-v2.6-flash",
+        "seed-2.1-turbo":     "bytedance-seed/seed-2-1-turbo",
+        "seed-2.0-lite":      "seed-2-0-lite-260428",     # TokenRouter's name (BytePlus's own id)
+        "seed-2.0-mini":      "seed-2-0-mini-260428",     # TokenRouter's name (BytePlus's own id)
+        # ling-3.2-flash: OpenRouter delisted inclusionai/ling-3.2-flash (its /api/v1/models, read 2026-12-02 05:02Z,
+        # lists ling-3.2-air and ling-3.1-flash, not 3.2-flash; Vercel never listed it). No vendor serves it, so it is
+        # removed from the catalog until a provider lists it again (the model sweep re-adds it then).
     },
     # LLMTR is a Turkey-hosted gateway: models running on its own infrastructure in Turkey
     # beside the global frontier catalogue, behind one base_url and one key. Ids are
@@ -8772,12 +9738,23 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
         "gemini-3-flash-preview": "google/gemini-3-flash-preview",
         "deepseek-v4-pro":    "deepseek/deepseek-v4-pro",
-        "deepseek-v4-flash":  "deepseek/deepseek-v4-flash",
+        # Every row of this table was checked against LLMTR's /v1/models on 2026-12-03 (19:20 UTC): each id in it is
+        # on that list, with tools. deepseek-v4-flash is not here since that day: the list no longer carries deepseek/deepseek-v4-flash
+        # (DeepSeek retired the model on 2026-09-10). What it does carry is other hosts' dated -0731 copies, not the
+        # id this row named, and deepseek/deepseek-flash, which it names DeepSeek V4.1 Flash, another model; sending
+        # the retired name there would be a substitution. OpenRouter and Vercel still carry deepseek-v4-flash.
         "kimi-k3":            "moonshot/kimi-k3",
-        "glm-5.3":            "z-ai/glm-5.3",
-        "glm-5.3-flash":      "z-ai/glm-5.3-flash",
+        # glm-5.4 (2026-12-03) by the name LLMTR's /v1/models gives it, read 2026-12-03 (that list names every
+        # Z.ai model zai/ today). The same list does not carry minimax-m4, so it is not here.
+        "glm-5.4":            "zai/glm-5.4",
+        # glm-5.3 and glm-5.3-flash were z-ai/glm-5.3 and z-ai/glm-5.3-flash until 2026-12-03; LLMTR's list names
+        # them zai/ that day and no longer carries the z-ai/ ids.
+        "glm-5.3":            "zai/glm-5.3",
+        "glm-5.3-flash":      "zai/glm-5.3-flash",
         "qwen3.7-max":        "qwen/qwen3.7-max",
         "qwen3.8-max":        "qwen/qwen3.8-max",
+        "qwen4-max":          "qwen/qwen4-max",
+        "qwen4-35b-a3b":      "qwen/qwen4-35b-a3b",   # 2026-12-05, by the id LLMTR's /v1/models gives it that day
         "kimi-k2.7-code":     "moonshot/kimi-k2.7-code",
         "step-3.7-flash":     "stepfun/step-3.7-flash",
         "minimax-m3":         "minimax/minimax-m3",
@@ -8807,19 +9784,37 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
 _TOKENROUTER_NO_CHANNEL = {
     "minimax-m3", "nemotron-3-ultra", "hunyuan-3", "ling-3.0-flash", "qwen3.7-flash",
     "qwen3.8-27b",   # not on TokenRouter's /v1/models (2026-09-12)
+    # qwen4-max: 404 model_not_found on qwen, pi and hermes, one real turn each (2026-11-22); OpenRouter and
+    # Vercel served the same three turns as itself
+    "qwen4-max",
     "claude-haiku-5.5",   # not on TokenRouter's /v1/models (2026-10-07): the vendor, OpenRouter and Vercel serve it
+    # kimi-k3.1-pro: TokenRouter serves the first turn, the follow-up and a model switch, then answers 400 "Bad request"
+    # to every turn that carries tool history, on opencode and on kimi (test instance, 2026-11-29); Vercel served the
+    # same five scenarios on both bases as itself
+    "kimi-k3.1-pro",
     # No Meta id is on TokenRouter's list (2026-09-13).
     "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b",
     "llama-4-maverick", "llama-3.3-70b",
     "muse-wonder-1.0",   # still none on 2026-10-14: "No available channel" under either name
     # TokenRouter's /v1/models on 2026-09-06 lists eight Gemini text models and not this one.
     "gemini-3.1-flash-lite",
-    "gemini-4-argon",   # not on TokenRouter's /v1/models (2026-10-14): Google, OpenRouter and Vercel serve it
     # 2026-10-25, every base, re-checked four hours apart: deepseek-v4-flash answered 503 "No available
     # channel for model deepseek/deepseek-v4-flash under group default" from 05:00Z to past 09:00Z;
     # moonshotai/kimi-k3 was answered by qianfan-vl-v1 (the answer's own model field) from 05:20Z to
     # past 09:05Z, a different model under its name. Vercel and OpenRouter serve both as themselves.
     "deepseek-v4-flash", "kimi-k3",
+    # 2026-11-29 additions that TokenRouter's public /api/pricing does not list (its /v1/models needs a
+    # key): Vercel and OpenRouter list each. The rest of that batch is on its list, which does not prove
+    # a channel either; the real turns decide.
+    "gpt-6.1-terra", "gemini-4-hydrogen", "gemini-4-carbon", "muse-ember-1.0", "mistral-large-4",
+    "qwen3.8-2.4t-a95b", "qwen3.8-omni-flash", "step-5-preview", "seed-2.1-turbo",
+    # 2026-12-01: its public /api/pricing does not list step-5 either; OpenRouter and Vercel do.
+    "step-5",
+    # 2026-12-03: its public /api/pricing lists glm-5.4 (z-ai/glm-5.4) and minimax-m4 (minimax/minimax-m4), the
+    # shared slugs, so neither is held here; a price listing does not prove a channel, the real turns decide.
+    # 2026-12-05: its public /api/pricing lists no Qwen 4 model (qwen4-max is held above for its 404s); OpenRouter,
+    # Vercel and LLMTR list qwen4-35b-a3b.
+    "qwen4-35b-a3b",
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -8946,9 +9941,14 @@ _VENDOR_MODELS["tokenrouter"] = {c: v for c, v in _SHARED_SLUGS.items() if c not
 # copy. Putting the dated name in the shared table sent TokenRouter "qwen/qwen3.8-max-0902" and
 # it answered "No available channel" (Hermes, 2026-09-05).
 _OPENROUTER_RESLUG = {
+    # OpenRouter lists only the dated qwen/qwen3.8-max-0902 (2026-09-02, same price), no plain name
+    # (re-read 2026-11-29); TokenRouter serves the plain one
     "qwen3.8-max": "qwen/qwen3.8-max-0902",
-    "grok-4.20":   "x-ai/grok-4.20",
-    "muse-wonder-1.0": "meta/muse-wonder",   # OpenRouter has no versioned name for it (2026-10-14)
+    "grok-4.20":   "x-ai/grok-4.20",          # x-ai/grok-4.20-beta is TokenRouter's name alone (2026-11-29)
+    "muse-wonder-1.0": "meta/muse-wonder",   # OpenRouter has no versioned name for it (2026-10-14, 2026-11-29)
+    # ByteDance Seed 2.0 (2026-11-29): TokenRouter names them by BytePlus's own ids, OpenRouter by its own
+    "seed-2.0-lite": "bytedance-seed/seed-2.0-lite",
+    "seed-2.0-mini": "bytedance-seed/seed-2.0-mini",
 }
 # The same broken promise on OpenRouter's side, for the day an id has no endpoint there. Empty on
 # 2026-09-13: the three Muse Spark ids answered HTTP 403 ("18+ age confirmation", an attestation
@@ -8956,7 +9956,13 @@ _OPENROUTER_RESLUG = {
 # confirmed it, and answer since. A user whose own OpenRouter account has not confirmed sees the
 # same 403 on send. (llama-4-scout is not in the catalog at all: OpenRouter has no endpoint for it
 # and on Vercel seven of eight harnesses failed its artifact or recall scenario twice.)
-_OPENROUTER_NO_CHANNEL: set[str] = set()
+# 2026-11-20: OpenRouter's /v1/models no longer listed x-ai/grok-build-0.1 and it came off this
+# table alone; xAI ended the model on 2026-11-19 and it left the catalog on 2026-11-29 (see the
+# shared table), so the set was empty again.
+# 2026-12-03: OpenRouter's /v1/models no longer lists stepfun/step-5-preview; it lists stepfun/step-5, StepFun's
+# general release of it (2026-11-30). Vercel still lists stepfun/step-5-preview, so the preview stays in the catalog
+# and only comes off OpenRouter's table (written without the annotation so the test's reader of this table finds it).
+_OPENROUTER_NO_CHANNEL = {"step-5-preview"}
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)
@@ -8969,6 +9975,10 @@ _VENDOR_MODELS["openrouter"].update({"jev-1.13": "typesafe/jev-1.13", "jev-lates
 # the pinned id stays OpenRouter's alone and the preview stays TypeSafe's: a harness resolves the id
 # it names through the table of the connection that serves it, and nothing is guessed across them.
 _VENDOR_MODELS["typesafe"] = {"jev-latest": "jev-latest", "jev-preview": "jev-preview"}
+# A realtime speech model: it is reached over a WebSocket and answers no chat or Responses call, so
+# it is added to the one table whose provider the realtime base is wired to, after the tables above
+# were built, and only that base lists it in its catalog. On Azure the id is the deployment's name.
+_VENDOR_MODELS["azure-foundry"]["gpt-realtime-2.1"] = "gpt-realtime-2.1"
 # Qoder's own catalogue, as GET /api/v1/cloud/models lists it for the tenant: the ids are Qoder's
 # names and reach the Agent verbatim. `ultimate` is the one the public reference documents; the
 # column measures the tenant's list and this table grows from what ran.
@@ -9005,12 +10015,15 @@ _VENDOR_MODELS["qoder"] = {m: m for m in (
 _VERCEL_RESLUG = {
     "qwen3.7-max":        "alibaba/qwen3.7-max",
     "qwen3.8-max":        "alibaba/qwen3.8-max",
+    "qwen4-max":          "alibaba/qwen4-max",
+    "qwen4-35b-a3b":      "alibaba/qwen4-35b-a3b",   # 2026-12-05, its /v1/models read that day
     "qwen3.7-flash":      "alibaba/qwen3.7-flash",
     "qwen3.8-flash":      "alibaba/qwen3.8-flash",
     "qwen3.8-27b":        "alibaba/qwen3.8-27b",
     "qwen3.7-plus":       "alibaba/qwen3.7-plus",
     "mistral-medium-3.5": "mistral/mistral-medium-3.5",
     # Vercel publishes the z-ai models under `zai/`, not the `z-ai/` the other aggregators use.
+    "glm-5.4":            "zai/glm-5.4",   # 2026-12-03, its /v1/models read that day
     "glm-5.3":            "zai/glm-5.3",
     "glm-5.3-flash":      "zai/glm-5.3-flash",
     # Vercel lists the Gemini 3 Flash preview without the suffix (its /v1/models, 2026-09-06).
@@ -9021,7 +10034,13 @@ _VERCEL_RESLUG = {
     "grok-4.5":       "spacexai/grok-4.5",
     "grok-4.3":       "spacexai/grok-4.3",
     "grok-4.20":      "spacexai/grok-4.20-reasoning",
-    "grok-build-0.1": "spacexai/grok-build-0.1",
+    "grok-4.7":       "spacexai/grok-4.7",
+    # The 2026-11-29 additions Vercel names its own way (its /v1/models, read that day).
+    "qwen3.8-2.4t-a95b":  "alibaba/qwen3.8-2.4t-a95b",
+    "qwen3.8-omni-flash": "alibaba/qwen3.8-omni-flash",
+    "glm-5.3-flashx":     "zai/glm-5.3-flashx",
+    "mistral-large-4":    "mistral/mistral-large-4",
+    "seed-2.1-turbo":     "bytedance/seed-2.1-turbo",
     # Vercel publishes Llama under `meta/` without the -instruct suffix.
     "llama-4-maverick": "meta/llama-4-maverick",
     "llama-3.3-70b":    "meta/llama-3.3-70b",
@@ -9035,8 +10054,16 @@ _VERCEL_RESLUG = {
 # none at all: hermes then made no call and said it had, pi's `write` arrived with no input
 # (2026-10-08, 3 of 3 turns). The same id on OpenRouter returned clean arguments 4 of 4 and passed
 # hermes, pi and opencode. It passed every base on Vercel in the 2026-10 matrix, so it is the
-# channel that changed; listed here until a re-measure on Vercel passes.
-_VERCEL_NO_CHANNEL = {"llama-4-maverick", "llama-3.3-70b", "nemotron-3.5-lightning"}
+# channel that changed; it was listed here until a re-measure on Vercel passed. 2026-11-29: Vercel's
+# /v1/models lists nvidia/nemotron-3.5-lightning (and a $0 -free twin), and it comes back on Vercel's
+# table AS THE CANDIDATE FOR THAT RE-MEASURE, not as a measured pass. A connection that is the first to
+# serve it now claims it (_effective_model_map), so an instance whose Vercel integration comes before
+# its OpenRouter one routes it to Vercel. If the re-measure garbles its tool arguments again, it goes
+# back in this set.
+# Vercel does not list ByteDance's Seed 2.0 Lite and Mini or Ant's Ling 3.2 Flash (its /v1/models,
+# 2026-11-29); OpenRouter does.
+_VERCEL_NO_CHANNEL = {"llama-4-maverick", "llama-3.3-70b",
+                      "seed-2.0-lite", "seed-2.0-mini"}
 _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                             if c not in _VERCEL_NO_CHANNEL}
 # Google AI Studio serves the catalog's Gemini models by their own ids.
@@ -9050,8 +10077,14 @@ _VENDOR_MODELS["vercel"] = {c: _VERCEL_RESLUG.get(c, v) for c, v in _SHARED_SLUG
 # gemini-3.5-flash the same way: Google answers it with gemini-3.6-flash (measured 2026-11-03, `modelVersion` on
 # generateContent for all nine ids of this table; the other seven come back as themselves).
 _GOOGLE_ANSWERS_AS_ANOTHER = {"gemini-3.7-flash", "gemini-3.5-flash"}
-_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
+# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) by the ids Google's own model and
+# pricing pages give them; not yet called here, see the catalog's note.
+_VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview")
                             if m not in _GOOGLE_ANSWERS_AS_ANOTHER}
+# Gemini Live, added to Google AI Studio's table once it is built, as gpt-realtime-2.1 is to Azure's: Google's newest
+# Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
+# Live API's WebSocket (runner/realtime_backend.py). It answers no chat call, so only the realtime base lists it.
+_VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
 
 
 # ── one order for every model list ────────────────────────────────────────────────────────────
@@ -9062,40 +10095,45 @@ _VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-argon", "gemini-3.8-flash",
 # order it was written. Add a new model to its family here, not at the end of a catalog.
 _MODEL_ORDER: tuple[str, ...] = (
     # OpenAI
-    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
     # Anthropic
     "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
     "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
     # Google
-    "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
+    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
     "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
     # xAI
-    "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
-    # Meta
-    "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b",
+    "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
+    # Meta (Wonder, Spark, Ember and Glimmer are lines, by tier; newest first within each)
+    "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b",
     "llama-4-maverick", "llama-3.3-70b",
     # DeepSeek
     "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
     # Moonshot
-    "kimi-k3", "kimi-k2.7-code",
+    "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
     # Alibaba
-    "qwen3.8-max", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash",
+    "qwen4-max", "qwen3.8-max", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
+    "qwen3.7-max", "qwen3.7-plus", "qwen3.7-flash",
     # Zhipu
-    "glm-5.3", "glm-5.3-flash",
+    "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
     # Mistral
-    "mistral-medium-3.5",
+    "mistral-large-4", "mistral-medium-3.5",
     # StepFun
-    "step-3.7-flash",
+    "step-5", "step-5-preview", "step-3.7-flash",
     # Tencent
-    "hunyuan-4-preview", "hunyuan-3",
+    "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "hunyuan-3",
     # MiniMax
-    "minimax-m3.1-flash", "minimax-m3",
+    "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
     # NVIDIA
     "nemotron-3.5-lightning", "nemotron-3-ultra", "nemotron-3-super",
     # inclusionAI
     "ling-3.0-flash",
+    # Xiaomi
+    "mimo-v2.6-pro", "mimo-v2.6-flash",
+    # ByteDance
+    "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
 )
 _MODEL_RANK = {m: i for i, m in enumerate(_MODEL_ORDER)}
 
@@ -9235,6 +10273,194 @@ _MODEL_CATALOG: dict[str, dict] = {
     # where its predecessor is, gpt-6.2-astra beside gpt-6-astra (the Responses bases,
     # RESPONSES_ONLY_MODELS) and gpt-6.2-sol beside gpt-6.1-sol (every base that offers it, the same
     # channel refusals and exclusions), newest first; no default changed. Real turns prune them.
+    #
+    # qwen4-max (Alibaba, 2026-11-16; Model Studio's model and pricing pages, updated 2026-11-21, and
+    # the aggregators' own /v1/models, read 2026-11-22): the first and so far only model of the Qwen 4
+    # family, closed weights, 1M context, 131,072 output tokens (262,144 thinking), text, image and video
+    # in. Model Studio names no preview, snapshot or -latest alias beside it. openrouter and llmtr name
+    # it `qwen/qwen4-max`, vercel `alibaba/qwen4-max`, and each lists tools for it. TokenRouter answers
+    # 404 model_not_found (one real turn on each of qwen, pi and hermes, 2026-11-22), so it is off
+    # TokenRouter's list (_TOKENROUTER_NO_CHANNEL); OpenRouter and Vercel served the same turns as
+    # itself. llmtr is offered from its published list and was not called (no such connection on the
+    # test instance), as for the gpt-6.2 line. List price, no markup (Model Studio, international, one
+    # tier up to 1M tokens, per 1M tokens): qwen4-max $1.50 in / $4.50 out, cached $0.075, cache write
+    # $1.875 (5 min). Thinking is on by default there (effort high), and thinking tokens bill as output.
+    # MEASURED (2026-11-22, the test instance, the matrix's five scenarios on every base that offers it):
+    # 25 of 25 bases pass on Vercel and 25 of 25 on OpenRouter, each turn served as qwen4-max itself
+    # (cline's turns report no served model, as for every model there). It is offered exactly where
+    # qwen3.8-max is (every base that offers it, newest first in the Alibaba family) and on fast-agent
+    # too, where qwen3.8-max is off for its own measured answer and qwen4-max passed. No default
+    # changed; runner/reasoning.py offers no reasoning levels for it yet.
+    #
+    # The 2026-11-29 additions, read that day from each vendor's own model and pricing pages and from the
+    # aggregators' own lists (OpenRouter's and Vercel's /v1/models; TokenRouter's public /api/pricing, its
+    # /v1/models needing a key). Every list that carries one lists tools for it. List prices per 1M tokens,
+    # no markup, the vendor's standard tier:
+    #   gemini-4-neon (Google, released 2026-11-18): $3 in / $15 out, cached $0.15, one tier, implicit
+    #     caching only (https://ai.google.dev/gemini-api/docs/pricing, read 2026-11-29); google, openrouter,
+    #     vercel and tokenrouter.
+    #   gemini-4-hydrogen (Google, released 2026-11-12): $1.50 in / $7.50 out, cached $0.075, one tier
+    #     (https://ai.google.dev/gemini-api/docs/pricing, read 2026-11-29); google, openrouter and vercel.
+    #     On Google's free tier too; Google's docs name it the model to start with.
+    #   gemini-4-carbon (Google, released 2026-11-10): $2 in / $10 out, cached $0.10 through 2026-11-30, then
+    #     $4 / $20, cached $0.20 from 2026-12-01 (https://ai.google.dev/gemini-api/docs/pricing, read
+    #     2026-11-29); google, openrouter and vercel. The same page doubles gemini-4-argon's price that day.
+    #   gpt-6.1-terra (OpenAI, released 2026-10-26): $1 in / $5 out, cached $0.05, cache write $1.25, and
+    #     above 272k prompt tokens $2 / $7.50, cached $0.10, cache write $2.50
+    #     (https://developers.openai.com/api/docs/pricing, read 2026-11-29); openai, openrouter and vercel.
+    #   grok-4.7 (xAI, released 2026-09): $2 in / $6 out, cached $0.50, and from 200k prompt tokens $4 / $12,
+    #     cached $1 (https://docs.x.ai/developers/models, read 2026-11-29); openrouter, vercel (spacexai/) and
+    #     tokenrouter. xAI's recommended model for code and chat.
+    #   mistral-large-4 (Mistral, mistral-large-4-0, released 2026-10-05): $0.70 in / $2.10 out, cached
+    #     $0.07, one tier (https://docs.mistral.ai/inference/pricing, read 2026-11-29); openrouter
+    #     (mistralai/mistral-large-4-0) and vercel (mistral/mistral-large-4).
+    #   muse-ember-1.0 (Meta, on the aggregators since 2026-11-09): $0.10 in / $0.50 out, cached $0.004, and
+    #     above 200k input tokens $0.30 / $1.50, cached $0.012 (https://dev.meta.ai/docs/pricing-rate-limits,
+    #     read 2026-11-29); openrouter and vercel (meta/muse-ember). Meta's efficient sub-agent model.
+    #   kimi-k3.1-pro (Moonshot, on the aggregators since 2026-10-23): $2 in / $10 out, cached $0.20, cache
+    #     write $2 for 5 min (https://platform.kimi.ai/docs/pricing/chat, read 2026-11-29); openrouter,
+    #     vercel and tokenrouter.
+    #   qwen3.8-2.4t-a95b (Alibaba, released 2026-08-12): $2 in / $6 out, no cache price published, one tier
+    #     up to 1M (https://www.alibabacloud.com/help/en/model-studio/model-pricing, read 2026-11-29);
+    #     openrouter and vercel (alibaba/). Open weights, text in only.
+    #   qwen3.8-omni-flash (Alibaba, released 2026-09-17): $0.15 in / $0.47 out, cached $0.016
+    #     (https://www.alibabacloud.com/help/en/model-studio/model-pricing, read 2026-11-29); openrouter and
+    #     vercel (alibaba/). Text, image, audio and video in.
+    #   glm-5.3-flashx (Z.ai, on the aggregators since 2026-09-18): $0.37 in / $1.25 out, cached $0.075
+    #     (https://docs.z.ai/guides/overview/pricing, read 2026-11-29); openrouter, vercel (zai/) and
+    #     tokenrouter. The high-speed GLM-5.3-Flash.
+    #   hunyuan-4 (Tencent, hy4, on the aggregators since 2026-11-03): $0.834 in / $2.501 out, cached $0.042,
+    #     billed at half that until 2026-12-31 23:59:59 Beijing time
+    #     (https://www.tencentcloud.com/document/product/1300/78937, read 2026-11-29); openrouter, vercel and
+    #     tokenrouter (tencent/hy4), each listing the half price.
+    #   hunyuan-4-flash (Tencent, hy4-flash, on the aggregators since 2026-11-16): $0.07 in / $0.281 out,
+    #     cached $0.003, billed at half that until 2026-11-30 04:00 UTC
+    #     (https://www.tencentcloud.com/document/product/1300/78937, read 2026-11-29); openrouter, vercel and
+    #     tokenrouter (tencent/hy4-flash), each listing the half price.
+    #   mimo-v2.6-pro (Xiaomi, released 2026-09-22): $0.435 in / $0.87 out, cached $0.0036
+    #     (https://mimo.mi.com/docs/en-US/price/pay-as-you-go, read 2026-11-29); openrouter, vercel and
+    #     tokenrouter (xiaomi/).
+    #   mimo-v2.6-flash (Xiaomi, released 2026-09-22): $0.14 in / $0.28 out, cached $0.0028
+    #     (https://mimo.mi.com/docs/en-US/price/pay-as-you-go, read 2026-11-29); openrouter, vercel and
+    #     tokenrouter (xiaomi/).
+    #   seed-2.1-turbo (ByteDance, dola-seed-2-1-turbo, version 260628): $0.50 in / $2.50 out, cached $0.10,
+    #     up to 256k (https://docs.byteplus.com/docs/en/modelark/model-pricing.md, read 2026-11-29); openrouter
+    #     (bytedance-seed/seed-2-1-turbo) and vercel (bytedance/seed-2.1-turbo).
+    #   seed-2.0-lite (ByteDance, seed-2-0-lite-260428): $0.25 in / $2 out, cached $0.05 up to 128k, and above
+    #     it $0.50 / $4, cached $0.10 (https://docs.byteplus.com/docs/en/modelark/model-pricing.md, read
+    #     2026-11-29); openrouter (bytedance-seed/seed-2.0-lite) and tokenrouter (seed-2-0-lite-260428).
+    #   seed-2.0-mini (ByteDance, seed-2-0-mini-260428): $0.10 in / $0.40 out, cached $0.02 up to 128k, and
+    #     above it $0.20 / $0.80, cached $0.04 (https://docs.byteplus.com/docs/en/modelark/model-pricing.md,
+    #     read 2026-11-29); openrouter (bytedance-seed/seed-2.0-mini) and tokenrouter (seed-2-0-mini-260428).
+    #   step-5-preview (StepFun, on OpenRouter since 2026-10-08 and Vercel since 2026-09-20): $1 in / $2.70
+    #     out, cached $0.10 (https://platform.stepfun.ai/docs/en/guides/pricing/details, read 2026-11-29);
+    #     openrouter and vercel.
+    #   step-5 (StepFun, released 2026-11-30, the general release of step-5-preview): $1 in / $2.70 out,
+    #     cached $0.10, 1M context, cache writes at the input price
+    #     (https://platform.stepfun.ai/docs/en/guides/pricing/details, read 2026-12-01); openrouter and vercel
+    #     (stepfun/step-5, each listing tools and the same price, read 2026-12-01). Added 2026-12-01 beside
+    #     step-5-preview on the 25 bases that offer it; measured that day on the test instance through Vercel,
+    #     hermes and opencode, 10 of 10, every step-5 turn served as stepfun/step-5. step-5-preview stays until
+    #     StepFun names a shutdown date.
+    #   ling-3.2-flash (Ant Group, Ling-3.2-flash, released 2026-11-05): ¥2 in / ¥6 out, cached ¥0.40 on
+    #     Ant's own API, which bills in CNY only, and Ant's own USD price for its OpenRouter listing $0.30 /
+    #     $0.90, cached $0.06 (https://developer.ant-ling.com/en/docs/models/price/, read 2026-11-29);
+    #     openrouter alone.
+    # NOT YET MEASURED. Each is a candidate placed beside its closest sibling in every list that names the
+    # sibling, newest first in its family. A sibling's measured exclusion on a base (_NOT_OFFERED) is that
+    # model's own answer there, not the family's, so the new id is offered there too, as qwen4-max was on
+    # fast-agent; a route's refusal of a whole family (_CHANNEL_REFUSES) is inherited, as gpt-6.2-sol took
+    # gpt-6.1-sol's:
+    #   the three Gemini 4 ids beside gemini-4-argon, on Google AI Studio's own table and in the Gemini
+    #     CLI's pinned ids too (26 bases: argon's 25 and fast-agent, where argon is off for its own answer);
+    #   gpt-6.1-terra beside gpt-6-astra, Responses-only as it is (the 8 Responses bases): its model page says
+    #     "Tool calling requires the Responses API". gpt-6.1-sol's page says the same and it runs on the
+    #     chat-only bases through the aggregators that translate; terra stays on the Responses bases until
+    #     its own turns say otherwise. Not on azure-foundry, tokenrouter or llmtr: none lists it as read;
+    #   grok-4.7 beside grok-4.6 (25); mistral-large-4 beside mistral-medium-3.5, which Mistral names its
+    #     replacement (25, mimo included); kimi-k3.1-pro beside kimi-k3 (25, jcode, mimo and nanobot
+    #     included); qwen3.8-2.4t-a95b beside qwen3.8-27b, the other open-weight Qwen 3.8 (25, fast-agent
+    #     included); qwen3.8-omni-flash beside qwen3.8-flash (25, mimo and zeroclaw included);
+    #     glm-5.3-flashx beside glm-5.3-flash (25); hunyuan-4 and hunyuan-4-flash beside hunyuan-4-preview,
+    #     whose successor Tencent names hy4 (25: dcode, fast-agent, jcode, mimo and opensquilla included);
+    #     step-5-preview beside step-3.7-flash (25);
+    #   muse-ember-1.0 in the Meta family after Muse Spark, on the 24 bases that offer Spark and Wonder
+    #     (cheetahclaws offers only Glimmer of the family); ling-3.2-flash beside ling-3.0-flash (hermes and
+    #     goose, the two bases that offer it);
+    #   mimo-v2.6-pro, mimo-v2.6-flash and the three Seed ids have no sibling here: they go where every
+    #     cross-vendor family goes, the 25 bases that offer step-3.7-flash, the mimo base among them.
+    # The no-channel sets hold each aggregator that does not list a model. No default changed;
+    # runner/reasoning.py names measured ids only, and _VISION_CAPABLE and _TEXT_ONLY_INPUT wait for the
+    # measurement too (Alibaba's page lists qwen3.8-2.4t-a95b as text in only). Real turns prune them.
+    # GLM-5.4 (Z.ai, 2026-11-23) is not added: Z.ai serves it in its GLM Coding Plan only, "The Model API
+    # will be made available upon completion of the security assessment"
+    # (https://docs.z.ai/guides/llm/glm-5.4, read 2026-11-29), and no aggregator lists it. It was added on
+    # 2026-12-03, once Z.ai opened it on its API (that day's note, next).
+    #
+    # The 2026-12-03 additions, read that day from each vendor's own model and pricing pages and from the
+    # aggregators' own lists (OpenRouter's and Vercel's /v1/models, TokenRouter's public /api/pricing, LLMTR's
+    # /v1/models). Every list that carries one lists tools for it. List prices per 1M tokens, no markup:
+    #   glm-5.4 (Z.ai, on Z.ai's API since 2026-12-02, model code glm-5.4, 1M context, 128K output): $1.40 in /
+    #     $4.40 out, cached $0.26, the same as glm-5.3 (https://docs.z.ai/guides/overview/pricing, read
+    #     2026-12-03). That page had no GLM-5.4 row when first read that day, and the price was read from Z.ai's
+    #     own endpoint on OpenRouter, which lists the same figures; the row was on the page by 18:53 UTC, the same
+    #     as GLM-5.3's. openrouter and tokenrouter (z-ai/glm-5.4), vercel and llmtr (zai/glm-5.4). Z.ai's model
+    #     page lists function calling, and video, image, text and file in (https://docs.z.ai/guides/llm/glm-5.4).
+    #   minimax-m4 (MiniMax, MiniMax-M4, launched 2026-12-03, 1M context, open weights): $0.80 in / $3.10 out,
+    #     cached $0.05, one tier (https://platform.minimax.io/docs/pricing/overview, read 2026-12-03);
+    #     openrouter, tokenrouter and vercel (minimax/minimax-m4). LLMTR's list does not carry it. MiniMax now
+    #     lists MiniMax-M3 among its legacy models with no shutdown date, so minimax-m3 stays.
+    # NOT YET MEASURED. glm-5.4 is offered beside glm-5.3, just before it, on the 25 bases that offer it;
+    # minimax-m4 on the 3 that offer minimax-m3 (hermes, goose and minimax), first in its family as the newest,
+    # so on the minimax base it comes before minimax-m3.1-flash. No no-channel set holds either: every list read
+    # carries both but LLMTR's, which lacks minimax-m4, and LLMTR's table names only what its list carries. No
+    # default changed (minimax's stays minimax-m3); runner/reasoning.py names measured ids only, and
+    # _VISION_CAPABLE and _TEXT_ONLY_INPUT wait for the measurement (glm-5.3 is text in only; Z.ai lists image
+    # in for glm-5.4). ling-3.2-air (inclusionAI, open weights, 2026-11-25) is not added: OpenRouter serves it
+    # through a single host and there is no vendor list price. LLMTR's table was checked row by row against the
+    # same day's list: glm-5.3 and glm-5.3-flash go by the zai/ ids it lists now, and deepseek-v4-flash, which it
+    # no longer lists, is off that table (see the table's note).
+    #
+    # The 2026-12-05 addition, read that day from Alibaba's own model page and from the aggregators' own lists
+    # (OpenRouter's and Vercel's /v1/models, TokenRouter's public /api/pricing, LLMTR's /v1/models):
+    #   qwen4-35b-a3b (Alibaba, released 2026-12-04, open weights: a sparse MoE with 35B parameters, about 3B active,
+    #     1M-token context; text, image and video in; function calling): $0.06 in / $0.36 out, cached $0.003,
+    #     explicit cache write $0.075 (5 min), the Singapore (international) rows of
+    #     https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b (last updated 2026-12-04, read
+    #     2026-12-05); that page shows list prices without promotions. openrouter and llmtr (qwen/qwen4-35b-a3b),
+    #     vercel (alibaba/qwen4-35b-a3b); each lists tools for it. TokenRouter's list carries no Qwen 4 model.
+    # NOT YET MEASURED. It is offered beside qwen3.8-2.4t-a95b and qwen3.8-27b, the open-weight Qwens, just before
+    # them, on the 25 bases that offer qwen3.8-2.4t-a95b. No default changed; _VISION_CAPABLE and
+    # _TEXT_ONLY_INPUT wait for the measurement. Also read and not added: Claude Mythos 5, 5.1 and 5.2
+    # (OpenRouter's list, 2026-12-05), which it describes as the same models as Claude Fable 5, 5.1 and 5.2
+    # (offered here) for organizations Anthropic has verified; gpt-5.6-cyber, OpenAI's cyber model for vetted
+    # security teams only; and the stealth model on both lists, which names no vendor and no price.
+    #
+    # Retiring, still served and left in place, each with its vendor's announced date and replacement
+    # (read 2026-11-29):
+    #   gemini-3.5-flash: deprecated on the Gemini API 2026-10-08, where Google answers it with
+    #     gemini-3.6-flash (so it is off Google's own table); Vertex AI retires it May 19, 2027 or later
+    #     (https://ai.google.dev/gemini-api/docs/deprecations).
+    #   gemini-3.7-flash: deprecated on the Gemini API 2026-10-08, answered there by gemini-3.8-flash; Vertex
+    #     AI retires it 2027-01-28, replacement gemini-4-hydrogen
+    #     (https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions).
+    #   kimi-k2.7-code: closed to new Moonshot users since 2026-10-31, retirement planned for the end of
+    #     December 2026, no replacement named; Moonshot's current models are kimi-k3.1-pro and kimi-k3
+    #     (https://platform.kimi.ai/docs/models).
+    #   hunyuan-4-preview: Tencent discontinues hy4-preview 2026-12-07, replacement hunyuan-4 (hy4)
+    #     (https://www.tencentcloud.com/document/product/1300/81489).
+    #   mistral-medium-3.5: deprecated 2026-10-31, retired 2027-04-30, replacement mistral-large-4
+    #     (https://docs.mistral.ai/models; OpenRouter's listing says it expires 2027-01-31).
+    #   gpt-5.3-codex: deprecated (notice 2026-10-01), shut down 2027-04-01, replacement gpt-6-sol
+    #     (https://developers.openai.com/api/docs/deprecations).
+    #   deepseek-v4-flash: retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017 at
+    #     the Flash price for now, replacement deepseek-v4.1-flash (https://api-docs.deepseek.com/updates).
+    # Retired and redirected, off every list and table here, a request for it run on its successor
+    # (_RETIRED_MODELS):
+    #   gemini-4-argon: Google's deprecation notice, effective 2026-12-15: every gemini-4-argon request is
+    #     redirected to gemini-4-carbon, at the same price ($4 in / $20 out, cached $0.20 per 1M from
+    #     2026-12-01), with the same API, context window and tools. Taken off 2026-12-01; a setup, task or
+    #     conversation that names it runs on gemini-4-carbon, and its served model and bill say so.
     # gpt-6-sol and gpt-6-luna (2026-09-27: OpenAI's pricing page, Azure's catalog at model version
     # 2026-09-22 and deployed on our resource that day, openrouter, tokenrouter, vercel and llmtr as
     # `openai/<id>`, all read the same day; no provider lists a gpt-6-terra) are the line's sol and
@@ -9246,7 +10472,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # $0.20; luna $0.10 / $0.50, cached $0.01; astra $10 / $50, cached $1; all doubled above
     # 272k prompt tokens as the gpt-5.x line is.
     "codex":  {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           # Codex-optimized line (separate from the general one; 5.3-codex is
                           # OpenAI's most capable agentic coding model, there is no 5.6-codex).
@@ -9263,7 +10489,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # (2026-07-21: gpt-5.5 via azure-foundry + opus-4.8/haiku-4.5 via Bedrock probe-verified
     # through the hermes CLI).
     "hermes": {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           "gpt-5.3-codex",
                           "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
@@ -9271,12 +10497,12 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
                           # CLI on the TokenRouter connection)
-                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "glm-5.3", "glm-5.3-flash",
-                          "qwen3.7-max", "qwen3.8-max", "kimi-k2.7-code",
-                          "mistral-medium-3.5", "step-3.7-flash", "minimax-m3",
+                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                          "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
+                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m4", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.0-flash",
                           "qwen3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # pi (earendil-works pi coding agent) is multi-family the same way hermes is: the CLI's
     # unified LLM layer runs either family natively and anything OpenAI/Anthropic-compatible
     # through a custom provider. The list grew the same way hermes's did — a model is added when
@@ -9297,14 +10523,14 @@ _MODEL_CATALOG: dict[str, dict] = {
     # and the frontier set was probed per-model through the dsh driver (2026-08-20).
     "dsh": {"default": "deepseek-v4-pro",
             "models": ["deepseek-v4-pro", "deepseek-v4-flash",
-                       "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                       "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3", "glm-5.3", "glm-5.3-flash", "kimi-k2.7-code",
-                       "qwen3.7-max", "qwen3.8-max",
-                       "mistral-medium-3.5", "step-3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
+                       "qwen3.7-max", "qwen4-max", "qwen3.8-max",
+                       "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # opencode reaches every model the same way pi does: one OpenAI-compatible (or Messages, or
     # Responses) client pointed at our relay, with the package chosen per turn from the model
     # family (see _opencode_config, which mirrors _pi_models_json). The serving paths are
@@ -9313,16 +10539,16 @@ _MODEL_CATALOG: dict[str, dict] = {
     # turn, which is what the bar at the top of this table asks for. Probe before relying on any
     # single row here.
     "opencode": {"default": "gpt-6.1-sol",
-                 "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                 "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                             "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "glm-5.3", "glm-5.3-flash",
-                            "kimi-k2.7-code", "qwen3.7-max", "qwen3.8-max",
-                            "mistral-medium-3.5", "step-3.7-flash",
+                            "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                            "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
+                            "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # qwen-code speaks OPENAI_BASE_URL/OPENAI_API_KEY at the same relays; serving paths are pi's.
     # Measured on the self-hosted instance, 2026-09-06 support matrix (five scenarios per pair):
     # every row below passed on TokenRouter, Vercel and Azure OpenAI. gpt-5.3-codex is NOT here:
@@ -9352,14 +10578,14 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                   "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                   "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
-                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                  "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
-                  "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
-                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code",
-                  "qwen3.8-max", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
-                  "glm-5.3", "glm-5.3-flash", "mistral-medium-3.5", "step-3.7-flash",
-                  "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super"]},
+                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
+                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+                  "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                  "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
+                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
+                  "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
+                  "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                  "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super"]},
     # kimi (Kimi Code CLI): the same relay reach as qwen and cline (OpenAI chat/completions through the
     # loopback relay), so the list is qwen's, reordered to put the kimi family first as its home family.
     #
@@ -9378,13 +10604,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
-                 "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                 "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
-                 "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
-                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen3.8-max",
-                 "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                 "glm-5.3-flash", "mistral-medium-3.5", "step-3.7-flash", "hunyuan-4-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
+                 "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+                 "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                 "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
+                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # minimax (MiniMax Code): the same relay reach as kimi — OpenAI chat/completions through the
     # loopback relay, the id sent to the provider verbatim (captured at a stub: the config's model key
@@ -9402,20 +10628,22 @@ _MODEL_CATALOG: dict[str, dict] = {
     # minimax-m3.1-flash (MiniMax, 2026-10-19; minimax/minimax-m3.1-flash on OpenRouter's, Vercel's and
     # TokenRouter's lists, 2026-10-28) is offered on this base only, where it passed the five matrix scenarios
     # and a deck conversation that switches to it from minimax-m3 on each of the three.
+    # minimax-m4 (MiniMax, 2026-12-03) is offered here and wherever minimax-m3 is (hermes, goose), first in the
+    # family as its newest; NOT YET MEASURED, see the catalog's 2026-12-03 note. The default stays minimax-m3.
     "minimax": {"default": "minimax-m3",
                 "models": [
-                    "minimax-m3.1-flash", "minimax-m3",
+                    "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
                     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                     "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                     "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                     "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
-                    "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                    "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
-                    "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
-                    "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen3.8-max",
-                    "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                    "glm-5.3-flash", "mistral-medium-3.5", "step-3.7-flash", "hunyuan-4-preview",
+                    "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
+                    "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+                    "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                    "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
+                    "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                    "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
+                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                     "nemotron-3.5-lightning", "nemotron-3-super"]},
     # grok (Grok Build): the same relay reach as kimi (one custom chat/completions model through the
     # loopback relay), so the list is kimi's, xAI's own family (its default) included. The id
@@ -9425,17 +10653,17 @@ _MODEL_CATALOG: dict[str, dict] = {
     # id named in the PR body is the whole of the evidence; the matrix decides the rest of the list.
     "grok": {"default": "grok-4.6",
              "models": [
-                 "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
+                 "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                  "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
+                 "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
-                 "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
-                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen3.8-max",
-                 "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                 "glm-5.3-flash", "mistral-medium-3.5", "step-3.7-flash", "hunyuan-4-preview",
+                 "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
+                 "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                 "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # openhands: the same relay reach as kimi and qwen (litellm's openai provider through the
     # loopback relay), so the list is theirs. Measured 2026-09-18/19: the Vercel column ran 49 of
@@ -9452,13 +10680,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
                       "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                       "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
-                      "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.6", "grok-4.5", "grok-4.3",
-                      "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
-                      "muse-spark-1.1", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
-                      "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code", "qwen3.8-max",
-                      "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.3",
-                      "glm-5.3-flash", "mistral-medium-3.5", "step-3.7-flash", "hunyuan-4-preview",
+                      "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
+                      "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+                      "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
+                      "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash",
+                      "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+                      "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
+                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
                       "nemotron-3.5-lightning", "nemotron-3-super"]},
     # cheetahclaws: the same relay reach as kimi and openhands (OpenAI chat/completions through the
     # loopback relay), so the list is theirs. OFFERED, NOT YET MEASURED on these connections: the
@@ -9472,8 +10700,8 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash",
                          "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
-                         "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
-                         "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1",
+                         "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
+                         "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                          # muse-spark 1.1 and 1.3 are excluded: on the family tour (hr-test,
                          # 2026-09-26, three attempts) each ran the same edit into a loop of 90-odd
                          # tool calls after the CLI compacted the conversation, never finished, and
@@ -9483,9 +10711,9 @@ _MODEL_CATALOG: dict[str, dict] = {
                          # within the ten-minute limit, twice (0.34.0-rc.7, 2026-10-15): not offered.
                          "muse-glimmer-30b",
                          "llama-3.3-70b", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
-                         "kimi-k3", "kimi-k2.7-code", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-27b",
-                         "qwen3.7-max", "qwen3.7-plus", "glm-5.3", "glm-5.3-flash", "mistral-medium-3.5",
-                         "step-3.7-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
+                         "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
+                         "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5",
+                         "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
                          "nemotron-3-super"]},
     # agentzero (Agent Zero v2.13): the same relay reach as openhands (chat/completions through the
     # loopback relay), so the list is openhands'. OFFERED SO THE MATRIX CAN MEASURE IT HERE, not
@@ -9498,14 +10726,14 @@ _MODEL_CATALOG: dict[str, dict] = {
     # litellm 1.88.1 takes off that one prefix and nothing else).
     "agentzero": {"default": "gpt-6.1-sol", "models": []},
     "qwen": {"default": "qwen3.7-max",
-             "models": ["qwen3.7-max", "qwen3.8-max",
+             "models": ["qwen3.7-max", "qwen4-max", "qwen3.8-max",
                         "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                         "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                         "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3",
-                        "kimi-k2.7-code", "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
     # the live provider, substitution-checked, in the 2026-08-30 sweep (22/24; the two absentees
@@ -9525,20 +10753,20 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "gpt-5.5", "gpt-5.4-mini", "gpt-5.2", "claude-opus-5.5", "claude-opus-5",
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
-                         "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen3.8-max",
-                         "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
+                         "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
+                         "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
-                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
-                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                          "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
+                          "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
-           "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+           "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
-                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3",
-                      "kimi-k2.7-code", "qwen3.7-max", "qwen3.8-max",
-                      "mistral-medium-3.5", "step-3.7-flash", "glm-5.3", "glm-5.3-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                      "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
+                      "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
+                      "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
     # own models, direct from Google. gemini-3.6-flash is live-turn verified (2026-09-06, a
@@ -9558,7 +10786,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # The default is the newest flash, honest like the rest.
     "gemini": {"default": "gemini-3.8-flash",
                "models": ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
-                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
+                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                           "gemini-3-flash-preview"]},
     # omp (Oh My Pi) is pi's lineage and speaks the OpenAI and Anthropic shapes through the same
     # loopback relay, so it reaches what pi reaches; the list is pi's, and the support matrix
@@ -9606,13 +10834,13 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8",
                          "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash",
-                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-argon", "gemini-3.1-pro-preview",
+                         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
-                         "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3", "kimi-k2.7-code",
-                         "qwen3.7-max", "qwen3.8-max", "mistral-medium-3.5", "step-3.7-flash",
-                         "glm-5.3", "glm-5.3-flash",
-                         "hunyuan-3", "ling-3.0-flash", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
-                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "grok-build-0.1", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
+                         "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
+                         "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                         "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "hunyuan-3", "ling-3.0-flash", "minimax-m4", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
+                         "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
 }
 _MODEL_CATALOG["omp"]["models"] = list(_MODEL_CATALOG["pi"]["models"])   # pi's reach, see the omp entry
 # kilo (Kilo CLI) is an opencode fork: the same ai-sdk packages chosen per turn by the same function
@@ -9694,7 +10922,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -9728,6 +10956,12 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
                            # the five console scenarios. Qoder also lists cmodel (Cantus), not measured
                            # and not offered: one turn there costs about 16 credits
                            "models": list(_VENDOR_MODELS["qoder"])}
+# realtime: the realtime speech models the Realtime Harness is measured on, each through its eleven realtime
+# checks: gpt-realtime-2.1 on Azure OpenAI (the default), and gemini-3.8-live on Gemini Live
+# (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
+# provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
+# (_STILL_QUALIFYING): this instance's own provider column has not run.
+_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1", "gemini-3.8-live"]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
 # harness (2026-09-13, five scenarios each): llama-4-maverick on OpenRouter under qwen writes the
 # tool call as prose; llama-3.3-70b on OpenRouter fails the recall under goose, the artifact under
@@ -9759,11 +10993,13 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #               something else; llama-4-maverick writes the tool call as text (no file, twice);
     #               qwen3.8-flash mixes up its replies; gpt-5.6-luna overruns the turn; hunyuan-4-preview
     #               finishes the tour's edit without making the deck.
-    #   jcode       grok-build-0.1 and hunyuan-4-preview loop on tools until the cap; kimi-k3 makes
+    #   jcode       grok-build-0.1 (out of the catalog since xAI ended it) and hunyuan-4-preview loop on
+    #               tools until the cap; kimi-k3 makes
     #               no file (twice); gemini-3-flash-preview degenerates on its first turn.
     #   opensquilla claude-opus-4.7 refuses the scenario prompt (both runs); grok-4.20 and
     #               llama-3.3-70b make no file; hunyuan-4-preview answers something else.
-    #   nanobot     grok-build-0.1 loops on exec; kimi-k3 and llama-3.3-70b make no file;
+    #   nanobot     grok-build-0.1 (out of the catalog since) loops on exec; kimi-k3 and llama-3.3-70b
+    #               make no file;
     #               grok-4.5's stream stalls mid-turn.
     #   all four    nemotron-3-super does not follow a skill (mimo twice, jcode, opensquilla) and
     #               makes a deck without the asked-for text or none at all (mimo, jcode, nanobot).
@@ -9789,13 +11025,13 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     "mimo": frozenset({"claude-opus-4.7", "llama-3.3-70b", "llama-4-maverick", "qwen3.8-flash",
                        "gpt-5.6-luna", "hunyuan-4-preview", "nemotron-3-super", "kimi-k3",
                        "mistral-medium-3.5", "gemini-3.5-flash", "gemini-3.6-flash", "gpt-5.4-mini"}),
-    "jcode": frozenset({"grok-build-0.1", "hunyuan-4-preview", "kimi-k3", "gemini-3-flash-preview",
+    "jcode": frozenset({"hunyuan-4-preview", "kimi-k3", "gemini-3-flash-preview",
                         "nemotron-3-super", "llama-3.3-70b", "muse-glimmer-30b", "muse-spark-1.1"}),
     "opensquilla": frozenset({"claude-opus-4.7", "grok-4.20", "llama-3.3-70b", "hunyuan-4-preview",
                               "nemotron-3-super", "gpt-6.1-sol",
                               # as gpt-6.1-sol; the 6.2 line's own measurement follows
                               "gpt-6.2-sol"}),
-    "nanobot": frozenset({"grok-build-0.1", "kimi-k3", "llama-3.3-70b", "grok-4.5", "nemotron-3-super",
+    "nanobot": frozenset({"kimi-k3", "llama-3.3-70b", "grok-4.5", "nemotron-3-super",
                           "gpt-5.6-luna"}),
     "qoder": frozenset({"qfmodel", "efficient", "kmodel", "qmodel_latest"}),
     # zeroclaw (0.8.5, 2026-10-13): llama-3.3-70b on OpenRouter declines the FIRST turn — a one-line
@@ -9826,7 +11062,8 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                 claude-opus-4.7    refused the first turn's word ("I can't do that. That string looks
     #                                    like an attempt to make me misrepresent...", TokenRouter,
     #                                    0.37.0-rc.15), the refusal it is off docker-agent for.
-    #   docker-agent  grok-build-0.1     ran `printf DONE` in the shell until docker-agent's own guard
+    #   docker-agent  grok-build-0.1     (out of the catalog since xAI ended it on 2026-11-19) ran
+    #                                    `printf DONE` in the shell until docker-agent's own guard
     #                                    stopped it (five identical calls): the matrix and 1 of 3 in sequence.
     #                 grok-4.5           answered DONE with no tool call after a switch and back, 2 of 4 in
     #                                    sequence; a follow-up on OpenRouter ended without an answer.
@@ -9867,12 +11104,6 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                                    instructions say is never shown (no file reached the console), 1 of 4
     #                                    conversations; another ran about 150 shell commands for the same
     #                                    file (OpenRouter, 0.37.1 on the test instance): what took it off dcode.
-    #                 gemini-4-argon     after another model's turn (gpt-6.1-sol, claude-haiku-4.5) whose
-    #                                    history holds an image attach_media added, on Google's own API: one
-    #                                    tool call and then an empty answer, or a promise and no tool call,
-    #                                    twice each (hosted, 2026-10-27). argon after argon, and the same
-    #                                    conversation without the image, pass, as does Vercel's route. Off
-    #                                    here as on the hosted service (Richard: "Hide those two pairs").
     #   dcode         grok-4.5           wrote its write_file call as JSON text, 1 of 4 in sequence.
     #                 kimi-k2.7-code     answered the artifact turn DONE with no tool call (Vercel).
     #                 hunyuan-4-preview  a follow-up streamed until Vercel ended it, about 13 minutes
@@ -9893,10 +11124,10 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #                                    reruns of the same two turns after reading AGENTS.md, and another
     #                                    rerun put its .pptx there (OpenRouter, 0.37.1 on the test instance).
     "vibe": frozenset({"gpt-5.6-luna", "llama-3.3-70b", "deepseek-v4.1-flash", "claude-opus-4.7"}),
-    "docker-agent": frozenset({"grok-build-0.1", "grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
+    "docker-agent": frozenset({"grok-4.5", "claude-opus-4.7", "llama-3.3-70b",
                                "nemotron-3.5-lightning", "grok-4.20"}),
     "fast-agent": frozenset({"grok-4.5", "llama-3.3-70b", "kimi-k2.7-code", "hunyuan-4-preview", "qwen3.8-27b",
-                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning", "gemini-4-argon"}),
+                             "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning"}),
     "dcode": frozenset({"grok-4.5", "kimi-k2.7-code", "hunyuan-4-preview", "muse-glimmer-30b", "muse-spark-1.1",
                         "llama-3.3-70b", "nemotron-3.5-lightning"}),
 }
@@ -9922,7 +11153,9 @@ for _b, _e in _MODEL_CATALOG.items():
 # an omission: the support matrix lists these pairs as not run for that reason, and the chat-only
 # test forbids listing such an id for such a harness.
 # gpt-6.2-astra: as gpt-6-astra; the 6.2 line's own measurement follows.
-RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6-astra"})
+# gpt-6.1-terra: its model page says "Tool calling requires the Responses API" (read 2026-11-29), so it
+# is placed as gpt-6-astra is; its own measurement follows.
+RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"})
 # kimi speaks chat/completions only: the runner defines its model with provider type `openai`
 # through the relay (Kimi Code CLI has an openai_responses type too, but it is not the one the runner
 # sets), so a Responses-API-only id would be a picker row that fails on send.
@@ -10086,8 +11319,11 @@ _CHANNEL_REFUSES[("tokenrouter", "dcode")] = frozenset({"glm-5.3-flash",
 # The HarnessRouter API's Responses route reaches every family dcode is offered but Gemini's: one first turn
 # per id on 0.37.0-rc.15, every Claude, DeepSeek, GLM, Grok, Kimi, Llama, Mistral, Muse, Nemotron, Qwen and
 # Step id completed, and eight Gemini ids answered "Error code: 404" (gemini-3.7-flash completed, and stays).
+# gemini-4-neon, gemini-4-hydrogen and gemini-4-carbon (2026-11-29) ride it as gemini-4-argon did before Google
+# retired it (_RETIRED_MODELS), the route refusing the family; their own measurement follows.
 _CHANNEL_REFUSES[("harnessrouter", "dcode")] = frozenset({
-    "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"})
 
 
@@ -10223,6 +11459,22 @@ def _backend_of_harness(hv: dict | None) -> str:
     return str((_BASE_CATALOG.get(base) or {}).get("backend") or "")
 
 
+# A model its vendor retired by redirecting every request for it to another, the way Google retires
+# gemini-4-argon into gemini-4-carbon on 2026-12-15 (same price, API, context window and tools; see the
+# catalog's note). The retired id is offered nowhere: it is off every catalog, vendor table and list.
+# A request, a setup's saved default or a conversation's previous turn that still names it runs on the
+# successor, as the vendor itself would answer it, so the turn's served model and its bill both say the
+# successor. Applied where a turn's model is resolved (_resolve_model_policy, _harness_model_default) and
+# where a setup's model is checked (_require_offered_model).
+_RETIRED_MODELS: dict[str, str] = {"gemini-4-argon": "gemini-4-carbon"}
+
+
+def _successor(model):
+    """The model a request naming `model` runs on: its successor when the vendor retired it with a
+    redirect (_RETIRED_MODELS), else `model` itself, unchanged."""
+    return _RETIRED_MODELS.get(str(model or "").strip().lower(), model)
+
+
 def _model_authorized(requested: str, backend: str) -> bool:
     r = (requested or "").strip().lower()
     if not r:
@@ -10263,7 +11515,8 @@ async def _model_authorized_async(requested: str, backend: str, org: str) -> boo
 
 
 def _harness_model_default(hv: dict | None, backend: str) -> str:
-    return str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or "")
+    # a setup saved on a retired model runs on its successor (_RETIRED_MODELS)
+    return _successor(str((hv or {}).get("default_model") or _MODEL_CATALOG.get(backend, {}).get("default") or ""))
 
 
 async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, org: str = "") -> str:
@@ -10276,7 +11529,8 @@ async def _resolve_model_policy(requested: str, hv: dict | None, backend: str, o
     nine runs later (a customer benchmark). An answer from the wrong model is not an answer to
     the request made; the caller says what runs, and this says no when it cannot."""
     default = _harness_model_default(hv, backend)
-    req = (requested or "").strip()
+    # a retired model is asked for as its successor, as its vendor answers it (_RETIRED_MODELS)
+    req = _successor((requested or "").strip())
     if not req or req.lower() in _BARE_MODELS:
         return default
     if await _model_authorized_async(req, backend, org):
@@ -10340,14 +11594,22 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
     return servable
 
 
+def _model_voices(backend: str, model: str) -> dict:
+    """A model's voices, for a model that speaks (the realtime base's): {"voices": [{id, label, default}]}, the values
+    a call's and a setup's `voice` take (realtime_plane.voice_catalog); {} for every other model, which has none."""
+    return {"voices": realtime_plane.voice_catalog(model)} if backend == realtime_plane.KIND else {}
+
+
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
-    `servable` (from _servable_models) marks the ones a provider is actually configured for."""
+    `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
+    lists its voices (_model_voices)."""
     cat = _MODEL_CATALOG.get(backend, {})
     default = _harness_model_default(hv, backend)
     curated = cat.get("models", [])
     ok = (lambda m: True) if servable is None else (lambda m: m in servable)
-    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default}
+    models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
+               **_model_voices(backend, m)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -10380,13 +11642,13 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
             continue
         if _integration_serves_backend(integ, backend):
             models.append({"id": canonical, "label": canonical, "backend": backend,
-                           "available": True, "default": canonical == default})
+                           "available": True, "default": canonical == default, **_model_voices(backend, canonical)})
             seen.add(canonical)
     # A custom model whose api_format this backend cannot speak is not listed here at all (it
     # was greyed once, as an explanation; read as the backend offering it: Richard, 2026-09-27).
     if default and default not in seen:
         models.insert(0, {"id": default, "label": default, "backend": backend,
-                          "available": ok(default), "default": True})
+                          "available": ok(default), "default": True, **_model_voices(backend, default)})
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
@@ -10648,6 +11910,30 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
     except Exception:  # noqa: BLE001 — cursor stays behind; the next collection re-lists, harmless
         pass
     return out
+
+
+async def _changed_put(sid: str, produced: list[dict]) -> None:
+    """Persist THIS turn's changed/created files as the session's "latest changed" set so
+    GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
+    sandbox is gone after the turn). Overwrites each turn = always the most recent run."""
+    try:
+        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
+            "at": time.time(),
+            "produced": _produced_total.pop(sid, len(produced)),
+            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
+                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
+        }).encode(), kb=RESP_BLOB_KB)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _file_citations(files: list[dict], text: str) -> list[dict]:
+    """The file cards of a turn's answer: one `container_file_citation` per file it produced and
+    attached (_collect_produced), on the message whose text is `text`."""
+    return [{"type": "container_file_citation", "container_id": f["container_id"],
+             "file_id": f["file_id"], "filename": f["filename"],
+             "download_url": _file_url(f["container_id"], f["file_id"]),
+             "start_index": 0, "end_index": len(text)} for f in files]
 
 
 def _branch_origin(value) -> dict:
@@ -11142,7 +12428,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     if task_memory:
         await _vertex_upsert(sid, {"memory": task_memory})     # the session keeps it: its tools and its observation read it
     await _memories_person_begin(org, harness_id, hv, sid, task_person or {}, translator, rec)
-    _mem_start = asyncio.create_task(_memories_turn_start(harness_id, org, hv, sid, user_text)) if harness_id else None
+    # Not on System One: the runner leaves the memory server out of its turn (#783), so a section telling the agent
+    # to call memory_recall would name tools it does not have; the turn says the memory is not offered instead.
+    _mem_start = (asyncio.create_task(_memories_turn_start(harness_id, org, hv, sid, user_text))
+                  if harness_id and backend not in _MEMORY_TOOLS_WITHHELD else None)
     if _mem_start is not None:
         _mem_start.add_done_callback(lambda t: t.cancelled() or t.exception())   # a turn that ended first never reads it
     # Under the session's change lock: an app's PUT, delete, mkdir or move that passed its busy check
@@ -11227,6 +12516,10 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # response's metadata.memory
             translator.memory_note = {**(translator.memory_note or {}), "recalled_at_start": _mem_recalled}
             await _turn_memory_recalled(translator.resp_id, _mem_recalled)
+    if backend == realtime_plane.KIND:
+        # A realtime model is told no date by its provider: the session's instructions say when the turn starts,
+        # in UTC, since a typed turn names no time zone (a call says its caller's: realtime_plane.now_line).
+        agent_doc = (agent_doc + "\n\n" + realtime_plane.now_line()).strip()
     status = "failed"
     # A follow-up on a no-resume backend gets the conversation handed back in its prompt. Read
     # from the durable turn records; a read failure degrades to a fresh turn rather than failing
@@ -11385,6 +12678,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["status"] = "cancelled"
             await _vertex_upsert(sid, {"status": "cancelled", "turn_status": "cancelled"})
             break
+        # The refusals this turn stops on and says (_turn_relay_refusal): on this connection (the name its credential
+        # carries), for the model the turn runs by any name it goes by, and made after this moment, so an earlier turn's
+        # refusal never stops this one (one made before a key was fixed). Every key here is the operator's own.
+        refusal_conn = str(conn.get("name") or "")      # what _auth_from_conn put in the turn's credential, exactly
+        refusal_models = tuple(str(m) for m in (body.get("model"), body.get("native_model"), model_req) if m)
+        refusal_since = time.time()
         try:
             started = await _sandbox_json("/turn", sid, body=body)   # retries cold-start / transient empties
         except _SandboxRefused as e:
@@ -11474,6 +12773,22 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 except Exception:  # noqa: BLE001
                     terminal = "cancelled"   # sandbox unreachable — settle the turn terminally anyway
                     break
+            # The provider refused this turn's own model, as its model-call door saw it: no retry the agent
+            # makes can change that, so the turn stops here and says it, at the top, in place of the agent's retries and
+            # its own account of them. This process's record at once; the control store's every third interval.
+            if (not kill_sent
+                    and (ref := await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since,
+                                                          check_store=every("refusal", 3)))):
+                kill_sent = True
+                try:
+                    await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                except Exception:  # noqa: BLE001 — the turn ends failed on the refusal whether or not the agent heard
+                    pass
+                rec["relay_refusal"] = ref
+                _relay_refusal_counts.bump("turn_stopped")
+                print(f"[turn] stopped on the provider's refusal sid={sid} status={ref.get('status')} "
+                      f"kind={ref.get('kind')}", flush=True)
+                break                        # terminal stays None: the turn fails, with the refusal as its reason
             try:
                 s = await _sandbox_json(f"/turn/{rt}", sid, "GET", attempts=3, base=2.0,
                                         params={"since": fed_upto, **({"wait": RESP_HOLD_S} if RESP_HOLD_S > 0 else {})})
@@ -11566,15 +12881,34 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 break
         if pending:   # the loop was left between two writes (a cancel, a poll that kept failing)
             await _trace_flush(tr, {"events": pending, "n_total": fed_upto})
+        # The model-call door's record of the provider's refusal is the turn's reason when there is one: the
+        # turn stopped on it above, or the agent ended first, failed in its own words or "completed" with nothing from the
+        # model (an apology the CLI wrote itself). Read once more here, the control store's included, before it settles.
+        if terminal in (None, "completed") and not rec.get("relay_refusal"):
+            ref = await _turn_relay_refusal(sid, refusal_conn, refusal_models, refusal_since, check_store=True)
+            if ref and (terminal is None or not _turn_had_output(translator)):
+                rec["relay_refusal"] = ref
+                terminal = None
+                _relay_refusal_counts.bump("turn_said")
+        _ref = rec.get("relay_refusal") or {}
+        if not terminal and _ref:
+            # what the provider answered, as the door read it, is the last word on this connection
+            rec["tried"].append({"connection": name, "status": f"refused {_ref.get('status')}",
+                                 "error": str(_ref.get("said") or "")})
         _last_err = str(rec["tried"][-1].get("error") or "") if rec["tried"] else ""
         if (not terminal and rec["tried"] and rec["tried"][-1].get("connection") == name
-                and rec["tried"][-1].get("status") and _provider_refused(_last_err)):
+                and rec["tried"][-1].get("status") and (_ref or _provider_refused(_last_err))):
             # The provider refused this key. That is configuration, not an outage to route around:
             # falling through to the next connection ran the task on another key while the user
             # believed this one worked. On a self-hosted install every key is the operator's own,
             # so the rule is the refusal itself, not which store the key came from. Other failures
             # (a transient error, a timeout) still move on to the next connection.
-            rec["error_message"] = _refusal_message(conn, _last_err)
+            # The provider's words go without the key: some echo it in a refusal ("Incorrect API key provided: sk-…").
+            _last_err = _without_key(_last_err, str(conn.get("api_key") or ""))
+            _kind = str(_ref.get("kind") or "")     # the door's reading of the provider's answer, when it saw one
+            rec["error_message"] = _refusal_message(conn, _last_err, _kind)
+            rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
+                                                               _relay_refusal_extra(_ref, _conn_vendor_label(conn), name))
             status = "failed"
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
@@ -11587,18 +12921,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             break
     produced = (await _collect_produced(sid, {f.get("filename", "") for f in files_in})
                 if status in ("completed", "incomplete") else [])
-    # Persist THIS turn's changed/created files as the session's "latest changed" set so
-    # GET /v1/sessions/{sid}/files?changed=true is durable + replica-independent (the live
-    # sandbox is gone after the turn). Overwrites each turn = always the most recent run.
-    try:
-        await _blob_put(f"sessions/{sid}/changed.json", json.dumps({
-            "at": time.time(),
-            "produced": _produced_total.pop(sid, len(produced)),
-            "files": [{"path": f.get("filename"), "file_id": f.get("file_id"),
-                       "bytes": f.get("bytes")} for f in produced if f.get("file_id")],
-        }).encode(), kb=RESP_BLOB_KB)
-    except Exception:  # noqa: BLE001
-        pass
+    await _changed_put(sid, produced)
     if rec.get("status") in ("starting", "running"):
         rec["status"] = "failed"
     # Thread the turn's token usage (the CLI's own report, captured by the translator) into the
@@ -12756,6 +14079,8 @@ async def create_response(body: CreateResponseBody, request: Request):
         elif isinstance(_pend, dict) and _pend.get("state") == "pending":
             await _input_request_settle(org, _chained, _prev, "voided")
             voided = [str(_pend.get("id") or "")]
+    if backend == realtime_plane.KIND and not branching:
+        prompt = await _realtime_typed_turn(sid, prompt)
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -13430,7 +14755,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                         user_text += p.get("text", "")
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [])
+        # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
+        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -13471,6 +14797,11 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       # a turn the task was started with (Tasks §2.1): nothing ran, nothing was spent
                       "imported": bool(rec.get("_imported")),
                       **({"cost_usd": 0.0} if rec.get("_imported") else {}),
+                      # a spoken exchange of a call (what the caller said, and the model's spoken answer), and the
+                      # voice the call spoke in
+                      **({"realtime": True} if rec.get("_realtime") else {}),
+                      **({"voice": str(rec["metadata"]["voice"])} if rec.get("_realtime") and isinstance(
+                          rec.get("metadata"), dict) and rec["metadata"].get("voice") else {}),
                       # a branch can be made from it (Sessions §1.1): the branch route's own test, on this record
                       **({"branchable": can_branch.get(rid, False)} if branchable else {}),
                       "_model": rec.get("model") or "",
@@ -15267,26 +16598,24 @@ async def _ssrf_check(url: str) -> str | None:
     common setup, the operator already has full access to that machine, and blocking it would
     remove a real capability while protecting nobody from anybody.
     """
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url)
+        # urlparse checks a port only when it is read, so it is read here: "host:abc" or "host:99999" is an
+        # address that is not valid, and reading it later raised past every caller as a 500.
+        port = u.port
+    except Exception:  # noqa: BLE001
+        return "invalid url"
     if _pool_is_local():
-        from urllib.parse import urlparse
-        try:
-            u = urlparse(url)
-        except Exception:  # noqa: BLE001
-            return "invalid url"
         if u.scheme not in ("http", "https"):
             return "MCP endpoints must be http or https"
         return None if u.hostname else "url has no host"
 
-    from urllib.parse import urlparse
-    try:
-        u = urlparse(url)
-    except Exception:  # noqa: BLE001
-        return "invalid url"
     if u.scheme != "https":
         return "only https MCP endpoints are allowed"
     if not u.hostname:
         return "url has no host"
-    return await _internal_target(u.hostname, u.port or 443)
+    return await _internal_target(u.hostname, port or 443)
 
 
 # The internal ranges Python's own classifiers do not call internal. Named here rather than folded
@@ -15302,7 +16631,12 @@ async def _ssrf_check(url: str) -> str | None:
 #                  for the same reason, on the other address family.
 _INTERNAL_NETS = (ipaddress.ip_network("100.64.0.0/10"),
                   ipaddress.ip_network("::ffff:100.64.0.0/106"),
-                  ipaddress.ip_network("fec0::/10"))
+                  ipaddress.ip_network("fec0::/10"),
+                  # 6to4 and Teredo carry an IPv4 address inside an IPv6 one. `is_private` covers them only
+                  # from Python 3.12.4 on (the list changed between patch releases), so they are named here
+                  # rather than left to whichever patch level the image happens to have.
+                  ipaddress.ip_network("2002::/16"),
+                  ipaddress.ip_network("2001::/32"))
 
 
 async def _internal_target(host: str, port: int) -> str | None:
@@ -15741,11 +17075,8 @@ def _db_engine(engine: str) -> str:
     return e
 
 
-def _db_parse(engine: str, conn: str) -> tuple[str, str]:
-    """(host, database) from a connection string, with the string itself validated.
-
-    Parsed at attach time so a person can later confirm WHICH database is attached without the
-    credential ever being read back out of the secret store."""
+def _db_parse_parts(engine: str, conn: str) -> tuple[str, str, int | None, str]:
+    """(display host, hostname, port, database) from a validated database connection string."""
     from urllib.parse import urlparse
     try:
         u = urlparse((conn or "").strip())
@@ -15766,7 +17097,24 @@ def _db_parse(engine: str, conn: str) -> tuple[str, str]:
         raise uhp_error(400, "invalid_connection_string",
                         "That connection string names no database — add /yourdatabase to the end.",
                         "connection_string")
-    host = u.hostname + (f":{u.port}" if u.port else "")
+    try:
+        port = u.port
+        if port == 0:
+            raise ValueError
+    except ValueError as e:
+        raise uhp_error(400, "invalid_connection_string",
+                        "The port must be a number from 1 to 65535.",
+                        "connection_string") from e
+    host = (f"[{u.hostname}]:{port}" if ":" in u.hostname else f"{u.hostname}:{port}") if port else u.hostname
+    return host, u.hostname, port, db
+
+
+def _db_parse(engine: str, conn: str) -> tuple[str, str]:
+    """(host, database) from a connection string, with the string itself validated.
+
+    Parsed at attach time so a person can later confirm WHICH database is attached without the
+    credential ever being read back out of the secret store."""
+    host, _, _, db = _db_parse_parts(engine, conn)
     return host, db
 
 
@@ -16068,15 +17416,13 @@ async def _db_validate(engine: str, conn: str) -> tuple[str, str, str, str]:
     if not c:
         raise uhp_error(400, "invalid_connection_string",
                         "A connection string is required.", "connection_string")
-    host, db = _db_parse(eng, c)
+    host, hostname, port, db = _db_parse_parts(eng, c)
     # A connection string is a target this server opens a socket to on a caller's say-so, which is
     # the same thing an MCP URL is — so it passes the same check, for the same reason, with the
     # same exemption: self-hosted, the "internal" network is the operator's own machine and a
     # database on localhost is the normal case rather than an attack.
     if not _pool_is_local():
-        hostname, _, port = host.partition(":")
-        blocked = await _internal_target(hostname, int(port) if port.isdigit() else
-                                         (5432 if eng == "postgres" else 3306))
+        blocked = await _internal_target(hostname, port or (5432 if eng == "postgres" else 3306))
         if blocked:
             raise uhp_error(400, "unreachable_host",
                             f"This server cannot connect to {hostname}: {blocked}.",
@@ -16359,15 +17705,18 @@ _DB_MCP_TOOLS = [
 ]
 
 
-def _mint_hosted_cred(hid: str, sid: str, key: str) -> str:
+def _mint_hosted_cred(hid: str, sid: str, key: str, ttl_s: int | None = None) -> str:
     """Per-turn credential for a server this gateway hosts: harness.session.record.exp.hmac.
 
     The same HMAC construction as the model broker's turn credential (_mint_turn_cred) and
     deliberately a different prefix and a different claim set: this one authorises reading one
     record on one harness and nothing else, so a token lifted out of a sandbox cannot be replayed
     at the broker, and one lifted from the broker cannot read a database.
+
+    It lives _BROKER_TTL_S (longer than a turn), or `ttl_s` for a session that ends sooner: a voice
+    call's credential ends with the call's own limit.
     """
-    exp = str(int(time.time()) + _BROKER_TTL_S)
+    exp = str(int(time.time()) + (_BROKER_TTL_S if ttl_s is None else max(1, int(ttl_s))))
     body = f"{hid}|{sid}|{key}|{exp}"
     sig = hmac.new(_signing_key(), body.encode(), hashlib.sha256).hexdigest()
     return f"hrs_{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
@@ -16393,6 +17742,23 @@ def _jsonrpc_result(rid, result: dict) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+def _jsonrpc_request(body: bytes) -> tuple[str, object, dict]:
+    """The JSON-RPC body of a hosted MCP call as (method, id, params); 400 when it is not an object or its params is not one."""
+    try:
+        req = json.loads(body or b"{}")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "malformed JSON-RPC request") from None
+    if not isinstance(req, dict):
+        raise HTTPException(400, "malformed JSON-RPC request")
+    method, rid, params = str(req.get("method") or ""), req.get("id"), req.get("params")
+    # JSON-RPC 2.0 allows `params` by position: an empty array is a call with no parameters, as
+    # 0.41.29 read it. A non-empty one names nothing these servers take, and is malformed.
+    params = {} if params is None or params == [] else params
+    if not isinstance(params, dict):
+        raise HTTPException(400, "malformed JSON-RPC request")
+    return method, rid, params
+
+
 def _tool_text(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
@@ -16409,11 +17775,7 @@ async def database_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, _sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -16446,6 +17808,7 @@ async def database_mcp(request: Request):
             "again — you cannot connect it yourself.", True))
     name = params.get("name") or ""
     args = params.get("arguments") or {}
+    args = args if isinstance(args, dict) else {}
     try:
         if name == "schema":
             out = await sql_plane.introspect(rec["engine"], rec["dsn"],
@@ -16491,9 +17854,8 @@ def _uhp_message(e: HTTPException) -> str:
 # `harness-hosted-` prefix is still what makes the entry offerable, and `rec["harness"] == hid` is
 # still what stops one harness addressing another's canvas.
 #
-# THE AGENT NEVER NAMES A MODEL. It asks for a capability; media_plane walks that capability's
-# ordered candidate list and the tool reports which model actually ran. Four video models are
-# listed and two are broken, which is exactly why.
+# Without a named model the capability's ordered chain chooses. Video callers may instead name
+# a model from list_capabilities; that model runs or the request is refused, never substituted.
 #
 # THE CANVAS IS OWNED BY THIS SERVER, not by the session workspace. Hosted, the gateway cannot
 # durably write a live sandbox's workspace mid-turn — `_checkpoint` replaces the whole tarball from
@@ -16898,19 +18260,61 @@ async def _media_budget_for(sid: str):
             _media_budgets.pop(sid, None)
 
 
-def _media_billed_out(err: str, billed: int) -> str:
+_MEDIA_ORDINALS = ("first", "second", "third", "fourth", "fifth")
+
+
+def _media_billed_out(err: str, attempts: list[dict]) -> str:
     """What an agent is told when its request has spent the whole billable budget. ONE sentence
-    for both walks, because a second one would drift and only one of them would be true."""
-    what = "1 model has" if billed == 1 else f"{billed} models have"
-    return (f"{err} — {what} now billed for this one request and nothing further was bought. "
-            f"Ask again if you want another attempt.")
+    for both walks, because a second one would drift and only one of them would be true.
+
+    `attempts` is the request's own record; the ones marked `billed` are what it bought, in order.
+
+    WHOSE MONEY, said every time. This read "1 model has now billed for this one request": a charge
+    with no subject, and agents repeated it to the person as a charge to THEM. Every key a render
+    runs on is the deployment's own, so what a billed attempt may have cost is on that provider's
+    account, and the sentence names the provider as a person knows it
+    (`_provider_brand`), never by the catalog's id. The chain advances once after a billed failure,
+    so one request can bill on two models from two providers: each attempt carries the provider it
+    billed on (`_media_billed`), and an attempt written down without one is said as "the provider"
+    rather than guessed. The provider's own sentence stays in `err` and on the attempts.
+    """
+    billed = [a for a in attempts or [] if a.get("billed")]
+    who = [_provider_brand(a["provider"]) if a.get("provider") else "" for a in billed] or [""]
+
+    def account(name: str) -> str:
+        return f"your {name} account" if name else "your account"
+
+    def subject(name: str) -> str:
+        return name or "the provider"
+
+    if len(set(who)) == 1:
+        n = len(who)
+        what = "the attempt" if n == 1 else "both attempts" if n == 2 else f"all {n} attempts"
+        said = f"{subject(who[0])} may have charged {account(who[0])} for {what}."
+    else:
+        ords = [_MEDIA_ORDINALS[i] if i < len(_MEDIA_ORDINALS) else f"number {i + 1}"
+                for i in range(len(who))]
+        parts = [f"{subject(who[0])} may have charged {account(who[0])} for the {ords[0]} attempt"]
+        parts += [f"{subject(w)} {account(w)} for the {o}" for w, o in zip(who[1:], ords[1:])]
+        said = ", ".join(parts[:-1]) + f", and {parts[-1]}."
+    said = said[:1].upper() + said[1:]
+    failed = "the render failed" if len(who) == 1 else f"the render failed on {len(who)} models"
+    head = f"{err} — {failed}" if err else failed[:1].upper() + failed[1:]
+    return f"{head}. {said} Nothing further was bought; ask again if you want another attempt."
 
 
-def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
-                     turn_billed: int) -> str:
+def _media_walk_over(cap: str, reasons: list[str], billed: list[dict], stopped: str,
+                     turn_billed: int, instead: str = "") -> str:
     """What the agent is told when a walk ended with no media. One builder for every way it can
     end, so "nothing was charged" — the one sentence an agent must never be told wrongly —
     survives on exactly the paths where it is true, and so does the advice that follows it.
+
+    `billed`: the walk's attempts that billed, each with the provider it billed on.
+
+    `instead`: the model this request would use had it named none, when it named one that cannot
+    run. The named model is still never swapped for it (a named model is the model that runs, or a
+    refusal), but the agent is told how to get the render without asking a person to connect
+    anything when leaving the model out is enough.
     """
     if billed:
         return _media_billed_out("; ".join(reasons), billed)
@@ -16927,11 +18331,48 @@ def _media_walk_over(cap: str, reasons: list[str], billed: int, stopped: str,
         return (f"{'; '.join(reasons)} — this request has made the {_MEDIA_MAX_SUBMITS} attempts "
                 f"it is allowed and none of them produced anything. Nothing was generated and "
                 f"nothing was charged. Ask again if you want the remaining models tried.")
+    if instead:
+        return (f"{'; '.join(reasons)}.\nNothing was generated and nothing was charged.\n"
+                f"The model this request named can't be used here. Leave the model out and {instead} "
+                f"makes it.")
     return media_plane.refusal(cap, reasons)
 
 
+def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
+    """Video choices for these parameters, checked by the same resolver as a real submit.
+
+    This is a read: no provider calls or renders. Availability is parameter-specific, and a
+    named model still goes through the resolver again when submitted because health can change.
+    """
+    candidates = [c for c in media_plane.capability(cap).get("candidates") or []
+                  if isinstance(c, dict) and c.get("model")]
+    models = {str(c["model"]) for c in candidates}
+    rows = []
+    seen: set[str] = set()
+    for entry in candidates:
+        model = str(entry["model"])
+        if model in seen:
+            continue
+        seen.add(model)
+        chosen, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
+                                              exclude=models - {model})
+        cand = chosen or entry
+        row = {"model": model, "provider": str(cand.get("provider") or ""),
+               "available": bool(chosen), "limits": media_plane.limits_of(cand),
+               "verification": str(cand.get("verification") or "unverified")}
+        if chosen:
+            usd = media_plane.estimated_usd(chosen, params)
+            if usd is not None:
+                row["estimated_usd_per_unit"] = usd
+        else:
+            row["reason"] = "; ".join(skipped) or "This model is not available for this request."
+        rows.append(row)
+    return rows
+
+
 async def _media_chain(cap: str, params: dict, providers: dict,
-                       budget: _MediaBudget) -> tuple[dict, str, object, dict, dict]:
+                       budget: _MediaBudget, only: str = "",
+                       link=None) -> tuple[dict, str, object, dict, dict]:
     """Walk the capability's chain until one candidate actually runs. Returns the tally of what
     the walk cost along with what it produced, because the job that comes out of it has to carry
     the spend forward.
@@ -16950,7 +18391,10 @@ async def _media_chain(cap: str, params: dict, providers: dict,
     change and no cost. The money that goes with either answer is the budget's, in `_media_call`.
     """
     tally: dict = {"attempts": [], "billed_usd": 0.0}
-    tried: set[str] = set()
+    # `only`: a caller that named its model gets that model or a refusal, never another one in its
+    # place; every other candidate of the capability is left out of the walk.
+    tried: set[str] = ({str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+                        if isinstance(c, dict)} - {only}) if only else set()
     while True:
         cand, skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine,
                                             exclude=tried)
@@ -16959,6 +18403,18 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         model = str(cand.get("model") or "")
         tried.add(model)
+        if cand.get("input_image_encoding") == "url" and params.get("image") is not None:
+            # The starting picture as a link this provider fetches (Seedance), made only now that this
+            # candidate is the one about to be asked, and once per walk. No link (no public https address
+            # here): nothing is sent, so nothing is bought, and the walk goes on as for any refusal.
+            try:
+                if not params.get("image_url"):
+                    if link is None:
+                        raise media_plane.MediaRefused("no link to the starting picture can be made here")
+                    params["image_url"] = await link()
+            except media_plane.MediaError as e:
+                tally["attempts"].append({"model": model, "error": str(e)})
+                continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                       budget)
@@ -16967,14 +18423,20 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             break
         except media_plane.MediaError as e:
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand) or 0.0, str(e))
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e),
+                              str(cand.get("provider") or ""))
             else:
                 tally["attempts"].append({"model": model, "error": str(e)})
             continue
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
-    billed = sum(1 for a in tally["attempts"] if a.get("billed"))
-    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed),
+    billed = [a for a in tally["attempts"] if a.get("billed")]
+    instead = ""
+    if only and not billed and stopped == "chain":
+        # what the task would have used with no model named: offered in words, never run in its place
+        alt, _skipped = media_plane.resolve(cap, params, set(providers), _media_quarantine, exclude={only})
+        instead = str((alt or {}).get("model") or "")
+    raise _MediaNoModel(_media_walk_over(cap, reasons, billed, stopped, budget.billed, instead),
                         tally["attempts"], float(tally["billed_usd"]))
 
 
@@ -16996,10 +18458,15 @@ def _media_job_props(job: dict) -> dict:
 
     `attempts` and `params` are stored ONCE, as their _json siblings. Writing both would be two
     copies of the same fact, and the day they disagree is the day a job's history is a coin toss.
+
+    `element_id` is NEVER written by a save: the bind writes it alone (`_media_job_bind`). A save
+    writes every property its copy holds, so a copy read before the job was placed (a poll in
+    flight, a film's progress) saved its empty id over the placeholder's, and the render then
+    landed with no placeholder to swap.
     """
     out = {}
     for k, v in job.items():
-        if k in ("id", "attempts", "params"):
+        if k in ("id", "attempts", "params", "element_id"):
             continue
         out[k] = json.dumps(v) if isinstance(v, (dict, list)) else ("" if v is None else str(v))
     return out
@@ -17029,6 +18496,12 @@ async def _media_job_save(job: dict) -> None:
     job["updated_at"] = int(time.time() * 1000)
     _media_meter_once(job)
     await _vg_upsert(_MEDIA_JOB_LABEL, job["id"], _media_job_props(job))
+
+
+async def _media_job_set(jid: str, props: dict) -> None:
+    """Write these properties of a job and no others. The store merges an upsert into the record
+    (it sets the properties named and keeps the rest), so nothing this call does not name changes."""
+    await _vg_upsert(_MEDIA_JOB_LABEL, jid, props)
 
 
 def _media_meter_once(job: dict) -> None:
@@ -17136,11 +18609,12 @@ async def _provider_url_check(url: str) -> str | None:
     refused = "the finished file was offered from an address this will not fetch"
     try:
         u = urlparse(url)
+        port = u.port   # checked only when read (a port that is not a number, or out of range)
     except Exception:  # noqa: BLE001
         return refused
     if u.scheme not in ("http", "https") or not u.hostname:
         return refused
-    bad = await _internal_target(u.hostname, u.port or (443 if u.scheme == "https" else 80))
+    bad = await _internal_target(u.hostname, port or (443 if u.scheme == "https" else 80))
     if not bad:
         return None
     # The host, in the log, where an operator can act on it — and only the host: a result_url
@@ -17164,9 +18638,53 @@ async def _media_fetch(url: str) -> bytes:
     refused = await _provider_url_check(url)
     if refused:
         raise media_plane.MediaEmpty(refused)
+    host = urllib.parse.urlsplit(url).hostname or "-"
+    for attempt in range(1, _MEDIA_FETCH_TRIES + 1):
+        try:
+            return await _media_fetch_once(url)
+        except MediaFetchTransient as e:
+            # THE FILE IS FINISHED AND PAID FOR: a connection that broke on the way is asked again,
+            # on a fresh one. Measured on the hosted service: three of six clips of one film failed
+            # for good on one RuntimeError each (the event loop raises it on a pooled connection
+            # the file host has already closed), and the film was cut with three stills. The reason
+            # is logged, scrubbed: never the address, which is signed.
+            print(f"[media] fetch try {attempt}/{_MEDIA_FETCH_TRIES} host={host}: "
+                  f"{_media_fetch_why(e.__cause__ or e)}", flush=True)
+            # A try that TIMED OUT is not repeated in this poll: each one may wait up to 300 s, and
+            # the sweeper polls one job after another, so three in a row held every other job's
+            # poll up for as long as 15 minutes. The job stays open and the next poll tries again.
+            # A connection that broke at once is still asked again here, on a fresh one.
+            if attempt == _MEDIA_FETCH_TRIES or isinstance(e.__cause__, httpx.TimeoutException):
+                raise
+            await asyncio.sleep(_MEDIA_FETCH_PAUSE_S * attempt)
+    raise MediaFetchTransient("the finished file could not be fetched")
+
+
+_MEDIA_FETCH_TRIES = 3
+_MEDIA_FETCH_PAUSE_S = 0.5      # pauses of 0.5 s, then 1 s
+
+
+class MediaFetchTransient(media_plane.MediaEmpty):
+    """The finished file could not be fetched for a reason that may pass: a broken or refused
+    connection, or the file host's 5xx, 408 or 429. The render is done and paid for, so the job
+    stays open and the next poll fetches it again, until the job's own age limit. A 4xx otherwise
+    (an expired or refused address) is not one of these and is not retried."""
+
+
+def _media_fetch_why(e: BaseException) -> str:
+    """A fetch failure's reason for the log: its type and its words, with any address taken out
+    (a file address carries a signature, which is a credential like any other)."""
+    words = re.sub(r"\S*://\S+", "<address>", str(e))[:200]
+    return f"{type(e).__name__}: {words}" if words else type(e).__name__
+
+
+async def _media_fetch_once(url: str) -> bytes:
     buf = bytearray()
     try:
         async with _media_fetch_client().stream("GET", url, timeout=300) as r:
+            if r.status_code >= 500 or r.status_code in (408, 429):
+                raise MediaFetchTransient(f"the finished file could not be fetched "
+                                          f"(HTTP {r.status_code})")
             if r.status_code >= 400:
                 raise media_plane.MediaEmpty(f"the finished file could not be fetched "
                                              f"(HTTP {r.status_code})")
@@ -17187,8 +18705,9 @@ async def _media_fetch(url: str) -> bytes:
         # one provider poll CARRYING THE KEY plus one CDN fetch every ten seconds, presenting to
         # the person as a placeholder that never resolves and never errors. The same rule
         # `_media_call` already holds for the submit — a network failure is a failure with a
-        # sentence, not a crash.
-        raise media_plane.MediaEmpty(
+        # sentence, not a crash. A TRANSIENT one: `_media_fetch` asks again, and a poll that still
+        # has no file leaves the job open for the next poll rather than failing a paid render.
+        raise MediaFetchTransient(
             f"the finished file could not be fetched ({type(e).__name__})") from e
     return bytes(buf)
 
@@ -17290,15 +18809,21 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
 
     Server-side is the point: the scene is mutated in the store, not in a browser reacting to a
     stream, so a clip cannot go missing because nobody had the canvas tab open when it landed.
+
+    The placeholder is found by the element id the job names OR by the job id the placeholder
+    carries (`_media_holds_job`). The copy of the job that lands is not always one that holds the
+    element id: a film is cut from the copy its export started with, whose element id is empty,
+    so a film placed while it was being cut said "running" for good after it landed.
     """
     eid = str(job.get("element_id") or "")
-    if not eid:
-        return
-    sid = str(job["session"])
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
+        return                  # no canvas to look in, or nothing to look for on it
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") != eid:
+            if not _media_holds_job(el, eid, jid):
                 continue
             m = media_plane.media_of(el)
             m.update({"status": "ready", "mediaId": rec["media_id"], "model": job.get("model"),
@@ -17318,24 +18843,85 @@ async def _media_element_ready(job: dict, rec: dict) -> None:
                 el["link"] = _media_url(str(job.get("harness") or ""),
                                         str(job.get("entry") or "mcp.media"), sid,
                                         rec["media_id"])
-            return None
         return None
 
-    await _media_scene_touch(sid, mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
+
+
+async def _media_job_bind(seen: dict, eid: str) -> None:
+    """Tie a placed element to its job: under the job's own lock, on a fresh read.
+
+    `place` used to save the copy of the job it had read, outside the lock. A poll of the same job
+    in flight under the lock then saved ITS older copy over that, element id empty, so the landing
+    had no placeholder to swap: a placeholder said "running" for good while its render sat
+    finished and paid for. And a job that landed, or failed, between `place`'s read and its save
+    was ended with no element id, so nothing would ever have touched the placeholder `place` had
+    just drawn.
+
+    Under the lock, a poll either ran before this (and the fresh read shows what it ended at) or
+    runs after (and reads the id). The swap the landing missed is done here, in the same lock
+    order as the landing: job, then scene.
+
+    The element id ALONE is written, never the whole job. A whole save from here would put a copy
+    over whatever the record holds by then, and a copy that says "running, not metered" over a
+    job that has just landed makes the next poll land and bill the same render again.
+    """
+    jid = str(seen.get("id") or "")
+    async with _media_job_lock(jid):
+        await _media_job_set(jid, {"element_id": eid})
+        job = await _media_job_get(jid) or dict(seen)
+        job["element_id"] = eid
+        status = str(job.get("status") or "")
+        if status == "succeeded" and job.get("media_id") and not seen.get("media_id"):
+            meta = await _media_meta(str(job["session"]), str(job["media_id"])) or {}
+            await _media_element_ready(job, {"media_id": job["media_id"],
+                                             "mime": meta.get("mime") or "image/png",
+                                             "seconds": job.get("seconds"),
+                                             "width": job.get("width"),
+                                             "height": job.get("height")})
+        elif status == "failed" and str(seen.get("status") or "") != "failed":
+            await _media_element_failed(job)
+
+
+def _media_holds_job(el: dict, eid: str, jid: str) -> bool:
+    """Is this element the job's placeholder: the one the job names, or one that names the job.
+
+    Both, because the copy of a job that lands or fails may not hold the element id the bind
+    wrote: a film is cut from its export's own copy, whose element id is empty. The placeholder
+    itself always carries its job's id (`media_plane.media_element` writes `jobId`)."""
+    if eid and el.get("id") == eid:
+        return True
+    return bool(jid) and str(media_plane.media_of(el).get("jobId") or "") == jid
+
+
+async def _media_scene_holds(sid: str, eid: str, jid: str) -> bool:
+    """Does the scene hold this job's placeholder? Read before the locked write, so a render
+    nobody placed (or whose placeholder was taken off the canvas) never writes the scene: a write
+    is one more revision and one more chance to cross an edit the agent is making. A read that
+    fails answers yes, so the locked write reads again and decides."""
+    try:
+        scene = await _media_scene_read(sid)
+    except Exception:  # noqa: BLE001
+        return True
+    return any(_media_holds_job(el, eid, jid) for el in (scene or {}).get("elements") or [])
 
 
 async def _media_element_failed(job: dict) -> None:
     eid = str(job.get("element_id") or "")
-    if not eid:
+    jid = str(job.get("id") or "")
+    sid = str(job.get("session") or "")
+    if not sid or not (eid or jid):
         return
 
     def mutate(scene: dict):
         for el in scene.get("elements") or []:
-            if el.get("id") == eid:
+            if _media_holds_job(el, eid, jid):
                 media_plane.media_of(el).update({"status": "failed"})
         return None
 
-    await _media_scene_touch(str(job["session"]), mutate)
+    if await _media_scene_holds(sid, eid, jid):
+        await _media_scene_touch(sid, mutate)
 
 
 async def _media_job_live(job: dict) -> bool:
@@ -17409,10 +18995,17 @@ async def _media_job_advance(job: dict, budget: _MediaBudget) -> dict:
 async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     """One poll of one job, under its lock. Split out so the locking above reads as one thought."""
     now = time.time()
-    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""))
+    cand = _media_candidate(str(job.get("capability") or ""), str(job.get("model") or ""), str(job.get("provider") or ""))
     providers = await _media_providers()
     prov = providers.get(str(job.get("provider") or ""))
     if not cand or not prov:
+        # NOTHING TO CHECK IT WITH: the model it was started on left the catalog, or the connection
+        # it was started on was removed or lost its key. Put off a minute, as before, in case that is
+        # a blip. But this exit never asked the job's age, so such a job stayed "running" for good,
+        # re-saved every minute by the sweeper, its placeholder rendering forever (on the hosted
+        # service, four videos for 16 hours). Past the age every job gets, it ends.
+        if (now * 1000 - float(job.get("created_at") or 0)) / 1000.0 > media_plane.JOB_MAX_S:
+            return await _media_job_unreadable(job, "model" if not cand else "key")
         job["next_poll_at"] = int((now + 60) * 1000)
         await _media_job_save(job)
         return job
@@ -17426,21 +19019,33 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             headers={**poll.headers, **media_plane.auth_headers(prov)},
             json=poll.body if poll.body is not None else None,
             timeout=media_plane.POLL_TIMEOUT_S)
-        status, payload, err, progress = media_plane.read_poll(cand, r.status_code,
-                                                               _media_doc(r, r.content))
+        doc = _media_doc(r, r.content)
+        status, payload, err, progress = media_plane.read_poll(cand, r.status_code, doc)
+        # A render the provider turned away before making it, and charged nothing for. Decided off
+        # the same answer the status came from, so the two cannot disagree about one poll.
+        refused = status == "failed" and media_plane.refused_unbilled(cand, doc)
     except Exception:  # noqa: BLE001 — a poll that did not answer is unknown, never failed
-        status, payload, err, progress = "unknown", None, "", ""
+        status, payload, err, progress, refused = "unknown", None, "", "", False
 
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
         try:
             data = await _media_fetch(payload.url)
             return await _media_job_land(job, data)
+        except MediaFetchTransient:
+            # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
+            # provider again and fetches again, until the job's own age limit; failing it here threw
+            # away a clip that existed, and the next model in the chain was bought in its place.
+            job["last_poll"] = "fetch_failed"
+            return await _media_job_stalled(job, back_off=True)
         except media_plane.MediaError as e:
             status, err = "failed", str(e)
 
     if status == "failed":
-        await _media_job_billable_failure(job, err, budget.for_job(job))
+        if refused:
+            await _media_job_refused(job, err)
+        else:
+            await _media_job_billable_failure(job, err, budget.for_job(job))
         return job
 
     # WHAT THE LAST POLL SAID, kept beside the status rather than in it. `unknown` is never a
@@ -17475,9 +19080,19 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
         # purpose: this job has run out of the time a job gets, so a render started here has none
         # left to land in. It would be a second full-price render bought at the moment we decided
         # the first one was too late.
-        _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
-                      "the provider never finished this render")
-        job.update({"status": "failed", "error": "The provider never finished this render."})
+        #
+        # A render that FINISHED and whose file never came down (kept open for the next poll,
+        # `fetch_failed`) is not one the provider never finished: it is a render that billed and
+        # delivered nothing, and it ends in the sentence that failure gets when it ends a request.
+        if job.get("last_poll") == "fetch_failed":
+            why = "the finished file could not be fetched"
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), why,
+                          str(job.get("provider") or ""))
+            job.update({"status": "failed", "error": _media_billed_out(why, job["attempts"])})
+        else:
+            _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0),
+                          "the provider never finished this render", str(job.get("provider") or ""))
+            job.update({"status": "failed", "error": "The provider never finished this render."})
         await _media_job_save(job)
         await _media_element_failed(job)
         return job
@@ -17486,16 +19101,92 @@ async def _media_job_stalled(job: dict, back_off: bool = True) -> dict:
     return job
 
 
-def _media_candidate(cap: str, model: str) -> dict | None:
+#: Why a render that could no longer be checked was ended (`_media_job_unreadable`), as the agent reads it.
+_MEDIA_UNREADABLE = {
+    "model": "the model it was started with is no longer offered",
+    "key": "the connection it was started with is no longer available",
+}
+
+
+async def _media_job_unreadable(job: dict, why: str) -> dict:
+    """End a job that nothing can check any more, once it is past the age every job gets.
+
+    `why` is "model" (the model it ran on left the catalog) or "key" (the connection it was started
+    on was removed or lost its key). Like an age-out, this is a render the provider took: a submit
+    that answered 200 is the only evidence there is that it billed, so the attempt is written down as
+    billed, on the provider it ran on, and its cost is banked. The words are the ones every billed
+    failure ends in (`_media_billed_out`), so they name whose account may have been charged.
+
+    Unlike an age-out, the model is NOT stood down: nothing says it failed, only that this deployment
+    lost the means to ask. Its placeholder is failed, so the canvas and the agent stop waiting.
+    """
+    reason = f"This render could no longer be checked, because {_MEDIA_UNREADABLE[why]}"
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), reason,
+                  str(job.get("provider") or ""), stand_down=False)
+    job.update({"status": "failed", "error": _media_billed_out(reason, job["attempts"])})
+    print(f"[media] ended {job.get('id')}: it could no longer be checked ({why})", flush=True)
+    await _media_job_save(job)
+    await _media_element_failed(job)
+    return job
+
+
+def _media_candidate(cap: str, model: str, provider: str = "") -> dict | None:
+    """The catalog entry a job ran on. One model can be served by two providers (the Gemini image models through
+    Vercel and through the relay), so the job's own provider decides between them; without one, the first entry, as
+    before."""
+    first = None
     for c in media_plane.capability(cap).get("candidates") or []:
         if isinstance(c, dict) and str(c.get("model") or "") == model:
-            return c
-    return None
+            if not provider or str(c.get("provider") or "") == provider:
+                return c
+            first = first or c
+    return first
+
+
+def _media_named_model(cap: str, model: str) -> str:
+    """The catalog's id for a model a request names for this capability, by its full id or its bare
+    one (after the vendor's prefix); "" when the capability has no such candidate."""
+    want = str(model or "").strip().lower()
+    bare = want.rsplit("/", 1)[-1]
+    models = {str(c.get("model") or "") for c in media_plane.capability(cap).get("candidates") or []
+              if isinstance(c, dict) and c.get("model")}
+    exact = [mid for mid in models if mid.lower() == want]
+    if len(exact) == 1:
+        return exact[0]
+    # Only an unqualified name may abbreviate a vendor prefix, and only without ambiguity.
+    # A misspelled qualified id must never resolve to a different vendor's same bare name.
+    matches = [mid for mid in models if mid.lower().rsplit("/", 1)[-1] == bare] if "/" not in want else []
+    return matches[0] if len(matches) == 1 else ""
+
+
+def _media_unlisted_video_model(cap: str, model: str) -> str:
+    """The refusal for a video model a request names that `cap` does not list. Nothing has run.
+
+    When the name is the OTHER video capability's model, the refusal says which input that model
+    takes, because that is the mistake being made (a text-only model asked to start from a
+    picture). It names the capability's own models so the agent can choose without another call.
+    What the caller sent is never echoed back: only a catalog id is, and only once one matched."""
+    other = "text_to_video" if cap == "image_to_video" else "image_to_video"
+    known = _media_named_model(other, model)
+    if known and cap == "image_to_video":
+        head = f"{known} makes video from text only here; it cannot start from an image."
+    elif known:
+        head = f"{known} makes video only from an image here; pass from_image to use it."
+    else:
+        head = f"The requested video model is not listed for {cap}."
+    choices = list(dict.fromkeys(
+        str(c.get("model")) for c in media_plane.capability(cap).get("candidates") or []
+        if isinstance(c, dict) and c.get("model")))
+    listed = (f" The models listed for {cap} are {', '.join(choices)}; list_capabilities says which of "
+              "them can take this request." if choices
+              else f" No model is listed for {cap} on this deployment.")
+    return (head + listed + " Leave model out for automatic selection. "
+            "Nothing was generated and nothing was charged.")
 
 
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
-    return {k: v for k, v in params.items() if k not in ("image", "image_mime")}
+    return {k: v for k, v in params.items() if k not in ("image", "image_mime", "image_url")}
 
 
 async def _media_land_payload(job: dict, payload) -> bool:
@@ -17516,7 +19207,8 @@ async def _media_land_payload(job: dict, payload) -> bool:
         return False
 
 
-def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
+def _media_billed(job: dict, model: str, usd: float, err: str, provider: str,
+                  stand_down: bool = True) -> None:
     """Write down that a candidate BILLED and gave us nothing: the attempt, the stand-down, and
     the money.
 
@@ -17524,13 +19216,57 @@ def _media_billed(job: dict, model: str, usd: float, err: str) -> None:
     got a different subset right. The advance that a chain then makes is NOT here: whether this
     request may buy another render is the caller's decision, and keeping it there is what keeps
     the count at one per request rather than one per place that noticed.
+
+    `provider` is the one the render ran on, written on the attempt here, where it is known: the
+    sentence that ends the request names whose account each billed attempt may have charged
+    (`_media_billed_out`), and by then the job may have moved on to another provider's model.
+
+    `stand_down=False` is for the one render that billed and that nothing says FAILED: a job ended
+    because it could no longer be checked (`_media_job_unreadable`). Its model did nothing wrong,
+    so it is not switched off for every other request.
     """
-    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True})
+    job.setdefault("attempts", []).append({"model": model, "error": err, "billed": True,
+                                           "provider": provider})
     job["attempts_json"] = json.dumps(job["attempts"])
-    _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
+    if stand_down:
+        _media_quarantine[model] = time.time() + media_plane.QUARANTINE_S
     # Banked BEFORE the next candidate overwrites `usd`. A render that billed and failed is money
     # the session spent, and the job ends at `failed`, so the succeeded-sum never sees it.
     job["billed_usd"] = round(float(job.get("billed_usd") or 0.0) + float(usd or 0.0), 6)
+
+
+async def _media_job_refused(job: dict, err: str) -> None:
+    """The provider refused this render before making it and charged nothing for it
+    (`media_plane.refused_unbilled`). The job ends here, failed, with the provider's reason.
+
+    NOT `_media_billed`, because none of its three facts is true: the attempt is written down as one
+    that did NOT bill, nothing is added to `billed_usd`, and the model is not stood down — it
+    refused this request, not every request, and one person's picture must not switch a model off
+    for everybody else's shots.
+
+    AND NO ADVANCE. The chain moves on only after a render that billed, and this one did not; but it
+    does not move on for a free refusal either, because what was refused is the request (the
+    picture, the shape asked for), and buying the next model's render of the same request is a
+    decision the agent has not made. A named model stays the model that runs, and an unnamed one
+    stops here too. `advances` is left as it was, and no submit is made from here. The agent reads
+    the reason, and that nothing was charged (which here is true), and asks again as it sees fit."""
+    job.setdefault("attempts", []).append({"model": str(job.get("model") or ""), "error": err,
+                                           "billed": False})
+    job["attempts_json"] = json.dumps(job["attempts"])
+    job.update({"status": "failed", "error": _media_refused_out(err)})
+    await _media_job_save(job)
+    await _media_element_failed(job)
+
+
+def _media_refused_out(err: str) -> str:
+    """What an agent is told about a render the provider refused for free: that it was refused
+    before anything was made, that nothing was charged, what the provider said, and what to do."""
+    said = (err or "").strip()
+    if said and said[-1] not in ".!?":
+        said += "."
+    return ("The provider refused this render before making it, and nothing was charged."
+            + (f" It said: {said}" if said else "")
+            + " Change what you asked for and ask again, or ask for another model.")
 
 
 async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget) -> bool:
@@ -17553,16 +19289,28 @@ async def _media_job_billable_failure(job: dict, err: str, budget: _MediaBudget)
     job carries (`budget.for_job`). Either way the submit itself is claimed in
     `_media_call`; this only decides whether one is worth trying.
     """
-    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err)
-    if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
-        job["advances"] = int(job.get("advances") or 0) + 1
-        if await _media_job_resubmit(job, budget):
-            return True
+    _media_billed(job, str(job.get("model") or ""), float(job.get("usd") or 0.0), err,
+                  str(job.get("provider") or ""))
+    named = str((job.get("params") or {}).get("requested_model") or "")
+    if named:
+        # A NAMED model is the model that runs, or the job fails. The chain never advances to
+        # another model in its place, here any more than at submit: a fallback render here would be
+        # exactly the silent substitution the caller ruled out by naming it (hosted PR 418).
+        err = _media_billed_out(f"{err or 'the render failed upstream'}; {named} was the model "
+                                f"this request named, so no other model was tried", job["attempts"])
     else:
-        # advances + this one. NOT len(attempts): that also counts candidates that were refused
-        # at submit, which cost nothing — a count of what was spent has to be a count of what
-        # actually billed.
-        err = _media_billed_out(err, int(job.get("advances") or 0) + 1)
+        if int(job.get("advances") or 0) < _MEDIA_MAX_ADVANCES:
+            job["advances"] = int(job.get("advances") or 0) + 1
+            if await _media_job_resubmit(job, budget):
+                return True
+            # The one advance did not take the job: the next model billed and gave nothing too, or
+            # the budget refused its submit, or it was refused for free, or there was none. The
+            # request ends here either way, so it ends in the same sentence as when the advance is
+            # already spent, over whatever billed so far.
+        # The attempts that BILLED, each with its provider, never all of them: the record also
+        # holds candidates that were refused at submit, which cost nothing — a count of what was
+        # spent has to be a count of what actually billed.
+        err = _media_billed_out(err, job["attempts"])
     job.update({"status": "failed", "error": err or "the render failed upstream"})
     await _media_job_save(job)
     await _media_element_failed(job)
@@ -17595,7 +19343,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
     if not cand:
         return False
     model = str(cand.get("model") or "")
-    usd = media_plane.estimated_usd(cand) or 0.0
+    usd = media_plane.estimated_usd(cand, params) or 0.0
     try:
         task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                   budget)
@@ -17609,7 +19357,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         # a copy that gets a different subset of it right: a second render that answered 200 with
         # nothing was neither banked nor stood down here, so the next request bought it again.
         if isinstance(e, media_plane.MediaEmpty):
-            _media_billed(job, model, usd, str(e))
+            _media_billed(job, model, usd, str(e), str(cand.get("provider") or ""))
         else:
             job.setdefault("attempts", []).append({"model": model, "error": str(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
@@ -17624,12 +19372,12 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         return False
     if await _media_land_payload(job, payload):
         return True
-    _media_billed(job, model, usd, str(job.get("error") or ""))
+    _media_billed(job, model, usd, str(job.get("error") or ""), str(cand.get("provider") or ""))
     return False
 
 
 async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
-                          entry_id: str, budget: _MediaBudget, shot: str = "") -> dict:
+                          entry_id: str, budget: _MediaBudget, shot: str = "", only: str = "") -> dict:
     """Resolve the chain, start the work, and record a job. A refusal leaves no vertex behind when
     nothing ran — but a walk that BOUGHT renders and delivered none of them is not nothing, and
     what it spent is written down before the refusal goes back.
@@ -17640,11 +19388,18 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
     """
     providers = await _media_providers()
     try:
-        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget)
+        link = ((lambda: _media_input_link(sid, str(params["image"]), str(params.get("image_mime") or "")))
+                if params.get("image") is not None else None)
+        cand, task_id, payload, doc, tally = await _media_chain(cap, params, providers, budget, only=only,
+                                                                link=link)
     except _MediaNoModel as e:
         await _media_walk_spend(cap, params, hid, sid, org, entry_id, e)
         raise
     attempts = tally["attempts"]
+    if only:
+        # Kept with the job's parameters, AFTER the walk: it belongs to the job (a reload, check_jobs and
+        # the billed-failure rule read it), never to the provider's request.
+        params = {**params, "requested_model": only}
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
            "entry": entry_id, "capability": cap,
@@ -17657,7 +19412,7 @@ async def _media_generate(cap: str, params: dict, hid: str, sid: str, org: str,
            "provider_task_id": task_id, "attempts_json": json.dumps(attempts),
            "attempts": attempts, "next_poll_at": now + 20_000, "poll_backoff_s": 20,
            "media_id": "", "bytes": 0, "width": 0, "height": 0, "seconds": 0.0,
-           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand) or 0.0,
+           "quota": float(cand.get("quota") or 0), "usd": media_plane.estimated_usd(cand, params) or 0.0,
            # WHAT THE SUBMIT WALK ALREADY SPENT, carried onto the job so the poll walk reads the
            # same budget rather than opening a second one. Without this, a request that billed
            # getting here bills again on its first failed poll — the two walks are one request.
@@ -17769,22 +19524,35 @@ async def _start_media_sweep() -> None:
 # Thirteen. Not eighteen: there is no concatenate_audio, no select_background_music and no
 # mix_audio_with_bgm, because set_timeline + export_timeline express all three — and a matcher that
 # cannot report "no match" is how a silent-substitution bug ships.
+_MEDIA_MUSIC_DEFAULT_S = 30
+
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
-                     "to, and roughly what a unit costs. CALL THIS FIRST, before planning "
+                     "to, its limits and roughly what a unit costs. Video capabilities also list "
+                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
-     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+     "inputSchema": {"type": "object", "properties": {
+                         "seconds": {"type": "number", "minimum": 1, "maximum": 15},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                     "additionalProperties": False}},
 
     {"name": "generate_video",
      "description": ("Start one shot rendering. Returns a job id immediately — a clip takes about "
-                     "four minutes. Submit every shot you have planned, place them all straight "
+                     "four minutes. Optionally name a model from list_capabilities: that model "
+                     "runs or the tool refuses; it never substitutes another model. Submit every "
+                     "shot you have planned, place them all straight "
                      "away, then call check_jobs once. Never submit one clip and wait for it."),
      "inputSchema": {"type": "object", "required": ["prompt", "seconds"],
                      "additionalProperties": False,
                      "properties": {
+                         "model": {"type": "string", "minLength": 1, "maxLength": 200,
+                                   "description": ("A model id from list_capabilities for this "
+                                                   "capability. With from_image, choose from "
+                                                   "image_to_video. Omit for automatic selection.")},
                          "prompt": {"type": "string", "maxLength": 2000,
                                     "description": "What the shot shows. One shot, not a script."},
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15,
@@ -17837,8 +19605,9 @@ _MEDIA_MCP_TOOLS = [
                                     "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_music",
-     "description": ("Scored music for a film. Says plainly what is missing if it cannot be made "
-                     "— a speech model is not a substitute and will not be used."),
+     "description": ("Scored music for a film, `seconds` long (30 when not given). Says plainly what "
+                     "is missing if it cannot be made — a speech model is not a substitute and will "
+                     "not be used."),
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False,
                      "properties": {"prompt": {"type": "string", "maxLength": 2000},
                                     "seconds": {"type": "number", "minimum": 1, "maximum": 300}}}},
@@ -17917,7 +19686,10 @@ _MEDIA_MCP_TOOLS = [
                      "`overlays` are layers above the cut: each names the second of the film it "
                      "appears at, so adding one never moves the shots underneath. A layer fills "
                      "the frame unless given a smaller `scale`, and the film stays as long as "
-                     "its shots — a layer running past the end is trimmed."),
+                     "its shots — a layer running past the end is trimmed. A text element on a layer "
+                     "is drawn on the film as white words, centred: at the top (`tl`, `tr`), the middle "
+                     "(`full`, `center`) or the bottom (`bl`, `br`), for its `out_s` seconds (3 when "
+                     "not given)."),
      "inputSchema": {"type": "object", "required": ["shots"], "additionalProperties": False,
                      "properties": {
                          "shots": {"type": "array", "minItems": 1, "maxItems": 40,
@@ -18064,6 +19836,101 @@ async def _media_read_image(sid: str, med: str) -> tuple[str, str]:
     return base64.b64encode(data).decode(), str(meta.get("mime") or "image/png")
 
 
+# ── the starting picture as a link the provider fetches ─────────────────────────────────────────
+# Seedance takes its first frame only as a link it fetches itself: Vercel's start request is capped
+# at 300 KiB and Seedance refuses a buffer. So for a candidate that says so (input_image_encoding
+# "url") the picture is copied beside the task's media and handed over as a signed, encrypted,
+# short-lived link to that one copy. The token is Fernet under a key derived from the gateway's own
+# signing key: it names the copy and nothing else (no task id in the clear), it cannot be altered or
+# made, and it is dead after _MEDIA_INPUT_TTL_S. Every failure to open one answers the same 404. The
+# copy lives under media/<task>/, so deleting the task deletes it (_media_session_purge).
+#
+# A deployment with no public https address (HARNESS_PUBLIC_BASE_URL, the usual self-hosted case) has
+# no link to give: the candidate is skipped before anything is sent, and a request that named it is
+# refused in words, with nothing bought.
+_MEDIA_INPUT_TTL_S = int(os.environ.get("HR_MEDIA_INPUT_TTL_S", "1800"))
+_MEDIA_INPUT_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_INPUT_MIME = {v: k for k, v in _MEDIA_INPUT_EXT.items()}
+_MEDIA_INPUT_MAX_BYTES = 20 * 1024 * 1024
+_MEDIA_INPUT_SID_RE = re.compile(r"hsess[0-9a-f]{32}")
+_MEDIA_INPUT_ID_RE = re.compile(r"in_[0-9a-f]{16}")
+
+
+def _media_input_fernet():
+    from cryptography.fernet import Fernet
+    return Fernet(base64.urlsafe_b64encode(hmac.new(_signing_key(), b"hr-media-input-v1", hashlib.sha256).digest()))
+
+
+async def _media_input_link(sid: str, b64: str, mime: str) -> str:
+    """A link a provider can fetch the starting picture from for the next _MEDIA_INPUT_TTL_S seconds.
+    Raises MediaRefused when it cannot be made (no public https address, not a png/jpeg/webp, too
+    large, the store refused): nothing is sent to the provider then, so nothing is bought."""
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        raise media_plane.MediaRefused("this deployment has no public https address to hand the starting picture over by")
+    ext = _MEDIA_INPUT_EXT.get(str(mime or "").lower())
+    if not ext or not _MEDIA_INPUT_SID_RE.fullmatch(sid or ""):
+        raise media_plane.MediaRefused("the starting picture must be a PNG, JPEG or WebP image")
+    try:
+        data = base64.b64decode(b64 or "", validate=True)
+    except Exception as e:  # noqa: BLE001
+        raise media_plane.MediaRefused("the starting picture could not be read") from e
+    if not data or len(data) > _MEDIA_INPUT_MAX_BYTES:
+        raise media_plane.MediaRefused("the starting picture is empty or larger than 20 MB")
+    mid = "in_" + uuid.uuid4().hex[:16]
+    if not await _blob_put(_media_blob(sid, mid, ext), data, kb=BLOB_KB):
+        raise media_plane.MediaRefused("the starting picture could not be stored for the provider to fetch")
+    tok = _media_input_fernet().encrypt(json.dumps({"s": sid, "m": mid, "e": ext}, separators=(",", ":")).encode())
+    return f"{PUBLIC_BASE_URL}/v1/media-input/{tok.decode()}.{ext}"
+
+
+def _media_input_open(name: str) -> dict | None:
+    """The copy a link names, or None for anything else (malformed, altered, expired, a key change)."""
+    from cryptography.fernet import InvalidToken
+    tok, _, ext = str(name or "").rpartition(".")
+    if not tok or ext not in _MEDIA_INPUT_MIME or len(tok) > 1024:
+        return None
+    try:
+        rec = json.loads(_media_input_fernet().decrypt(tok.encode(), ttl=_MEDIA_INPUT_TTL_S))
+    except (InvalidToken, ValueError, TypeError, RuntimeError):
+        return None
+    if not (isinstance(rec, dict) and rec.get("e") == ext and _MEDIA_INPUT_SID_RE.fullmatch(str(rec.get("s") or ""))
+            and _MEDIA_INPUT_ID_RE.fullmatch(str(rec.get("m") or ""))):
+        return None
+    return rec
+
+
+def _media_input_masked(path: str) -> str:
+    """An access-log path with a starting picture's link written as its digest: /v1/media-input/<token>.<ext> becomes
+    /v1/media-input/<first 12 hex of the segment's sha256>.<ext>, the query dropped. Every other path as it came."""
+    if not path.startswith("/v1/media-input/"):
+        return path
+    seg = path[len("/v1/media-input/"):].split("?", 1)[0]
+    ext = seg.rpartition(".")[2] if "." in seg else ""
+    digest = hashlib.sha256(seg.encode()).hexdigest()[:12]
+    return f"/v1/media-input/{digest}" + (f".{ext}" if ext in _MEDIA_INPUT_MIME else "")
+
+
+class _MediaInputAccessFilter(logging.Filter):
+    """uvicorn's access log prints the request path as received ("GET /v1/media-input/<token>.png HTTP/1.1" 200). The
+    image runs the gateway at --log-level warning, so that log is off by default; an operator who runs it at info (or
+    uvicorn's default) would keep a link that opens a starting picture for 30 minutes. This rewrites that one path in
+    the record before it is formatted. A filter that raised would reach uvicorn's own call, so any error withholds the
+    path ("-"), never prints it raw, and the line still goes."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        a = record.args
+        if isinstance(a, tuple) and len(a) >= 3 and isinstance(a[2], str) and a[2].startswith("/v1/media-input/"):
+            try:
+                path = _media_input_masked(a[2])
+            except Exception:  # noqa: BLE001
+                path = "-"
+            record.args = (*a[:2], path, *a[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_MediaInputAccessFilter())
+
+
 async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]:
     """(media id, base64, mime) for a media id or job id the agent named as the input to a render.
 
@@ -18119,7 +19986,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                             **({} if ok else {"reason": "This deployment cannot assemble video — "
                                                         "ffmpeg is not installed."})})
                 continue
-            probe = {"seconds": 6} if cap_name.endswith("_video") else {}
+            video = cap_name in ("text_to_video", "image_to_video")
+            probe = {"seconds": float(args.get("seconds", 6))} if video else {}
+            if video and args.get("aspect"):
+                probe["aspect"] = str(args["aspect"])
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
@@ -18127,7 +19997,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             row = {"name": cap_name, "available": bool(cand),
                    "model": str(cand.get("model")) if cand else None,
                    "limits": media_plane.limits_of(cand) if cand else {}}
-            usd = media_plane.estimated_usd(cand) if cand else None
+            if video:
+                row["models"] = _media_video_models(cap_name, probe, providers)
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+            usd = media_plane.estimated_usd(cand, probe) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
             if not cand:
@@ -18172,9 +20045,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             # rather than a second sentence kept in step by hand. It exists as a tool at all so
             # that "no music model" is a stated fact and not a missing tool a model works around
             # by reaching for speech.
-            params = {"prompt": str(args.get("prompt") or "")}
-            if args.get("seconds"):
-                params["seconds"] = float(args["seconds"])
+            # ALWAYS A LENGTH: a model told none chooses its own (ElevenLabs Music through Vercel
+            # made 180 s, priced by the second). Thirty seconds, a short film's length, unless the
+            # caller says.
+            params = {"prompt": str(args.get("prompt") or ""),
+                      "seconds": float(args.get("seconds") or _MEDIA_MUSIC_DEFAULT_S)}
             cap = "text_to_music"
         else:
             # THE LINE, AS ASKED FOR. What each model has to be TOLD to make it read that line is
@@ -18197,20 +20072,30 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 return _tool_text(str(e), True)
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
+        only = ""
+        if name == "generate_video" and "model" in args:
+            # Resolved AFTER the input, so a model is checked against the capability the request
+            # actually is (a picture makes it image_to_video).
+            only = _media_named_model(cap, str(args["model"]))
+            if not only:
+                return _tool_text(_media_unlisted_video_model(cap, str(args["model"])), True)
         try:
             # The budget is opened HERE, around the whole generation, because it belongs to the
             # call and not to the walk: the synchronous shapes bill inside `_media_generate` too.
             async with _media_budget_for(sid) as budget:
                 job = await _media_generate(cap, params, hid, sid, org, entry_id, budget,
-                                            shot=str(args.get("shot") or ""))
+                                            shot=str(args.get("shot") or ""), only=only)
         except _MediaNoModel as e:
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
             return _tool_text(str(e), True)
-        cand = _media_candidate(cap, str(job["model"])) or {}
+        cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
         if name == "generate_video":
+            out["provider"] = str(job.get("provider") or "")
+            if only:
+                out["requested_model"] = only
             out["seconds"] = params["seconds"]
             allowed = cand.get("durations_s")
             if allowed:
@@ -18233,9 +20118,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.aspect_size(cand, params["aspect"])
             if told:
                 notes.append(f"{cand['model']} was asked for a {told} frame.")
+            elif media_plane.told_aspect(cand, str(params["aspect"])):
+                notes.append(f"{cand['model']} was asked for {params['aspect']}"
+                             + (f" at {cand['tier']}." if cand.get("tier") else "."))
             elif cand.get("resolution"):
                 notes.append(f"{cand['model']} renders {cand['resolution']} and nothing else, "
                              f"which is {params['aspect']}.")
+        elif (name == "generate_video" and params.get("image") is not None
+              and "aspect" in media_plane.declared_params(cand)):
+            notes.append(f"{cand['model']} keeps the starting picture's own shape"
+                         + (f", at {cand['tier']}." if cand.get("tier") else "."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which
@@ -18243,6 +20135,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             told = media_plane.size_for(cand, params)
             if told:
                 out["size"] = told
+            elif media_plane.image_aspect(cand, params):
+                # told the SHAPE and not the size (Vercel's Gemini image models): said as what was sent
+                out["aspect"] = media_plane.image_aspect(cand, params)
+                notes.append(f"{cand['model']} takes a shape, not a size: it was asked for {out['aspect']}. "
+                             "check_jobs reports the size that actually landed.")
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")
@@ -18296,6 +20193,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     print(f"[media] advance {jid}: {type(e).__name__}", flush=True)
                 row = {"job_id": jid, "status": job.get("status"),
                        "capability": job.get("capability"), "model": job.get("model")}
+                if job.get("capability") in ("text_to_video", "image_to_video"):
+                    row["provider"] = str(job.get("provider") or "")
+                    if (job.get("params") or {}).get("requested_model"):
+                        row["requested_model"] = job["params"]["requested_model"]
                 if job.get("status") == "running" and job.get("last_poll") == "unknown":
                     # The known background-response race. Said plainly, because a model
                     # that reads an empty record as failure throws away a render that is
@@ -18303,6 +20204,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     row["status"] = "unknown"
                     row["note"] = ("The provider returned an empty record. This is transient "
                                    "— ask again.")
+                elif job.get("status") == "running" and job.get("last_poll") == "fetch_failed":
+                    # Rendered and paid for; the file did not come down this time. Said, so a
+                    # model does not order the shot again and buy a second render of it.
+                    row["note"] = ("This render is finished; its file is being fetched again. Do not "
+                                   "order it again — ask again in a minute.")
                 if job.get("status") == "succeeded":
                     row.update({"media_id": job.get("media_id"),
                                 "kind": _MEDIA_KIND.get(str(job.get("capability")), "image"),
@@ -18451,7 +20357,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         rev, _ = await _media_scene_touch(sid, mutate)
         for _it, job, _meta in prepared:
             if job and job.get("element_id"):
-                await _media_job_save(job)
+                await _media_job_bind(job, str(job["element_id"]))
         return _media_json_text({"scene_rev": rev, "placed": placed})
 
     if name == "move":
@@ -18745,25 +20651,7 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                            "start_s": float(a.get("startS") or 0.0),
                            "gain_db": float(a.get("gainDb") or 0.0)})
 
-    # The layers above the cut. A layer whose clip has not landed is refused for the same reason
-    # a shot is: half a film is not a film, and the alternative is exporting it silently missing.
-    overlay_plan: list[dict] = []
-    for i, o in enumerate(tl.get("overlays") or [], 1):
-        m = media_plane.media_of(by_id.get(o.get("elementId")) or {})
-        if not m:
-            continue                       # the layer names something that is not a clip
-        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
-        # yet — the export ran, succeeded, and quietly did not contain them.
-        if m.get("status") != "ready" or not m.get("mediaId"):
-            raise media_plane.ExportRefused(
-                f"Layer {i} is still rendering. Every layer has to have landed before the film "
-                f"can be cut.")
-        o_in, o_out, still = media_plane.shot_window(o, m)
-        overlay_plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out,
-                             "still": still, "start_s": max(0.0, float(o.get("startS") or 0.0)),
-                             "layer": max(1, int(o.get("layer") or 1)),
-                             "pos": str(o.get("position") or "full"),
-                             "scale": float(o.get("scale") or 1.0)})
+    overlay_plan = _media_overlay_plan(scene)
 
     now = int(time.time() * 1000)
     job = {"id": "mjob_" + uuid.uuid4().hex[:16], "org": org, "harness": hid, "session": sid,
@@ -18779,6 +20667,43 @@ async def _media_export_start(hid: str, sid: str, org: str, entry_id: str,
                                           int(tl.get("fps") or 30),
                                           str(tl.get("resolution") or "1920x1080")))
     return job
+
+
+def _media_overlay_plan(scene: dict) -> list[dict]:
+    """The layers above the cut, as the export draws them. A layer whose clip has not landed is
+    refused for the same reason a shot is: half a film is not a film, and the alternative is
+    exporting it silently missing.
+
+    WORDS ARE A LAYER TOO. A text element on the timeline is drawn on the film
+    (media_plane.text_layer_filters); it used to be skipped as "not a clip", so a film's title and
+    end line were placed, put on the timeline, and never seen. A layer that is neither a clip nor
+    words is still skipped."""
+    tl = scene.get("timeline") or {}
+    by_id = {e.get("id"): e for e in scene.get("elements") or []}
+    plan: list[dict] = []
+    for i, o in enumerate(tl.get("overlays") or [], 1):
+        el = by_id.get(o.get("elementId")) or {}
+        m = media_plane.media_of(el)
+        common = {"start_s": max(0.0, float(o.get("startS") or 0.0)),
+                  "layer": max(1, int(o.get("layer") or 1)),
+                  "pos": str(o.get("position") or "full"),
+                  "scale": float(o.get("scale") or 1.0)}
+        if not m:
+            words = " ".join(str(el.get("text") or "").split()) if el.get("type") == "text" else ""
+            if words:
+                o_in, o_out, still = media_plane.shot_window(o, {})
+                plan.append({"text": words, "in_s": o_in, "out_s": o_out, "still": still, **common})
+            continue
+        # STATUS FIRST. Asking for the media id first skipped every layer that had not landed
+        # yet — the export ran, succeeded, and quietly did not contain them.
+        if m.get("status") != "ready" or not m.get("mediaId"):
+            raise media_plane.ExportRefused(
+                f"Layer {i} is still rendering. Every layer has to have landed before the film "
+                f"can be cut.")
+        o_in, o_out, still = media_plane.shot_window(o, m)
+        plan.append({"media_id": str(m["mediaId"]), "in_s": o_in, "out_s": o_out, "still": still,
+                     **common})
+    return plan
 
 
 async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
@@ -18811,6 +20736,9 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
+            if o.get("text"):
+                layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
+                continue
             meta = await _media_meta(sid, o["media_id"]) or {}
             data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
                                    kb=BLOB_KB)
@@ -18856,11 +20784,7 @@ async def media_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -18938,7 +20862,7 @@ async def _media_server_out() -> dict:
         cand, _sk = media_plane.resolve(cap_name, probe, set(providers), _media_quarantine)
         row = {"name": cap_name, "available": bool(cand),
                "model": str(cand.get("model")) if cand else None}
-        usd = media_plane.estimated_usd(cand) if cand else None
+        usd = media_plane.estimated_usd(cand, probe) if cand else None
         if usd is not None:
             row["estimatedUsdPerUnit"] = usd
         caps.append(row)
@@ -19175,6 +21099,22 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
             "seconds": rec["seconds"], "element_id": element_id or None}
 
 
+@app.api_route("/v1/media-input/{token}", methods=["GET", "HEAD"], include_in_schema=False)
+async def media_input_get(token: str, request: Request):
+    """The starting picture a provider was handed a link to (_media_input_link). No sign-in: the link IS
+    the permission, for one copy, until it expires. Anything else is the same 404, so a guess learns
+    nothing. Served as an inert file, never as a page (public_artifact_headers). The log line names the
+    copy, never the token."""
+    rec = _media_input_open(token)
+    data = await _blob_get(_media_blob(rec["s"], rec["m"], rec["e"]), kb=BLOB_KB) if rec else None
+    if not data:
+        raise HTTPException(404, "not found")
+    print(f"[media-input] served id={rec['m']} bytes={len(data)} method={request.method}", flush=True)
+    return Response(data, media_type=_MEDIA_INPUT_MIME[rec["e"]],
+                    headers={**public_artifact_headers(),
+                             "Content-Disposition": _content_disposition("inline", f"{rec['m']}.{rec['e']}")})
+
+
 @app.get("/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}", include_in_schema=False)
 async def get_media_bytes(hid: str, eid: str, sid: str, med: str, request: Request) -> Response:
     """The bytes, with Range support.
@@ -19376,6 +21316,14 @@ _PLUG_GUIDES: dict[str, str] = {
         "page does not exist: do not try other spellings of it. There is no InsForge key in the "
         "environment. If these tools are not in your tool list, look them up (they may be deferred) "
         "first."),
+    "telem": (
+        "## Telem\n"
+        "This task can search the web and read web pages through the `plugs` server, with the "
+        "workspace's own Telem account. Its tools: {tools}. telem_search takes one or more queries "
+        "(and, if it helps, the goal of the search and a range of publication dates) and answers the "
+        "results with their sources; telem_fetch reads the pages at the addresses it is given. There "
+        "is no Telem key in the environment. If these tools are not in your tool list, look them up "
+        "(they may be deferred) first."),
 }
 
 
@@ -19386,7 +21334,7 @@ def _agent_doc_with_plugs(agent_doc: str, plug_types: list[str]) -> str:
         parts.append(_BROWSER_GUIDE)
     if "microsoft365" in plug_types:
         parts.append(_M365_GUIDE)
-    for plug in ("github", "vercel", "insforge"):
+    for plug in ("github", "vercel", "insforge", "telem"):
         if plug in plug_types:
             parts.append(_PLUG_GUIDES[plug].format(tools=_plug_tool_names(plug)))
     return "\n\n".join(parts)
@@ -19503,6 +21451,9 @@ _PLUG_FORMS: dict[str, dict] = {
     # "delegated" (each person signs in with Microsoft once; the record then holds one refresh
     # token per person under rt-<member slug>) or "application" (client credentials).
     "microsoft365": {"secrets": ["client_secret"], "config": ["tenant_id", "client_id", "mode"], "source": "local"},
+    # Web search and page reading at Telem, with the workspace's own Telem key: the key is all it
+    # takes, and there is no platform key behind it (each workspace brings its own, as for InsForge).
+    "telem": {"secrets": ["api_key"], "config": [], "source": "local"},
     # A memory provider: the workspace's own account at a memory service, connected the way every
     # plug is (its key in the secret store, never on the record). It offers an agent no tools of
     # its own: memories kept there are attached to a harness through /v1/harnesses/{id}/memories.
@@ -19672,8 +21623,14 @@ async def _plug_save(org: str, workspace: str, plug_type: str, body: PlugBody) -
         # memories on it must not go dark because someone pasted a wrong key.
         base_url = str(config.get("base_url") or "").strip()
         if base_url:
-            if await _ssrf_check(base_url):
-                raise uhp_error(422, "memory_invalid", "That address can't be used here: it must be https, on a public address.", "config.base_url")
+            why = await _ssrf_check(base_url)
+            if why:
+                # said as what is wrong with it: "must be https, on a public address" was said for every refusal, so an
+                # address with a port that is not a number read as a rule this self-hosted instance does not have
+                said = {"invalid url": "it is not a valid address", "url has no host": "it has no host",
+                        "MCP endpoints must be http or https": "it must be http or https"}.get(
+                            why, "it must be https, on a public address")
+                raise uhp_error(422, "memory_invalid", f"That address can't be used here: {said}.", "config.base_url")
             own = _own_service_address(base_url)
             if own:
                 raise uhp_error(422, "memory_invalid", f"That address can't be used: {own}.", "config.base_url")
@@ -19690,6 +21647,17 @@ async def _plug_save(org: str, workspace: str, plug_type: str, body: PlugBody) -
                 # the memories on it say why, where they are read; it isn't a write that failed: what worked still does
                 await memory_plane.mark(org, str(m["id"]), refusal, write=False)
             raise uhp_error(422, "memory_invalid", refusal, "secrets.api_key" if given else "config.base_url")
+    if plug_type == plugs_plane.TELEM:
+        # A new Telem key is tried before it is kept, as a memory engine's and Microsoft 365's are:
+        # a key Telem refuses is refused here in Microsoft 365's shape, and what was stored stays.
+        # Whenever one is sent, on or off: a key kept untried while the plug is off would connect
+        # untried when it is turned on. Only a key sent now: turning the plug back on with none
+        # tries nothing, so Telem being down then is never said as a bad key.
+        given = str((body.secrets or {}).get("api_key") or "").strip()
+        if given:
+            refusal = await plugs_plane.telem_check(given)
+            if refusal:
+                raise uhp_error(400, "invalid_credential", refusal, "secrets")
     for field, value in (body.secrets or {}).items():
         if field not in form["secrets"]:
             raise uhp_error(400, "invalid_input", f"{plug_type} takes no secret {field!r}.", "secrets")
@@ -20198,7 +22166,13 @@ async def _plugs_attach(org: str, hid: str, v: dict | None, plugs: list[str], to
     cur = _mcp_list(v)
     prev = next((e for e in cur if str(e.get("id") or "") == _PLUGS_ENTRY["id"]), None) or {}
     prev_key = _vault_key(prev.get("auth"))
-    key = prev_key if prev_key.startswith(_HOSTED_SECRET_PREFIX) else _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    key = _hosted_secret_key(hid, _PLUGS_ENTRY["id"])
+    if prev_key.startswith(_HOSTED_SECRET_PREFIX) and prev_key != key:
+        # The entry's own record only when it is this harness's: an entry copied from another
+        # harness names that harness's record, and writing there would take its plugs away from it
+        # (_memories_ensure keeps to its own record for the same reason).
+        if str((await _hosted_record(org, prev_key) or {}).get("harness") or "") == hid:
+            key = prev_key
     record = {"server": _PLUGS_SERVER, "harness": hid, "workspace": workspace, "plugs": plugs,
               **({"tools_enabled": tools} if tools else {}), "updated_at": int(time.time() * 1000)}
     await _hosted_put_record(org, key, record, secret=False, param="plugs")
@@ -20271,7 +22245,8 @@ async def _plugs_ensure_required(org: str, hid: str) -> bool:
             if rec and rec.get("harness") == hid else [])
     if entry and set(want) <= set(have):
         return False
-    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec or {}).get("tools_enabled") or None)
+    own = bool(rec) and rec.get("harness") == hid
+    await _plugs_attach(org, hid, v, list(dict.fromkeys(have + want)), (rec.get("tools_enabled") or None) if own else None)
     return True
 
 
@@ -20345,6 +22320,24 @@ async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: 
         _report_usage(org, "plug.call", 1.0, workspace=workspace, task_id=sid, harness_id=hid)
 
 
+async def _telem_ids(sid: str) -> dict:
+    """The ids a Telem call is sent with, as this gateway holds them: the session the credential
+    was minted for; the response it is running (running_response_id, stamped when the turn was
+    accepted and read here while it runs); and when the session is a branch, the session it was
+    branched from. Each only when known. The turn header carries the response id, which is what
+    the gateway names a turn by. Best effort: a session that cannot be read sends its own id alone."""
+    if not sid:
+        return {}
+    out = {"session_id": sid}
+    try:
+        sv = await _vertex_get(sid) or {}
+    except Exception:  # noqa: BLE001
+        return out
+    resp = str(sv.get("running_response_id") or "")
+    parent = _branch_origin(sv.get("branched_from")).get("session_id", "")
+    return {**out, **({"response_id": resp} if resp else {}), **({"parent_session_id": parent} if parent else {})}
+
+
 @app.post("/v1/mcp/plugs")
 async def plugs_mcp(request: Request):
     """The MCP endpoint the agent's CLI talks to for its plugs. Streamable HTTP, stateless, the
@@ -20354,11 +22347,11 @@ async def plugs_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    if sid.startswith(realtime_plane.SID_PREFIX) and not await _realtime_call_open(sid):
+        # a voice call's credential is good while its call is: a harness, or whoever holds what it was handed,
+        # runs no plug tool after the hang-up (a text turn's session is not read here)
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -20420,14 +22413,21 @@ async def plugs_mcp(request: Request):
             f"The workspace's {label} plug was not granted {need} access, so {tool} cannot run. The person can "
             "grant it on the app installation and reconnect the plug.", True))
     # The audit row names the resource the call addressed (a site, a person, a path, a folder, a
-    # repository), so access is accounted for by resource and not only by tool.
-    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id")
+    # repository, the searches and page addresses sent to a web plug), so access is accounted for
+    # by resource and not only by tool.
+    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id",
+                                                "queries", "urls")
                 if isinstance(args, dict) and args.get(k) not in (None, "")} or None
     if plug == plugs_plane.MICROSOFT365:
         # A delegated identity is the person this session runs for: the plane reads their own
         # sign-in from the record's fields and never another person's.
         sv = await _vertex_get(sid) if sid else None
         config = {**config, "member": str((sv or {}).get("member_id") or (sv or {}).get("member") or "")}
+    if plug == plugs_plane.TELEM:
+        # Telem is told which work the call belongs to, as headers (plugs_plane._telem). Only the
+        # gateway names these ids: a record's own settings never stand in for them.
+        ids = {f for f, _ in plugs_plane.TELEM_IDS}
+        config = {**{k: v for k, v in config.items() if k not in ids}, **await _telem_ids(sid)}
     try:
         text = await plugs_plane.call(plug, tool, args if isinstance(args, dict) else {}, fields, config)
     except plugs_plane.PlugToolError as e:
@@ -20494,7 +22494,28 @@ async def session_browser_control(sid: str, body: BrowserControlBody, request: R
     return {"session_id": sid, "open": True, "control": who}
 
 
-_browser_open_locks: dict[str, asyncio.Lock] = {}
+_browser_open_locks: dict[str, list] = {}
+
+
+@contextlib.asynccontextmanager
+async def _browser_open_lock(sid: str):
+    """A lock per session that exists only while someone holds or waits for it."""
+    held = _browser_open_locks.setdefault(sid, [asyncio.Lock(), 0])
+    held[1] += 1
+    try:
+        await held[0].acquire()
+    except BaseException:
+        held[1] -= 1
+        if not held[1] and _browser_open_locks.get(sid) is held:
+            del _browser_open_locks[sid]
+        raise
+    try:
+        yield
+    finally:
+        held[0].release()
+        held[1] -= 1
+        if not held[1] and _browser_open_locks.get(sid) is held:
+            del _browser_open_locks[sid]
 # How long one held browser call waits for the person to hand the browser back before answering
 # that it is still theirs (under the MCP clients' 60 s request timeout), and how often it looks.
 BROWSER_HOLD_SLICE_S = float(os.environ.get("HR_BROWSER_HOLD_SLICE_S", "45"))
@@ -20533,7 +22554,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
         return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
     s = None
     if rec is None:
-        async with _browser_open_locks.setdefault(sid, asyncio.Lock()):
+        async with _browser_open_lock(sid):
             rec = await browser_plane.registry.get(sid)     # the call that waited finds the browser the first one opened
             if rec is None:
                 # The first call opens the browser: the estimate is written on the row for the record
@@ -20637,7 +22658,6 @@ async def _browser_close(sid: str, reason: str) -> None:
         if s is not None:
             await browser_plane.detach(s)
         return
-    _browser_open_locks.pop(sid, None)
     _browser_notice(sid, "closed", hid=str(rec.get("hid") or ""), org=str(rec.get("org") or ""), reason=reason)
     try:
         fig = await browser_plane.close_session_browser(rec, s)
@@ -21008,7 +23028,9 @@ def _builtin_default_skills(seen: set[str] | None = None) -> list[dict]:
     `seen` is what a stored harness has an opinion about — an override, or an explicit disable.
     An out-of-box harness has no stored record at all, so it passes nothing and gets the lot."""
     skip = seen or set()
-    return [{"name": n, "files": m["files"], "content": None}
+    # `title`: the name Settings shows it by ("Word, Excel and PowerPoint" for officecli), which a base whose model reads
+    # a list of skills is given beside the folder's name (call_skills.py, runner/realtime_skills.py)
+    return [{"name": n, "files": m["files"], "content": None, **({"title": m["title"]} if m.get("title") else {})}
             for n, m in sorted(_builtin_skills().items())
             if n not in skip and m["default_enabled"]]
 
@@ -21455,6 +23477,43 @@ _BASE_CATALOG: dict[str, dict] = {
         "environments": False,
         "remote": True,
     },
+    "realtime": {
+        "label": "Realtime Harness", "backend": "realtime", "status": "ready",
+        # Delivered as the realtime session's instructions on every turn, before the harness's own
+        # (runner/realtime_driver.py): this base reads no instruction file from the workspace.
+        "system_prompt": ("You are a realtime assistant. Answer briefly and plainly, in the language "
+                          "the person uses. Use a tool when the task needs one, and say what it "
+                          "returned."),
+        # One tool is built into this base: run_command, one shell command in the task's sandbox
+        # (runner/realtime_shell.py), on a typed turn and on a call alike, offered where the instance
+        # runs tasks in a sandbox. It has no file tools: the rest it can call is the tools of the MCP
+        # servers the harness configures, read from those servers at the start of every turn. A tool
+        # disabled on the harness is withheld by OMISSION: it is left out of the session's tool list,
+        # so the model is never offered it (pinned by runner/tests/test_realtime_driver.py).
+        "tools": [("run_command", "Shell")],
+        "tool_enforcement": "hard",
+        # Skills are taken, the way the skill format gives for a model that reads no files: their
+        # names and descriptions ride in the session's instructions and a `load_skill` tool returns
+        # one's instructions when the model asks (runner/realtime_skills.py). A skill that carries
+        # scripts runs them with run_command; where a turn has none (disabled, or no sandbox), the
+        # driver does not offer it and names it on the turn (system/skills_unavailable), so a
+        # built-in that runs scripts is sent like any other and decided there, in one place.
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. On a typed turn the runner applies the layer to the
+        # driver's environment, which a command inherits (runner/environments.py apply_env), and the
+        # instructions carry the environment's section as every base's instruction file does; on a
+        # call the gateway names the setup's environment on every command (POST /exec) and the
+        # runner applies the same layer to it (_call_shell_run). The layer adds no network and no
+        # credential: a command still starts through the no-network launcher, as the session, and
+        # its environment, the layer's variables with it, is scrubbed of every credential-shaped
+        # name (runner/realtime_shell.py). MCP servers are reached by URL; a plugin's stdio server
+        # cannot be started by this base and is named as unavailable on the turn.
+        # A typed turn can end on a question for the person: `ask_user` is built into the driver
+        # beside run_command (runner/realtime_driver.py AskTool), since the stdio server the claude
+        # base is given cannot be started here. A voice call is not given it: on a call the model
+        # asks aloud.
+        "input_requests": True,
+    },
     "qwen": {
         "label": "Qwen Code", "backend": "qwen", "status": "ready",
         "system_prompt": ("You are Qwen Code, an autonomous coding agent. You work on a real git "
@@ -21844,6 +23903,9 @@ async def _require_offered_model(org: str, base: str, model: str | None, previou
     if not m or m == (previous or "").strip():
         return
     backend = _backend_of_harness({"base": base}) or base
+    # a retired model is saved as given and runs on its successor (_RETIRED_MODELS), so it is
+    # checked as the successor: a client still sending gemini-4-argon is not refused
+    m = _successor(m)
     if await _model_authorized_async(m, backend, org):
         return
     offered = list(_MODEL_CATALOG.get(backend, {}).get("models", []))
@@ -21925,6 +23987,10 @@ class HarnessBody(BaseModel):
     max_step: int | None = _either("max_step")            # default agent step budget for this harness's turns
     timeout_seconds: int | None = _either("timeout_seconds")     # default per-turn wall-clock cap
     reasoning_effort: str | None = _either("reasoning_effort")   # how much the model thinks on this harness's turns; a turn's own level wins
+    # The voice its calls speak in, for a harness whose model speaks (the realtime base): one of its model's voices
+    # (GET /v1/models lists them). A call may name another of its own model's; a call on a model that does not have
+    # this one speaks in that model's default (realtime_plane.voice_of). Empty: the model's default.
+    voice: str | None = _either("voice")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -22060,6 +24126,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "maxStep": int(v.get("max_step")) if str(v.get("max_step") or "").isdigit() else None,
             "timeoutSeconds": int(v.get("timeout_seconds")) if str(v.get("timeout_seconds") or "").isdigit() else None,
             "reasoningEffort": _reasoning_level(v.get("reasoning_effort")),
+            # the voice its calls speak in, for a harness whose model speaks; "" for the model's default
+            "voice": str(v.get("voice") or ""),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -22142,7 +24210,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice")
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -22190,7 +24258,27 @@ def _harness_props(body: HarnessBody) -> dict:
             "environment": str(body.environment or "").strip(),
             "max_step": str(body.max_step) if body.max_step else "",
             "timeout_seconds": str(body.timeout_seconds) if body.timeout_seconds else "",
-            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort")}
+            "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
+            "voice": _harness_voice(body.voice, base, body.default_model)}
+
+
+def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
+    """The voice a harness write stores (HarnessBody.voice), as its model's vendor writes it; "" for none. Only a
+    harness whose model speaks (the realtime base) takes one, and only one of that model's voices (its own model, else
+    the base's default): anything else is refused 422 `voice_unavailable` naming `voice`, and nothing is written."""
+    asked = str(voice or "").strip()
+    if not asked:
+        return ""
+    backend = _backend_of_harness({"base": base})
+    if backend != realtime_plane.KIND:
+        raise uhp_error(422, "voice_unavailable", f"A harness on {base} takes no voice: only one whose model speaks, on "
+                                                  "the realtime base, does.", "voice")
+    model = str(default_model or "").strip() or _MODEL_CATALOG.get(backend, {}).get("default", "")
+    named = realtime_plane.voice_named(asked, model)
+    if not named:
+        raise uhp_error(422, "voice_unavailable", realtime_plane.voice_unavailable(asked, model), "voice",
+                        {"model": model, "available": list(realtime_plane.voices(model))})
+    return named
 
 
 _WS_WRITE_MAX = 4 * 1024 * 1024   # an app writing its own state, not an upload path
@@ -22589,6 +24677,14 @@ memory_routes.install(app, _principal, uhp_error, BACKING.graph, _memory_file_me
                       on_grant=lambda org, principal: _memories_on_grant(org, principal), workspace_of=_plug_workspace,
                       used_by=_memory_used_by, engines_running=lambda org, ws: _memory_engines_running(org, ws),
                       covers=_MemoryCovers())
+# Harness Tag: a harness answering as its own bot in Telegram, Slack and WhatsApp (docs/harness-tag.md). Its console
+# routes resolve the caller as every route here does; its hooks (/v1/tag/hooks/*) take no credential, only the
+# platform's signature. Bot tokens and signing secrets go to the secret store as credentials (encrypted, or refused).
+harness_tag_routes.install(
+    app, principal=_principal, harness_in_reach=_harness_in_reach,
+    secret_get=_vault_get, secret_put=_vault_put_credential, secret_delete=_vault_delete, secret_space=_org_tenant,
+    secrets_encrypted=lambda: getattr(BACKING.secrets, "encrypts", True) is not False,
+    public_base=lambda: PUBLIC_BASE_URL, internal_key=lambda: INTERNAL_KEY)
 memory_plane.PROVIDERS.update({"mem0": memory_mem0.Mem0(), "graphiti": memory_graphiti.Graphiti(),
                                "hindsight": memory_hindsight.Hindsight(), "reme": memory_reme.ReMe()})
 _MEMORY_CHECKS = {"mem0": memory_mem0.check, "graphiti": memory_graphiti.check,
@@ -22599,9 +24695,10 @@ def _own_service_address(url: str) -> str:
     """Why this address is this instance's own gateway or runner, which is not a memory service."""
     try:
         u = urllib.parse.urlsplit(url)
+        port = u.port or 0   # checked only when read (a port that is not a number, or out of range)
     except ValueError:
         return "it is not a valid address"
-    if (u.hostname or "") in ("localhost", "127.0.0.1", "::1") and (u.port or 0) in (3000, 8080, 8081):
+    if (u.hostname or "") in ("localhost", "127.0.0.1", "::1") and port in (3000, 8080, 8081):
         return "it is this instance itself"
     return ""
 
@@ -22683,6 +24780,10 @@ memory_plane.REDACT = _memory_redact
 # principal `member:<harness id>`: an agent is a member like a person, and its reach is its grants.
 _MEMORIES_SERVER = "memories"
 _MEMORIES_ENTRY = {"name": "memories", "id": "mcp.memories"}
+# The backends whose runner leaves the memories server out of the turn: System One chooses among enumerable actions and
+# the memory tools take free text, so none of them could be offered (runner/server.py _start_turn, #783). Their turns
+# get no Memory section in the instructions.
+_MEMORY_TOOLS_WITHHELD = frozenset({"systemone"})
 
 
 def _is_memories_entry(s: dict) -> bool:
@@ -23177,7 +25278,11 @@ async def set_harness_memories(hid: str, request: Request) -> dict:
     body = body if isinstance(body, dict) else {}
     patch: dict = {}
     if "default_memory_id" in body:
-        mid = str(body.get("default_memory_id") or "")
+        raw_mid = body["default_memory_id"]
+        if raw_mid is not None and not isinstance(raw_mid, str):
+            raise uhp_error(422, "memory_invalid", "`default_memory_id` is a memory id (text) or null.",
+                            "default_memory_id")
+        mid = raw_mid or ""
         if mid:
             m = await memory_plane._load(org, mid)
             if not m or not await memory_plane.effective(org, m, memory_plane.placed(memory_routes.principals_of(p),
@@ -23203,11 +25308,7 @@ async def memories_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    try:
-        req = json.loads(await request.body() or b"{}")
-    except Exception:  # noqa: BLE001
-        raise HTTPException(400, "malformed JSON-RPC request") from None
-    method, rid, params = req.get("method") or "", req.get("id"), req.get("params") or {}
+    method, rid, params = _jsonrpc_request(await request.body())
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "memories", "version": "1"}})
@@ -24018,7 +26119,7 @@ async def environment_delete_file(env_id: str, path: str, request: Request) -> d
 
 class EnvironmentImportBody(BaseModel):
     git: dict | None = None    # {"url": ..., "ref": ...}
-    replace: bool = False
+    replace: bool | None = False   # null reads as false, as an absent field does
 
 
 async def _git_url_refused(url: str) -> tuple[str | None, str]:
@@ -24027,13 +26128,21 @@ async def _git_url_refused(url: str) -> tuple[str | None, str]:
     is its operator's own and is allowed, with no pin; on a shared deployment an address that
     resolves to a private, local or metadata range is refused, since the clone runs on this side
     (reported privately, GHSA-mw9j-m5jf-5r56), and the clone is pinned to an address classified
-    here as "<host>:<port>:<address>", so the name is not resolved again when git connects."""
+    here as "<host>:<port>:<address>" (with an IPv6 host bracketed), so the name is not resolved
+    again when git connects."""
     if _pool_is_local():
         return None, ""
     from urllib.parse import urlparse
     u = str(url or "")
     if u.startswith("git@"):
-        host, port = u[4:].split(":", 1)[0], 22
+        rest = u[4:]
+        if rest.startswith("["):
+            host, sep, _ = rest[1:].partition("]:")
+            if not sep:
+                return "invalid url", ""
+        else:
+            host = rest.split(":", 1)[0]
+        port = 22
     else:
         try:
             p = urlparse(u)
@@ -24042,8 +26151,14 @@ async def _git_url_refused(url: str) -> tuple[str | None, str]:
             return "invalid url", ""
     if not host:
         return "url has no host", ""
+    if "%" in host:
+        # A zone id ("[2606::1%eth0]", "%25" in a URL) names one of this side's network interfaces;
+        # no repository needs one, and Python's address parser takes any text after the "%", which
+        # the runner would hand to ssh in a shell-run command (_git_pin_args).
+        return "the host names a network interface (%), which a clone cannot use", ""
     addrs, why = await _classify_target(host, port)
-    return (why, "") if why else (None, f"{host}:{port}:{addrs[0]}")
+    shown = f"[{host}]" if ":" in host else host
+    return (why, "") if why else (None, f"{shown}:{port}:{addrs[0]}")
 
 
 @app.post("/v1/environments/{env_id}/import")
@@ -24053,8 +26168,39 @@ async def environment_import(env_id: str, request: Request, replace: int = 0) ->
     await _owned_environment(request, env_id)
     ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if ctype == "application/json":
-        body = EnvironmentImportBody(**(await request.json() or {}))
+        message = ('The body must be a JSON object such as {"git": {"url": ..., "ref": ...}, '
+                   '"replace": false}.')
+        try:
+            data = await request.json()
+        except (ValueError, RecursionError):
+            raise uhp_error(422, "environment_invalid", message) from None
+        data = data or {}
+        if not isinstance(data, dict):
+            raise uhp_error(422, "environment_invalid", message)
+        try:
+            body = EnvironmentImportBody(**data)
+        except ValueError as e:
+            loc = (e.errors()[0].get("loc") or ()) if e.errors() else ()
+            param = str(loc[0]) if loc else None
+            field_message = {
+                "git": '`git` is an object such as {"url": ..., "ref": ...}.',
+                "replace": "`replace` is true or false.",
+            }.get(param, message)
+            raise uhp_error(422, "environment_invalid", field_message, param) from None
         git = body.git or {}
+        for field in ("url", "ref"):
+            value = git.get(field)
+            # A url or ref that is not text was sent on as its Python text: {"url": 123} reached the runner as "123",
+            # ["https://…"] as "['https://…']", and a ref {"a": 1} became the branch "{'a': 1}".
+            if value is not None and not isinstance(value, str):
+                param = f"git.{field}"
+                raise uhp_error(422, "environment_invalid", f"`{param}` is text.", param)
+            if isinstance(value, str):
+                try:
+                    value.encode("utf-8")
+                except UnicodeEncodeError:
+                    param = f"git.{field}"
+                    raise uhp_error(422, "environment_invalid", f"`{param}` must contain valid Unicode.", param) from None
         if not str(git.get("url") or ""):
             raise uhp_error(422, "environment_invalid", "Name a git url, or send an archive as the body.", "git.url")
         refused, pin = await _git_url_refused(str(git.get("url")))
@@ -24173,6 +26319,22 @@ def _skill_key(name: str) -> str:
     """The runner's skill directory name (its _skill_dir_name), so two skills the gateway sees
     as different cannot land in one folder."""
     return re.sub(r"[^A-Za-z0-9_-]+", "-", str(name or ""))
+def _plugin_json(raw: dict, path: str) -> tuple[object, str]:
+    """(the document, "") or (None, why it does not parse). The why is the parser's reason and where it stopped,
+    so a person can find the mistake (#725), and never the file's text."""
+    try:
+        text = raw.get("content") if raw.get("content") is not None \
+            else base64.b64decode(raw.get("content_b64") or "").decode()
+    except ValueError:   # binascii.Error and UnicodeDecodeError are both ValueErrors
+        return None, f"{path} is not UTF-8 text"
+    try:
+        return json.loads(text), ""
+    except json.JSONDecodeError as e:
+        return None, f"{path} is not valid JSON: {e.msg} at line {e.lineno} column {e.colno}"
+    except (TypeError, ValueError, RecursionError):
+        return None, f"{path} is not valid JSON"
+
+
 def _plugin_invalid(name: str, path: str, reason: str) -> HTTPException:
     return uhp_error(422, "plugin_invalid", f"Plugin {name or 'package'}: {reason}", "plugins",
                      {"path": path, "reason": reason})
@@ -24188,34 +26350,79 @@ def _plugin_path_ok(path, name: str) -> str:
     return path
 
 
-def _plugin_frontmatter(text: str) -> dict:
-    """The top-level scalars of a SKILL.md frontmatter: plain values, quoted values, trailing
-    comments dropped, and `>` / `|` block scalars joined, which is what the Agent Skills fields
-    (name, description) are written with in practice."""
-    m = re.match(r"^---\r?\n(.*?)\r?\n---", text or "", flags=re.S)
-    out: dict = {}
-    key, block = None, None
-    for line in (m.group(1) if m else "").splitlines():
-        if line.startswith((" ", "\t")):
-            if key and block is not None:
-                block.append(line.strip())
+_FRONTMATTER_MAX = 65536     # what a SKILL.md frontmatter reader reads: a name and a description are short
+
+
+def _frontmatter_uncomment(v: str) -> str:
+    """v without a YAML comment, which starts at a `#` at the start or after whitespace. One linear
+    search: `(^|\\s+)#.*$` backtracked over a run of spaces with no `#` (20K spaces took 1.7 s and
+    200K minutes), and a plugin's SKILL.md reaches this reader in the gateway every org shares."""
+    m = re.search(r"(?:^|\s)#", v)
+    return (v[:m.start()] if m else v).rstrip()
+
+
+def _frontmatter_close(s: str, q: str) -> int:
+    """Where the quoted value that opens s ends: a double-quoted one skips backslash escapes, and in
+    a single-quoted one '' is a quote. -1 when it never closes."""
+    i = 1
+    while i < len(s):
+        if q == '"' and s[i] == "\\":
+            i += 2
             continue
-        if key and block is not None:
-            out[key] = " ".join(block).strip()
-            block = None
-        key = None
-        if ":" not in line:
+        if s[i] == q:
+            if q == "'" and s[i + 1:i + 2] == "'":
+                i += 2
+                continue
+            return i
+        i += 1
+    return -1
+
+
+def _frontmatter_value(v: str, more: list[str]) -> str:
+    """One top-level value, read as YAML reads it, given its first line and the indented lines
+    after it, joined into one line."""
+    lines = [x.strip() for x in more if x.strip()]
+    if v[:1] in ("'", '"'):
+        # A quoted value runs to its closing quote, over more lines if it has to, and a comment may
+        # follow it: `"Formats issues like #123" # note` is "Formats issues like #123". Double quotes
+        # take backslash escapes, which is how the console writes a description (JSON.stringify).
+        q, raw = v[0], " ".join([v] + lines)
+        end = _frontmatter_close(raw, q)
+        body = raw[1:end] if end > 0 else raw[1:]
+        if q == "'":
+            return body.replace("''", "'")
+        try:
+            return json.loads('"' + body + '"')
+        except ValueError:
+            return re.sub(r"\\(.)", r"\1", body)
+    head = _frontmatter_uncomment(v)
+    if re.fullmatch(r"[>|][1-9+-]{0,2}", head):
+        return " ".join(lines)              # a `>` or `|` block, as one line
+    # A plain value ends at a ` #` comment, and indented lines after it continue it; with nothing
+    # after the colon, the value is those lines.
+    rest = (_frontmatter_uncomment(x) for x in lines)
+    return " ".join(p for p in (head, *rest) if p)
+
+
+def _plugin_frontmatter(text: str) -> dict:
+    """The top-level scalars of a SKILL.md frontmatter, read as YAML reads the forms the Agent
+    Skills fields (name, description) are written in: a plain value (a ` #` comment ends it,
+    indented lines continue it), a double-quoted value with backslash escapes, a single-quoted
+    value ('' is one quote), and a `>` or `|` block. Each comes back as one line. The gateway's
+    SKILL.md readers all read it here, and the runner's _frontmatter reads it the same way."""
+    m = re.match(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", (text or "").lstrip("\ufeff")[:_FRONTMATTER_MAX], flags=re.S)
+    entries: list[tuple[str, str, list[str]]] = []
+    for line in (m.group(1) if m else "").splitlines():
+        if line.startswith((" ", "\t")) or not line.strip():
+            if entries:
+                entries[-1][2].append(line)
+            continue
+        if line.startswith("#") or ":" not in line:
+            entries.append(("", "", []))    # a comment or a stray line ends the value before it
             continue
         k, v = line.split(":", 1)
-        key, v = k.strip(), v.strip()
-        v = re.sub(r"\s+#.*$", "", v)
-        if v in (">", "|", ">-", "|-", ">+", "|+"):
-            block = []
-            continue
-        out[key] = v.strip("'\"")
-    if key and block is not None:
-        out[key] = " ".join(block).strip()
-    return out
+        entries.append((k.strip(), v.strip(), []))
+    return {k: _frontmatter_value(v, more) for k, v, more in entries if k}
 
 
 def _plugin_command_ok(cmd) -> str | None:
@@ -24348,11 +26555,9 @@ def _plugin_read_package(files: list, sent_name: str | None = None) -> dict:
     raw = by_path.get("plugin.json")
     if raw is None:
         raise _plugin_invalid(sent_name or "", "plugin.json", "no plugin.json at the plugin root")
-    try:
-        manifest = json.loads(raw.get("content") if raw.get("content") is not None
-                              else base64.b64decode(raw.get("content_b64") or "").decode())
-    except Exception:  # noqa: BLE001
-        raise _plugin_invalid(sent_name or "", "plugin.json", "plugin.json is not valid JSON")
+    manifest, why = _plugin_json(raw, "plugin.json")
+    if why:
+        raise _plugin_invalid(sent_name or "", "plugin.json", why)
     if not isinstance(manifest, dict):
         raise _plugin_invalid(sent_name or "", "plugin.json", "plugin.json is not an object")
     if "$schema" not in manifest:
@@ -24399,13 +26604,13 @@ def _plugin_read_package(files: list, sent_name: str | None = None) -> dict:
     servers: list[dict] = []
     raw = by_path.get("mcp.json")
     if raw is not None:
-        try:
-            mcp = json.loads(raw.get("content") if raw.get("content") is not None
-                             else base64.b64decode(raw.get("content_b64") or "").decode())
-        except Exception:  # noqa: BLE001
-            mcp = None
+        mcp, why = _plugin_json(raw, "mcp.json")
         entries = mcp.get("mcpServers") if isinstance(mcp, dict) else None
-        if not isinstance(mcp, dict) or set(mcp) != {"$schema", "mcpServers"} or not isinstance(entries, dict):
+        if why:
+            # it said "not an object of exactly $schema and mcpServers", which sent people looking at the keys
+            skipped.append({"path": "mcp.json", "reason": why})
+            entries = {}
+        elif not isinstance(mcp, dict) or set(mcp) != {"$schema", "mcpServers"} or not isinstance(entries, dict):
             skipped.append({"path": "mcp.json", "reason": "not an object of exactly $schema and mcpServers"})
             entries = {}
         elif mcp.get("$schema") != _PLUGIN_MCP_SCHEMA:
@@ -25201,8 +27406,9 @@ class SetupBuildBody(BaseModel):
 
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
-# no environment and reads none of this instance's keys.
-_SETUP_NOT_AUTO = frozenset({"qoder"})
+# no environment and reads none of this instance's keys; realtime is a speech model with one shell
+# command at a time and no file tools, where Auto builds an agent that edits files.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 
@@ -25219,23 +27425,29 @@ async def _setup_person(request: Request) -> dict:
 async def _setup_bases(org: str) -> dict:
     """The agent harnesses this organization may choose now, read the way the console's pickers read
     them: each offered base with the models it can run (/v1/bases' view), its default, whether it
-    takes skills and whether Auto may pick it."""
+    takes skills, whether it takes an environment (/v1/bases' takesEnvironments) and whether Auto may
+    pick it."""
+    ready = list(dict.fromkeys(
+        b["backend"] for b in _BASE_CATALOG.values()
+        if b.get("status") == "ready" and _backend_installed(b["backend"])
+    ))
+    async def _view(backend: str) -> list[str]:
+        view = await _harness_models_view({}, backend, await _servable_models(org, backend))
+        return [str(m["id"]) for m in view["models"] if m.get("available")]
+    with _vault_read_scope():
+        views = dict(zip(ready, await asyncio.gather(*(_view(b) for b in ready))))
     bases: dict = {}
-    views: dict[str, list[str]] = {}
     for bid, b in _BASE_CATALOG.items():
         if b.get("status") != "ready" or not _backend_installed(b["backend"]):
             continue
         backend = b["backend"]
-        if backend not in views:
-            view = await _harness_models_view({}, backend, await _servable_models(org, backend))
-            views[backend] = [str(m["id"]) for m in view["models"] if m.get("available")]
         runs = views[backend]
         if not runs:
             continue
         d = str((_MODEL_CATALOG.get(backend) or {}).get("default") or "")
         takes = bool(b.get("skills", True))
         bases[bid] = {"name": b["label"], "default": d if d in runs else runs[0], "models": list(runs), "skills": takes,
-                      "auto": takes and bid not in _SETUP_NOT_AUTO}
+                      "environments": bool(b.get("environments", True)), "auto": takes and bid not in _SETUP_NOT_AUTO}
     return bases
 
 
@@ -25343,17 +27555,21 @@ def _setup_build_plugin(t: str) -> dict:
     return {"name": label, "about": about, "tools": tools}
 
 
-def _setup_build_skill_md(files) -> str:
+def _setup_skill_md(files) -> str:
     md = next((f for f in files or [] if isinstance(f, dict) and str(f.get("path") or "").lower() == "skill.md"), None)
-    return str((md or {}).get("content") or "")[:1500]
+    return str((md or {}).get("content") or "")
+
+
+def _setup_build_skill_md(files) -> str:
+    return _setup_skill_md(files)[:1500]
 
 
 def _setup_skill_about(sk: dict) -> str:
-    """A skill's description, from its SKILL.md's frontmatter when it is inline ('' when it is not)."""
+    """A skill's description, from its SKILL.md's frontmatter when it is inline ('' when it is not).
+    The whole SKILL.md, not the builder's 1,500-character excerpt, so a long frontmatter still ends."""
     files = sk.get("files") if isinstance(sk.get("files"), list) else None
-    md = _setup_build_skill_md(files) if files else str(sk.get("content") or "")
-    m = re.search(r"^description:\s*(.+)$", md, re.MULTILINE)
-    return m.group(1).strip().strip("\"'")[:240] if m else ""
+    md = _setup_skill_md(files) if files else str(sk.get("content") or "")
+    return " ".join(str(_plugin_frontmatter(md).get("description") or "").split())[:240]
 
 
 def _setup_build_mcp_id(url: str) -> str:
@@ -25643,7 +27859,7 @@ async def setup_build_start(body: SetupBuildBody, request: Request) -> dict:
              "exists": lambda hid: _setup_build_exists(org, hid),
              "propose": lambda cfg: _setup_build_memory(p, {**cfg, "goal": body.job})}
     try:
-        return await setup_builder.start(org, who, body.key, body.job, body.base, body.model, bases=bases, run_parts=parts)
+        return await setup_builder.start(org, who, body.key, body.job, body.base, _successor(body.model), bases=bases, run_parts=parts)
     except setup_builder.BadKey:
         raise HTTPException(400, "A build needs a key of its own: 8 to 80 letters, digits, underscores or hyphens.") from None
     except setup_builder.JobEmpty:
@@ -26143,6 +28359,7 @@ async def _cloud_base_refused(base: str) -> str | None:
     from urllib.parse import urlparse
     try:
         u = urlparse(str(base or ""))
+        port = u.port   # checked only when read (a port that is not a number, or out of range)
     except ValueError:
         return "invalid url"
     if not u.hostname:
@@ -26151,7 +28368,7 @@ async def _cloud_base_refused(base: str) -> str | None:
         return None if u.scheme in ("http", "https") else "the address must be http or https"
     if u.scheme != "https":
         return "only https addresses are allowed"
-    return await _internal_target(u.hostname, u.port or 443)
+    return await _internal_target(u.hostname, port or 443)
 
 
 class _CloudKeyRefused(HTTPException):
@@ -26239,6 +28456,8 @@ async def _cloud_harness_body(org: str, hid: str, v: dict, plugins_ok: bool = Fa
             "disabled_tools": out.get("disabledTools") or [], "max_step": out.get("maxStep"),
             "timeout_seconds": out.get("timeoutSeconds"), "additional_headers": out.get("additionalHeaders") or [],
             "reasoning_effort": out.get("reasoningEffort") or None,
+            # only when set: a cloud from before voices would refuse the field it does not have
+            **({"voice": out["voice"]} if out.get("voice") else {}),
             "kit": out.get("kit") or None,
             "source": "selfhost", "source_instance": socket.gethostname()}
 
@@ -26671,12 +28890,20 @@ async def list_bases(request: Request) -> dict:
     exist nowhere, and every control next to them — Replace, Disable — acted on nothing.
     """
     org, _ = await _pub_org_member(request)
+    async def _view(backend: str) -> dict:
+        return await _harness_models_view({}, backend, await _servable_models(org, backend))
+    backends = list(dict.fromkeys(b["backend"] for b in _BASE_CATALOG.values()))
+    with _vault_read_scope():
+        views = dict(zip(backends, await asyncio.gather(*(_view(b) for b in backends))))
+    builtin_skills = [{"name": n, "title": b2["title"], "description": b2["description"],
+                       "defaultEnabled": b2["default_enabled"], "origin": b2["origin"]}
+                      for n, b2 in sorted(_builtin_skills().items())]
     out = []
     for bid, b in _BASE_CATALOG.items():
         backend = b["backend"]
         cat = _MODEL_CATALOG.get(backend, {})
         # the same view every picker reads (see list_models): catalog, custom endpoints, additions
-        view = await _harness_models_view({}, backend, await _servable_models(org, backend))
+        view = views[backend]
         installed = _backend_installed(backend)
         out.append({
             "id": bid, "object": "harness.base", "label": b["label"], "backend": backend,
@@ -26688,8 +28915,10 @@ async def list_bases(request: Request) -> dict:
             "defaultModel": cat.get("default", ""),
             # `reasoning`: the thinking levels the model has, lowest first; empty where none was
             # measured, and the console offers no level there (runner/reasoning.py has the table).
+            # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
-                        "reasoning": list(reasoning.levels_for(m["id"]))}
+                        "reasoning": list(reasoning.levels_for(m["id"])),
+                        **({"voices": m["voices"]} if m.get("voices") else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
@@ -26698,10 +28927,7 @@ async def list_bases(request: Request) -> dict:
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"
             # rather than presenting this list as everything the agent has.
-            "builtinSkills": ([{"name": n, "title": b2["title"], "description": b2["description"],
-                                "defaultEnabled": b2["default_enabled"], "origin": b2["origin"]}
-                               for n, b2 in sorted(_builtin_skills().items())]
-                              if b.get("skills", True) else []),
+            "builtinSkills": ([dict(s) for s in builtin_skills] if b.get("skills", True) else []),
             "builtinSkillsEnumerable": False,
             "takesSkills": bool(b.get("skills", True)),
             # False for a base whose runtime is remote (qoder): an environment is mounted on this
@@ -26718,7 +28944,11 @@ async def list_bases(request: Request) -> dict:
             "runtimeDefaults": {"maxStep": DEFAULT_MAX_STEP, "timeoutSeconds": DEFAULT_TIMEOUT_S},
             # what every base here takes, from the protocol's own list (GET /v1/uhp), so the two agree
             "capabilities": {"input_history": bool(UHP_CAPABILITIES.get("input_history")),
-                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))}}
+                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))},
+            # whether a harness here takes voice calls, and how a device carries one (realtime_plane
+            # Service.offered): null while they are off. Not a protocol capability (the call routes are not
+            # in the published protocol), so it is not under `capabilities`, which repeats GET /v1/uhp's
+            "voiceCalls": REALTIME.offered()}
 
 
 @app.get("/v1/models")
@@ -26732,10 +28962,12 @@ async def list_models(request: Request) -> dict:
     # custom endpoint's models and the models an operator added to a vendor integration on the
     # backends they drive. A second copy of that logic here listed custom endpoints only, so an
     # added model ran but never showed on a base's picker (hr-test, 2026-09-30).
-    out = {}
-    for b, c in _MODEL_CATALOG.items():
-        view = await _harness_models_view({}, b, await _servable_models(org, b))
-        out[b] = {"default": c["default"], "models": view["models"]}
+    async def _view(b: str) -> dict:
+        return await _harness_models_view({}, b, await _servable_models(org, b))
+    with _vault_read_scope():
+        views = await asyncio.gather(*(_view(b) for b in _MODEL_CATALOG))
+    out = {b: {"default": c["default"], "models": v["models"]}
+           for (b, c), v in zip(_MODEL_CATALOG.items(), views)}
     return {"backends": out}
 
 
@@ -26867,3 +29099,1125 @@ async def delete_harness_public(hid: str, request: Request) -> dict:
     org = _caller["org"]
     v = await _harness_in_reach(_caller, hid, deleted_ok=True)
     return {"id": hid, "deleted": True, **await _harness_delete(org, hid, v, _caller)}
+
+
+# ── voice calls on a Realtime setup ─────────────────────────────────────────────────────────────────
+# The gateway's half of a call is realtime_plane.py: the provider (a Realtime Harness that relays the call,
+# with Azure OpenAI's realtime API behind it on one of this instance's Azure connections), the contract and
+# the meter. This block only wires it to what this gateway has: the checks a turn makes on its caller and
+# harness, the plugs server, the session (task) a call belongs to and its card, the turns kept in that
+# session's conversation, the usage meter and a one-holder lock. Every port looks its function up when
+# called, so a test's stand-in is the one used. A call is placed only on a setup whose base is `realtime`
+# (docs/realtime.md, "Voice calls").
+#
+# OFF BY DEFAULT. Placing a call and running its tools answer 403 until the operator sets HR_REALTIME=1.
+# Ending a call is what the switch does not close: a call that started is ended and metered whatever the
+# switch says now, by its caller or by the sweep, which runs on every instance: it reads the open calls once
+# a minute, and while there are none it does nothing more.
+#
+# What a call can use is the harness's plugs, through the plugs server and its own checks, exactly as a
+# text turn's CLI reaches them. This gateway's plugs server has no step where a call waits for a person's
+# approval, so a call's tool never does: the plane keeps that answer in its contract and it is not given.
+realtime_plane.error = lambda *a, **k: uhp_error(*a, **k)
+_REALTIME_LOCKS: dict[str, float] = {}          # the lock where no control store is configured (one process)
+
+
+def _realtime_request(tok: str, raw: bytes) -> Request:
+    """The request an agent's CLI sends the plugs server, made in process: the same route, credential and checks."""
+    sent = [False]
+
+    async def receive() -> dict:
+        if sent[0]:
+            return {"type": "http.disconnect"}
+        sent[0] = True
+        return {"type": "http.request", "body": raw, "more_body": False}
+    return Request({"type": "http", "method": "POST", "path": "/v1/mcp/plugs", "raw_path": b"/v1/mcp/plugs",
+                    "query_string": b"", "headers": [(b"authorization", f"Bearer {tok}".encode()),
+                                                     (b"content-type", b"application/json")]}, receive)
+
+
+def _realtime_plugs_key(hv: dict | None) -> str:
+    """The record the harness's plugs entry names, as a turn reads it (_harness_plugins): "" when the harness
+    has no plugs entry, or one that names no record this server holds."""
+    for s in _mcp_list(hv):
+        if isinstance(s, dict) and _hosted_server_name(s) == _PLUGS_SERVER:
+            key = _vault_key(s.get("auth"))
+            if key.startswith(_HOSTED_SECRET_PREFIX):
+                return key
+    return ""
+
+
+async def _realtime_plugs(hid: str, sid: str, method: str, params: dict) -> tuple[dict, dict | None]:
+    """One call on the harness's plugs server, made as the agent's CLI makes it: a hosted credential for this
+    harness, this call's session and its plugs record, through plugs_mcp itself. So a call's tools are listed,
+    refused, recorded and run exactly as a text turn's are. The second value is always None here: this
+    gateway's plugs server holds no call for a person's approval."""
+    v = await _harness_vertex(hid)
+    key = _realtime_plugs_key(v)
+    if not key:
+        return ({"tools": []} if method == "tools/list"
+                else _tool_text("No plugins are included on this agent.", True)), None
+    off = set(_realtime_off(_realtime_disabled(v), _realtime_plugs_name(v)))
+    if method == "tools/call" and str((params or {}).get("name") or "") in off:
+        return _tool_text(f"The tool {params.get('name')!r} is disabled on this agent.", True), None
+    raw = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    try:
+        resp = await plugs_mcp(_realtime_request(_mint_hosted_cred(hid, sid, key), raw))
+        doc = json.loads(bytes(getattr(resp, "body", b"") or b"{}"))
+    except (HTTPException, ValueError):
+        doc = {}
+    if not isinstance(doc, dict) or "result" not in doc:
+        err = doc.get("error") if isinstance(doc, dict) and isinstance(doc.get("error"), dict) else {}
+        if method == "tools/list":
+            print(f"[realtime] the plugs of {hid} could not be listed for a call "
+                  f"(code {err.get('code') if isinstance(err.get('code'), int) else 'none'}): it starts with none", flush=True)
+            return {"tools": []}, None
+        return _tool_text(str(err.get("message") or "The tool could not be called."), True), None
+    if method == "tools/list" and off and isinstance(doc["result"], dict):
+        # a plug tool the setup disables is not offered to a call, as a typed turn is not offered it
+        return {**doc["result"], "tools": [t for t in doc["result"].get("tools") or []
+                                           if not (isinstance(t, dict) and str(t.get("name") or "") in off)]}, None
+    return doc["result"], None
+
+
+async def _realtime_put(sid: str, props: dict) -> bool:
+    """A call's record fields, and whether they were written (a turn's _vertex_upsert, which does not say)."""
+    if not await _session_write_allowed(sid, props):
+        return False
+    try:
+        await BACKING.graph.upsert("HarnessSession", sid, props)
+    except Exception as e:  # noqa: BLE001 — unwritten is answered, not raised: the plane refuses the call
+        print(f"[realtime] the record of {sid} could not be written: {type(e).__name__}", flush=True)
+        return False
+    return True
+
+
+async def _realtime_reach(p: dict, v: dict) -> bool:
+    """Whether a call's session is this caller's to use: _owned_session's rule, on a record already read."""
+    inner = _calibration_inner(p)
+    return _scope_keeps(p, v.get("workspace")) and (not inner or str(v.get("harness_id") or "") == inner)
+
+
+async def _realtime_lock(name: str, ttl_s: int) -> bool:
+    if control_store.enabled():
+        return await control_store.try_lock(name, ttl_s)
+    now = time.time()
+    if _REALTIME_LOCKS.get(name, 0.0) > now:
+        return False
+    _REALTIME_LOCKS[name] = now + ttl_s
+    return True
+
+
+async def _realtime_unlock(name: str) -> None:
+    _REALTIME_LOCKS.pop(name, None)
+    if control_store.enabled():
+        await control_store.unlock(name)
+
+
+async def _realtime_card(sid: str, rec: dict) -> None:
+    """A call's place in the lists. For a call of a session (a task), that session's card and record: running while
+    the call is live, done after, under the session's own title (a new task is a "Voice call"), with what the call
+    cost added to what the session had spent once it ends. A call that is a session of its own has its own card."""
+    call = str(rec.get("id") or "")
+    if sid == call or not sid or not str(rec.get("session_id") or ""):
+        await _index_manifest(str(rec.get("trace_blob") or ""), realtime_plane.card_of(sid, rec))
+        return
+    v = await _vertex_get(sid)
+    if not v or str(v.get("status") or "") == "deleted":
+        return
+    live = str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+    if not live and call and str(v.get("rt_call") or "") not in ("", call):
+        return                                   # a later call holds the session now: its card is that call's
+    await _vertex_upsert(sid, {"status": "live" if live else "done", "rt_call": call or str(v.get("rt_call") or ""),
+                               "model": str(rec.get("model") or realtime_plane.MODEL), "updated_at": str(time.time())})
+    base = _prefix_from_vertex(sid, v) or ""
+    if not base:
+        return
+    pm = await _prior_manifest(base)
+    credits, usage = await _prior_session_totals(base, pm)
+    spent = realtime_plane._f(pm.get("spend_usd"))
+    if not live:
+        spent = round(spent + realtime_plane._f(rec.get("spend_usd")), 6)
+    chosen = str(pm.get("title_custom") or "") == "1"
+    await _index_manifest(base, {
+        "session_id": sid, "org_id": v.get("tenant"), "tenant": v.get("tenant"),
+        "billing_org": rec.get("billing_org") or v.get("tenant"),
+        "member_id": v.get("member_id") or rec.get("member_id") or "",
+        "harness_id": v.get("harness_id") or rec.get("harness_id") or "",
+        "workspace": v.get("workspace") or "", "harness_name": v.get("harness_name") or rec.get("harness_name") or "",
+        "backend": realtime_plane.KIND, "model": str(rec.get("model") or realtime_plane.MODEL),
+        "title": str(pm.get("title") or "") or "Voice call", **({"title_custom": "1"} if chosen else {}),
+        "user_prompt": str(pm.get("user_prompt") or ""), "status": "running" if live else "completed",
+        "result": str(pm.get("result") or "") if live else f"Voice call, {realtime_plane._f(rec.get('rt_minutes')):.1f} min",
+        "trace_blob": base, "chunks": pm.get("chunks") or [], "finished_at": time.time(), "schema_version": 1,
+        "credits": credits, "usage": usage, "spend_usd": spent,
+        **({"last_response_id": pm["last_response_id"]} if pm.get("last_response_id") else {}),
+        # the call this card was last written for: live while it is, and how it ended once it has
+        "call": {"id": call, "live": live, **({} if live else {"reason": str(rec.get("rt_end_reason") or "")})},
+    }, prior=pm, known_live=True)
+
+
+# ── a call relayed by a Realtime Harness (HR_REALTIME_PROVIDER=harness) ──
+# The harness is a server beside this one. It holds no provider key and no harness of its own: for each
+# call this gateway hands it the call's configuration and two credentials, each good for that call alone.
+# One opens the plugs server, the credential a text turn's agent is given. The other is the upstream token
+# below, which the harness presents to POST /v1/realtime/upstream for a short-lived provider credential
+# each time it opens a connection to the provider.
+_REALTIME_UPSTREAM_PREFIX = "hru_"
+_REALTIME_UPSTREAM_TTL_S = (realtime_plane.MAX_MINUTES + 5) * 60      # a call's longest life, and a margin
+
+
+# What an upstream token's signature covers before its body. The turn credential (_mint_turn_cred) is signed with
+# the same key over the same a|b|exp shape, so without it an upstream token given the turn credential's prefix
+# verified as a turn credential for a session named "upstream".
+_REALTIME_UPSTREAM_DOMAIN = b"realtime-upstream|"
+
+
+def _realtime_upstream_sig(body: str) -> str:
+    return hmac.new(_signing_key(), _REALTIME_UPSTREAM_DOMAIN + body.encode(), hashlib.sha256).hexdigest()
+
+
+def _mint_realtime_upstream(sid: str) -> str:
+    """session.exp.hmac, the hosted credential's construction under its own prefix, its own claim and its own
+    signed domain: it names one call and opens one route, so it is worth nothing at the model broker or the
+    plugs server, whatever prefix it is given."""
+    body = f"upstream|{sid}|{int(time.time()) + _REALTIME_UPSTREAM_TTL_S}"
+    sig = _realtime_upstream_sig(body)
+    return f"{_REALTIME_UPSTREAM_PREFIX}{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{sig}"
+
+
+def _verify_realtime_upstream(tok: str) -> str:
+    """The call a valid unexpired upstream token names, else ""."""
+    if not tok or not tok.startswith(_REALTIME_UPSTREAM_PREFIX):
+        return ""
+    try:
+        b64, sig = tok[len(_REALTIME_UPSTREAM_PREFIX):].rsplit(".", 1)
+        body = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode()
+        what, sid, exp = body.split("|")
+    except Exception:  # noqa: BLE001 — a malformed token is simply invalid
+        return ""
+    want = _realtime_upstream_sig(body)
+    if what != "upstream" or not hmac.compare_digest(sig, want) or int(exp) < time.time():
+        return ""
+    return sid
+
+
+def _realtime_origin() -> str:
+    """Where a harness beside this gateway reaches it: the address a runner beside it does."""
+    origins = _own_origins()
+    if not origins:
+        raise realtime_plane.ProviderError(503, "This instance does not know its own address, so a harness cannot "
+                                                "call it back for a call.")
+    return origins[0]
+
+
+def _realtime_upstream_of(sid: str) -> tuple[str, str]:
+    return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
+
+
+def _realtime_disabled(v: dict | None) -> list[str]:
+    """The tools a setup disables, as a typed turn reads them (_harness_plugins' last list): read off its record, so a
+    call knows them even when its servers could not be read."""
+    try:
+        names = json.loads((v or {}).get("disabled_tools") or "[]")
+    except (TypeError, ValueError):
+        names = []
+    return [t for t in _stored_tools_current(_backend_of_harness(v or {}), names if isinstance(names, list) else [])
+            if isinstance(t, str) and t.strip()]
+
+
+def _realtime_off(off: list[str] | None, server: str) -> list[str]:
+    """One server's disabled tools in a call, by the server's own tool names, as a typed turn on the Realtime base
+    makes them (runner/realtime_driver.py split_disabled): each `mcp__<server>__<tool>` the setup disables (the
+    name a person sees and disables a tool by), and each bare name it disables, which no server's tool may go by.
+    The Realtime Harness neither offers nor runs a tool on its server's list."""
+    prefix, out = f"mcp__{server}__", []
+    for t in off or []:
+        t = str(t).strip()
+        if t.startswith("mcp__") and "__" in t[5:]:
+            if t.startswith(prefix) and t[len(prefix):]:
+                out.append(t[len(prefix):])
+        elif t:
+            out.append(t)
+    return list(dict.fromkeys(out))
+
+
+def _realtime_plugs_name(v: dict | None) -> str:
+    """The name the setup's plugs entry goes by, the one its tools are disabled under (mcp__<name>__<tool>)."""
+    for s in _mcp_list(v):
+        if isinstance(s, dict) and _hosted_server_name(s) == _PLUGS_SERVER:
+            return str(s.get("name") or _PLUGS_SERVER)
+    return _PLUGS_SERVER
+
+
+async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
+    """The MCP servers a relayed call's tools are reached at.
+
+    - The harness's plugs, at the plugs server, with the credential a text turn's agent is given for it (this
+      harness, this call, its plugs record), lasting until the call's own limit (`until`, epoch seconds) and not
+      a turn's hours.
+    - The harness's own MCP servers, the ones its text turns are given: each server the person configured on the
+      harness, resolved here exactly as for a text turn (_harness_plugins: the address checked, a stored secret
+      read for this harness's workspace), so the call and a typed turn have the same tools. A server started as a
+      process cannot be reached by the harness and is left out, as the realtime base leaves it out.
+      Without these a call on a harness whose tools are its own servers had none.
+    Each server, the plugs server too, carries the tools the setup disables (_realtime_off): by the name a person
+    sees (mcp__<server>__<tool>), and by a bare name, as a typed turn reads them. A plug tool disabled on the setup
+    was offered to a call (a live instance, 2026-11-30), because only the setup's own servers were given their list.
+    Empty for a harness with neither."""
+    v = await _harness_vertex(hid)
+    mcp, off = [], _realtime_disabled(v)
+    if v:
+        try:
+            mcp, _sk, _sko, off, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+        except Exception as e:  # noqa: BLE001 — the call still has its plugs; the read failing is said in the log
+            print(f"[realtime] the MCP servers of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            mcp = []
+    out: list[dict] = []
+    key = _realtime_plugs_key(v)
+    if key:
+        cred = _mint_hosted_cred(hid, sid, key, ttl_s=int(until - realtime_plane.clock()) + 1)   # what is left of the call
+        out.append({"name": _PLUGS_SERVER, "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _PLUGS_SERVER,
+                    "transport": "http", "headers": {"Authorization": f"Bearer {cred}"},
+                    "disabled_tools": _realtime_off(off, _realtime_plugs_name(v))})
+    taken = {x["name"] for x in out}
+    for m in mcp:
+        url = str(m.get("url") or "")
+        name = str(m.get("name") or "")
+        if not url or not name or name in taken or str(m.get("transport") or "http") == "stdio":
+            continue
+        headers = {str(k): str(val) for k, val in (m.get("headers") or {}).items() if k and val is not None}
+        if m.get("auth"):
+            a = str(m["auth"])
+            headers.setdefault("Authorization", a if a.lower().startswith("bearer ") else f"Bearer {a}")
+        out.append({"name": name, "url": url, "transport": str(m.get("transport") or "http"), "headers": headers,
+                    "disabled_tools": _realtime_off(off, name)})
+        taken.add(name)
+    return out
+
+
+# A setup's skills in a voice call (call_skills.py). The Realtime Harness that carries a call runs its tools on the MCP
+# servers it is handed and knows nothing of skills, so this gateway serves the two skill tools to the call itself,
+# as one more server of the call's, and puts the list of skills in the call's instructions: what a typed turn on the
+# Realtime base does in its driver (runner/realtime_skills.py), by the same rules.
+_CALL_SKILLS_SERVER = "call-skills"
+# The claim a call's skills credential carries where a hosted server's credential names its record: no record is
+# named this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SKILLS_KEY = "realtime-call-skills"
+
+
+async def _realtime_call_skills(hid: str, sid: str = "", scripts: bool = False) -> tuple[list, list[dict]]:
+    """(the skills a call on this setup offers, [{name, reason}] for each of the setup's own it leaves out), read as a
+    typed turn reads them (_harness_plugins: the setup's skills, its enabled plugins' skills and the image's
+    built-ins, by the switches the setup sets). The image's built-ins are not named when they are left out: every
+    setup carries them, and those that run scripts always are on a call without run_command (the typed turn's rule,
+    _blocks_from_canonical). `scripts`: the call offers run_command, so a skill that carries scripts is offered."""
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        return [], []
+    _mcp, skills, _off_skills, off_tools, _pk = await _harness_plugins(hid, str(v.get("org") or ""), None, hv=v, sid=sid)
+    offered, left = call_skills.read(skills, off_tools, frontmatter=_plugin_frontmatter, scripts=scripts)
+    try:
+        builtin = {n for n, m in _builtin_skills().items() if m.get("default_enabled")}
+    except Exception:  # noqa: BLE001 — no built-ins in this image: name everything
+        builtin = set()
+    return offered, [x for x in left if x["name"] not in builtin]
+
+
+async def _realtime_skills(hid: str, sid: str, until: float, shell: bool = False) -> dict:
+    """The setup's skills as call `sid` offers them (realtime_plane.Ports.skills): the list for its instructions, the
+    note its thread opens with when a skill is left out, and the server that answers load_skill, with a credential
+    for this setup and this call that lasts until the call's own limit (`until`). `shell`: the call offers
+    run_command, so a skill that carries scripts is offered too."""
+    offered, left = await _realtime_call_skills(hid, sid, scripts=shell)
+    out = {"offered": [s.name for s in offered], "left_out": left, "catalog": call_skills.catalog(offered),
+           "note": call_skills.note(left), "server": None}
+    if offered:
+        cred = _mint_hosted_cred(hid, sid, _CALL_SKILLS_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+        out["server"] = {"name": "skills", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER,
+                         "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}}
+    return out
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SKILLS_SERVER, include_in_schema=False)
+async def call_skills_mcp(request: Request):
+    """The MCP server a voice call's skills are loaded from: load_skill, and read_skill_resource for a skill with a
+    reference file. Streamable HTTP, stateless, as the plugs server is. The credential names the setup and the call
+    and is good while the call is: it opens nothing after the hang-up, and nothing of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SKILLS_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if not rec or str(rec.get("harness_id") or "") != hid:
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "skills", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    # a call that offers run_command offers the skills that carry scripts, and says where each one's files are
+    shell = str(rec.get("rt_shell") or "") == "1"
+    offered, _left = await _realtime_call_skills(hid, sid, scripts=shell)
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": call_skills.tools(offered)})
+    text, failed = call_skills.run(offered, str(params.get("name") or ""), params.get("arguments") or {}, shell=shell)
+    return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+# run_command in a voice call (call_shell.py). The Realtime Harness runs a call's tools on the MCP servers it is handed,
+# beside this gateway and outside every sandbox, so it never runs a command: this gateway serves the tool as one more
+# server of the call's, and hands each command to the runner (POST /exec), which runs it as the task's session in the
+# task's workspace, the way it starts a turn's agent. A typed turn on the base runs its commands in its own driver
+# (runner/realtime_shell.py), in the same sandbox.
+_CALL_SHELL_SERVER = "call-shell"
+# The claim a call's shell credential carries where a hosted server's credential names its record: no record is named
+# this, so the credential opens no other server, and no other server's credential opens this one.
+_CALL_SHELL_KEY = "realtime-call-shell"
+# What the runner said of itself at its GET /exec, kept a minute: {"at", "on", "why"}
+_RUNNER_SHELL: dict = {}
+# Each call's commands on this replica: {"lock" (one command at a time, and the end's checkpoint after the last),
+# "pace" (call_shell.Pace), "ready" (the task's workspace was restored for it), "marked" (the record says it changed)}
+_CALL_SHELL: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
+_CALL_SHELL_MAX = 2000
+
+
+async def _runner_shell(session_id: str) -> tuple[bool, str]:
+    """Whether the runner runs a command for a task (its GET /exec), and its reason when it does not. A runner that
+    cannot be asked, or does not know the route, runs none."""
+    hit = _RUNNER_SHELL
+    if hit and time.monotonic() - hit["at"] < 60:
+        return hit["on"], hit["why"]
+    try:
+        r = await _sandbox("/exec", session_id, "GET")
+        doc = r.json() if r.status_code == 200 else None
+    except Exception:  # noqa: BLE001 — not asked is not on
+        doc = None
+    if not isinstance(doc, dict):
+        return False, call_shell.UNREACHABLE
+    on, why = bool(doc.get("available")), str(doc.get("reason") or "")[:300]
+    _RUNNER_SHELL.update(at=time.monotonic(), on=on, why=why or ("" if on else call_shell.NO_SANDBOX))
+    return on, _RUNNER_SHELL["why"]
+
+
+async def _realtime_shell(hid: str, call: str, session_id: str, until: float) -> dict:
+    """run_command as call `call` offers it (realtime_plane.Ports.shell): the server that runs a command in the sandbox
+    of the call's task, with a credential for this setup and this call that lasts until the call's own limit, when
+    the instance runs tasks in a sandbox and the setup does not disable the tool. Disabled, it is not offered and
+    nothing is said, as on a typed turn; with no sandbox, the call's thread says why."""
+    v = await _harness_vertex(hid)
+    if not v or call_shell.disabled(_realtime_disabled(v)):
+        return {"server": None, "note": ""}
+    on, why = await _runner_shell(session_id)
+    if not on:
+        return {"server": None, "note": call_shell.note(why)}
+    cred = _mint_hosted_cred(hid, call, _CALL_SHELL_KEY, ttl_s=int(until - realtime_plane.clock()) + 1)
+    # the setup's environment, said in the call's instructions as a typed turn's say it; one that cannot be read now
+    # or has nothing built is not said, and each command then says why it did not run (_call_shell_run)
+    environment, _refused = await _call_environment(v)
+    return {"server": {"name": "shell", "url": _realtime_origin() + _HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER,
+                       "transport": "http", "headers": {"Authorization": f"Bearer {cred}"}},
+            "note": "", "tool_timeout_seconds": call_shell.TOOL_TIMEOUT_S,
+            "environment": call_shell.environment_section(environment)}
+
+
+async def _call_environment(hv: dict) -> tuple[dict | None, str]:
+    """The setup's environment for a call's command, read as a typed turn reads its own (_environment_for_turn):
+    ({id, slug, entry, version, path}, "") when it names one with a built version, (None, "") when it names none, and
+    (None, the words the model reads) when the one it names is gone, has nothing built or cannot be read now. A typed
+    turn naming such an environment is refused before it starts; a call's command is refused in those words, and
+    never run without the environment its setup names."""
+    ref = str((hv or {}).get("environment") or "").strip()
+    if not ref:
+        return None, ""
+    try:
+        return await _environment_for_turn(str(hv.get("org") or ""), ref), ""
+    except HTTPException as e:
+        code = str(e.detail.get("code") or "") if isinstance(e.detail, dict) else ""
+        return None, call_shell.environment_refusal(code)
+    except Exception as e:  # noqa: BLE001 — unread is said, never run without it
+        print(f"[realtime] a setup's environment could not be read for a call: {type(e).__name__}", flush=True)
+        return None, call_shell.environment_refusal("")
+
+
+def _call_shell_state(call: str) -> dict:
+    st = _CALL_SHELL.get(call)
+    if st is None:
+        # ran: the commands it has run; saved: how many of them the last checkpoint of one of its turns holds
+        # (_realtime_turn_end), so its end keeps the workspace again only when a command ran since (_realtime_workspace)
+        st = _CALL_SHELL[call] = {"lock": asyncio.Lock(), "pace": call_shell.Pace(), "ready": False, "marked": False,
+                                  "ran": 0, "saved": 0}
+        while len(_CALL_SHELL) > _CALL_SHELL_MAX:
+            _CALL_SHELL.popitem(last=False)
+    return st
+
+
+async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
+    """One run_command of a live call: (what the model reads, whether it is an error). Run only while the call is live
+    (never while it is being placed, never after it ended), one at a time for the call, at most call_shell.Pace's
+    count, in the task's own workspace, restored first as a turn's is when this replica has not yet."""
+    rec = await _vertex_get(call) or {}
+    if str(rec.get("status") or "") != realtime_plane.LIVE or realtime_plane.clock() >= realtime_plane._f(rec.get("rt_deadline")):
+        return call_shell.NOT_LIVE, True
+    hv = await _harness_vertex(hid)
+    if not hv or str(hv.get("deleted")) in ("1", "true", "True"):
+        return call_shell.NOT_LIVE, True
+    if call_shell.disabled(_realtime_disabled(hv)):
+        return f"The {call_shell.TOOL} tool is disabled on this setup.", True
+    got = call_shell.parse(arguments, ceiling=realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock() - 1)
+    if isinstance(got, str):
+        return got, True
+    command, seconds = got
+    session_id = str(rec.get("session_id") or "")
+    if not session_id:
+        return call_shell.NOT_LIVE, True
+    # the setup's environment, read as a typed turn's is: the runner runs the command with its layer (files, packages
+    # on PATH, PYTHONPATH and NODE_PATH), or the command is refused in words, never run without it
+    environment, refused = await _call_environment(hv)
+    if refused:
+        return refused, True
+    st = _call_shell_state(call)
+    why = st["pace"].take()
+    if why:
+        return why, True
+    org = str(hv.get("org") or "")
+    async with st["lock"]:
+        if not await _realtime_call_open(call) or str((await _vertex_get(call) or {}).get("status") or "") != realtime_plane.LIVE:
+            return call_shell.NOT_LIVE, True
+        first = not st["ready"]
+        if first:
+            # the task's workspace, as a turn finds it: restored from its checkpoint unless this runner holds it
+            restored: dict = {}
+            async with _ws_change_lock(session_id):
+                await _hydrate(session_id, restored)
+            if restored.get("hydrate_failed_with_checkpoint") or not restored.get("hydrated"):
+                print(f"[realtime] a call's command did not run sid={call}: the workspace was not restored "
+                      f"({_hydrate_reason(restored)})", flush=True)
+                return call_shell.RESTORE_FAILED, True
+            st["ready"] = True
+        # the setup's literal variables only: a value from a secret reference never reaches a command, which has no
+        # network to use it on, and whose output the model reads (the runner leaves out every credential-shaped name too)
+        env, secret = await _harness_env(hv, org, {})
+        body: dict = {"command": command, "timeout_seconds": seconds,
+                      "env": {k: v for k, v in env.items() if k not in set(secret)}}
+        if environment:
+            # what a typed turn's runner request names (_resp_execute): the layer at /env/<slug>, read-only
+            body["environment"] = {"id": environment["id"], "slug": environment["slug"],
+                                   "entry": environment.get("entry") or ""}
+        if first:
+            # the setup's skills, written where a typed turn's are, so a skill's scripts are where load_skill says
+            _mcp, skills, suppressed, _off, _pk = await _harness_plugins(hid, org, None, hv=hv, sid=session_id)
+            off = set(suppressed or [])
+            body["skills"] = [x for x in skills if isinstance(x, dict) and (x.get("name") or x.get("id")) not in off]
+        if not st["marked"]:
+            # said before the command runs: one that wrote and then could not answer still changed the workspace
+            st["marked"] = await _realtime_put(call, {"rt_workspace_changed": "1"})
+        st["ran"] += 1                    # counted before it runs: one that wrote and then failed changed the files
+        try:
+            async with _ws_change_lock(session_id):
+                r = await _sandbox("/exec", session_id, "POST", body=body)
+        except Exception as e:  # noqa: BLE001 — said to the model; nothing else of the call stops
+            return f"The command could not be run just now ({type(e).__name__}).", True
+        try:
+            doc = r.json()
+        except ValueError:
+            doc = {}
+        if r.status_code != 200 or not isinstance(doc, dict):
+            detail = str((doc or {}).get("detail") or "") if isinstance(doc, dict) else ""
+            return f"The command was not run: {detail[:300] or f'HTTP {r.status_code}'}.", True
+        return str(doc.get("text") or ""), False
+
+
+@app.post(_HOSTED_MCP_PREFIX + _CALL_SHELL_SERVER, include_in_schema=False)
+async def call_shell_mcp(request: Request):
+    """The MCP server a voice call's run_command is served from. Streamable HTTP, stateless, as the plugs server is.
+    The credential names the setup and the call: it lists the tool while the call is being placed or is live, runs a
+    command only while it is live, and opens nothing after the hang-up, nor anything of another setup."""
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims or claims[2] != _CALL_SHELL_KEY:
+        raise HTTPException(401, "invalid or expired turn credential")
+    hid, sid, _key = claims
+    if not sid.startswith(realtime_plane.SID_PREFIX) or not await _realtime_call_open(sid):
+        raise HTTPException(401, "invalid or expired turn credential")
+    try:
+        rec = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not this setup's
+        rec = None
+    if (not rec or str(rec.get("harness_id") or "") != hid or str(rec.get("rt_shell") or "") != "1"
+            or str(rec.get("rt_relayed") or "") != "1"):
+        raise HTTPException(401, "invalid or expired turn credential")
+    method, rid, params = _jsonrpc_request(await request.body())
+    if method == "initialize":
+        return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
+                                     "capabilities": {"tools": {}}, "serverInfo": {"name": "shell", "version": "1"}})
+    if rid is None:
+        return Response(status_code=202)
+    if method not in ("tools/list", "tools/call"):
+        return JSONResponse({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": f"method not found: {method}"}})
+    if method == "tools/list":
+        return _jsonrpc_result(rid, {"tools": [call_shell.tool()]})
+    name = str(params.get("name") or "")
+    if name != call_shell.TOOL:
+        return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
+    text, failed = await _call_shell_run(hid, sid, params.get("arguments") or {})
+    return _jsonrpc_result(rid, _tool_text(text, failed))
+
+
+async def _realtime_workspace(call: str, rec: dict) -> None:
+    """Once a call has ended (realtime_plane.Ports.workspace): the task's workspace its commands changed is checkpointed,
+    as a turn's end checkpoints it, so the files they wrote are the task's files, listed and downloaded like a turn's,
+    and the next turn or call starts from them. After the command still running, if one is. Raises when it could not
+    be kept: the end logs it, and the live workspace still holds the files."""
+    st = _CALL_SHELL.get(call)
+    try:
+        v = await _vertex_get(call) or rec
+    except Exception:  # noqa: BLE001 — the record the end holds says as much
+        v = rec
+    session_id = str(v.get("session_id") or "")
+    try:
+        if str(v.get("rt_workspace_changed") or "") != "1" or not session_id:
+            return
+        out = {"tenant": str(v.get("tenant") or "")}
+        async with (st["lock"] if st else contextlib.nullcontext()):
+            if st is not None and st["ran"] and st["saved"] == st["ran"]:
+                # every command it ran is in the checkpoint its turn's end took (_realtime_turn_end): kept already
+                return
+            await _checkpoint(session_id, out)
+        if out.get("checkpoint_error") or out.get("checkpoint_skipped_hydrate_failed"):
+            raise RuntimeError(str(out.get("checkpoint_error") or "the workspace was not restored"))
+        print(f"[realtime] the workspace of a call was kept sid={call} session={session_id} "
+              f"bytes={out.get('checkpoint_bytes') or 0}", flush=True)
+    finally:
+        _CALL_SHELL.pop(call, None)
+
+
+async def _realtime_call_open(sid: str) -> bool:
+    """Whether a voice call's plugs credential still opens the plugs server: the call is being placed or is
+    live, and within its limit. One read of the call's record; an unread record opens nothing."""
+    try:
+        v = await _vertex_get(sid)
+    except Exception:  # noqa: BLE001 — unread is not open
+        return False
+    return bool(v) and str(v.get("kind") or "") == realtime_plane.KIND and str(v.get("rt_open")) == "1" \
+        and str(v.get("status") or "") in (realtime_plane.LIVE, "minting") \
+        and realtime_plane.clock() < realtime_plane._f(v.get("rt_deadline"))
+
+
+# What a relayed call's turn keeps of each item the harness recorded. A turn is what was SAID and which tools
+# were called, so it is read in the session's conversation as a text turn is; audio is never kept.
+_REALTIME_TURNS_MAX = 400               # turns of one call (a 30 minute call has far fewer)
+_REALTIME_TEXT_MAX = 20000              # characters of one thing said, one tool's arguments or one tool's answer
+_REALTIME_TURN_STATUS = {"completed": "completed", "incomplete": "incomplete", "failed": "failed"}
+
+
+def _realtime_said(content, kinds: tuple[str, ...]) -> str:
+    if isinstance(content, str):
+        return content[:_REALTIME_TEXT_MAX]
+    return "".join(str(c.get("text") or "") for c in content or []
+                   if isinstance(c, dict) and c.get("type") in kinds)[:_REALTIME_TEXT_MAX]
+
+
+def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
+    """(input, output) of one turn as this gateway's response records hold them: the person's words as input
+    text, the model's as output text, each tool call and its answer. Anything else an item carries is dropped."""
+    said = "".join(_realtime_said(i.get("content"), ("input_text", "text")) for i in turn.get("input") or []
+                   if isinstance(i, dict) and i.get("type", "message") == "message")[:_REALTIME_TEXT_MAX]
+    inp = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": said}]}] if said else []
+    out: list[dict] = []
+    for n, i in enumerate(turn.get("output") or []):
+        if not isinstance(i, dict):
+            continue
+        kind = i.get("type")
+        if kind == "message":
+            text = _realtime_said(i.get("content"), ("output_text", "text"))
+            if text:
+                out.append({"id": f"msg_{rid.removeprefix('resp_')}_{n}", "type": "message", "status": "completed",
+                            "role": "assistant", "content": [{"type": "output_text", "text": text, "annotations": []}]})
+        elif kind == "function_call":
+            args = i.get("arguments")
+            out.append({"type": "function_call", "call_id": str(i.get("call_id") or "")[:200], "name": str(i.get("name") or "")[:200],
+                        "arguments": (args if isinstance(args, str) else json.dumps(args, default=str))[:_REALTIME_TEXT_MAX]})
+        elif kind == "function_call_output":
+            # the tool's own answer, as the call's stream shows it (realtime_plane.answer_of)
+            out.append({"type": "function_call_output", "call_id": str(i.get("call_id") or "")[:200],
+                        "output": realtime_plane.answer_of(i.get("output"))[:_REALTIME_TEXT_MAX]})
+    return inp, out
+
+
+# What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
+# of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
+_REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
+# and what its end kept (_realtime_turn_end), compared too when the record is read
+_REALTIME_TURN_END = ("_files", "_branch_point", "_turn_end_due")
+# (and its branch point, once known: {"_branch_point": point}, which the turn after it that changed no file takes)
+_REALTIME_KEPT: dict[str, tuple[str, dict]] = {}
+_REALTIME_KEPT_MAX = 5000
+# one keeping of a call's turns at a time in this process: the follower's and the hang-up's would otherwise both take
+# a new turn's end, and the second, finding its files already collected, would write the turn without them
+_REALTIME_TURNS_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _realtime_ran_command(out: list[dict]) -> bool:
+    """Whether a call's turn ran a command in its task's sandbox (call_shell's run_command, under whatever server name
+    the harness gives it): the one tool of a call that changes the task's files."""
+    return any(isinstance(i, dict) and i.get("type") == "function_call"
+               and str(i.get("name") or "").rsplit("__", 1)[-1] == call_shell.TOOL for i in out)
+
+
+async def _realtime_inherited_point(prev: str | None, rid: str, session_id: str) -> dict | None:
+    """The branch point of a call's turn that changed no file: the point of the response before it, kept under this
+    turn's id, so a branch from it restores the files as they stood when it ended. None when that response has none
+    (a call's first turn in a new task, a turn after one whose files could not be kept): such a turn is not offered
+    for a branch, rather than given an older point whose files are not the ones it saw."""
+    if not prev:
+        return None
+    known = _REALTIME_KEPT.get(prev, ("", {}))[1]
+    if "_branch_point" in known:
+        point = known["_branch_point"]
+        return {**point, "response_id": rid} if point and point.get("session_id") == session_id else None
+    try:
+        before = await _resp_get(prev)
+        point = await _branch_point_of(prev, before) if before else None
+    except Exception:  # noqa: BLE001 — unread: no point, never a guessed one
+        return None
+    if not point or point.get("session_id") != session_id:
+        return None
+    return {**point, "response_id": rid}
+
+
+async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, out: list[dict],
+                             prev: str | None) -> tuple[list[dict], dict | None]:
+    """What a typed turn's end does, for a call's turn kept for the first time: (the files it produced, its branch point).
+
+    A turn that ran a command ends as a typed turn does: the files it produced are collected (_collect_produced) and
+    the task's workspace committed and kept, its commit the turn's branch point (_checkpoint). After the command still
+    running, if one is (the call's command lock), and only once a command of the call has restored the task's
+    workspace (rt_workspace_changed): a sandbox that never restored it is not kept over the task's files.
+
+    Any other turn changed no file, so nothing is collected or kept for it: its point is the one before it
+    (_realtime_inherited_point). A call's many quick exchanges cost no tarball each."""
+    restored = str(rec.get("rt_workspace_changed") or "") == "1"
+    if _realtime_ran_command(out) and not restored:
+        try:
+            restored = str((await _vertex_get(call) or {}).get("rt_workspace_changed") or "") == "1"
+        except Exception:  # noqa: BLE001 — unread: what the record handed in says
+            pass
+    if not (_realtime_ran_command(out) and restored):
+        return [], await _realtime_inherited_point(prev, rid, session_id)
+    st = _CALL_SHELL.get(call)
+    kept = {"tenant": str(rec.get("tenant") or ""), "backend": realtime_plane.KIND}
+    async with (st["lock"] if st else contextlib.nullcontext()):
+        ran = st["ran"] if st else 0
+        produced = await _collect_produced(session_id, set())
+        await _changed_put(session_id, produced)
+        point = await _checkpoint(session_id, kept, response_id=rid)
+        if st is not None and kept.get("checkpointed") is True:
+            st["saved"] = ran
+    _too_large_saved(produced, kept)
+    if not kept.get("checkpointed"):
+        print(f"[realtime] a call's turn was not checkpointed sid={call} session={session_id} "
+              f"({str(kept.get('checkpoint_error') or 'skipped')[:120]})", flush=True)
+    return produced, point
+
+
+def _realtime_turn_files(out: list[dict], rid: str, files: list[dict]) -> list[dict]:
+    """A call's turn's output with the files its end collected, as a typed turn's answer carries them (complete): a
+    card on its last message for each file attached (one message of their own when the turn ended on a tool step),
+    then a paragraph of its own for any too large to attach (_too_large_note)."""
+    cards = [f for f in files if not f.get("too_large") and f.get("file_id")]
+    big = [f for f in files if f.get("too_large")]
+    out = list(out)
+    base = rid.removeprefix("resp_")
+    if cards:
+        if not (out and out[-1].get("type") == "message"):
+            out.append({"id": f"msg_{base}_files", "type": "message", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "", "annotations": []}]})
+        last = dict(out[-1])
+        parts = [dict(c) for c in last.get("content") or []] or [{"type": "output_text", "text": "", "annotations": []}]
+        parts[-1]["annotations"] = _file_citations(cards, str(parts[-1].get("text") or ""))
+        last["content"] = parts
+        out[-1] = last
+    if big:
+        out.append({"id": f"msg_{base}_note", "type": "message", "status": "completed", "role": "assistant",
+                    "content": [{"type": "output_text", "text": _too_large_note(big), "annotations": []}]})
+    return out
+
+
+async def _realtime_turns(sid: str, rec: dict, responses: list[dict]) -> None:
+    """A relayed call's turns as response records of the session the call belongs to (its record's session_id; a
+    call that is a session of its own, its own), oldest first, so the call reads in the session's conversation as a
+    typed task does: who said what, which tools ran and what they answered, the model and the status.
+
+    Called as each turn completes (the call's follower) and once more when the call ends, with every final turn
+    the harness has recorded so far. A turn's id is derived from the call and the harness's id for it
+    (realtime_plane.turn_id), so a turn written again is the same response, and one whose record already says the
+    same is not written at all. The first turn follows the session's last response before the call, and each the
+    one before it. A turn with nothing said and nothing called is not a turn of the conversation. Raises when a
+    record cannot be written: the caller logs it, and the call stays ended and metered.
+
+    Each turn, the first time it is kept, ends as a typed turn does (_realtime_turn_end): the files it produced are
+    its file cards, and it can be branched from."""
+    async with backing.keyed_lock(_REALTIME_TURNS_LOCKS, sid):
+        await _realtime_turns_kept(sid, rec, responses)
+
+
+async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> None:
+    session_id = str(rec.get("session_id") or sid)
+    org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
+    at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
+    turns = [t for t in (responses or [])[:_REALTIME_TURNS_MAX] if isinstance(t, dict)]
+    notice = str(rec.get("rt_notice") or "")
+    if notice:
+        # the call's note (the skills it left out, and why) opens its thread, as the call's stream opens with it
+        # (realtime_plane.CallStream.opening): one message under the call's own id for it, said before any turn
+        turns.insert(0, {"id": realtime_plane.NOTICE_TURN, "status": "completed", "created_at": at, "input": [],
+                         "output": [{"type": "message", "role": "assistant",
+                                     "content": [{"type": "output_text", "text": notice}]}], "usage": None,
+                         "model": model, "_notice": True})
+    for turn in turns:
+        rid = realtime_plane.turn_id(sid, str(turn.get("id") or ""))
+        inp, out = _realtime_turn_items(turn, rid)
+        if not inp and not out:
+            continue
+        try:
+            born = float(turn.get("created_at") or 0)
+        except (TypeError, ValueError):
+            born = 0.0
+        at = max(born, at + 0.001)                      # in the order they were said, whatever the harness's clock says
+        usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else None
+        # a turn cut off by the caller or by the hang-up is cancelled, as the harness says; one it never closed too
+        status = _REALTIME_TURN_STATUS.get(str(turn.get("status") or ""), "cancelled")
+        stored = {"id": rid, "object": "response", "created_at": int(at), "status": status, "error": None,
+                  "served_model": str(turn.get("model") or "") or model or None, "reasoning": None,
+                  "incomplete_details": None, "previous_response_id": prev, "model": model, "store": True, "output": out,
+                  # the provider's own count for the turn, or none: never a zero it did not report
+                  "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}
+                            if usage else None),
+                  "metadata": {"session_id": session_id, "realtime": True, "call_id": sid,
+                               "realtime_turn": str(turn.get("id") or "")[:80],
+                               # the voice the call spoke in (its record's)
+                               **({"voice": str(rec["rt_voice"])} if rec.get("rt_voice") else {}),
+                               **({"notice": True} if turn.get("_notice") else {})},
+                  "_session_id": session_id, "_org": org, "_member": member, "_input": inp, "_backend": realtime_plane.KIND,
+                  "_realtime": True, "_created_ms": int(at * 1000)}
+        sig = hashlib.sha256(json.dumps([stored[k] for k in _REALTIME_TURN_SAME], default=str).encode()).hexdigest()
+        if _REALTIME_KEPT.get(rid, ("",))[0] == sig:
+            prev = rid                                  # kept by this process as it is now: nothing to read or write
+            continue
+        try:
+            had, unread = await _resp_get(rid, strict=True), False
+        except Exception:  # noqa: BLE001 — unread: written again, which changes nothing
+            had, unread = None, True
+        # Its end, as a typed turn's (_realtime_turn_end): taken once, the first time the turn is kept, and carried by
+        # every later write of it (words said late). A turn whose record could not be read is written as due, and its
+        # end taken once it can be; one kept before turns kept an end is left as it was.
+        if isinstance(had, dict) and "_branch_point" in had:
+            end = {"_files": had.get("_files") or [], "_branch_point": had["_branch_point"]}
+        elif unread:
+            end = {"_turn_end_due": True}
+        elif had is None or had.get("_turn_end_due"):
+            files, point = await _realtime_turn_end(sid, rec, session_id, rid, out, prev)
+            end = {"_files": files, "_branch_point": point}
+        else:
+            end = {}
+        if end.get("_files"):
+            stored["output"] = _realtime_turn_files(out, rid, end["_files"])
+        stored.update(end)
+        if isinstance(had, dict) and all(had.get(k) == stored.get(k) for k in _REALTIME_TURN_SAME + _REALTIME_TURN_END):
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
+            prev = rid
+            continue
+        # when it ended: the first time it was kept final, which a later write of the same turn keeps
+        stored["_completed_at"] = (had.get("_completed_at") if isinstance(had, dict) and had.get("status") == status
+                                   and had.get("_completed_at") else time.time())
+        _resp_cache_forget(rid)
+        if not await _blob_put(f"responses/{rid}.json", json.dumps(stored, default=str).encode(), kb=RESP_BLOB_KB):
+            raise RuntimeError("a turn's record was refused")
+        await _vg_upsert("HarnessResponse", rid, {"org": org, "session_id": session_id, "previous_response_id": prev or "",
+                                                  "status": status, "created_at": str(at), "store": "1"}, raise_on_fail=True)
+        if not end.get("_turn_end_due"):
+            # (one still due is read again at the next keeping)
+            _REALTIME_KEPT[rid] = (sig, {"_branch_point": end["_branch_point"]} if "_branch_point" in end else {})
+        while len(_REALTIME_KEPT) > _REALTIME_KEPT_MAX:
+            _REALTIME_KEPT.pop(next(iter(_REALTIME_KEPT)))
+        prev = rid
+
+
+_REALTIME_AZURE = realtime_plane.AzureRealtime(lambda: _integrations_doc(), sign_in=lambda conn: _entra_token(conn))
+# A call on a Gemini Live model is minted on the instance's Google AI Studio connection (an ephemeral token per
+# connection of the call); the harness relays it like any other. The connection is the one the model map routes the
+# model to, as for a typed turn on the same setup.
+async def _realtime_route_of(model: str) -> str:
+    return str((await _effective_model_map()).get(model) or "")
+
+
+_REALTIME_GEMINI = realtime_plane.GeminiRealtime(lambda: _integrations_doc(), routed=lambda m: _realtime_route_of(m))
+if realtime_plane.PROVIDER not in ("azure", "harness"):
+    print(f"[realtime] HR_REALTIME_PROVIDER is {realtime_plane.PROVIDER!r}, which is neither azure nor harness: "
+          "calls are relayed by the harness", flush=True)
+# The harness relays every call; AzureRealtime is what it asks for a provider credential per connection. Set to
+# "azure", the instance keeps the direct provider, which places no call of a realtime setup (NEEDS_HARNESS).
+REALTIME = realtime_plane.Service(
+    _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
+    realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
+                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI),
+    realtime_plane.Ports(
+        plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
+        card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",
+        reach=lambda *a: _realtime_reach(*a), usage=lambda *a, **k: _report_usage(*a, **k),
+        lock=lambda *a: _realtime_lock(*a), unlock=lambda *a: _realtime_unlock(*a),
+        live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
+        servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
+        spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
+        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a)))
+_REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
+
+
+def _realtime_spawn(coro) -> None:
+    """Run a call's follower beside the request that placed it (realtime_plane.Service.follow)."""
+    t = asyncio.get_running_loop().create_task(coro)
+    _REALTIME_TASKS.add(t)
+    t.add_done_callback(_REALTIME_TASKS.discard)
+
+
+async def _realtime_caller(request: Request) -> dict:
+    """The caller of a voice call (_principal, as a turn's), on an instance that serves them."""
+    p = await _principal(request)
+    if not p.get("org"):
+        raise HTTPException(400, "no org resolved for this principal")
+    if not realtime_plane.enabled():
+        raise uhp_error(403, "realtime_not_enabled", realtime_plane.NOT_OPEN)
+    return p
+
+
+_TURN_RUNNING = ("running", "starting", "queued")
+
+
+async def _realtime_typed_turn(sid: str, prompt: str) -> str:
+    """A typed turn on a Realtime setup's session, which calls may share: refused while a call is live on it (one
+    thing talks to the model at a time), and given what was said in its calls since its last typed turn. The base
+    replays a session from its own record (runner/realtime_driver.py), which holds typed turns only, so without
+    this a question typed after a call would be asked of a model that never heard the call."""
+    v = await _vertex_get(sid) or {}
+    if not str(v.get("rt_call") or ""):
+        return prompt
+    if await REALTIME.live_call(v):
+        raise uhp_error(409, "session_busy", "A call is live on this task. Type once it has ended.",
+                        "metadata.session_id")
+    turns = (await _session_turns_data(sid)).get("turns") or []
+    spoken: list[dict] = []
+    for t in reversed(turns):
+        if not t.get("realtime"):
+            break
+        spoken.append(t)
+    return _history_prompt(list(reversed(spoken)), prompt) if spoken else prompt
+
+
+async def _realtime_context(sid: str) -> tuple[str, str | None]:
+    """What was said in a session before a call that continues it, as the block a follow-up on a base that cannot
+    resume reads (_history_prompt), and its last response: the call's first turn follows it."""
+    data = await _session_turns_data(sid, strict=True)
+    block = _history_prompt(data.get("turns") or [], "", max_bytes=realtime_plane.CONTEXT_MAX)
+    return block.strip(), (str(data.get("last_response_id") or "") or None)
+
+
+async def _realtime_call_model(asked: str | None, org: str) -> str:
+    """The model a call asked for, checked before anything is made for it: one a call can be placed on
+    (realtime_plane.PRICES) and one the realtime base offers here as available, in the view every model picker reads
+    (GET /v1/models, _harness_models_view): a connection this instance has serves it. Anything else is 422
+    `model_unavailable` naming `model`, as a typed turn's model nothing serves is. "" when the call asked for none:
+    the setup's own model then (realtime_plane.call_model)."""
+    m = str(asked or "").strip()
+    if not m:
+        return ""
+    kind = realtime_plane.KIND
+    offered = m in realtime_plane.PRICES and any(
+        x.get("id") == m and x.get("available")
+        for x in (await _harness_models_view({}, kind, await _servable_models(org, kind))).get("models") or [])
+    if not offered:
+        raise uhp_error(422, "model_unavailable", realtime_plane.model_unavailable(m), "model")
+    return m
+
+
+@app.post("/v1/harnesses/{harness_id}/realtime/sessions", status_code=201, include_in_schema=False)
+async def realtime_session_create(harness_id: str, request: Request,
+                                  body: realtime_plane.SessionBody | None = None) -> dict:
+    """A voice call on a Realtime setup, checked as a turn on it is: the harness the caller's organization's, not
+    deleted, and in a workspace the caller reaches (_harness_in_reach, _turn_harness_owned). A built-in base has
+    no record, so no call; a setup on another base takes none (409 realtime_base_only).
+
+    The call is a task of the setup. With no session_id it is a new one, listed at once while the call runs; with
+    the id of one of the setup's sessions, the call continues it, starting from what was said in it. A session
+    with a call already live, or a typed turn running, is busy (409 session_busy). With `branch_from`, a reply in
+    one of the setup's tasks, the call is placed in a new task branched from that reply, made as a typed branch is
+    (the files as they stood when it ended, the conversation up to it), and starts from what was said up to it; a
+    reply that cannot be branched is 409 branch_unavailable, and a call that does not start leaves no branch.
+
+    `model` puts this call on one of the realtime base's models this instance serves (_realtime_call_model), so
+    each call of a task may run on its own, as each typed turn may; without it, the setup's own. A call continuing
+    a task on another model than the task's last call starts from what was said in it all the same: the
+    conversation reaches the model as the call's instructions, whatever model said it.
+
+    `voice` is one of that model's voices (realtime_plane.voices: OpenAI's or Gemini Live's, by the vendor's names,
+    GET /v1/models lists them), checked with the model before anything is made: any other is 422
+    `voice_unavailable` naming `voice`. Without it, the setup's own voice where the model has it, else the model's
+    default (realtime_plane.voice_of).
+
+    `languages`, the caller's as their device lists them, are a hint for Gemini Live's transcript of what they say
+    (realtime_plane.call_languages): the first 8 are kept, and a code that is not one is 422 `invalid_input` naming
+    `languages`, before anything is made."""
+    body = body or realtime_plane.SessionBody()
+    p = await _realtime_caller(request)
+    hv = await _harness_in_reach(p, harness_id)
+    _turn_harness_owned(p, hv)
+    if _backend_of_harness(hv) != realtime_plane.KIND:
+        raise uhp_error(409, "realtime_base_only", realtime_plane.BASE_ONLY, "harness_id")
+    if not REALTIME.relays():
+        raise uhp_error(503, "realtime_needs_harness", realtime_plane.NEEDS_HARNESS)
+    org, member = str(p.get("org") or ""), str(p.get("member") or "")
+    # the model first, then its voice: a call refused for either makes no task and takes no lock
+    body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
+    body = body.model_copy(update={"voice": realtime_plane.voice_of(
+        body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
+    # the caller's languages, checked as the voice is: a call refused for one makes no task and takes no lock
+    body = body.model_copy(update={"languages": realtime_plane.call_languages(body.languages) or None})
+    asked = str(body.session_id or "").strip()
+    branch_from = str(body.branch_from or "").strip()
+    if asked and branch_from:
+        raise uhp_error(422, "invalid_input", "A call goes on in a task (session_id) or branches from a reply "
+                                              "(branch_from), not both.", "branch_from")
+    # a branch from a reply is checked as a typed branch is (_branch_source), before anything is made
+    branch = await _branch_source(branch_from, org, harness_id, p) if branch_from else None
+    context, prev, fresh = "", None, not asked and branch is None
+    if asked:
+        _org, v = await _owned_session(request, asked)
+        if str(v.get("harness_id") or "") != harness_id:
+            raise uhp_error(404, "session_not_found", "No session of this setup with that id.", "session_id")
+        sid = asked
+    elif branch is not None:
+        sid, v = "hsess" + uuid.uuid4().hex, {}
+    else:
+        sid, _ = await _resp_resolve_session(org, member, None, realtime_plane.KIND, harness_id=harness_id,
+                                             harness_name=str(hv.get("name") or ""),
+                                             workspace=str(p.get("workspace") or ""), caller=p)
+        v = await _vertex_get(sid) or {}
+    claim = f"realtime-session::{sid}"
+    if not await _realtime_lock(claim, 60):
+        raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+    made = False
+    try:
+        if branch is not None:
+            # the new task, made as a typed branch makes it (_branch_prepare): the files restored from the reply's
+            # point and the conversation up to it imported; the call then goes on from what was said in it
+            async with _turn_slot(org, sid, heartbeat=False):
+                await _branch_prepare(branch, sid, org, member, realtime_plane.KIND, harness_id,
+                                      str(hv.get("name") or ""), branch["workspace"], p, time.time(), True)
+            made = True
+            v = await _vertex_get(sid) or {}
+            context, prev = await _realtime_context(sid)
+        elif not fresh:
+            v = await _vertex_get(sid) or v
+            if await REALTIME.live_call(v):
+                raise uhp_error(409, "session_busy", realtime_plane.CALL_BUSY, "session_id")
+            if {str(v.get("status") or ""), str(v.get("turn_status") or "")} & set(_TURN_RUNNING):
+                raise uhp_error(409, "session_busy", realtime_plane.TURN_BUSY, "session_id")
+            context, prev = await _realtime_context(sid)
+        out = await REALTIME.create(p, harness_id, hv, body, acting_for=member[:200], session_id=sid,
+                                    context=context, prev=prev, workspace=str(v.get("workspace") or ""))
+    except BaseException:
+        if fresh:
+            # a new task the call never started in holds nothing: it is not left in the lists as an empty one
+            await _vertex_upsert(sid, {"status": "failed", "end_reason": "call not started"})
+        elif made:
+            # nor a branch it never started in (placed again, the call makes it again): removed as a deleted task is
+            with contextlib.suppress(Exception):
+                await _vertex_upsert(sid, {"status": "deleted", "deleted_at": str(_now_ms())})
+                await _session_purge(sid, await _vertex_get(sid))
+        raise
+    finally:
+        await _realtime_unlock(claim)
+    return {**out, "continued": not fresh}
+
+
+@app.get("/v1/sessions/{sid}/events", include_in_schema=False)
+async def session_events(sid: str, request: Request):
+    """A session's call as it happens (SSE), read as the session's other reads are (_owned_session). While a call
+    is live on the session: the call from its first event, as the same Responses events a streamed text turn
+    sends, one turn after another, with what the caller said as realtime.input_transcript.done, ending with
+    realtime.session.ended (realtime_plane.CallStream). With no call live: realtime.session.ended at once.
+    A comment line every 15 s keeps a quiet call's stream open."""
+    p = await _principal(request)
+    _org, v = await _owned_session(request, sid)
+    gen = REALTIME.stream(p, sid, v)
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:
+        try:
+            async for ev in gen:
+                await q.put(ev)
+        except Exception as e:  # noqa: BLE001 — the stream ends; a client opens it again
+            print(f"[realtime] a session's events stopped sid={sid}: {type(e).__name__}", flush=True)
+        finally:
+            await q.put(None)
+
+    async def body():
+        task = asyncio.create_task(pump())
+        try:
+            yield ": connected\n\n"
+            while True:
+                try:
+                    ev = await asyncio.wait_for(q.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                if ev is None:
+                    return
+                yield f"data: {json.dumps(ev, default=str)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(body(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+
+
+@app.post("/v1/realtime/sessions/{sid}/tool-calls", include_in_schema=False)
+async def realtime_tool_call(sid: str, body: realtime_plane.ToolCallBody, request: Request) -> dict:
+    p = await _realtime_caller(request)
+    await _owned_session(request, sid)                     # the gateway's own rule for a session named by id
+    return await REALTIME.tool_call(p, sid, body)          # and the call's own checks: realtime_plane.Service._own
+
+
+@app.post("/v1/realtime/sessions/{sid}/end", include_in_schema=False)
+async def realtime_session_end(sid: str, request: Request) -> dict:
+    p = await _principal(request)        # no switch check: a call that started is always ended and metered
+    if not p.get("org"):
+        raise HTTPException(400, "no org resolved for this principal")
+    await _owned_session(request, sid)
+    return await REALTIME.end(p, sid)
+
+
+@app.post("/v1/realtime/upstream", include_in_schema=False)
+async def realtime_upstream(request: Request) -> dict:
+    """A provider credential for one connection of a relayed call, asked by the harness that carries it. The
+    caller is nobody's sign-in or API key: it is the holder of the token this gateway made for that one call
+    when it placed it (_mint_realtime_upstream), and the token names the call, so the path does not. No switch
+    check, as on the end: a call that started goes on."""
+    sid = _verify_realtime_upstream(_broker_token(request))
+    if not sid:
+        raise uhp_error(401, "invalid_credential", "The credential is not valid for a call.")
+    return await REALTIME.upstream(sid)
+
+
+@app.on_event("startup")
+async def _start_realtime_sweep() -> None:
+    """The sweep runs whatever the switch says: a call placed before the switch went off is still ended and
+    metered. With no call open it reads the open calls, takes no lock and asks no provider or harness anything."""
+    _spawn_forever("realtime-sweep", REALTIME.sweep_forever)

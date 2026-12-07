@@ -42,12 +42,24 @@ jest.mock('@/components/hrui/setup/TaskRail', () => {
 });
 jest.mock('@/components/hrui/setup/parts', () => ({
   useMedia: jest.requireActual('@/components/hrui/setup/parts').useMedia,
+  tabOf: jest.requireActual('@/components/hrui/setup/parts').tabOf,
   useSideOff: () => [false, () => {}],
-  AgentHead: ({ onTab }: { onTab: (t: 'tasks' | 'settings') => void }) => (
+  AgentHead: ({ onTab }: { onTab: (t: 'tasks' | 'settings' | 'publish') => void }) => (
     <header><button type="button" id="tab-tasks" onClick={() => onTab('tasks')}>Tasks</button>
-      <button type="button" id="tab-settings" onClick={() => onTab('settings')}>Settings</button></header>
+      <button type="button" id="tab-settings" onClick={() => onTab('settings')}>Settings</button>
+      <button type="button" id="tab-publish" onClick={() => onTab('publish')}>Publish</button></header>
   ),
   StackPanel: () => null,
+}));
+// Publish's own rows are tested beside it (setup/Publish.test.tsx): here, the open row it is handed and the address it writes
+jest.mock('@/components/hrui/setup/Publish', () => ({
+  channelOf: jest.requireActual('@/components/hrui/setup/Publish').channelOf,
+  PublishPage: ({ ch, onCh }: { ch: string | null; onCh: (c: string | null) => void }) => (
+    <div id="publish" data-ch={ch ?? ''}>
+      <button type="button" id="pb-slack" onClick={() => onCh('slack')}>Slack</button>
+      <button type="button" id="pb-back" onClick={() => onCh(null)}>Publish</button>
+    </div>
+  ),
 }));
 jest.mock('@/components/hrui/setup/Playground', () => ({ Playground: () => null }));
 jest.mock('@/components/hrui/setup/SetupSettings', () => ({ SetupSettings: () => <div id="settings" /> }));
@@ -72,6 +84,12 @@ jest.mock('@/components/hrui/start/seed', () => ({ seededSetup: () => null }));
 jest.mock('@/components/hrui/start/buildStack', () => ({ useBuildStack: () => ({ r: null, now: null, drops: null }) }));
 jest.mock('@/components/hrui/start/replay', () => ({ useRecordedRunState: () => ({ run: null, failed: false, retry: () => {} }) }));
 jest.mock('@/components/hrui/toast', () => ({ toast: jest.fn() }));
+// the console in the Default Workspace, where every setup here is (the page compares the setup's with it)
+jest.mock('@/lib/workspace', () => ({
+  ...jest.requireActual('@/lib/workspace'),
+  useWorkspace: () => ({ known: true, defaultId: 'default', current: { id: 'default', name: 'Default Workspace', description: '', site: '' },
+    workspaces: [{ id: 'default', name: 'Default Workspace', description: '', site: '' }], setCurrent: () => {} }),
+}));
 
 import SetupPage from './page';
 
@@ -160,4 +178,31 @@ test('a page opened at a phone’s width starts on the list, and only a pick ope
   expect(narrowShows()).toBe('list');
   await click('row-t2');
   expect(narrowShows()).toBe('task');
+});
+
+// Publish: ?tab=publish opens it, ?ch= names its open row (none: its rail on a phone, Your app beside it), and a row
+// opened or the back to the rail writes the address
+test('the Publish tab and its open row are in the address', async () => {
+  await open(1440);
+  await click('tab-publish');
+  expect(search).toBe('tab=publish');
+  expect(document.getElementById('publish')?.dataset.ch).toBe('');
+  expect(document.querySelector('.tk-split')).toBeNull();                 // no task list beside it
+  await click('pb-slack');
+  expect(replace).toHaveBeenLastCalledWith('/studio/h1?tab=publish&ch=slack', { scroll: false });
+  expect(document.getElementById('publish')?.dataset.ch).toBe('slack');
+  await click('pb-back');
+  expect(replace).toHaveBeenLastCalledWith('/studio/h1?tab=publish', { scroll: false });
+  expect(document.getElementById('publish')?.dataset.ch).toBe('');
+});
+
+test('an address naming a row opens it; one naming no row of this console opens none', async () => {
+  await open(390, 'tab=publish&ch=whatsapp');
+  expect(document.getElementById('publish')?.dataset.ch).toBe('whatsapp');
+  act(() => root.unmount()); root = createRoot(el);
+  await open(390, 'tab=publish&ch=app');
+  expect(document.getElementById('publish')?.dataset.ch).toBe('app');
+  act(() => root.unmount()); root = createRoot(el);
+  await open(390, 'tab=publish&ch=shop');
+  expect(document.getElementById('publish')?.dataset.ch).toBe('');
 });

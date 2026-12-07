@@ -41,6 +41,33 @@ def test_source_files_round_trip_and_the_tree_counts_them(store):
     assert {e["path"] for e in E.tree("henv_a")} == {"assets", "assets/brand", "config.yaml"}
 
 
+@pytest.mark.parametrize("change,path,detail", [
+    ("write", "a/b.txt", "a file is at `a`, so `a/b.txt` cannot be made"),
+    ("write", "a/b/c.txt", "a file is at `a`, so `a/b/c.txt` cannot be made"),
+    ("mkdir", "a", "a file is at `a`"),
+    ("mkdir", "a/b", "a file is at `a`, so `a/b` cannot be made"),
+])
+def test_source_change_refuses_a_file_in_the_needed_path_without_changing_source(store, change, path, detail):
+    env_id = "henv_file_conflict"
+    E.write_file(env_id, "a", b"kept bytes")
+    src = E.source_dir(env_id)
+    key = str(src)
+    paths_before = [entry["path"] for entry in E.tree(env_id)]
+    bytes_before = (src / "a").read_bytes()
+    total_before = E._source_totals[key]
+
+    with pytest.raises(HTTPException) as exc:
+        if change == "write":
+            E.write_file(env_id, path, b"new")
+        else:
+            E.make_dir(env_id, path)
+
+    assert exc.value.status_code == 400 and exc.value.detail == detail
+    assert [entry["path"] for entry in E.tree(env_id)] == paths_before
+    assert (src / "a").read_bytes() == bytes_before
+    assert E._source_totals[key] == total_before
+
+
 def test_a_path_out_of_the_source_is_refused(store):
     E.write_file("henv_a", "ok.txt", b"x")
     for bad in ("../x", "/etc/passwd", "a/../../x", ".", ""):
@@ -108,6 +135,270 @@ def test_import_keeps_a_single_file_with_or_without_a_wrapping_directory(
     assert E.source_stat("henv_single") == {"count": 1, "bytes": len(data)}
     assert E.read_file("henv_single", "new.txt")[0] == data
     assert {e["path"] for e in E.tree("henv_single")} == {"new.txt"}
+
+
+def test_failed_archive_import_preserves_existing_source(store, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    E.write_file("henv_keep", "scripts/render.py", b"print('keep')\n")
+    os.chmod(E.source_dir("henv_keep") / "scripts" / "render.py", 0o755)
+    E.write_file("henv_keep", "config.yaml", b"a: 1\n")
+
+    bad_txt = tmp_path / "bad.txt"
+    bad_txt.write_bytes(b"not an archive\n")
+
+    corrupt_zip = tmp_path / "corrupt.zip"
+    with zipfile.ZipFile(corrupt_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("good.txt", b"first\n")
+        zf.writestr("broken.txt", b"hello world " * 10)
+    zraw = bytearray(corrupt_zip.read_bytes())
+    zraw[zraw.find(b"hello world")] ^= 0xFF
+    corrupt_zip.write_bytes(bytes(zraw))
+    assert zipfile.is_zipfile(corrupt_zip)
+
+    trunc_tar = tmp_path / "trunc.tar.gz"
+    with tarfile.open(trunc_tar, "w:gz") as tf:
+        for i in range(5):
+            payload = (f"file {i} " * 200).encode()
+            ti = tarfile.TarInfo(f"f{i}.txt")
+            ti.size = len(payload)
+            tf.addfile(ti, io.BytesIO(payload))
+    traw = trunc_tar.read_bytes()
+    trunc_tar.write_bytes(traw[:len(traw) // 2])
+    assert tarfile.is_tarfile(trunc_tar)
+
+    conflict_zip = tmp_path / "conflict.zip"
+    with zipfile.ZipFile(conflict_zip, "w") as zf:
+        zf.writestr("other.txt", b"ok\n")
+        zf.writestr("foo", b"as file\n")
+        zf.writestr("foo/bar.txt", b"nested\n")
+
+    for bad_path in (bad_txt, corrupt_zip, trunc_tar, conflict_zip):
+        with pytest.raises(HTTPException) as exc:
+            E.import_archive("henv_keep", str(bad_path), replace=True)
+        assert exc.value.status_code == 400, bad_path.name
+        assert E.source_stat("henv_keep") == {"count": 2, "bytes": 19}, bad_path.name
+        assert E.read_file("henv_keep", "scripts/render.py")[0] == b"print('keep')\n"
+        assert os.stat(E.source_dir("henv_keep") / "scripts" / "render.py").st_mode & 0o111
+
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_keep", str(corrupt_zip), replace=False)
+    assert exc.value.status_code == 400
+    assert not (E.source_dir("henv_keep") / "good.txt").exists()
+
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_never", str(bad_txt), replace=True)
+    assert exc.value.status_code == 400
+    assert not E.env_dir("henv_never").exists()
+
+    app = FastAPI()
+    app.include_router(E.router)
+    resp = TestClient(app).post("/environments/henv_keep/import", params={"replace": 1}, content=b"not an archive")
+    assert resp.status_code == 400
+    assert E.source_stat("henv_keep") == {"count": 2, "bytes": 19}
+
+
+def test_an_archive_that_unpacks_past_the_caps_is_refused_and_leaves_nothing(store, tmp_path, monkeypatch):
+    """A small upload can unpack to a full disk (a zip of zeros is about 1000:1), and staging is under
+    /tmp, every organization's disk on a shared runner. The bytes are counted as they are written,
+    never taken from the archive's own size fields, and the entries are counted before any is."""
+    import tempfile
+
+    stage_root = tmp_path / "tmp"
+    stage_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(stage_root))
+    monkeypatch.setattr(E, "ARCHIVE_MAX_BYTES", 10_000)
+    monkeypatch.setattr(E, "ARCHIVE_MAX_MEMBERS", 5)
+    E.write_file("henv_cap", "keep.txt", b"keep\n")
+
+    zbomb = tmp_path / "zeros.zip"
+    with zipfile.ZipFile(zbomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.txt", b"ok\n")
+        zf.writestr("zeros.bin", b"\0" * 50_000)
+    tbomb = tmp_path / "zeros.tar.gz"
+    with tarfile.open(tbomb, "w:gz") as tf:
+        for name, size in (("a.txt", 3), ("b.bin", 6_000), ("c.bin", 6_000)):   # past the cap only together
+            ti = tarfile.TarInfo(name)
+            ti.size = size
+            tf.addfile(ti, io.BytesIO(b"\0" * size))
+    many_zip = tmp_path / "many.zip"
+    with zipfile.ZipFile(many_zip, "w") as zf:
+        for i in range(6):
+            zf.writestr(f"f{i}.txt", b"x")
+    many_tar = tmp_path / "many.tar"
+    with tarfile.open(many_tar, "w") as tf:
+        for i in range(6):
+            ti = tarfile.TarInfo(f"f{i}.txt")
+            ti.size = 1
+            tf.addfile(ti, io.BytesIO(b"x"))
+
+    for bad, says in ((zbomb, "unpacks to more than 10000 bytes"), (tbomb, "unpacks to more than 10000 bytes"),
+                      (many_zip, "more than 5 entries"), (many_tar, "more than 5 entries")):
+        for replace in (True, False):
+            with pytest.raises(HTTPException) as exc:
+                E.import_archive("henv_cap", str(bad), replace=replace)
+            assert exc.value.status_code == 413 and says in exc.value.detail, (bad.name, exc.value.detail)
+            assert E.source_stat("henv_cap") == {"count": 1, "bytes": 5}, bad.name
+            assert list(stage_root.iterdir()) == [], bad.name
+
+    ok = tmp_path / "five.zip"
+    with zipfile.ZipFile(ok, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for i in range(5):
+            zf.writestr(f"f{i}.txt", b"\0" * 2_000)                   # exactly at both caps
+    assert E.import_archive("henv_cap", str(ok), replace=True)["written"] == 5
+    assert list(stage_root.iterdir()) == []
+
+
+def test_archive_import_refuses_escape_symlink_and_preserves_merge_modes(store, tmp_path):
+    E.write_file("henv_sym", "keep.txt", b"ok\n")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.symlink(outside, E.source_dir("henv_sym") / "linkdir")
+
+    escape_zip = tmp_path / "escape.zip"
+    with zipfile.ZipFile(escape_zip, "w") as zf:
+        zf.writestr("a.txt", b"partial\n")
+        zf.writestr("linkdir/pwn.txt", b"escape\n")
+
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_sym", str(escape_zip), replace=False)
+    assert exc.value.status_code == 400
+    assert not (outside / "pwn.txt").exists()
+    assert not (E.source_dir("henv_sym") / "a.txt").exists()
+
+    E.write_file("henv_merge", "existing.txt", b"keep\n")
+    merge_tar = tmp_path / "merge.tar.gz"
+    with tarfile.open(merge_tar, "w:gz") as tf:
+        for name, data, mode in (("bin/run.sh", b"#!/bin/sh\necho ok\n", 0o755), ("note.txt", b"hi\n", 0o644)):
+            ti = tarfile.TarInfo(name)
+            ti.size = len(data)
+            ti.mode = mode
+            tf.addfile(ti, io.BytesIO(data))
+
+    E.import_archive("henv_merge", str(merge_tar), replace=False)
+    src = E.source_dir("henv_merge")
+    assert (src / "existing.txt").read_bytes() == b"keep\n"
+    assert os.stat(src / "bin" / "run.sh").st_mode & 0o111
+    assert not (os.stat(src / "note.txt").st_mode & 0o111)
+    assert oct(os.stat(src).st_mode & 0o777) == "0o700"
+
+
+@pytest.mark.parametrize("kind", ["archive", "git"])
+@pytest.mark.parametrize("existing, staged, conflict", [
+    ({"a": b"keep\n"}, {"new.txt": b"new\n", "a/inner": b"inner\n"}, "a"),
+    ({"d/keep.txt": b"keep\n"}, {"first.txt": b"first\n", "d": b"file\n"}, "d"),
+    ({"a/b": b"keep\n"}, {"new.txt": b"new\n", "a/b/c": b"deep\n"}, "a/b"),
+])
+def test_merge_import_refuses_kind_conflicts_before_writing(
+    store, tmp_path, monkeypatch, kind, existing, staged, conflict,
+):
+    env_id = "henv_conflict"
+    for name, data in existing.items():
+        E.write_file(env_id, name, data)
+    before = [(e["path"], e["dir"]) for e in E.tree(env_id)]
+
+    if kind == "archive":
+        upload = tmp_path / "conflict.zip"
+        with zipfile.ZipFile(upload, "w") as zf:
+            for name, data in staged.items():
+                zf.writestr(name, data)
+        invoke = lambda replace=False: E.import_archive(env_id, str(upload), replace=replace)
+    else:
+        def fake_clone(cmd, **kw):
+            repo = pathlib.Path(cmd[-1])
+            (repo / ".git").mkdir(parents=True)
+            for name, data in staged.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        monkeypatch.setattr(E, "_fetch_repo", fake_clone)
+        invoke = lambda replace=False: E.import_git(env_id, "https://example.com/repo.git", replace=replace)
+
+    with pytest.raises(HTTPException) as exc:
+        invoke()
+    assert exc.value.status_code == 400 and conflict in exc.value.detail
+    assert [(e["path"], e["dir"]) for e in E.tree(env_id)] == before
+    for name, data in existing.items():
+        assert E.read_file(env_id, name)[0] == data
+
+    invoke(replace=True)
+    assert {e["path"] for e in E.tree(env_id) if not e["dir"]} == set(staged)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="backslashes are POSIX file-name characters")
+def test_copy_without_links_keeps_a_root_file_backslash_literal(tmp_path):
+    stage = tmp_path / "stage"
+    dst = tmp_path / "dst"
+    stage.mkdir()
+    dst.mkdir()
+    (stage / "a\\b").write_bytes(b"new\n")
+    (dst / "a\\b").write_bytes(b"old\n")
+    (dst / "a" / "b").mkdir(parents=True)
+
+    E._copy_without_links(str(stage), dst)
+
+    assert (dst / "a\\b").read_bytes() == b"new\n"
+    assert (dst / "a" / "b").is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="backslashes are POSIX file-name characters")
+def test_copy_without_links_checks_the_normalized_staged_directory_path(tmp_path):
+    stage = tmp_path / "stage"
+    dst = tmp_path / "dst"
+    (stage / "x\\y").mkdir(parents=True)
+    (stage / "first.txt").write_bytes(b"first\n")
+    (stage / "x\\y" / "f").write_bytes(b"new\n")
+    (dst / "x" / "y" / "f").mkdir(parents=True)
+
+    with pytest.raises(HTTPException) as exc:
+        E._copy_without_links(str(stage), dst)
+
+    assert exc.value.status_code == 400
+    assert "x\\y/f" in exc.value.detail
+    assert not (dst / "first.txt").exists()
+
+
+def test_import_conflict_detail_is_utf8_encodable_for_surrogate_names():
+    detail = E._import_conflict_detail("bad-\udcff-name")
+
+    assert detail == r"the import conflicts with existing path bad-\udcff-name"
+    assert detail.encode("utf-8")
+
+
+def test_merge_import_preserves_existing_destination_symlink_behaviour(store, tmp_path):
+    E.write_file("henv_links", "real/keep.txt", b"keep\n")
+    E.write_file("henv_links", "target.txt", b"target\n")
+    src = E.source_dir("henv_links")
+    os.symlink("real", src / "linked-dir")
+    os.symlink("target.txt", src / "linked-file")
+    upload = tmp_path / "links.zip"
+    with zipfile.ZipFile(upload, "w") as zf:
+        zf.writestr("linked-dir/new.txt", b"through directory link\n")
+        zf.writestr("linked-file", b"replacement\n")
+
+    E.import_archive("henv_links", str(upload))
+    assert (src / "real" / "new.txt").read_bytes() == b"through directory link\n"
+    assert not (src / "linked-file").is_symlink()
+    assert (src / "linked-file").read_bytes() == b"replacement\n"
+    assert (src / "target.txt").read_bytes() == b"target\n"
+
+
+def test_merge_import_refuses_directory_over_link_to_file(store, tmp_path):
+    E.write_file("henv_link_conflict", "target.txt", b"target\n")
+    src = E.source_dir("henv_link_conflict")
+    os.symlink("target.txt", src / "linked-dir")
+    upload = tmp_path / "link-conflict.zip"
+    with zipfile.ZipFile(upload, "w") as zf:
+        zf.writestr("other.txt", b"other\n")
+        zf.writestr("linked-dir/new.txt", b"nested\n")
+
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_link_conflict", str(upload))
+    assert exc.value.status_code == 400
+    assert (src / "target.txt").read_bytes() == b"target\n"
+    assert (src / "linked-dir").is_symlink()
+    assert not (src / "other.txt").exists()
 
 
 def _wait(env_id, n, timeout=240):
@@ -262,7 +553,7 @@ def test_the_snapshot_holds_every_change_to_the_source_not_only_a_write(store, m
             class R:
                 returncode, stdout, stderr = 0, "", ""
             return R()
-        monkeypatch.setattr(E.subprocess, "run", no_clone)
+        monkeypatch.setattr(E, "_fetch_repo", no_clone)
 
     inside_copy, release, landed = threading.Event(), threading.Event(), threading.Event()
     real_copytree = E.shutil.copytree
@@ -623,7 +914,7 @@ def test_a_git_import_lands_files_and_directories_and_never_follows_a_link(store
         os.symlink(outside / "dir", repo / "src" / "linked-dir")
         os.symlink("README.md", repo / "readme-alias")
         return None
-    monkeypatch.setattr(E.subprocess, "run", fake_clone)
+    monkeypatch.setattr(E, "_fetch_repo", fake_clone)
     out = E.import_git("henv_g", "https://example.com/repo.git")
     assert out["written"] == 2 and out["skipped"] == 3, out
     files = {e["path"] for e in E.tree("henv_g") if not e["dir"]}
@@ -675,7 +966,7 @@ def test_a_pinned_git_clone_connects_to_the_address_the_gateway_classified(store
         os.makedirs(cmd[-1], exist_ok=True)
         pathlib.Path(cmd[-1], "README.md").write_text("hi\n")
         return None
-    monkeypatch.setattr(E.subprocess, "run", fake_run)
+    monkeypatch.setattr(E, "_fetch_repo", fake_run)
     E.import_git("henv_" + "c" * 32, "https://git.example/team/repo.git", pin="git.example:443:140.82.112.3")
     E.import_git("henv_" + "c" * 32, "git@git.example:team/repo.git", pin="git.example:22:140.82.112.3")
     E.import_git("henv_" + "c" * 32, "https://git.example/team/repo.git")
@@ -696,6 +987,89 @@ def test_a_pinned_git_clone_connects_to_the_address_the_gateway_classified(store
         with pytest.raises(HTTPException):
             E.import_git("henv_" + "c" * 32, "git@git.example:team/repo.git" if " " in bad else
                          "https://git.example/team/repo.git", pin=bad)
+
+
+def test_pinned_git_clone_handles_ipv6_literal_hosts(store, monkeypatch):
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd)
+        os.makedirs(cmd[-1], exist_ok=True)
+        pathlib.Path(cmd[-1], "README.md").write_text("hi\n")
+        return None
+
+    monkeypatch.setattr(E, "_fetch_repo", fake_run)
+    eid = "henv_" + "e" * 32
+    E.import_git(eid, "https://[2606:4700::6810:1]/org/repo.git",
+                 pin="[2606:4700::6810:1]:443:2606:4700::6810:1")
+    E.import_git(eid, "http://[2606:4700::6810:1]/org/repo.git",
+                 pin="[2606:4700::6810:1]:80:2606:4700::6810:1")
+    E.import_git(eid, "https://[2606:4700:0000::6810:1]:8443/org/repo.git",
+                 pin="[2606:4700:0000::6810:1]:8443:2606:4700::6810:1")
+    E.import_git(eid, "https://git.example/org/repo.git",
+                 pin="git.example:443:2606:4700::6810:1")
+    E.import_git(eid, "ssh://git@[2606:4700::6810:1]/org/repo.git",
+                 pin="[2606:4700::6810:1]:22:2606:4700::6810:1")
+    E.import_git(eid, "git@[2606:4700::6810:1]:org/repo.git",
+                 pin="[2606:4700::6810:1]:22:2606:4700::6810:1")
+
+    https_lit, http_lit, https_port, https_name_v6, ssh_lit, scp_lit = seen
+    assert https_lit[:4] == ["git", "-c", "http.followRedirects=false", "clone"]
+    assert http_lit[:4] == ["git", "-c", "http.followRedirects=false", "clone"]
+    assert https_port[:4] == ["git", "-c", "http.followRedirects=false", "clone"]
+    assert https_name_v6[:5] == ["git", "-c", "http.curloptResolve=git.example:443:[2606:4700::6810:1]",
+                                 "-c", "http.followRedirects=false"]
+    want_ssh = ["git", "-c", "core.sshCommand=ssh -o HostName=2606:4700::6810:1 -o HostKeyAlias=2606:4700::6810:1"]
+    assert ssh_lit[:3] == want_ssh
+    assert scp_lit[:3] == want_ssh
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(E.router)
+    r = TestClient(app).post(
+        f"/environments/{eid}/import",
+        params={"git_url": "https://[2606:4700::6810:1]/org/repo.git",
+                "git_pin": "[2606:4700::6810:1]:443:2606:4700::6810:1"},
+    )
+    assert r.status_code == 200 and seen[-1][:4] == ["git", "-c", "http.followRedirects=false", "clone"]
+
+    for url, bad_pin in (
+        ("https://[2606:4700::6810:1]/org/repo.git", "2606:4700::6810:1:443:2606:4700::6810:1"),
+        ("https://git.example/org/repo.git", "[git.example]:443:140.82.112.3"),
+        ("https://140.82.112.3/org/repo.git", "[140.82.112.3]:443:140.82.112.3"),
+        ("https://evil.example/org/repo.git", "[2606:4700::6810:1]:443:2606:4700::6810:1"),
+        ("https://[2606:4700::6810:1]:8443/org/repo.git", "[2606:4700::6810:1]:443:2606:4700::6810:1"),
+        ("https://[2606:4700::6810:1]/org/repo.git", "[2606:4700::6810:1]:443:2606:4700::6810:2"),
+        ("https://[2606:4700::6810:1]/org/repo.git", "[2606:4700::6810:1]:0:2606:4700::6810:1"),
+        ("https://[2606:4700::6810:1]/org/repo.git", "[2606:4700::6810:1]:70000:2606:4700::6810:1"),
+        # a zone id: ipaddress parses any text after "%", and the ssh command line is run by a shell
+        ("ssh://git@[2606:4700::6810:1]/org/repo.git", "[2606:4700::6810:1%$(id)]:22:2606:4700::6810:1"),
+        ("git@[2606:4700::6810:1]:org/repo.git", "[2606:4700::6810:1%eth0]:22:2606:4700::6810:1"),
+        ("git@git.example:org/repo.git", "git.example:22:2606:4700::6810:1%$(id)"),
+        ("https://[2606:4700::6810:1%25eth0]/org/repo.git", "[2606:4700::6810:1%eth0]:443:2606:4700::6810:1%eth0"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            E.import_git(eid, url, pin=bad_pin)
+        assert exc.value.status_code == 400
+
+
+def test_git_accepts_ipv6_literal_pin_args_without_curl_resolve_error():
+    import shutil
+    import subprocess
+
+    if not shutil.which("git"):
+        pytest.skip("git not installed")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    args = E._git_pin_args("http://[::1]:1/org/repo.git", "[::1]:1:::1")
+    r = subprocess.run(
+        ["git", *args, "ls-remote", "http://[::1]:1/org/repo.git"],
+        capture_output=True, text=True, timeout=5, env=env,
+    )
+    assert r.returncode != 0
+    assert "Couldn't parse CURLOPT_RESOLVE entry" not in r.stderr
+    assert "connect" in r.stderr.lower(), r.stderr
 
 
 def test_a_write_waiting_on_a_snapshot_or_a_slow_import_leaves_the_runner_answering(store, monkeypatch):
@@ -856,3 +1230,476 @@ def test_an_apt_epoch_is_a_spec_the_check_recommends_and_both_the_check_and_the_
     for ok in ("requests==2.31.0", "numpy==1.4.*", "numpy>=1.4", "lodash@^4.17.0", "lodash@4.x",
                "@types/node@24.1.0", "lodash@latest", "jq"):
         assert E.clean_specs([ok]) == [ok], ok
+
+
+# ── #761: a total for the source, and a cap on a git clone ─────────────────────────────────────────
+def test_the_source_has_a_total_and_a_change_past_it_leaves_the_source_as_it_was(store, tmp_path, monkeypatch):
+    """Each write, merge and import is capped on its own; without a total, repeated ones grow one
+    environment's source without limit. Every way in is checked before anything changes."""
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", 100)
+    monkeypatch.setattr(E, "SOURCE_MAX_ENTRIES", 5)
+    E.write_file("henv_q", "a.txt", b"x" * 60)
+    with pytest.raises(HTTPException) as exc:
+        E.write_file("henv_q", "b.txt", b"x" * 41)                 # 101 bytes in all
+    assert exc.value.status_code == 413 and "more than 100 bytes" in exc.value.detail
+    assert E.source_stat("henv_q") == {"count": 1, "bytes": 60}
+    E.write_file("henv_q", "a.txt", b"x" * 100)                    # an overwrite counts its new size only
+    E.write_file("henv_q", "a.txt", b"x" * 10)
+    with pytest.raises(HTTPException) as exc:
+        E.make_dir("henv_q", "d1/d2/d3/d4/d5")                     # 1 + 5 entries
+    assert exc.value.status_code == 413 and "more than 5 entries" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        E.write_file("henv_q", "d1/d2/d3/d4/f.txt", b"x")          # the parents it makes count too
+    assert exc.value.status_code == 413 and "more than 5 entries" in exc.value.detail
+    assert {e["path"] for e in E.tree("henv_q")} == {"a.txt"}
+    E.write_file("henv_q", "d1/d2/f.txt", b"x")                    # a.txt, d1, d2, f.txt: 4 entries
+    E.make_dir("henv_q", "d1/d3")                                  # 5: exactly at the cap
+    assert E._usage(E.source_dir("henv_q")) == (5, 11)
+
+    def zip_of(files):
+        path = tmp_path / f"{len(list(tmp_path.iterdir()))}.zip"
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, data in files.items():
+                zf.writestr(name, data)
+        return str(path)
+    before = {e["path"] for e in E.tree("henv_q")}
+    with pytest.raises(HTTPException) as exc:                      # a merge: one more entry is one too many
+        E.import_archive("henv_q", zip_of({"new.txt": b"x"}))
+    assert exc.value.status_code == 413 and {e["path"] for e in E.tree("henv_q")} == before
+    E.import_archive("henv_q", zip_of({"a.txt": b"y" * 50}))      # merged over an existing file: its new size
+    assert E._usage(E.source_dir("henv_q")) == (5, 51)
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_q", zip_of({"a.txt": b"y" * 100}))  # 100 + 1: past the bytes
+    assert exc.value.status_code == 413 and E._usage(E.source_dir("henv_q")) == (5, 51)
+    with pytest.raises(HTTPException) as exc:
+        E.import_archive("henv_q", zip_of({"big.bin": b"z" * 101}), replace=True)
+    assert exc.value.status_code == 413 and E._usage(E.source_dir("henv_q")) == (5, 51)
+    out = E.import_archive("henv_q", zip_of({"big.bin": b"z" * 100}), replace=True)   # a replace counts only itself
+    assert out["count"] == 1 and out["bytes"] == 100
+    E.write_file("henv_q", "big.bin", b"z" * 100)                    # establish a kept total for the git import
+
+    def fake_clone(cmd, **kw):
+        repo = pathlib.Path(cmd[-1])
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".git" / "pack").write_bytes(b"p" * 500)          # the clone's own data is not the source's
+        (repo / "one.txt").write_bytes(b"x")
+    monkeypatch.setattr(E, "_fetch_repo", fake_clone)
+    with pytest.raises(HTTPException) as exc:
+        E.import_git("henv_q", "https://example.com/repo.git")    # 100 + 1 bytes
+    assert exc.value.status_code == 413 and E.source_stat("henv_q") == {"count": 1, "bytes": 100}
+    assert str(E.source_dir("henv_q")) not in E._source_totals
+    assert E.import_git("henv_q", "https://example.com/repo.git", replace=True)["bytes"] == 1
+
+
+def test_a_source_already_past_the_total_can_shrink_but_not_grow(store, monkeypatch):
+    """A cap lowered under an environment that holds more must not lock it: its owner can still
+    overwrite, delete and replace their way back under it."""
+    E.write_file("henv_over", "a.bin", b"x" * 300)
+    E.write_file("henv_over", "b.bin", b"x" * 300)
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", 100)
+    E.write_file("henv_over", "a.bin", b"x" * 200)                 # 500: still past, but less
+    with pytest.raises(HTTPException):
+        E.write_file("henv_over", "a.bin", b"x" * 201)
+    E.delete_path("henv_over", "b.bin")
+    assert E.source_stat("henv_over") == {"count": 1, "bytes": 200}
+
+
+# ── #776: keep the source total instead of walking the whole source on every change ──────────────
+def test_source_changes_keep_an_exact_total_without_rewalking_the_source(store, monkeypatch):
+    real_usage = E._usage
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    env_id = "henv_kept"
+    src = E.source_dir(env_id)
+
+    E.write_file(env_id, "first.txt", b"first")
+    assert roots == [src]
+    roots.clear()
+
+    E.write_file(env_id, "nested/new.txt", b"new")
+    E.write_file(env_id, "nested/new.txt", b"x")
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    E.make_dir(env_id, "empty/child")
+    E.make_dir(env_id, "empty/child")
+    E.write_file(env_id, "remove.txt", b"gone")
+    E.write_file(env_id, "remove/a.txt", b"a")
+    E.write_file(env_id, "remove/deep/b.txt", b"bb")
+    E.delete_path(env_id, "remove.txt")
+    E.delete_path(env_id, "remove")
+
+    # Measuring the removed subtree is allowed; no later change measures the whole source.
+    assert src not in roots
+
+
+def test_source_changes_keep_an_exact_total_after_each_change(store):
+    env_id = "henv_exact"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def exact():
+        assert E._source_totals[key] == E._usage(src)
+
+    E.write_file(env_id, "first.txt", b"first")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"new")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"x")
+    exact()
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    exact()
+    E.make_dir(env_id, "empty/child")
+    exact()
+    E.make_dir(env_id, "empty/child")
+    exact()
+    E.write_file(env_id, "remove.txt", b"gone")
+    exact()
+    E.write_file(env_id, "remove/a.txt", b"a")
+    exact()
+    E.write_file(env_id, "remove/deep/b.txt", b"bb")
+    exact()
+    E.delete_path(env_id, "remove.txt")
+    exact()
+    E.delete_path(env_id, "remove")
+    exact()
+
+
+def test_delete_environment_takes_the_source_lock(store):
+    env_id = "henv_delete_lock"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    thread = threading.Thread(target=E.delete_environment, args=(env_id,))
+
+    with E._source_lock(env_id):
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive() and src.is_dir()
+
+    thread.join(2)
+    assert not thread.is_alive()
+    assert not E.env_dir(env_id).exists() and key not in E._source_totals
+
+
+def test_partial_delete_drops_the_kept_total(store, monkeypatch):
+    env_id = "henv_partial_delete"
+    E.write_file(env_id, "remove/first.txt", b"first")
+    E.write_file(env_id, "remove/second.txt", b"second")
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def partial_rmtree(path):
+        (pathlib.Path(path) / "first.txt").unlink()
+        raise OSError("partial delete")
+
+    with monkeypatch.context() as m:
+        m.setattr(E.shutil, "rmtree", partial_rmtree)
+        with pytest.raises(OSError, match="partial delete"):
+            E.delete_path(env_id, "remove")
+
+    assert key not in E._source_totals
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
+
+
+def test_partial_archive_import_drops_the_kept_total(store, tmp_path, monkeypatch):
+    env_id = "henv_partial_import"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    archive = tmp_path / "partial.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("new.txt", b"new")
+
+    def partial_copy(_src, dst):
+        (dst / "partial.txt").write_bytes(b"partial")
+        raise OSError("partial import")
+
+    with monkeypatch.context() as m:
+        m.setattr(E, "_copy_without_links", partial_copy)
+        with pytest.raises(OSError, match="partial import"):
+            E.import_archive(env_id, str(archive))
+
+    assert key not in E._source_totals
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
+
+
+def test_source_total_is_recounted_after_a_failed_change(store, monkeypatch):
+    real_usage = E._usage
+    env_id = "henv_kept"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    E.write_file(env_id, "first.txt", b"first")
+    E.write_file(env_id, "nested/new.txt", b"longer than before")
+    E.make_dir(env_id, "empty/child")
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", real_usage(src)[1])
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "past-cap.txt", b"x")
+    assert exc.value.status_code == 413
+    assert E._source_totals[key] == real_usage(src)
+
+    E._source_totals.pop(key)
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "still-past-cap.txt", b"x")
+    assert exc.value.status_code == 413 and roots == [src]
+    roots.clear()
+    with pytest.raises(HTTPException):
+        E.write_file(env_id, "still-past-cap.txt", b"x")
+    assert roots == []
+
+
+def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monkeypatch):
+    real_usage = E._usage
+    env_id = "henv_recount"
+    src = E.source_dir(env_id)
+    key = str(src)
+    E.write_file(env_id, "keep.txt", b"keep")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", lambda *a: (_ for _ in ()).throw(OSError("replace failed")))
+        with pytest.raises(OSError, match="replace failed"):
+            E.write_file(env_id, "failed/deep/file.txt", b"partial")
+    assert key not in E._source_totals
+    assert (src / "failed/deep/file.txt.hr-tmp").is_file()
+
+    roots = []
+
+    def usage(root):
+        roots.append(pathlib.Path(root))
+        return real_usage(root)
+
+    monkeypatch.setattr(E, "_usage", usage)
+    E.write_file(env_id, "after-failure.txt", b"ok")
+    assert roots == [src]
+    assert E._source_totals[key] == real_usage(src)
+
+    E.write_file(env_id, "user.txt.hr-tmp", b"user file")
+    roots.clear()
+    E.write_file(env_id, "user.txt", b"replacement")
+    assert roots == [] and key not in E._source_totals
+    assert not (src / "user.txt.hr-tmp").exists()
+    E.make_dir(env_id, "after-temporary")
+    assert roots == [src]
+    assert E._source_totals[key] == real_usage(src)
+
+    real_mkdir = pathlib.Path.mkdir
+
+    def fail_target_mkdir(path, *args, **kwargs):
+        if path == src / "a/b":
+            raise OSError("mkdir failed")
+        return real_mkdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(pathlib.Path, "mkdir", fail_target_mkdir)
+        with pytest.raises(OSError, match="mkdir failed"):
+            E.make_dir(env_id, "a/b")
+    assert key not in E._source_totals
+
+
+def test_imports_and_environment_deletion_drop_the_kept_total(store, tmp_path, monkeypatch):
+    env_id = "henv_invalidate"
+    src = E.source_dir(env_id)
+    key = str(src)
+
+    def archive(name, files):
+        path = tmp_path / name
+        with zipfile.ZipFile(path, "w") as zf:
+            for rel, data in files.items():
+                zf.writestr(rel, data)
+        return str(path)
+
+    E.write_file(env_id, "keep.txt", b"k")
+    E.import_archive(env_id, archive("merge.zip", {"nested/imported.txt": b"imported"}))
+    assert key not in E._source_totals
+    imported_usage = E._usage(src)
+    monkeypatch.setattr(E, "SOURCE_MAX_BYTES", imported_usage[1])
+    with pytest.raises(HTTPException) as exc:
+        E.write_file(env_id, "too-much.txt", b"x")
+    assert exc.value.status_code == 413
+
+    E.write_file(env_id, "keep.txt", b"")
+    assert E._source_totals[key] == E._usage(src)
+    E.import_archive(env_id, archive("replace.zip", {"only.txt": b"only"}), replace=True)
+    assert key not in E._source_totals
+    E.make_dir(env_id, "empty")
+    assert E._source_totals[key] == E._usage(src)
+
+    E.delete_environment(env_id)
+    assert key not in E._source_totals and not E.env_dir(env_id).exists()
+    E.write_file(env_id, "new.txt", b"new")
+    assert E._source_totals[key] == E._usage(src) == (1, 3)
+
+
+def test_delete_without_a_total_does_not_walk_or_create_and_a_root_link_recounts(store, monkeypatch):
+    with monkeypatch.context() as m:
+        m.setattr(E, "_usage", lambda root: (_ for _ in ()).throw(AssertionError("walked the source")))
+        with pytest.raises(HTTPException) as exc:
+            E.delete_path("henv_absent", "missing")
+    assert exc.value.status_code == 404 and not E.env_dir("henv_absent").exists()
+
+    env_id = "henv_root_link"
+    E.write_file(env_id, "keep.txt", b"keep")
+    src = E.source_dir(env_id)
+    key = str(src)
+    kept = E._source_totals[key]
+    with pytest.raises(HTTPException) as exc:
+        E.delete_path(env_id, "missing")
+    assert exc.value.status_code == 404 and E._source_totals[key] == kept
+
+    os.symlink(".", src / "legacy")
+    E.delete_path(env_id, "legacy")
+    E.write_file(env_id, "after.txt", b"after")
+    assert E._source_totals[key] == E._usage(src)
+
+
+def _git_repo(path, files: dict, attrs: str = ""):
+    """A real repository with one commit of `files`, served to the clone as file://."""
+    import subprocess
+    path.mkdir(parents=True)
+    run = lambda *a: subprocess.run(["git", "-C", str(path), *a], check=True, capture_output=True,
+                                    env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+    run("init", "-q", "-b", "main")
+    if attrs:
+        (path / ".gitattributes").write_text(attrs)
+    for name, data in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_bytes(data)
+    run("add", "-A")
+    run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "one")
+    return "file://" + str(path)
+
+
+def _bomb_repo(path):
+    """A commit whose tree names one tree ten times, seven levels deep: a few kilobytes to download,
+    ten million files to check out."""
+    import subprocess
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    path.mkdir(parents=True)
+    git = lambda *a, inp=None: subprocess.run(["git", "-C", str(path), *a], check=True, capture_output=True,
+                                              input=inp, env=env).stdout.decode().strip()
+    git("init", "-q", "-b", "main")
+    blob = git("hash-object", "-w", "--stdin", inp=b"x")
+    tree = git("mktree", inp=f"100644 blob {blob}\tf\n".encode())
+    for _ in range(7):
+        tree = git("mktree", inp="".join(f"040000 tree {tree}\td{i}\n" for i in range(10)).encode())
+    commit = git("-c", "user.email=t@t", "-c", "user.name=t", "commit-tree", tree, "-m", "bomb")
+    git("update-ref", "refs/heads/main", commit)
+    return "file://" + str(path)
+
+
+@pytest.fixture
+def local_git(monkeypatch, tmp_path):
+    """import_git, cloning the file:// address given instead of the https one it is handed (the
+    route refuses file://), through the real _fetch_repo and the real git."""
+    import shutil as sh
+    if not sh.which("git"):
+        pytest.skip("git not installed")
+    real, steps, target = E._fetch_repo, [], {}
+    real_step = E._git_step
+
+    def step(cmd, *a, **kw):
+        steps.append(cmd)
+        return real_step(cmd, *a, **kw)
+    monkeypatch.setattr(E, "_git_step", step)
+    monkeypatch.setattr(E, "_fetch_repo", lambda cmd, **kw: real(cmd[:-2] + [target["url"], cmd[-1]], **kw))
+    stage_root = tmp_path / "tmp"
+    stage_root.mkdir()
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(stage_root))
+
+    def clone(env_id, url, **kw):
+        target["url"] = url
+        return E.import_git(env_id, "https://example.invalid/repo.git", **kw)
+    clone.steps, clone.stage_root = steps, stage_root
+    return clone
+
+
+def test_a_git_import_past_a_cap_is_refused_before_a_file_is_checked_out(store, tmp_path, monkeypatch, local_git):
+    """The tree's entries and bytes are read from git before anything is checked out, and the
+    download is measured while it runs. Past any cap: 413, nothing checked out, the temporary
+    directory gone and the source as it was."""
+    monkeypatch.setattr(E, "ARCHIVE_MAX_BYTES", 10_000)
+    monkeypatch.setattr(E, "ARCHIVE_MAX_MEMBERS", 5)
+    E.write_file("henv_gc", "keep.txt", b"keep\n")
+    big = _git_repo(tmp_path / "big", {"a.bin": os.urandom(10_001)})
+    many = _git_repo(tmp_path / "many", {f"f{i}.txt": b"x" for i in range(6)})
+    bomb = _bomb_repo(tmp_path / "bomb")
+    for url, says in ((big, "checks out to more than 10000 bytes"), (many, "more than 5 entries"),
+                      (bomb, "more than 5 entries")):
+        for replace in (True, False):
+            local_git.steps.clear()
+            started = time.monotonic()
+            with pytest.raises(HTTPException) as exc:
+                local_git("henv_gc", url, replace=replace)
+            assert exc.value.status_code == 413 and says in exc.value.detail, (url, exc.value.detail)
+            assert time.monotonic() - started < 30, url
+            assert not any("checkout" in c for c in local_git.steps), local_git.steps
+            assert E.source_stat("henv_gc") == {"count": 1, "bytes": 5}
+            assert list(local_git.stage_root.iterdir()) == []
+
+    monkeypatch.setattr(E, "ARCHIVE_MAX_BYTES", 10 ** 9)
+    monkeypatch.setattr(E, "GIT_MAX_BYTES", 5_000)                  # random bytes do not compress
+    with pytest.raises(HTTPException) as exc:
+        local_git("henv_gc", big)
+    assert exc.value.status_code == 413 and "more than 5000 bytes to download" in exc.value.detail
+    assert E.source_stat("henv_gc") == {"count": 1, "bytes": 5}
+    assert list(local_git.stage_root.iterdir()) == []
+
+
+def test_a_git_import_within_the_caps_lands_each_file_at_its_size_in_git(store, tmp_path, monkeypatch, local_git):
+    """The listing is the plan for what lands, so a checkout must write each blob as git holds it:
+    a working-tree-encoding or eol attribute in the repository's own .gitattributes changes nothing."""
+    monkeypatch.setattr(E, "ARCHIVE_MAX_MEMBERS", 5)                # .gitattributes, a.txt, b.crlf, sub, sub/c
+    url = _git_repo(tmp_path / "ok", {"a.txt": "hello\n".encode("utf-16-le"), "b.crlf": b"l1\nl2\n",
+                                      "sub/c.sh": b"echo hi\n"},
+                    attrs="*.txt working-tree-encoding=UTF-16LE\n*.crlf text eol=crlf\n")
+    out = local_git("henv_gok", url)
+    assert out["written"] == 4, out
+    src = E.source_dir("henv_gok")
+    assert (src / "b.crlf").read_bytes() == b"l1\nl2\n"
+    assert (src / "a.txt").read_bytes() == b"hello\n"               # as stored: UTF-8, not re-encoded
+    assert not (src / ".git").exists() and list(local_git.stage_root.iterdir()) == []
+    # no loose ref file per tag (a repository can tag one commit a million times), no host
+    # template hooks in the clone, no hooks at all at checkout
+    clone_cmd, checkout_cmd = local_git.steps
+    assert {"--no-tags", "--template=", "--no-checkout", "core.hooksPath=/dev/null",
+            "transfer.unpackLimit=1", "fetch.unpackLimit=1"} <= set(clone_cmd), clone_cmd
+    assert "core.hooksPath=/dev/null" in checkout_cmd and "core.fsmonitor=false" in checkout_cmd
+    empty = _git_repo(tmp_path / "empty", {})                     # one commit with an empty tree
+    assert local_git("henv_gempty", empty)["written"] == 0
+
+
+def test_a_git_import_of_a_tag_or_of_a_repository_with_no_commit(store, tmp_path, local_git):
+    """--no-tags skips the tags a clone would otherwise write, not the one asked for; and a repository
+    with no commit at all has no tree to list, so it lands nothing rather than failing the listing."""
+    import subprocess
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    url = _git_repo(tmp_path / "tagged", {"v.txt": b"one\n"})
+    repo = url.removeprefix("file://")
+    git = lambda *a: subprocess.run(["git", "-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                                    check=True, capture_output=True, env=env)
+    git("tag", "-a", "v1", "-m", "first")
+    pathlib.Path(repo, "v.txt").write_bytes(b"two\n")
+    git("commit", "-q", "-am", "two")
+    local_git("henv_gtag", url, ref="v1")
+    assert E.read_file("henv_gtag", "v.txt")[0] == b"one\n"
+    assert list(local_git.stage_root.iterdir()) == []
+
+    unborn = tmp_path / "unborn"
+    subprocess.run(["git", "init", "-q", str(unborn)], check=True, capture_output=True, env=env)
+    local_git.steps.clear()
+    assert local_git("henv_gunborn", "file://" + str(unborn))["written"] == 0
+    assert not any("checkout" in c for c in local_git.steps)

@@ -15,8 +15,9 @@ jest.mock('@/lib/harness', () => ({
   setHarnessPlugs: jest.fn(async () => null),
   offeredOob: () => [{ id: 'dsh', name: 'DeepSeek Harness', backend: 'dsh', status: 'ready' }],
   oobModels: () => [],
-  oobDefaultModel: () => '',
+  oobDefaultModel: (o?: { id?: string }) => (o?.id === 'realtime' ? 'gpt-realtime-2.1' : ''),
   useModelCatalogRead: () => ({ value: null, failed: false, retry: () => {} }),
+  modelVoices: (_b: string, m: string) => (m === 'gpt-realtime-2.1' ? [{ id: 'marin', label: 'Marin', default: true }, { id: 'cedar', label: 'Cedar', default: false }] : []),
 }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Sheet', () => ({
@@ -94,4 +95,17 @@ test('a harness with nothing tied to it says nothing more than that it was saved
 test('the sheet says the copy keeps its tools', async () => {
   await open(ORIGINAL);
   expect(el.textContent).toContain('Same skills, tools, plugins and instructions, new Harness ID.');
+});
+
+test('a Realtime setup’s copy keeps its voice where the copy’s model has it, and goes on that model’s default where not', async () => {
+  const BASES_RT = { realtime: { takesSkills: true, takesEnvironments: true } } as never;
+  const rt = { ...ORIGINAL, base: 'realtime', baseLabel: 'Realtime Harness', mcpServers: [], voice: 'cedar' } as unknown as CustomHarness;
+  await act(async () => { root.render(<DuplicateSheet h={rt} bases={BASES_RT} plugs={null} onClose={() => {}} onDone={() => {}} />); });
+  await save();
+  expect(hx.createCustom.mock.calls[0][0]).toEqual(expect.objectContaining({ base: 'realtime', voice: 'cedar' }));
+  // a voice the copy's model does not have is not sent: the copy is on that model's default
+  act(() => root.unmount()); root = createRoot(el);
+  await act(async () => { root.render(<DuplicateSheet h={{ ...rt, voice: 'Kore' } as CustomHarness} bases={BASES_RT} plugs={null} onClose={() => {}} onDone={() => {}} />); });
+  await save();
+  expect(hx.createCustom.mock.calls[1][0]).not.toHaveProperty('voice');
 });

@@ -32,6 +32,7 @@ const FORMS: Record<string, [string, string[], string[]]> = {
   vercel: ['Vercel', ['token'], ['project', 'project_id', 'team_id']],
   insforge: ['InsForge', ['api_key'], ['project', 'project_id', 'url', 'region']],
   microsoft365: ['Microsoft 365', ['client_secret'], ['tenant_id', 'client_id', 'mode']],
+  telem: ['Telem', ['api_key'], []],
 };
 const P = (type: string, over: Partial<Plug> = {}): Plug => ({
   type, label: FORMS[type][0], source: type === 'browser' ? 'platform' : 'local', official: true, status: 'missing',
@@ -152,6 +153,24 @@ test('a plugin that takes a credential: its names, then the secret, sent once on
   expect(sheet()).toBeNull();
   expect(say).toHaveBeenCalledWith('GitHub connected.');
   expect(connectedNames()).toEqual(['GitHub']);
+});
+
+test('Telem lists its tools as the agent sees them and says once how its key is kept', async () => {
+  serve([P('telem'), P('github')]);
+  m.plugTools.mockImplementation(async (type: string) => ({
+    type, label: type, tools: type === 'telem'
+      ? [{ name: 'search', description: 'Search the web.', risk: 'read' }, { name: 'fetch', description: 'Read pages.', risk: 'read' }]
+      : [{ name: 'get_repo', description: 'The repository.', risk: 'read' }],
+  }));
+  await open();
+  await click(button('Connect', tile('Telem')));
+  const s = sheet() as HTMLElement;
+  expect(Array.from(s.querySelectorAll('.mcp-tool b')).map((b) => b.textContent)).toEqual(['telem_search', 'telem_fetch']);
+  expect(s.textContent?.split('tried against Telem before it is kept').length).toBe(2);       // said once, under the key
+  await click(button('Cancel', s));
+  // every other plugin keeps its tools' own names
+  await click(button('Connect', tile('GitHub')));
+  expect(Array.from((sheet() as HTMLElement).querySelectorAll('.mcp-tool b')).map((b) => b.textContent)).toEqual(['get_repo']);
 });
 
 test('Manage changes the names alone, replaces the credential on request, and Remove deletes it', async () => {

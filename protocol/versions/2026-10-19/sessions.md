@@ -178,6 +178,9 @@ integers in Unix seconds like the Response's `created_at` ([Tasks §3](tasks.md#
 An imported turn carries the time it was imported for both, so a client reading a session's history
 never has to fetch each turn's response to learn when it happened.
 
+A turn that was a spoken exchange of a [voice call](tasks.md#8-voice-calls) carries `realtime: true`
+and `voice`, the voice the call spoke in, so a transcript can say how each answer sounded.
+
 A session whose turns read an environment carries `environment`, the environment's id, so a client
 can tell which project a conversation worked in ([Environments §6](environments.md#6-what-a-session-sees)).
 

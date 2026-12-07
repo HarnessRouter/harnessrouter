@@ -1,11 +1,12 @@
 'use client';
 // One setup (docs/uxuidesign/console-91, view `agent`: agentView, agentHead, tasksBody, newPane,
 // taskPane, setSide, sideTog). One bar on top (back, name, Deploy to Cloud and Connect your app, then
-// Tasks · Settings at its right end); the rest of the window is work, every column starting with a 56 px
-// bar on one hairline.
+// Tasks · Settings · Publish at its right end); the rest of the window is work, every column starting with
+// a 56 px bar on one hairline.
 // Tasks: the task list, the open task (or New task), the Agent stack. Settings: the layers, the open
-// layer, the Agent stack with that layer's brick lit. A test is a task: New task starts one, and every
-// task of the setup takes follow-ups.
+// layer, the Agent stack with that layer's brick lit. Publish: the chat apps it answers in
+// (setup/Publish.tsx). A test is a task: New task starts one, and every task of the setup takes
+// follow-ups.
 //
 // The page opens on the newest task (a link to a task opens that one, and a setup just saved opens on
 // New task, its first test's request waiting in the box: start/build.ts; a setup with none opens on New
@@ -14,17 +15,18 @@
 // task). The open task is always one the list shows: filtering to Failed opens a failed one. On a
 // phone the list and the open task take turns, with a back between; a wider window narrowed to a
 // phone's width keeps the task it had open. The address carries the tab
-// (?tab=settings), Settings' open layer (?layer=), Capabilities' tab (?cap=) and a task opened by its
-// link or sent from here (?test=); an older link to the Tasks tab (?tab=tasks&task=) opens that task
-// here.
+// (?tab=settings, ?tab=publish), Settings' open layer (?layer=), Capabilities' tab (?cap=), Publish's
+// open row (?ch=) and a task opened by its link or sent from here (?test=); an older link to the Tasks
+// tab (?tab=tasks&task=) opens that task here.
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSetup } from '@/components/hrui/setups';
 import type { TraceCard } from '@/lib/revamp-data';
-import { AgentHead, StackPanel, useMedia, useSideOff, type SetupTab } from '@/components/hrui/setup/parts';
+import { AgentHead, StackPanel, tabOf, useMedia, useSideOff, type SetupTab } from '@/components/hrui/setup/parts';
 import { Playground, type Slot } from '@/components/hrui/setup/Playground';
 import type { BranchDraft } from '@/components/hrui/setup/branch';
 import { SetupSettings } from '@/components/hrui/setup/SetupSettings';
+import { channelOf, PublishPage, type Channel } from '@/components/hrui/setup/Publish';
 import { hasSettingsDraft, layerOf, useBrickNav, type CapTab, type LayerKey } from '@/components/hrui/setup/settingsModel';
 import { SetUpApp } from '@/components/hrui/SetUpApp';
 import { Skel, SkLine, SkRows, SkThread } from '@/components/hrui/Skel';
@@ -35,12 +37,14 @@ import { PreviewGrip, usePreviewWidth } from '@/components/hrui/setup/PreviewGri
 import { BrowserControl, BrowserSlot, browserStepsOf, stepOf, useTaskBrowser } from '@/components/hrui/setup/BrowserSlot';
 import { TurnSteps, type TurnStepsOf } from '@/components/hrui/setup/AgentTurns';
 import { getPaneState, setPaneState, useConvState } from '@/lib/conversation';
+import { isVoiceBase } from '@/lib/harness';
 import { takeFirstTest, type FirstTest } from '@/components/hrui/start/check';
 import { useBuildOf } from '@/components/hrui/start/build';
 import { seededSetup } from '@/components/hrui/start/seed';
 import { useBuildStack } from '@/components/hrui/start/buildStack';
 import { useRecordedRunState } from '@/components/hrui/start/replay';
 import { toast } from '@/components/hrui/toast';
+import { useWorkspace, workspaceElsewhere } from '@/lib/workspace';
 
 const enc = encodeURIComponent;
 // at and below this width the list and the open task take turns (hrui.css: the 860 px rules)
@@ -51,8 +55,16 @@ export default function SetupPage() {
   const router = useRouter();
   const params = useSearchParams();
   const rawTab = params.get('tab');
-  const tab: SetupTab = rawTab === 'settings' ? 'settings' : 'tasks';
+  const tab: SetupTab = tabOf(rawTab);
   const { row, cards, missing, failed, reload } = useSetup(id);
+  // a setup opened by its link from another workspace than the console's: its page and tasks read, and it runs only
+  // there, so the composer's place says where it is, with Switch (the rail's switcher's own: choose it, load again)
+  const ws = useWorkspace();
+  const elsewhere = row ? workspaceElsewhere(row.h.workspace, ws) : null;
+  const away = elsewhere ? {
+    name: elsewhere.name,
+    switchTo: elsewhere.name ? () => { ws.setCurrent(elsewhere.id); window.location.reload(); } : undefined,
+  } : null;
   // the demo run this setup was saved from, named on its own record (start/replay.ts): its first task,
   // always the list's oldest row (undefined while the recordings are read; a read that failed is said
   // below, never taken for "none")
@@ -127,7 +139,8 @@ export default function SetupPage() {
     setPreview(null); setPicked(true);
     setSlot({ key: `n${Date.now()}`, resume: null }); setTestSid(null);
     router.replace(pgHref(null), { scroll: false });
-    requestAnimationFrame(() => document.getElementById('input')?.focus());
+    // the box, or on a voice setup Start call in its place
+    requestAnimationFrame(() => (document.getElementById('input') || document.getElementById('call-start'))?.focus());
   };
   // a reply's Branch: a new conversation holding its task up to that reply. No task exists until its
   // first message, so the address is a new task's until then, as for New task
@@ -143,6 +156,9 @@ export default function SetupPage() {
     setPicked(false);
     router.replace(t === 'tasks' ? pgHref(testSid) : `/studio/${enc(id)}?tab=${t}`, { scroll: false });
   };
+  // Publish's open row (null: back to its rail, which a phone shows instead of the row)
+  const ch = channelOf(params.get('ch'));
+  const onCh = (c: Channel | null) => router.replace(`/studio/${enc(id)}?tab=publish${c ? `&ch=${c}` : ''}`, { scroll: false });
   // a link to a task (back and forward, the Tasks tab's old address) opens it, the page already being open
   const urlTest = params.get('test');
   useEffect(() => {
@@ -192,6 +208,9 @@ export default function SetupPage() {
   const [dirty, setDirty] = useState(() => hasSettingsDraft(id));
   // the bricks the open test's running turn is working through now (null when none runs)
   const [working, setWorking] = useState<string[] | null>(null);
+  // the open task's model, its latest turn's or call's ('' until it has run one): the bar and the Agent stack name it
+  // instead of the setup's own while the task is open, as its replies' lines do
+  const [taskModel, setTaskModel] = useState('');
   // a setup just made here is still being saved (start/build.ts): the Agent stack follows its answers,
   // and the record is read again as the save ends
   const build = useBuildOf(id);
@@ -242,7 +261,7 @@ export default function SetupPage() {
           {/* the setup's bar while it loads: the same bar (setup/parts AgentHead), its tabs' place held at the right end */}
           <header className="ag-bar ag-rt" aria-hidden="true">
             <div className="ag-lft"><SkLine w={32} h={32} r={16} /><div style={{ display: 'grid', gap: 6 }}><SkLine w={180} h={20} /><SkLine w={240} h={10} /></div></div>
-            <div className="ag-sk-tabs"><SkLine w={84} h={14} /><SkLine w={96} h={14} /></div>
+            <div className="ag-sk-tabs"><SkLine w={84} h={14} /><SkLine w={96} h={14} /><SkLine w={92} h={14} /></div>
           </header>
         </Skel>
         <div className="tk-split" aria-hidden="true">
@@ -252,11 +271,12 @@ export default function SetupPage() {
       </div>
     );
   }
-  const appSheet = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} />;
+  const sheets = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
+  const shownModel = tab === 'tasks' ? taskModel : '';
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} taskModel={shownModel} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
-      now={bstack.now} drops={bstack.drops} />
+      now={bstack.now} drops={bstack.drops} taskModel={shownModel} />
   );
 
   if (tab === 'settings') {
@@ -268,7 +288,17 @@ export default function SetupPage() {
             onNewTask={() => newTest()} />
           {stack(layerOf(layer))}
         </div>
-        {appSheet}
+        {sheets}
+      </div>
+    );
+  }
+
+  if (tab === 'publish') {
+    return (
+      <div className="tk-page">
+        {head}
+        <PublishPage key={id} r={row} ch={ch} onCh={onCh} />
+        {sheets}
       </div>
     );
   }
@@ -330,7 +360,7 @@ export default function SetupPage() {
           ) : (
             <>
               {barCard ? (
-                <TaskHead card={barCard}
+                <TaskHead card={barCard} stoppable={!isVoiceBase(row.h.base)}
                   browser={hasBrowser ? <BrowserControl shown={browserShown} live={tb.live} onToggle={toggleBrowser} /> : undefined}
                   onBack={() => setPicked(false)}
                   onStopped={() => { setTimeout(() => { list.refresh(); reload(); }, 1500); }} />
@@ -344,9 +374,9 @@ export default function SetupPage() {
               <div className="convo" hidden={linkFailed}>
                 <Playground r={row} onRan={() => { setNudge((n) => n + 1); reload(); }}
                   onPreview={(files, key) => setPreview({ files, key })} previewKey={preview?.key || null}
-                  slot={slot} onBorn={bornTest} onLive={setWorking} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
+                  slot={slot} onBorn={bornTest} onLive={setWorking} onModel={setTaskModel} onFollowUp={() => newTest()} onBranch={branchTest} taskHref={pgHref} handedRec={handedRec}
                   onReplay={(on) => { setReplaying(on); if (on) setPlayed(true); }}
-                  taskTitle={barCard?.title?.trim() || undefined} />
+                  taskTitle={barCard?.title?.trim() || undefined} away={away} />
               </div>
             </>
           )}
@@ -372,7 +402,7 @@ export default function SetupPage() {
         <FilesPanel files={preview.files} active={preview.key} onSelect={(key) => setPreview((p) => (p ? { ...p, key } : p))} onClose={() => setPreview(null)} overlay />
       ) : null}
       {browserShown && narrow ? <BrowserSlot harnessId={id} sid={testSid} tb={tb} overlay /> : null}
-      {appSheet}
+      {sheets}
     </div>
     </TurnSteps.Provider>
   );

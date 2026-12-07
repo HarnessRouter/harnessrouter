@@ -25,4 +25,5 @@ test('the building page\'s tabs carry the harness page\'s icons', () => {
   const build = readFileSync(join(SRC, 'components/hrui/start/BuildPage.tsx'), 'utf8');
   expect(build).toContain('{TASKS_IC}Tasks');
   expect(build).toContain('{SETTINGS_IC}Settings');
+  expect(build).toContain('{PUBLISH_IC}Publish');
 });

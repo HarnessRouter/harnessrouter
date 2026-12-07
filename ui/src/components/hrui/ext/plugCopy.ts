@@ -7,6 +7,7 @@
 export const MARK: Record<string, { src: string; app?: boolean }> = {
   github: { src: '/plugs/github.svg' }, vercel: { src: '/plugs/vercel.svg' }, microsoft365: { src: '/plugs/microsoft365.svg' },
   insforge: { src: '/plugs/insforge.png', app: true }, browser: { src: '/plugs/browser.svg' },
+  telem: { src: '/plugs/telem.png', app: true },
 };
 
 /** A plugin's one line, on its row and its tile. */
@@ -16,6 +17,7 @@ export const BLURB: Record<string, string> = {
   vercel: 'Your own Vercel project: deployments and domains',
   insforge: 'Your own InsForge backend: tables and records',
   microsoft365: 'Your own SharePoint, OneDrive, Outlook and directory, as each signed-in person',
+  telem: 'Web search and page reading, with your own Telem key',
 };
 
 /** A plugin's paragraph, under the title of its sheet. */
@@ -25,6 +27,7 @@ export const ABOUT: Record<string, string> = {
   vercel: 'Connect a project of your own Vercel account or team with a token you create there. An agent can then read the project, trigger deployments from a branch and watch them go live. The token is tried against the project before it is kept, stored securely, and never handed to the agent.',
   insforge: 'Connect a backend project of your own InsForge account with its API key and address. An agent can then read and write its tables and check its health. The key is tried against the backend before it is kept, stored securely, and never handed to the agent.',
   microsoft365: 'Connect your organization’s own Microsoft Entra application. Each person then signs in with Microsoft once, and an agent working for them reads their SharePoint sites, OneDrive, mail and calendar exactly as they may; or run it as the application itself for unattended work. The application’s secret is checked at Entra before it is kept, stored securely, and never handed to the agent.',
+  telem: 'Connect your own Telem account with an API key you create there. An agent can then search the web and read the pages it finds, with sources for each result. Telem receives each search and page address, and the ids of the task and turn it belongs to.',
 };
 
 /** How each field the server names for a plugin (its `secrets_needed` and `config_fields`) is labelled,
@@ -52,9 +55,14 @@ export const M365_MODES: [string, string][] = [
   ['application', 'The application itself (unattended)'],
 ];
 
+/** Plugins whose tools the sheet lists as the agent sees them (<type>_<tool>, the plugs server's names):
+ *  Telem's own, search and fetch, say too little alone. Every other plugin keeps its tools' bare names. */
+export const AGENT_TOOL_NAMES = new Set(['telem']);
+
 /** The fields a plugin cannot connect without. */
 export const REQUIRED: Record<string, string[]> = {
   github: ['token', 'repo'], vercel: ['token', 'project'], insforge: ['api_key', 'url'], microsoft365: ['client_secret', 'tenant_id', 'client_id'],
+  telem: ['api_key'],
 };
 
 /** Settings that are not fields of the connect form: the browser's site lists have their own section,

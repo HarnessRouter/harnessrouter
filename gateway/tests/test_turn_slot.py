@@ -140,8 +140,9 @@ def test_the_accept_time_write_stamps_the_heartbeat():
     assert src.count("async with _global_sem(), _tenant_sem(org):") == 1   # inside _turn_slot only
     slot = src[src.index("async def _turn_slot("):src.index("def _pool_is_local(")]
     assert "async with _global_sem(), _tenant_sem(org):" in slot
-    # a branch's preparation takes the same gates, through the slot, without its heartbeat
-    assert src.count("async with _turn_slot(org, sid, heartbeat=False):") == 1
+    # a branch's preparation takes the same gates, through the slot, without its heartbeat: a typed branch's, and a
+    # call's placed with branch_from
+    assert src.count("async with _turn_slot(org, sid, heartbeat=False):") == 2
 
 
 def test_a_branch_preparation_holds_the_gates_and_writes_no_heartbeat(monkeypatch):

@@ -99,6 +99,7 @@ const STUDIO_ALLOWED: Entry[] = [
   ['app/(app)/studio/[id]/page.tsx', 'const pgHref = ', 'the harness’s own address (the open task)'],
   ['app/(app)/studio/[id]/page.tsx', ": `/studio/${enc(id)}?tab=${t}`", 'the harness’s own address (its tab)'],
   ['app/(app)/studio/[id]/page.tsx', 'router.replace(`/studio/${enc(id)}?tab=settings&layer=', 'the harness’s own address (Settings’ layer)'],
+  ['app/(app)/studio/[id]/page.tsx', 'const onCh = (c: Channel | null) => router.replace(`/studio/${enc(id)}?tab=publish', 'the harness’s own address (Publish’s open row)'],
   ['app/(app)/studio/[id]/page.tsx', 'This harness is not in this workspace. <a className="link-q inl" href="/studio">', 'a harness that is not here: Back, pressed'],
 ];
 /** A navigation whose address is worked out at run time (it could be anywhere). */

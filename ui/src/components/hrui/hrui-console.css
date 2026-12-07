@@ -1082,3 +1082,95 @@
 #hrui .set-split>.agent-side[data-focus="memory"]:has(.bk[data-tw="memory"]) .iso-wrap .bk:not([data-tw="memory"]){opacity:.28}
 /* Five parts in one row (hrui.css: each column as wide as its own label): a word never breaks */
 #hrui .agent-side .part-n,#hrui .agent-side .part small{white-space:nowrap}
+
+/* Publish › a chat app's connection (setup/Connection.tsx, Telegram.tsx, Slack.tsx, WhatsApp.tsx): its body in the
+   settings' rows. A field that adds someone or approves a code is the row's width under its label, its button at its
+   end (as the bot token's row); on a phone the button takes its own line */
+#hrui .cn-body{display:flex;flex-direction:column;gap:12px}
+#hrui .cn-body code{font-family:var(--mono);font-size:12px;background:var(--surface-2);border-radius:6px;padding:1px 5px}
+#hrui .cn-f{display:flex;flex-direction:column;gap:6px}
+/* in a panel of rows (People): the rows' own rhythm and control sizes, not a form's */
+#hrui .set-mgr .set-f.cn-f{margin-bottom:6px}
+#hrui .set-mgr .cn-f .keyname{padding:8px 11px}
+#hrui .set-mgr .cn-f .pb-row{flex-wrap:nowrap}
+#hrui .set-mgr .cn-f .pb-row .btn{width:auto;flex:none}
+#hrui .cn-f .set-lb{margin-bottom:0}
+#hrui .cn-f .pb-row{margin:0}
+#hrui .cn-code{letter-spacing:1px}
+#hrui .cn-dim{color:var(--muted)}
+#hrui .cn-bot .set-v{white-space:normal}
+#hrui .cn-wrapv{white-space:normal;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px}
+#hrui .cn-wrapv .say-bad{color:var(--bad)}
+#hrui .cn-wrapv small{display:block;margin-top:4px;font-size:12px}
+#hrui .cn-rows .set-row{min-height:32px}
+#hrui .cn-end{margin-top:4px}
+#hrui .cn-url{overflow-wrap:anywhere;word-break:break-all}
+@media (max-width:520px){#hrui .cn-rows .set-row{flex-direction:column;align-items:flex-start;gap:2px}#hrui .cn-rows .set-l{flex:none}#hrui .cn-rows .set-v{align-self:stretch}}
+
+/* The setup page's Publish tab (setup/Publish.tsx): the rail where Settings has its layers, at the frame's list width,
+   and the open row beside it in the column Settings' open layer has, left aligned; no Agent stack. 860 px and under
+   the rail and the open row take turns (.show-d: a row is open), the row's bar carrying the back to the rail. */
+#hrui .pb-split{flex:1;min-height:0;display:grid;grid-template-columns:var(--tk-l,300px) minmax(0,1fr)}
+#hrui .pb-l{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+#hrui .pb-lbar{justify-content:space-between;gap:8px}
+#hrui .pb-lbar h2{margin:0;font-size:15px;font-weight:600;color:var(--fg)}
+#hrui .pb-note{font-size:12px;color:var(--muted)}
+#hrui .pb-rows{display:flex;flex-direction:column;gap:2px}
+#hrui .pb-n{display:flex;align-items:center;gap:12px;width:100%;padding:10px 8px;border-radius:10px;text-align:left}
+#hrui .pb-n:hover{background:var(--surface)}
+#hrui .pb-n.on{background:var(--surface-2)}
+#hrui .pb-ic{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:9px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);color:var(--fg)}
+#hrui .pb-ic svg{width:16px;height:16px}
+#hrui .pb-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+#hrui .pb-tx b{font-weight:500;font-size:14px;color:var(--fg)}
+#hrui .pb-tx small{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hrui .pb-bk{width:22px;flex:none;display:block}
+#hrui .pb-bk svg{display:block;width:22px;height:auto}
+#hrui .pb-d{display:flex;flex-direction:column;min-width:0;min-height:0}
+#hrui .pb-bar{gap:10px}
+#hrui .pb-bar h2{flex:1;min-width:0;margin:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hrui .pb-back{display:none;align-items:center;gap:4px;flex:none;margin-left:-6px;padding:6px;font-size:14px;color:var(--muted)}
+#hrui .pb-back:hover{color:var(--fg)}
+#hrui .pb-col{max-width:720px}
+#hrui .pb-hrow{display:flex;align-items:center;gap:8px;min-height:22px;margin-bottom:10px}
+#hrui .pb-ds{margin:0 0 20px;max-width:600px;font-size:14px;line-height:1.55;color:var(--muted)}
+#hrui .pb-hand{margin-top:0}
+#hrui .pb-steps .hx-s.empty .hx-d{opacity:1}
+#hrui .pb-steps .hx-sum .link-q{margin-left:4px}
+#hrui .pb-steps .hx-d p{margin:0 0 8px;font-size:14px;line-height:1.5}
+#hrui .pb-steps code{font-family:var(--mono);font-size:12px;background:var(--surface-2);border-radius:6px;padding:1px 5px}
+#hrui .pb-row{display:flex;align-items:center;gap:8px;margin:4px 0 0}
+#hrui .pb-row input{flex:1 1 auto;min-width:0}
+#hrui .pb-act{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px}
+/* a field on its own row (Slack's and WhatsApp's credentials): the row's width, like Telegram's token beside its button */
+#hrui .pb-full{display:block;width:100%;box-sizing:border-box}
+/* The step list clips sideways (.hx), and a field or button can reach its right edge (Slack's token, a phone's full-width
+   Save): the list keeps 4px past that edge, taken back by its margin, so a focus ring (2px, offset 2px) is never cut off */
+#hrui .hx.pb-steps{padding-right:4px;margin-right:-4px}
+#hrui .pb-card{display:flex;flex-direction:column;gap:4px;margin:4px 0 14px;padding:14px 16px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line)}
+#hrui .pb-card p{margin:0;font-size:14px;overflow-wrap:anywhere}
+#hrui .pb-card small{font-size:13px;color:var(--muted)}
+/* Publish › WhatsApp (setup/WhatsApp.tsx): what to prepare and how it works, the attestation, and a callback and verify
+   token long enough to wrap rather than widen the column at 390 px */
+#hrui .wa-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5;color:var(--muted)}
+#hrui .wa-list b{color:var(--fg);font-weight:500}
+#hrui .wa-list code{font-family:var(--mono);font-size:12px;background:var(--surface-2);border-radius:6px;padding:1px 5px;overflow-wrap:anywhere}
+#hrui .wa-use{min-height:64px;padding:10px 12px;line-height:1.5;resize:vertical;font:inherit}
+#hrui .wa-check{display:flex;align-items:flex-start;gap:10px;margin:4px 0 0;font-size:13px;line-height:1.5;color:var(--muted)}
+#hrui .wa-check input{flex:none;margin-top:3px}
+#hrui .pb-card .wa-val{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;word-break:break-all}
+#hrui .wa-when{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+#hrui .set-mgr h3.set-sub{margin-top:0}
+@media (max-width:860px){
+  #hrui .pb-split{display:flex;flex-direction:column}
+  #hrui .pb-l{flex:1;border-right:0}
+  #hrui .pb-split.show-d>.pb-l,#hrui .pb-split:not(.show-d)>.pb-d{display:none}
+  #hrui .pb-d{flex:1}
+  #hrui .pb-back{display:inline-flex}
+  #hrui .pb-d>.lg-bar{padding:0 16px}
+  #hrui .pb-d>.lg-scroll{padding:20px 16px 40px}
+}
+@media (max-width:600px){
+  #hrui .pb-row{flex-wrap:wrap}
+  #hrui .pb-row .btn,#hrui .pb-act.pb-wide .btn{width:100%;justify-content:center}
+}

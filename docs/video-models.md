@@ -1,0 +1,56 @@
+# Video models
+
+An agent with media tools makes video with `generate_video`. `list_capabilities` lists the video models it can name for
+each capability (`text_to_video`, `image_to_video`), with each model's limits and an estimated price for the length it was
+asked about. A request that names a model runs on that model or is refused; it never becomes another model.
+
+## What each model can do, and what is offered here
+
+What a model can do is its vendor's own documentation. What is offered is what this server asks of it and was checked.
+Where they differ, the offer is narrower, and only what is offered is listed by `list_capabilities`.
+
+| Model | Through | Model (vendor docs) | Offered here | Price (estimate) | Checked |
+|---|---|---|---|---|---|
+| `bytedance/seedance-2.5`, text to video | Vercel AI Gateway | 4-30 s; 480p, 720p, 1080p; 16:9, 4:3, 1:1, 3:4, 9:16, 21:9 | 4-15 s at 854x480 (16:9) | $0.102508 per second | live render |
+| `bytedance/seedance-2.5`, image to video | Vercel AI Gateway | as above; starting picture as a link | 4-15 s at 480p; 16:9, 9:16, 1:1, or the picture's own shape | $0.102508 per second | live render, 2026-12-04 |
+| `kling-v3`, text or image to video | TokenRouter | up to 15 s; 720p to 4K | up to 15 s (1 s refused); starting picture accepted | $0.112 per second | text: live render; image: request accepted, no live render |
+| `kling-v2-6` | TokenRouter | not on Kling's current price list | up to 15 s (1 s refused) | none known | request accepted |
+| `MiniMax-Hailuo-2.3` | TokenRouter | 6 s or 10 s at 768P | 6 s or 10 s, 1366x768; text only (a picture, size or aspect is ignored by the model) | $0.28 (6 s), $0.56 (10 s) | live render |
+| `happyhorse-1.0-t2v` | TokenRouter | 3-15 s; 720P, 1080P | 3-15 s at 1920x1080; watermarked, so only with `allow_watermark` | $0.2375 per second | live render |
+| `dreamina-seedance-2-5-hc` | TokenRouter | the Seedance 2.5 family | text only; returns about 6 s at 1280x720 whatever length is asked | none known | live render |
+| `kling-v3-omni`, `kling-3.0-turbo` | TokenRouter | Kling 3.0 Omni / Turbo | listed but failing at the relay | none known | failing |
+
+## Prices
+
+Every video model is priced by the clip's length on its vendor's terms: per second (Seedance, Kling v3, HappyHorse) or
+per listed length (MiniMax: 6 s or 10 s). A length a model has no listed price for has no estimate, and neither does a
+model with no known price. This server bills nothing itself: the vendor bills the owner of the key the deployment is
+connected with. The estimates are what an agent plans with (`list_capabilities`) and what a job records.
+
+## Seedance image to video
+
+`bytedance/seedance-2.5` (through Vercel AI Gateway) is listed for both `text_to_video` and `image_to_video`. They are
+separate entries with separate limits:
+
+- **Text to video:** 4 to 15 seconds, at its one verified frame, 854x480 (16:9).
+- **Image to video:** 4 to 15 seconds at the 480p tier, as 16:9, 9:16 or 1:1. With no `aspect`, the clip keeps the starting
+  picture's own shape. The model itself renders 4 to 30 seconds and up to 1080p; this tool asks at most 15 seconds and
+  480p.
+
+Seedance takes its starting picture only as a link it fetches, not as bytes in the request. When a render reaches
+Seedance, the server copies the picture beside the task's media and hands Seedance a signed link to that copy
+(`/v1/media-input/<token>`). The link expires after 30 minutes (`HR_MEDIA_INPUT_TTL_S`) and names only that copy, and the
+copy is deleted with the task.
+
+**A deployment with no public HTTPS address cannot make the link.** That is the usual self-hosted setup: set
+`HARNESS_PUBLIC_BASE_URL` to an `https://` address Vercel can reach for Seedance image-to-video to work. Without one,
+Seedance is skipped for image-to-video before anything is sent, so nothing is bought, and a request that names it is
+refused in words.
+
+The starting picture is handed to the vendor as a link that works for 30 minutes. The gateway's own access log masks it
+(it keeps only a digest of the link), but a reverse proxy in front of the gateway (Caddy, nginx) keeps its own access log:
+drop or mask `/v1/media-input/` there too.
+
+`image_to_video` lists Seedance after the Kling models, so automatic selection is unchanged. Name it with `model` to use
+it. A named Seedance request with `from_image` runs on Seedance or is refused; it never becomes a Kling render or a
+text-only clip, and a named render that fails after it was billed is not retried on another model.

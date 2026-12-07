@@ -34,10 +34,10 @@ function fakeGateway() {
 
 let told: { event: string; data: Record<string, unknown> }[];
 let seq = 0;
-async function join(rid = `r${++seq}`) {
+async function join(rid = `r${++seq}`, close = () => {}) {
   told = [];
   const c = `conn-${rid}-aaaa`;
-  const leave = await hub.join('m1', rid, c, who, (event, data) => { if (event) told.push({ event, data: data as Record<string, unknown> }); }, () => {});
+  const leave = await hub.join('m1', rid, c, who, (event, data) => { if (event) told.push({ event, data: data as Record<string, unknown> }); }, close);
   const hello = told.find((t) => t.event === 'hello')!.data;
   const doc = new Y.Doc();
   doc.clientID = CLIENT;
@@ -47,7 +47,7 @@ async function join(rid = `r${++seq}`) {
 const typeInto = (j: { rid: string; c: string; doc: Y.Doc }, change: (d: Y.Doc) => void) => {
   const sv = Y.encodeStateVector(j.doc);
   change(j.doc);
-  hub.update('m1', j.rid, j.c, Y.encodeStateAsUpdate(j.doc, sv));
+  return hub.update('m1', j.rid, j.c, Y.encodeStateAsUpdate(j.doc, sv));
 };
 /** What a browser holding this copy now reads, after everything the server told it. */
 const received = (j: { doc: Y.Doc }) => {
@@ -175,7 +175,7 @@ describe('what people type reaches the memory', () => {
     privileges = ['read'];
     const j = await join();
     expect(j.hello.canWrite).toBe(false);
-    expect(() => typeInto(j, (d) => { d.getText(TITLE).insert(0, 'Z'); })).toThrow(Refused);
+    await expect(async () => typeInto(j, (d) => { d.getText(TITLE).insert(0, 'Z'); })).rejects.toThrow(Refused);
     await tick(3000);
     expect(patches()).toHaveLength(0);
     j.leave();
@@ -290,7 +290,7 @@ describe('what an agent writes reaches whoever has it open', () => {
     event({ type: 'record.forgotten', record_id: j.rid });
     await tick(5);
     expect(told.some((t) => t.event === 'gone')).toBe(true);
-    expect(() => typeInto(j, (d) => { d.getText(TITLE).insert(0, 'Z'); })).toThrow(Refused);
+    await expect(async () => typeInto(j, (d) => { d.getText(TITLE).insert(0, 'Z'); })).rejects.toThrow(Refused);
     await tick(3000);
     expect(patches()).toHaveLength(0);
     j.leave();
@@ -328,5 +328,53 @@ describe('merging', () => {
   test('a title is one line: a person’s unsaved change stands', () => {
     expect(mergeTitle('mine', 'old', 'theirs')).toBe('mine');
     expect(mergeTitle('old', 'old', 'theirs')).toBe('theirs');
+  });
+});
+
+describe('a page’s last edit, behind the end of its stream', () => {
+  const late = (j: Awaited<ReturnType<typeof join>>) => typeInto(j, (d) => { d.getText(TITLE).insert(4, '!'); });
+  const status = async (f: () => unknown) => { try { await f(); return 0; } catch (e) { return (e as Refused).status; } };
+  test('lands within 10 s of the stream ending, and is saved', async () => {
+    const j = await join();
+    j.leave();
+    await tick(9_000);
+    late(j);
+    await tick(2_000);
+    expect(patches().at(-1)?.body).toEqual({ title: 'Acme!' });
+  });
+  test('is refused after 10 s', async () => {
+    const j = await join();
+    j.leave();
+    await tick(10_001);
+    expect(await status(() => late(j))).toBe(409);
+  });
+  test('is refused at once when the stream ended because the access was taken away', async () => {
+    let leave = () => {};
+    let closed = 0;
+    // as the route wires it: closing the stream runs the same leave as a stream that ended, the one with the grace
+    const j = await join(undefined, () => { closed += 1; leave(); });
+    leave = j.leave;
+    privileges = [];
+    await tick(60_000);                          // the recheck ends it
+    expect(closed).toBe(1);
+    privileges = ['read', 'write'];              // even given back at once: that stream has no grace to write in
+    expect(await status(() => late(j))).toBe(409);
+  });
+  test('is refused when the access was taken away after the stream ended, before any recheck', async () => {
+    const j = await join();
+    j.leave();
+    privileges = [];
+    expect(await status(() => late(j))).toBe(409);
+    await tick(2_000);
+    expect(patches()).toHaveLength(0);
+  });
+  test('is refused when the right to write was taken away during the grace', async () => {
+    const j = await join();
+    j.leave();
+    await tick(5_000);
+    privileges = ['read'];
+    expect(await status(() => late(j))).toBe(403);
+    await tick(2_000);
+    expect(patches()).toHaveLength(0);
   });
 });

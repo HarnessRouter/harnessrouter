@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getCustom, saveCustom, getSkillFiles, pluginSchemas, getHarnessPlugs, setHarnessPlugs, PLUGS_ENTRY_ID,
   oobById, oobDefaultModel, oobModels, modelAvailability, availabilityNote, useBases, useModelCatalogRead, useRuntimeDefaults,
+  modelVoices, voiceFor, voiceLabel,
   type CustomHarness, type HarnessPlugin, type HarnessPlugs, type McpServer,
 } from '@/lib/harness';
 import { listEnvironments, type Environment } from '@/lib/environments';
@@ -47,6 +48,7 @@ import {
   countOn, isOwnSkill, setupPlugins, setupSkills, setupTools,
 } from './setupParts';
 import { PluginSwitches, pluginLines, type PluginsIn } from './PluginSwitches';
+import { parsePluginManifest } from './pluginManifest';
 import { openNewSetup } from '../start/open';
 import { MemoryLayer, memorySummary } from '../memories/MemoryLayer';
 import { announceAgentMemory } from '../memories/AgentMemory';
@@ -233,8 +235,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
       }
       const mf = files.find((f) => f.path === 'plugin.json');
       if (!mf || mf.content === undefined) throw new Error('That folder has no plugin.json at its root, so it is not a plugin package.');
-      let manifest: HarnessPlugin['manifest'] & { $schema?: string } = {};
-      try { manifest = JSON.parse(mf.content) as typeof manifest; } catch { throw new Error('Its plugin.json is not valid JSON.'); }
+      const manifest = parsePluginManifest<HarnessPlugin['manifest'] & { $schema?: string }>(mf.content);
       const name = String(manifest?.name || '');
       if (!name) throw new Error('Its plugin.json names no plugin.');
       if ((rec.plugins || []).some((p) => p.name === name)) throw new Error(`A plugin named ${name} is already installed on this harness.`);
@@ -310,6 +311,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
       if (has('name')) next.name = c.name.trim();
       if (has('model')) next.defaultModel = c.model;
       if (has('thinking')) next.reasoningEffort = c.thinking;
+      if (has('voice')) next.voice = c.voice;
       if (has('agentsMd')) next.systemPrompt = c.agentsMd;
       if (has('turns')) next.maxStep = turns ? parseInt(turns, 10) : null;
       if (has('mins')) next.timeoutSeconds = mins ? Math.max(1, Math.round(+mins)) * 60 : null;
@@ -384,7 +386,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   useEffect(() => { let live = true; getHarnessMemories(id).then((d) => { if (live) setMemoryRead(d); }).catch(() => {}); return () => { live = false; }; }, [id]);
   const SUM: Record<LayerKey, string> = {
     instructions: plural(words, 'word'),
-    harness: [r.baseName, c.model, c.thinking ? thinkingLabel(c.thinking) : ''].filter(Boolean).join(' · '),
+    harness: [r.baseName, c.model, c.thinking ? thinkingLabel(c.thinking) : '', voiceLabel(c.voice)].filter(Boolean).join(' · '),
     caps: addedLine({ plugin: plugCount, skill: countOn(setupSkills(rec, srv, 'added')), tool: countOn(setupTools(draftRec, srv, 'added')) }),
     memory: memorySummary(memoryRead),
     runtime: [envX?.name || '', c.vars.length ? plural(c.vars.length, 'variable') : '', c.headers.length ? plural(c.headers.length, 'header') : '',
@@ -423,6 +425,18 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   const harnessDefault = oobDefaultModel(oob);
   const levels = srv?.models.find((m) => m.id === c.model)?.reasoning || [];
   const keptLevel = !!c.thinking && !levels.includes(c.thinking);
+  // The voice its calls speak in, for a model that speaks (Richard 12-01): the voices are the model's own, so the
+  // field follows the model's, as Reasoning effort does. A model chosen that does not have the voice set puts the
+  // setup back on that model's default (pickModel); a call can still choose another of its own model's voices.
+  const voices = modelVoices(oob?.backend, c.model || harnessDefault);
+  // the voice as the list names it; one kept that the list does not have is shown as it is, never as another voice
+  const listedVoice = c.voice ? voices.find((v) => v.id.toLowerCase() === c.voice.toLowerCase()) : undefined;
+  const keptVoice = !!c.voice && !listedVoice;
+  const pickModel = (m: string) => {
+    set('model', m);
+    const next = modelVoices(oob?.backend, m || harnessDefault);
+    if (c.voice && !next.some((v) => v.id.toLowerCase() === c.voice.toLowerCase())) set('voice', '');
+  };
 
   const logo = harnessLogoSrc(rec.base);
   const BODY: Record<LayerKey, ReactNode> = {
@@ -441,7 +455,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
         <div className="set-ro" id="setHarness"><span>{logo ? <img className="h-logo" src={logo} alt="" /> : null}{r.baseName}</span><span className="set-lock">{LOCK}Fixed once saved</span></div>)}
       {sub('Model', '', null, <>
         {field('setModel', 'Default model',
-          <select id="setModel" className="set-in" value={c.model} onChange={(e) => set('model', e.target.value)}>
+          <select id="setModel" className="set-in" value={c.model} onChange={(e) => pickModel(e.target.value)}>
             {!rec.defaultModel || !c.model ? <option value="">{`The harness default${harnessDefault ? ` (${harnessDefault})` : ''}`}</option> : null}
             {modelList.map((m) => {
               const av = modelAvailability(oob?.backend, m), note = av === 'no' ? availabilityNote(av) : '';
@@ -449,6 +463,12 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             })}
           </select>,
           catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></> : undefined)}
+        {voices.length ? field('setVoice', 'Voice',
+          <select id="setVoice" className="set-in" value={listedVoice?.id || c.voice} onChange={(e) => set('voice', e.target.value)}>
+            {!rec.voice || !c.voice ? <option value="">{`Model default (${voiceFor(voices)?.label || ''})`}</option> : null}
+            {voices.map((v) => <option key={v.id} value={v.id}>{v.label}{v.default ? ' · default' : ''}</option>)}
+            {keptVoice ? <option value={c.voice}>{voiceLabel(c.voice)}</option> : null}
+          </select>) : null}
         {levels.length || c.thinking ? field('setThinking', 'Reasoning effort',
           <select id="setThinking" className="set-in" value={c.thinking} onChange={(e) => set('thinking', e.target.value)}>
             <option value="">Model default</option>

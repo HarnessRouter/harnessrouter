@@ -61,6 +61,11 @@ function isPublic(path: string): boolean {
     // /api/harness/share/{token} — the gateway's own public share routes, relayed. The token is
     // the credential there exactly as it is on /share/ and /api/share/ above.
     || path.startsWith('/api/harness/share/')
+    // A chat app's webhooks (Telegram, Slack, WhatsApp) come from that platform, which has no session here. The
+    // gateway checks each one itself: Telegram's secret token header, Slack's and Meta's signatures over the raw
+    // body, and WhatsApp's verify token on its GET. The proxy forwards them without trust headers and with the
+    // body byte for byte, so a call that fails its platform's check is refused there. Only this prefix is opened.
+    || path.startsWith('/api/harness/v1/tag/hooks/')
     || path.startsWith('/_next/')
     // An /api path is never a static asset, whatever it ends with. Neither is /data — those are
     // files a TASK produced, and agents write .png, .svg, .css and .js routinely. Matching those

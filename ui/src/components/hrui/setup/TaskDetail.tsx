@@ -157,11 +157,13 @@ export function RecordedHead({ title, running, onBack }: { title: string; runnin
  *  Share. Who sent it is on its message and what it took follows each reply. A test sent a
  *  moment ago that has no task yet (no session id) shows its title alone: its actions come
  *  once it has one (never drawn disabled before). */
-export function TaskHead({ card, onStopped, onBack, browser }: {
+export function TaskHead({ card, onStopped, onBack, browser, stoppable = true }: {
   card: TraceCard;
   onStopped: (sid: string) => void; onBack: () => void;
   /** the Browser control, when the setup includes the browser plugin */
   browser?: React.ReactNode;
+  /** false on a voice setup's task: a call is ended with Hang up, in the composer's place, so its bar has no Stop */
+  stoppable?: boolean;
 }) {
   const sid = card.session_id;
   useFeedTurns();
@@ -198,9 +200,9 @@ export function TaskHead({ card, onStopped, onBack, browser }: {
         <h2 className="tp-t" title={title}>{title}</h2>
         <div className="tk-acts">
           {sid ? browser : null}
-          {!sid ? null : running ? (
+          {!sid ? null : running ? (stoppable ? (
             <button type="button" className="btn small tk-stop" disabled={stopping} onClick={() => void stop()}>Stop task</button>
-          ) : (
+          ) : null) : (
             <button type="button" className={'icon-btn tk-ib tk-share' + (share?.enabled ? ' on' : '')} aria-label={share?.enabled ? 'Shared publicly. Manage the link' : 'Share task'}
               title={share?.enabled ? 'Shared publicly' : 'Share task'} onClick={() => setSharing(true)}>{LINK}</button>
           )}

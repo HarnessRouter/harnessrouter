@@ -15,7 +15,8 @@
 // send to carry on the conversation from that reply. The conversation scrolls in its own column, the
 // composer pinned at its foot. Where the server branches sessions, a reply its turn says can be branched
 // has a fourth action, Branch: a new conversation with this one up to that reply, whose first message
-// makes the branch (branch.ts).
+// makes the branch (branch.ts). A call's reply is branched the same way; on a Realtime setup the branch's first call
+// makes it, and the call starts from what was said up to that reply.
 //
 // A new setup's first task (start/build.ts) starts with its save card (start/Assembly), and its first
 // request, the one the build wrote as an end user would send it, waits in the box until the person
@@ -26,11 +27,28 @@
 // Under it, where the server takes earlier messages as a new task's history (start/fork.ts), the box
 // takes a message that goes on as a task of your own; anywhere else a bar says it is a recorded task,
 // with Follow up (a new task of yours, run live).
+//
+// A Realtime setup is talked to by voice (Richard 11-30): its task has no message box. In the composer's place is the
+// call bar (call/CallBar.tsx), the text composer's box with a call button where send is. A new task's first call makes
+// the task; a call in an open task goes on in it. Each call picks its realtime model as each typed message does (Richard
+// 12-01): the same picker sits at the bar's left, on the task's last call's model (else the setup's own), and the call
+// is placed on the model chosen. What is said fills the conversation as it is said, the same turns a text task draws
+// (lib/conversation callFeed), each reply's line naming its model as a text reply's does, and once the call is over
+// the task is read again from its record, which is what a reload shows.
+//
+// Each call also speaks in a voice of its model's (Richard 12-01), and the voice cascades from the model: the picker's
+// one menu has the model, then the chosen model's voices (one control, not a second loose dropdown: most people keep
+// the default), and the pill names both ("gemini-3.8-live · Kore"). A new task starts on the setup's own voice for its
+// model, an open task on its last call's voice; a model chosen that does not have the voice puts the call back on that
+// model's default, as Settings does. Nothing is offered before the server's catalog lists the model's voices.
+//
+// The page's bar and its Agent stack name the open task's model, text or voice alike: its latest turn's, or the call's
+// on now, as its replies' lines name them (onModel), and the setup's own until the task has run one.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { isInternalOutput, useConversationTurn, useHarnessBus, type AsstMsg, type ChatTarget } from '@/lib/conversation';
+import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
-import { modelAvailability, oobById, oobDefaultModel, oobModels, useModelCatalogRead } from '@/lib/harness';
+import { isVoiceBase, modelAvailability, modelVoices, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
@@ -47,7 +65,7 @@ import { AgentTurns, harnessMark } from './AgentTurns';
 import { InputRequestCard } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
-import { sec } from './fmt';
+import { doneLabel } from './fmt';
 import { Md } from './TaskThread';
 import Link from 'next/link';
 import { failedLine, recalledAtStartOf, recordHref, rememberedOf, type Remembered } from '@/lib/memories';
@@ -56,7 +74,23 @@ import { useAgentMemory } from '../memories/AgentMemory';
 import { useMemoryEvents } from '../memories/editor/useMemoryEvents';
 import { branchableTurns, branchMsgs, importedTurnCount, sessionBranching, type BranchDraft } from './branch';
 import { BRANCH_ICON, BranchMark } from './BranchMark';
+import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
+import { inCall } from '../call/callState';
+import { useVoiceCalls } from '../call/voiceCall';
 const MAX_FILE = 25 * 1024 * 1024;
+
+/** The model a turn ran on, as its record says: the one it asked for where the record names it (a call's turns
+ *  always do), else the one it was served on, without its provider ("openai/gpt-6.1-sol"). */
+function turnModelOf(t: unknown): string {
+  const x = t as { _model?: string; model?: string | null; realtime?: boolean; served_model?: string | null };
+  return String(x._model || (x.realtime && x.model) || (x.served_model ? x.served_model.split('/').pop() : '') || '');
+}
+
+/** The voice a task's last call spoke in, as its turns' records say (each spoken exchange names it); '' for none. */
+function voiceOfTurns(turns: unknown[]): string {
+  const t = [...turns].reverse().find((x) => (x as { realtime?: boolean; voice?: unknown }).realtime && (x as { voice?: unknown }).voice);
+  return t ? String((t as { voice: unknown }).voice) : '';
+}
 
 /** What memory did in each turn, as the turns' records say: what it kept (or that keeping it failed), and how many
  *  things the platform recalled for it as it began. */
@@ -84,9 +118,30 @@ function readFile(f: File): Promise<Attach> {
   });
 }
 
+/** The workspace a setup is in when it is not the console's: its name ('' for one the person cannot open), and
+ *  what switches the console to it (none where it cannot). */
+export interface Away { name: string; switchTo?: () => void }
+/** Where a setup in another workspace is, and what to do: "This harness is in the Default Workspace. Switch to it to
+ *  call." (a workspace's name that says workspace is not said twice). */
+export function awayWords(name: string, voice: boolean): string {
+  if (!name) return 'This harness is in a workspace you can’t open.';
+  const where = /\bworkspace$/i.test(name.trim()) ? name.trim() : `${name.trim()} workspace`;
+  return `This harness is in the ${where}. Switch to it to ${voice ? 'call' : 'run tasks'}.`;
+}
+
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref }: {
+function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
+  /** the voice chosen for the next call ('' : the setup's own for its model, else the model's default, server side),
+   *  and the one that is, as the picker names it, said in the bar until placing the call answers with its own */
+  callVoice?: string; voiceShown?: string;
+  /** a voice setup's call was placed on this model, in this voice: the picker shows them from then on (one left on
+   *  the default, too) */
+  onCallModel?: (model: string, voice?: string) => void;
+  /** the setup is in another workspace than the console's (the page's link was opened there): said in the composer's place */
+  away?: Away | null;
+  /** the model of this task's latest turn or call, as its replies' lines name it ('' before it has run one) */
+  onModel?: (model: string) => void;
   /** the agent's own memory (0.40), where what a turn remembered is kept: its records are linked from the turn */
   memoryId?: string;
   /** the open task's title, as its bar shows it (a reply's Download all names its zip after it) */
@@ -101,8 +156,9 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   /** open a produced file in the preview beside the conversation (every file of the test, the one clicked) */
   onPreview: (files: OpenFile[], key: string) => void;
   previewKey: string | null;
-  /** the models this test has run, oldest first (from its record when continued, then each send) */
-  onSeen: (models: string[], resumed: boolean) => void;
+  /** the models this test has run, oldest first (from its record when continued, then each send), and the voice its
+   *  last call spoke in, from its record ('' : none) */
+  onSeen: (models: string[], resumed: boolean, lastVoice?: string) => void;
   /** the bricks this test's turn is working through now (null when none runs), for the Agent stack */
   onLive?: (working: string[] | null) => void;
   /** the save card at the top of a new setup's first task (start/Assembly): the conversation shows
@@ -142,6 +198,8 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   const seenRef = useRef(onSeen);
   seenRef.current = onSeen;
   const fromRecord = useRef(false);
+  // the voice the task's last call spoke in, as its record says (each call's turns name it)
+  const lastVoice = useRef('');
   useEffect(() => {
     if (!resume) return;
     let alive = true, t: ReturnType<typeof setTimeout> | undefined;
@@ -150,12 +208,8 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     const read = (n: number) => loadSessionTurns(resume).then(({ turns }) => {
       if (!alive) return;
       fromRecord.current = true;
-      // the model each turn asked for; where the record does not carry it, the one it was served on,
-      // without its provider ("openai/gpt-6.1-sol")
-      setTurnModels(turns.map((t) => {
-        const x = t as { _model?: string; served_model?: string | null };
-        return String(x._model || (x.served_model ? x.served_model.split('/').pop() : '') || '');
-      }));
+      lastVoice.current = voiceOfTurns(turns);
+      setTurnModels(turns.map(turnModelOf));
       setTurnIds(turns.map((x) => String(x.id || '')));
       setTurnMem(memoryOfTurns(turns));
       setTurnBranch(branchableTurns(turns));
@@ -164,7 +218,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     return () => { alive = false; if (t) clearTimeout(t); };
   }, [resume]);
   // the page hears which models this test has run (the picker's Codex rule reads them)
-  useEffect(() => { seenRef.current(turnModels, fromRecord.current); fromRecord.current = false; }, [turnModels]);
+  useEffect(() => { seenRef.current(turnModels, fromRecord.current, lastVoice.current); fromRecord.current = false; }, [turnModels]);
   const [input, setInput] = useState(() => first?.input || '');
   const [att, setAtt] = useState<Attach | null>(null);
   const ta = useRef<HTMLTextAreaElement | null>(null);
@@ -192,6 +246,51 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     onSendStart: () => { setInput(''); setAtt(null); },
     extraHeaders: () => headerValues,
   });
+  // A Realtime setup's calls (call/CallBar.tsx): one at a time, in this task, or making it when it is new. Its turns
+  // fold into this conversation as they are said; once it is over, the task is read again from its record.
+  const voice = isVoiceBase(r.h.base);
+  const callsOn = useVoiceCalls();
+  // the model a call is placed on: the one chosen, or with "Same model" the task's last one (a call names none only
+  // where the task has had none, and then runs on the setup's own, as a text task's first message does)
+  const callModel = () => model || [...turnModels].reverse().find(Boolean) || '';
+  // the model the call on now (or just over) runs on, as placing it answered: its turns' lines say it until the
+  // record is read again
+  const [liveModel, setLiveModel] = useState('');
+  const feed = useRef<CallFeed | null>(null);
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; feed.current?.end(); feed.current = null; }; }, []);
+  const call = useVoiceCall({
+    harnessId: r.h.id,
+    sid: () => sid || conv.liveSessionId || null,
+    // a branch not made yet is made by its first call, as a text branch is by its first message
+    branchFrom: () => (branch && !sid && !conv.liveSessionId ? branch.responseId : ''),
+    model: callModel,
+    // the voice chosen for the call, or none: the setup's own for its model, else the model's default (server side)
+    voice: () => callVoice,
+    onPlaced: (s, m, v) => {
+      // a new task's first call made the task: from here this conversation is its, and the page lists and keeps it
+      if (!sid && !conv.liveSessionId) { conv.adopt(s); setSid(s); onBorn(s); } else onRan();
+      const on = m || callModel();
+      setLiveModel(on);
+      if (on) onCallModel?.(on, v || '');
+      feed.current?.end();
+      feed.current = callFeed(s);
+    },
+    onTurn: (ev) => feed.current?.fold(ev),
+    onOver: (s) => {
+      feed.current?.end();
+      feed.current = null;
+      onRan();
+      if (!s) return;
+      void readCallRecord(s, undefined, () => here.current).then((turns) => {
+        if (!turns || !here.current) return;
+        lastVoice.current = voiceOfTurns(turns);
+        setTurnIds(turns.map((x) => String(x.id || ''))); setTurnMem(memoryOfTurns(turns)); setTurnBranch(branchableTurns(turns));
+        setTurnModels(turns.map(turnModelOf));
+      });
+    },
+  });
+  const calling = voice && inCall(call.s);
   // While a test runs, the harness's live feed is open too: the test's own stream renders its turn,
   // and if that stream drops (a network blink, a restart) the feed carries the rest of it live
   // instead of the turn standing still until the record settles it.
@@ -200,8 +299,10 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   // The Agent stack beside the test follows its turn: the layers the current event works through,
   // told to the page only when they change (the stream's deltas leave them as they are).
   const lastAsst = [...conv.msgs].reverse().find((m): m is AsstMsg => m.role === 'assistant');
+  // a call's answer being said works through the stack as a text turn does
+  const answering = calling && lastAsst?.status === 'running';
   // (a recorded run drawn whole at once is not running: it is drawn as it ended)
-  const working = conv.busy && !(recorded && whole) ? workingNow(lastAsst, conv.stopping) : null;
+  const working = (conv.busy || answering) && !(recorded && whole) ? workingNow(lastAsst, conv.stopping) : null;
   const workSig = working ? working.join(' ') : '';
   const liveRef = useRef(onLive);
   liveRef.current = onLive;
@@ -291,8 +392,21 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     atEnd.current = true;
     requestAnimationFrame(() => { const sc = chatRef.current?.querySelector<HTMLElement>('.uac-scroll'); if (sc) sc.scrollTop = sc.scrollHeight; });
   }, [resume, branch, conv.msgs.length]);
-  const mixed = new Set(turnModels.filter(Boolean)).size > 1;
-  const opening = !!resume && conv.msgs.length === 0;
+  // a call's turns not read from the record yet are on the model the call runs on
+  const answers = conv.msgs.filter((m) => m.role === 'assistant').length;
+  const liveTurnModel = voice && liveModel && answers > turnModels.length ? liveModel : '';
+  const mixed = new Set([...turnModels, liveTurnModel].filter(Boolean)).size > 1;
+  // the model of the task's latest turn or call, for the page's bar and Agent stack: the call on now once placing it
+  // has answered (before it has said anything), else the newest turn's, from the same list the replies' lines read
+  const placed = calling && call.s.phase !== 'mic' && call.s.phase !== 'placing';
+  const taskModel = (placed && liveModel) || [...turnModels, liveTurnModel].reverse().find(Boolean) || '';
+  const modelRef = useRef(onModel);
+  modelRef.current = onModel;
+  useEffect(() => { modelRef.current?.(taskModel); }, [taskModel]);
+  useEffect(() => () => modelRef.current?.(''), []);
+  // a past task is opening until its record has been read. One that was read and holds no message (a call
+  // that ended before anyone spoke) is open and empty: drawn so, and not as a skeleton that never ends.
+  const opening = !!resume && conv.msgs.length === 0 && !conv.loaded;
   /** a message goes out on the model chosen now; the turn is recorded with it once it is taken */
   const sendNow = (text: string, files: { name: string; dataUri: string }[]) => {
     const m = model;
@@ -320,7 +434,8 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   // now is sent once, as soon as it can be (New setup hands none over that way: its first request
   // waits in the box, Richard 2026-10-19 "Ready in the box").
   useEffect(() => {
-    if (autoSent.current || hold) return;
+    // (a voice setup's task takes no typed message: nothing is ever sent for it)
+    if (autoSent.current || hold || voice) return;
     if (recording && instant) { play(true); return; }
     if (recording || !first?.send || !canSend || !input.trim()) return;
     autoSent.current = true;
@@ -404,7 +519,27 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
       onAnswer={(answer, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, answer }] }); }} />
   ) : null;
-  const composer = (ph: string) => (recorded && !offerFork ? (
+  // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
+  // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
+  const composer = (ph: string) => (away ? (
+    <div className="readonly" data-testid="ws-away"><span>{awayWords(away.name, voice)}</span>
+      {away.switchTo ? <button type="button" className="btn small" aria-label={`Switch to ${away.name}`} onClick={away.switchTo}>Switch</button> : null}
+    </div>
+  ) : voice && callShowing(call.s) ? (
+    <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
+      model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown} />
+  ) : voice && !(recorded && !offerFork) ? (
+    // between calls a voice setup's task takes typed words too, as a typed turn the Realtime base answers in text,
+    // with Start call beside send (Richard 12-02: "the input box should also support text input")
+    <>{callsOn === false ? <div className="uac-notice" role="status" data-testid="call-off">Calls are turned off on this instance.</div>
+      : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
+      {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
+      running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
+      placeholder={callsOn === false ? ph : `Type a message, or call ${r.h.name}`} runningPlaceholder="Working on it. Write your next message here."
+      ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
+      right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
+      labels={{ send: 'Send' }} /></>
+  ) : recorded && !offerFork ? (
     <div className="readonly"><span>Recorded task</span>
       {onFollowUp ? <button type="button" className="btn small" onClick={onFollowUp}>Follow up</button> : null}
     </div>
@@ -428,7 +563,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   // where a task came from (a task sent with an API key carries the member who made the key, as one sent
   // here does), so it ends the first test only, which is where the hosted console shows it before an
   // app has connected
-  const next = (!!first?.setup || !!setupFirst) && !conv.busy && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
+  const next = (!!first?.setup || !!setupFirst) && !conv.busy && !calling && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
   // what this task made, for the links a reply makes to its own files (TaskThread Md)
   const produced = useMemo(() => conv.msgs.flatMap((m) => (m.role === 'assistant' ? m.files.map((f) => f.filename) : [])), [conv.msgs]);
   // (a branch not sent yet has no files of its own: its links read the task it goes on from)
@@ -447,7 +582,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
   /** a reply's one quiet line, after it (agentMeta, am-foot): the model when it is not the setup's own
    *  (every reply's, once the test has run on more than one), how it ended, and its actions */
   const foot = (t: number, m: AsstMsg) => {
-    const tm = turnModels[t] || (t >= turnModels.length ? model : '');
+    const tm = turnModels[t] || (t >= turnModels.length ? liveTurnModel || (voice ? '' : model) : '');
     const note = tm && (tm !== defaultModel || mixed) ? tm : '';
     // how long it took: the turn's own clock when this page watched it, else what the record kept. A
     // turn that did not finish says so in its own outcome line above (stopped, incomplete, failed)
@@ -458,7 +593,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     const took = rec0 && recording ? recording.durMs : ms;
     // a turn read back from its record with no figure of its own: from when the record says it began to when it ended,
     // in the whole seconds the record keeps (conversation.ts turnSpan)
-    const end = m.status === 'done' ? (took != null && took >= 0 ? `Done in ${sec(took)}` : m.span ? `Done in ${m.span} s` : 'Done') : '';
+    const end = m.status === 'done' ? doneLabel(took, m.span) : '';
     const rid = turnIds[t] || '';
     const bits: React.ReactNode[] = [];
     if (rec0) bits.push(<span key="rec" className="replay-tag">Recorded</span>);
@@ -496,7 +631,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
     if (rid) {
       acts.push(<button key="r" type="button" className="icon-btn xs" aria-label="Copy response ID"
         title="Copy response ID" onClick={() => void copyRid(rid)}>{HASH}</button>);
-      if (!rec0 && m.status !== 'running') {
+      if (!rec0 && !voice && m.status !== 'running') {
         acts.push(<button key="c" type="button" className="icon-btn xs" aria-label="Copy a request that continues this conversation"
           title="Copy a request that continues from here" onClick={() => void copyNext(t, rid)}>{CODE}</button>);
       }
@@ -505,7 +640,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
       // task brought with it). A reply deleted since this was read is still refused (conversation.ts
       // branchRefusal says so in words).
       const source = sid || conv.liveSessionId;
-      if (branching && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
+      if (branching && !calling && turnBranch[t] === true && onBranch && source && !recorded && !m.imported && m.status !== 'running') {
         acts.push(<button key="b" type="button" className="icon-btn xs" aria-label="Branch in a new task"
           title="Branch from here in a new task" onClick={() => {
             const firstAsked = conv.msgs.find((x) => x.role === 'user');
@@ -537,7 +672,7 @@ function Test({ r, model, defaultModel, headerValues, onRan, onBorn, pgOpts, fir
       ) : opening ? (
         <Skel label="Opening the task" className="thread-inner pg-opening"><SkThread /></Skel>
       ) : (
-        <AgentConversation mode="pane" running={conv.busy} mark={mark} motion={motion} followKey={asked}
+        <AgentConversation mode="pane" running={conv.busy || answering} mark={mark} motion={motion} followKey={asked}
           composer={composer(conv.msgs.length ? 'Follow up…' : `Send ${r.h.name} a task to test…`)}>
           <div className="thread-inner" id="threadInner">
             {top}
@@ -576,8 +711,12 @@ export interface Slot {
   branch?: BranchDraft | null;
 }
 
-export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref }: {
+export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
   r: SetupRow; onRan: () => void;
+  /** the setup is in another workspace than the console's: its tasks are read here, and run only there */
+  away?: Away | null;
+  /** the open task's model, its latest turn's or call's ('' before it has run one): the page's bar and Agent stack */
+  onModel?: (model: string) => void;
   /** the setup's first request handed over by its save, for an unchanged demo: the recorded run its
    *  send plays (the page's: its build's, or the setup's own when the page opened cold) */
   handedRec?: RecordedRun | null;
@@ -628,6 +767,8 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const cat = catalog.value;
   const providers = useModelProviders();
   const oob = oobById(r.h.base);
+  // a Realtime setup's task is called, not written to: the same picker chooses each call's model
+  const voice = isVoiceBase(r.h.base);
   // the setup's own model; '' when it has none: a message sent with no model runs on the setup's
   // default, or, in a task that has run, on its last model (the server decides; nothing is guessed here)
   const defaultModel = r.h.defaultModel || '';
@@ -642,6 +783,9 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   }, [cat, oob, r.h.defaultModel]);
   // a past task goes on with no model named (its last one, server side) until its record says which
   const [model, setModel] = useState(slot.resume ? '' : slot.branch?.model || defaultModel);
+  // a call's voice, chosen for it: '' until one is (the setup's own for the call's model, else the model's default,
+  // as the service chooses), and a past call's task opens on its last call's voice (onSeen)
+  const [callVoice, setCallVoice] = useState('');
   // a new task starts on the setup's own model; a past one on the model it last ran (onSeen)
   const slotKey = useRef(slot.key);
   useEffect(() => {
@@ -649,13 +793,15 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     slotKey.current = slot.key;
     // (a branch starts on the model of the reply it goes on from)
     setModel(slot.resume ? '' : slot.branch?.model || defaultModel);
+    setCallVoice('');
   }, [slot.key, slot.resume, slot.branch, defaultModel]);
   const [seen, setSeen] = useState<string[]>([]);
   const [started, setStarted] = useState(false);
   const [pop, setPop] = useState<'model' | 'headers' | null>(null);
   const [q, setQ] = useState('');
   const [hv, setHv] = useState<Record<string, string>>({});
-  const declared = (r.h.additionalHeaders || []).filter(Boolean);
+  // (a call sends no headers: a voice setup's bar offers none)
+  const declared = voice ? [] : (r.h.additionalHeaders || []).filter(Boolean);
   const nset = declared.filter((h) => (hv[h] || '').trim()).length;
   const optsRef = useRef<HTMLDivElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -686,12 +832,13 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
   }, [pop, place]);
-  // a past test opens on the model it last ran
-  const onSeen = useCallback((ms: string[], resumed: boolean) => {
+  // a past test opens on the model it last ran, and a past call's task on the voice its last call spoke in
+  const onSeen = useCallback((ms: string[], resumed: boolean, lastVoice?: string) => {
     setSeen(ms);
     setStarted(ms.length > 0);
     const last = [...ms].reverse().find(Boolean);
     if (resumed && last) setModel(last);
+    if (resumed && lastVoice) setCallVoice(lastVoice);
   }, []);
 
   // the key a task on this harness runs through, not the instance's for the model (#696)
@@ -700,14 +847,31 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const nameOf = (m: string) => m || (slot.resume ? 'Same model' : `Harness default${harnessDefault ? ` (${harnessDefault})` : ''}`);
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
   const shown = (models || []).filter((m) => nameOf(m).toLowerCase().includes(q.trim().toLowerCase()));
-  const choose = (m: string) => { if (codexBlocked(oob?.backend, seen, m)) return; setModel(m); setPop(null); setQ(''); pkRef.current?.focus(); };
-  const forWhat = started ? 'Model for your next message' : 'Model for this test';
+  // the model a call is placed on for a choice: '' is the task's last model, else the setup's own (Test callModel)
+  const callOn = (m: string) => m || [...seen].reverse().find(Boolean) || defaultModel || harnessDefault;
+  // the voices of the model the next call runs on, and the one it speaks in (voiceFor: the one chosen, else the
+  // setup's own, else the model's default); none before the server's catalog lists them
+  const voices = voice ? modelVoices(oob?.backend, callOn(model)) : [];
+  const voiceNow = voiceFor(voices, callVoice, r.h.voice);
+  const shownVoices = voices.filter((v) => v.label.toLowerCase().includes(q.trim().toLowerCase()));
+  const choose = (m: string) => {
+    if (codexBlocked(oob?.backend, seen, m)) return;
+    setModel(m);
+    // the voice cascades from the model: kept where the model has it, else back on that model's default
+    if (callVoice && !modelVoices(oob?.backend, callOn(m)).some((v) => v.id.toLowerCase() === callVoice.toLowerCase())) setCallVoice('');
+    setPop(null); setQ(''); pkRef.current?.focus();
+  };
+  const chooseVoice = (id: string) => { setCallVoice(id); setPop(null); setQ(''); pkRef.current?.focus(); };
+  const forWhat = voice ? `${voices.length ? 'Model and voice' : 'Model'} for ${started ? 'your next call' : 'this call'}`
+    : started ? 'Model for your next message' : 'Model for this test';
   // the composer's bar holds the model, as in Claude Code (pgOpts in the bar)
   const pgOpts = () => (
     <div className="pg-opts in-bar" ref={optsRef}>
       <button ref={pkRef} type="button" className={`nw-pk${pop === 'model' ? ' on' : ''}`} aria-haspopup="listbox" aria-expanded={pop === 'model'}
-        title={cantRun ? `${model} cannot run right now. Choose another model.` : forWhat} aria-label={`${forWhat}: ${nameOf(model)}${cantRun ? ', cannot run right now' : ''}`}
-        onClick={() => setPop(pop === 'model' ? null : 'model')}><b className={model ? 'mono' : undefined}>{nameOf(model)}</b>{cantRun ? <small className="warn">can’t run now</small> : null}{CHEV}</button>
+        title={cantRun ? `${model} cannot run right now. Choose another model.` : forWhat}
+        aria-label={`${forWhat}: ${nameOf(model)}${voiceNow ? `, voice ${voiceNow.label}` : ''}${cantRun ? ', cannot run right now' : ''}`}
+        onClick={() => setPop(pop === 'model' ? null : 'model')}><b className={model ? 'mono' : undefined}>{nameOf(model)}</b>
+        {voiceNow ? <span data-testid="pick-voice">{`·\u00a0${voiceNow.label}`}</span> : null}{cantRun ? <small className="warn">can’t run now</small> : null}{CHEV}</button>
       {declared.length
         ? <button ref={hdRef} type="button" className={`nw-pk${pop === 'headers' ? ' on' : ''}`} aria-haspopup="dialog" aria-expanded={pop === 'headers'}
             title="Header values for this test" onClick={() => setPop(pop === 'headers' ? null : 'headers')}><span>Headers</span><b>{nset} of {declared.length}</b>{CHEV}</button>
@@ -733,18 +897,41 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         <Skel label="Reading the models"><div className="pg-msk">{[60, 72, 54, 66].map((w, i) => <SkLine key={i} w={`${w}%`} h={12} style={{ margin: '10px 8px' }} />)}</div></Skel>
       ) : (
         <>
-          <div className="dd-s"><input className="dd-q" autoFocus placeholder={`Search ${models.filter(Boolean).length} models on ${r.baseName}`} autoComplete="off" spellCheck={false} aria-label="Search models"
-            value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { const f = shown.find((m) => !codexBlocked(oob?.backend, seen, m)); if (e.key === 'Enter' && f) choose(f); }} /></div>
-          {shown.length ? shown.map((m) => {
-            const no = codexBlocked(oob?.backend, seen, m);
-            return (
-              <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
-                <span className="chk">{m === model ? CHECK : null}</span><b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
-                {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
-              </button>
-            );
-          }) : <div className="dd-empty">{models.filter(Boolean).length ? 'No model matches.' : `No model of ${r.baseName} can run right now.`}</div>}
+          <div className="dd-s"><input className="dd-q" autoFocus placeholder={voices.length ? 'Search models and voices' : `Search ${models.filter(Boolean).length} models on ${r.baseName}`}
+            autoComplete="off" spellCheck={false} aria-label={voices.length ? 'Search models and voices' : 'Search models'}
+            value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
+              const f = shown.find((m) => !codexBlocked(oob?.backend, seen, m));
+              if (e.key !== 'Enter') return;
+              if (f !== undefined) choose(f); else if (shownVoices[0]) chooseVoice(shownVoices[0].id);
+            }} /></div>
+          {/* a call's model, then the voices of the model it is on (Richard 12-01): one menu, the voice cascading from the model */}
+          <div role="group" aria-label="Model">
+            {voices.length ? <span className="dd-gh" aria-hidden="true">Model</span> : null}
+            {shown.length ? shown.map((m) => {
+              const no = codexBlocked(oob?.backend, seen, m);
+              return (
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                  <span className="chk">{m === model ? CHECK : null}</span><b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
+                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
+                </button>
+              );
+            }) : voices.length && shownVoices.length ? null
+              : <div className="dd-empty">{models.filter(Boolean).length ? 'No model matches.' : `No model of ${r.baseName} can run right now.`}</div>}
+          </div>
+          {voices.length ? (
+            <div role="group" aria-label={`Voice on ${callOn(model)}`} data-testid="voice-group">
+              <span className="dd-gh" aria-hidden="true">Voice</span>
+              {shownVoices.length ? shownVoices.map((v) => {
+                const on = v.id === voiceNow?.id;
+                return (
+                  <button key={v.id} type="button" className={`nw-opt dd-o${on ? ' sel' : ''}`} role="option" aria-selected={on} onClick={() => chooseVoice(v.id)}>
+                    <span className="chk">{on ? CHECK : null}</span><b>{v.label}</b>{v.default ? <small>default</small> : null}
+                  </button>
+                );
+              }) : <div className="dd-empty">No voice matches.</div>}
+            </div>
+          ) : null}
         </>
       )}
     </div>
@@ -758,7 +945,9 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         top={top} hold={hold} recording={slot.recorded || (handed ? handedRec : null)} instant={!!slot.recorded}
         onFollowUp={onFollowUp} onReplay={onReplay} memoryId={own.read?.memory?.id || ''}
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
-        branch={slot.branch} onBranch={onBranch} taskHref={taskHref} />
+        branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
+        callVoice={callVoice} voiceShown={voiceNow?.id || ''}
+        onCallModel={(m, v) => { setModel((cur) => cur || m); if (v) setCallVoice((cur) => cur || v); }} onModel={onModel} away={away} />
       {modelPop}
       {headersPop}
     </>

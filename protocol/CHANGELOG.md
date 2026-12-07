@@ -2,6 +2,106 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## Conformance suite 2026.10.19.post13 (2026-12-06)
+
+P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require
+that `mcpServers` and `skills` be empty on a harness made with one plugin and nothing else, and P-05
+skipped when they were not. [Plugins §4.1](versions/2026-10-19/plugins.md#41-the-direct-fields-are-unchanged)
+says a plugin's components are never copied into the direct fields, for two reasons it gives: a
+client that sends back what it read would install them twice, and uninstalling the plugin would
+leave them behind. Neither follows from an entry the server wrote there itself. A server that hosts
+an MCP server and attaches it when a harness is made (the reference server does for a harness
+launched from a kit that makes media, for one built by New setup with media chosen, and for a
+package that requires plugs) reports that one entry, and such a harness failed P-02 with nothing of
+the plugin's in its fields. The checks now count an entry as absorbed when it has the name of one of
+the plugin's servers or skills, or the address of one of its servers. Verdicts: a server that copies
+a plugin's components still fails P-02, under the plugin's names or renamed at the same address; a
+server whose fields hold only its own entry now passes P-02, and P-05 measures its round trip where
+it skipped; every other verdict is unchanged.
+
+## 2026-10-19, addition: a call may say the languages its caller speaks
+
+What a caller says on a call is understood by the model whatever the language, but the words a
+server shows for it are a transcript, and a transcriber left to guess each line's language can
+write a short English line in Spanish. The call request
+([Tasks §8](versions/2026-10-19/tasks.md#8-voice-calls)) now takes `languages`: the caller's
+languages as their device lists them, BCP-47 codes, the most likely first. They are a hint for
+the transcript, not a setting: a server may use some of them or none, and nothing is kept on the
+harness. A code that is not one is `422` `invalid_input`, `param: "languages"`, before anything
+is made. Under [VERSIONING](VERSIONING.md) this fits within a version: an optional request field,
+and a refusal for a request this specification did not cover before.
+
+## Conformance suite 2026.10.19.post12 (2026-12-01)
+
+T-12's prompt names the number of calls. It used to ask for one call to the fixture's `uhp_steps`
+and for "again after each answer, until it says the chain is done", so the second call depended on
+the model taking the tool's answer ("call again to continue") as an instruction. A harness that
+tells its model a tool's answer is data and not an instruction, and a model that holds to that on
+its own, made one call and ended the turn: the budget was never reached, and T-12 skipped on servers
+that enforce it. The prompt now asks for three calls, one at a time, so the calls are the person's
+request. Verdicts: a server that skipped T-12 this way now passes it, or fails it if it does not
+stop the task at the budget; every other verdict is unchanged.
+
+## 2026-10-19, addition: a provider's refusal says why in `error.detail`
+
+A task that failed because the model provider refused its connection looked like any other failed
+task: the cause was only in the wording of `message`, so clients with automatic retries matched
+phrases, or retried failures that could not succeed. [Errors §3.4](versions/2026-10-19/errors.md#34-a-providers-refusal)
+now describes the `error.detail` a server reports for one: `reason` (`provider_key_refused`,
+`provider_quota_exhausted`, `provider_model_refused`, `provider_rate_limited`), `retryable`, and, when
+known, `retry_after_seconds`, `provider`, `status`, `model` and `connection`. The stream's `error`
+event carries the same `detail`. A server that relays the harness's model calls SHOULD end the task
+as soon as the provider refuses the task's model in a way no retry changes. Under
+[VERSIONING](VERSIONING.md), fields added to a response object and to an event fit within a version:
+`Error.detail` and `Event` already accept them, no code or event changes, and a client that ignores
+the new fields reads what it read before.
+
+## 2026-10-19, addition: a call's voice, chosen per model
+
+A model that speaks had no way to say which voices it has, and the reference server's route that
+places a voice call took a `voice` from one vendor's list for every model: a call on Gemini Live
+named an OpenAI voice and was silently given Google's default. The two vendors' lists share no name.
+Now:
+
+- a model that speaks lists its `voices` (`{id, label, default}` each) on its entry in
+  `GET /v1/models`, `GET /v1/harnesses/{id}/models` and `GET /v1/bases`
+  ([Harnesses §3](versions/2026-10-19/harnesses.md#3-models)), each model its own vendor's list,
+  exactly one marked `default`;
+- a harness may keep a `voice`, one of its model's ([Harnesses §2](versions/2026-10-19/harnesses.md#2-the-harness-object));
+- the optional route that places a call, `POST /v1/harnesses/{id}/realtime/sessions`, served where
+  `GET /v1/bases` reports `voiceCalls`, is described ([Tasks §8](versions/2026-10-19/tasks.md#8-voice-calls)):
+  its `voice` is one of the call's model's voices, and without one the call speaks in the harness's
+  voice where its model has it, else the model's default. The answer says the `model` and `voice`
+  the call runs on, and each of its turns says the `voice`
+  ([Sessions §3](versions/2026-10-19/sessions.md#3-inspecting-a-session));
+- a voice the model does not have, on a call or on a harness write, is `422` `voice_unavailable`,
+  `param: "voice"`, with the model's voices in `detail.available`, and a refused call makes nothing.
+
+Under [VERSIONING](VERSIONING.md) these fit within a version: new response fields, an optional
+request field, a route that was already served described as optional, and a new error code for a
+request this specification did not cover before (a harness write that named `voice` was refused as
+an unknown field; it is now accepted when the voice is the model's). The objects in the OpenAPI
+document and JSON Schema gain `Voice`, `RealtimeSessionCreate` and `RealtimeSession`. Not done here:
+how a device carries a call's audio and events over `connect`, which stays the server's own until
+the Realtime chapter is published as a version of its own; and a conformance check, since the suite
+has no realtime class yet.
+
+## 2026-10-19, addition: `GET /v1/bases` is described (#737)
+
+The reference server has long served `GET /v1/bases`, but no published schema described it. A
+client that generates from the schema could not read, for each base, its status, its models with
+availability and reasoning levels, or its tool names and how far disabling each one goes.
+`GET /v1/models` is keyed by backend, not by base, and lists no tools. The route and its objects
+(`BaseCatalog`, `Base`, `BaseModel`, `BaseTool`, `BaseSkill`) are now in the 2026-10-19 OpenAPI
+document and JSON Schema, and [Harnesses §3.2](versions/2026-10-19/harnesses.md#32-bases) describes
+them. The route is optional: a server MAY serve it, and one that does returns this shape. Under
+[VERSIONING](VERSIONING.md), describing a route that is already served, with objects that accept
+unknown fields, fits within a version. The shape is the one every served version answers with,
+since the reference server serves them all from one code path. Not done here: a per-base flag
+saying whether a harness on the base takes `mcp_servers`. Every base the reference server lists
+takes them today; on the one remote runtime (`qoder`), a plugin's stdio servers are reported
+unavailable. So there is nothing yet for such a flag to distinguish.
+
 ## Conformance suite 2026.10.19.post11 (2026-11-17)
 
 T-15 checks the addition below. On a server that reports `resume`, it requires `409

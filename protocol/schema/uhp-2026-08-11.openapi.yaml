@@ -893,7 +893,7 @@ components:
           items: { type: object, additionalProperties: true }
         call_id: { type: string }
         name: { type: string }
-        arguments: { type: string, description: JSON, as a string }
+        arguments: { type: string, description: "JSON, as a string" }
         output: { type: string }
       additionalProperties: true
 

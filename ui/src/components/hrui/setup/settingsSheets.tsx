@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { strToU8, zipSync } from 'fflate';
 import {
-  createCustom, deleteCustom, getPluginFiles, getSkillFiles, offeredOob, oobById, oobDefaultModel, oobModels, modelAvailability, setHarnessPlugs, useModelCatalogRead, type BaseInfo, type CustomHarness, type HarnessPlugin, type HarnessPlugs,
+  createCustom, deleteCustom, getPluginFiles, getSkillFiles, offeredOob, oobById, oobDefaultModel, oobModels, modelAvailability, modelVoices, setHarnessPlugs, useModelCatalogRead, type BaseInfo, type CustomHarness, type HarnessPlugin, type HarnessPlugs,
 } from '@/lib/harness';
 import type { Environment } from '@/lib/environments';
 import { Sheet, SheetTop } from '../Sheet';
@@ -188,10 +188,12 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
       const plugins = await Promise.all((h.plugins || []).map(async (p) => ({
         name: p.name, enabled: p.enabled !== false, manifest: p.manifest, files: p.files && p.files.length ? p.files : await getPluginFiles(h.id, p.name),
       })));
+      // its voice goes with it where the copy's model has it; else the copy is on that model's default
+      const voice = h.voice ? modelVoices(o?.backend, model || harnessDefault).find((v) => v.id.toLowerCase() === h.voice!.toLowerCase())?.id : '';
       const c = await createCustom({
         name: nm, base, defaultModel: model, systemPrompt: h.systemPrompt, skills, plugins, environment: takesEnv ? h.environment || '' : '',
         disabledTools: h.disabledTools, maxStep: h.maxStep, timeoutSeconds: h.timeoutSeconds, reasoningEffort: h.reasoningEffort,
-        additionalHeaders: h.additionalHeaders, mcpServers: parts.mcpServers, env: parts.env,
+        additionalHeaders: h.additionalHeaders, mcpServers: parts.mcpServers, env: parts.env, ...(voice ? { voice } : {}),
       });
       const left = parts.notCopied.length ? ` ${notCopiedLine(parts.notCopied, 'after')}` : '';
       // its workspace plugins are its binding, written through their own route

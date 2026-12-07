@@ -4,6 +4,10 @@
 self-assessment, not passing most of it. The suite is in this repository, it runs against any server
 over HTTP, and anyone can run it against anyone's implementation.
 
+For native servers, adapters, and remote services, see [Implement a server](../SERVING.md).
+The guide compares open-source and closed-source paths, test layers, and the evidence needed
+for a scoped conformance claim. Both source models use the same suite and acceptance criteria.
+
 ## Running it
 
 ```bash
@@ -102,7 +106,8 @@ A few of them are worth calling out, because they catch things a schema check ne
   count it was sent, and references the id from a task.
 - **P-02/P-06** — a plugin package is derived, not copied, and a harness exports as a package
   that installs again. P-02 fails a server whose own `mcpServers` absorb a plugin's servers, the
-  mistake that makes every read-then-write install them twice; P-06 fails an export that carries
+  mistake that makes every read-then-write install them twice (an entry the server wrote there
+  itself, such as an MCP server it hosts, is not the plugin's and is not counted); P-06 fails an export that carries
   the operator's credentials, and one that omits them without saying so. Both series skip, never
   fail, on a server that reports the `plugins` capability false, because the chapter is optional.
 - **P-11** — the one plugin check that runs a task. It installs a plugin whose only server is the
@@ -121,6 +126,8 @@ A few of them are worth calling out, because they catch things a schema check ne
   items the server produced, so a model that only claims a call cannot make the count rise. A chain
   that stayed inside the budget says nothing about the rule, so it is skipped rather than failed. A
   server that cannot bound a base may name `max_step` in `metadata.ignored_fields`, which passes.
+  The prompt names the three calls and asks for them one at a time: a tool's answer is data, not an
+  instruction, so the fixture's "call again" is not what the check relies on.
 - **T-13/T-14**: a question for the person (Tasks §3.2), on a server that reports
   `input_requests`. T-13 asks the harness, through the `ask_user` tool the chapter names, for a
   choice between two options, and requires the task to end `incomplete` with reason
@@ -229,8 +236,10 @@ and exists only for a class that fully passed with no skips; it says the class, 
 version the server served, and nothing else. An implementation that did not pass has no badge.
 
 To be measured, open an issue or comment on your listing pull request with either a reachable
-server root and the credential to use, or the commands that install and start your server, and
-a maintainer dispatches the workflow. A bring-your-own-key host can be measured too: the suite's
+server root or the commands that install and start your server, and a maintainer dispatches the
+workflow. Never post a credential there: the maintainer arranges the test credential with you
+privately and keeps it as a repository secret the workflow reads (see
+[Implement a server](../SERVING.md)). A bring-your-own-key host can be measured too: the suite's
 `--header` flag sends the header your server wants, with a key the measurer pays for. Each run
 costs about six small model tasks. Re-measure whenever you release: the newest report wins, and
 older ones stay as history.

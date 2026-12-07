@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// The setup's Tasks/Settings tabs keep the keyboard on the tab chosen with the arrows (audit, 2026-10-21): the page
+// The setup's Tasks/Settings/Publish tabs keep the keyboard on the tab chosen with the arrows (audit, 2026-10-21): the page
 // changes its address and draws the bar again, and the focus tabKeys gave the new tab fell to the page body.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -7,7 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, ...p }: { children: React.ReactNode }) => <a {...p}>{children}</a> }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 
-import { AgentHead, type SetupTab } from './parts';
+import { AgentHead, tabOf, type SetupTab } from './parts';
 import type { SetupRow } from '../setups';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -51,13 +51,31 @@ test('the bar no longer carries the Harness ID: it lives in Settings', () => {
   expect(el.querySelector('[aria-label="Connect your app"]')).not.toBeNull();
 });
 
-// the hosted console's setup page redesign: Tasks · Settings at the bar's right end, each with its icon; this edition's two
-// actions (Deploy to Cloud, Connect your app) sit just before them
-test('Tasks · Settings carry their icons and end the bar, after its actions', () => {
+// the hosted console's setup page redesign: Tasks · Settings · Publish at the bar's right end, each with its icon; this
+// edition's two actions (Deploy to Cloud, Connect your app) sit just before them
+test('Tasks · Settings · Publish carry their icons and end the bar, after its actions', () => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
   draw('tasks', () => {});
   const bar = el.querySelector('header.ag-bar')!;
   expect(bar.classList.contains('ag-rt')).toBe(true);
-  expect(Array.from(el.querySelectorAll('[role="tab"]')).map((t) => [t.textContent, !!t.querySelector('svg')])).toEqual([['Tasks', true], ['Settings', true]]);
+  expect(Array.from(el.querySelectorAll('[role="tab"]')).map((t) => [t.textContent, !!t.querySelector('svg')])).toEqual([['Tasks', true], ['Settings', true], ['Publish', true]]);
   expect(Array.from(bar.children).map((c) => c.className)).toEqual(['ag-lft', 'ag-right', 'tabs inline ag-tabs']);
+});
+
+test('an arrow from Settings picks Publish, and one from Publish wraps to Tasks', () => {
+  el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
+  const onTab = jest.fn();
+  draw('settings', onTab);
+  act(() => { tabNamed('Settings')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+  expect(onTab).toHaveBeenLastCalledWith('publish');
+  draw('publish', onTab);
+  expect(tabNamed('Publish')!.getAttribute('aria-selected')).toBe('true');
+  act(() => { tabNamed('Publish')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+  expect(onTab).toHaveBeenLastCalledWith('tasks');
+});
+
+test('tabOf: ?tab= opens Settings or Publish by name; anything else is Tasks', () => {
+  expect(tabOf('settings')).toBe('settings');
+  expect(tabOf('publish')).toBe('publish');
+  for (const x of ['tasks', 'connect', 'Publish', '', null]) expect(tabOf(x)).toBe('tasks');
 });

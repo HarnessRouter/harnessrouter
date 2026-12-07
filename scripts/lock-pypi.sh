@@ -25,6 +25,10 @@ py=3.12
 case "$base" in
   dcode) py=3.14 ;;                                                 # dcode runs on its own pinned CPython
   agentzero) set -- "$@" -c runner/agentzero-constraints.txt ;;   # the measured 2.13 tree
+  # Pipecat requires two LGPL packages the Realtime Harness never uses (soxr, and num2words with its docopt):
+  # the harness stands in for soxr when it is absent (RealtimeHarness 0.1.0, standins.py), so the lock leaves
+  # all three out and the venv, installed with --no-deps, never holds them.
+  realtime) set -- "$@" --no-emit-package soxr --no-emit-package num2words --no-emit-package docopt ;;
 esac
 [ -f "docker/locks/$base.overrides" ] && set -- "$@" --override "docker/locks/$base.overrides"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT

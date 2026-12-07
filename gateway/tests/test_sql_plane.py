@@ -106,6 +106,29 @@ def test_existing_limit_is_respected():
     assert not added and out.count("LIMIT") == 1
 
 
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM t LIMIT 5 --top five",
+    "SELECT * FROM t ORDER BY x FETCH FIRST 3 ROWS ONLY --x",
+    "SELECT * FROM t\nLIMIT 5\n--note",
+])
+def test_postgres_word_comments_after_a_limit_do_not_add_another_limit(monkeypatch, sql):
+    """Postgres reads `--word` as a comment, MySQL only `-- word`. The row cap read the statement as
+    MySQL does, so it missed the statement's own limit and appended a second LIMIT after the
+    comment, which Postgres refuses: the query never ran."""
+    import asyncio
+    import sql_plane
+
+    received = []
+
+    async def fake(dsn, statement, timeout, max_rows):
+        received.append(statement)
+        return {"columns": [], "rows": [], "row_count": 0, "truncated": False}
+
+    monkeypatch.setattr(sql_plane, "_pg_query", fake)
+    asyncio.run(sql_plane.run_query("postgres", "", sql, max_rows=10))
+    assert received == [sql]
+
+
 def test_limit_with_offset_is_respected():
     out, added = with_limit("SELECT * FROM t LIMIT 10 OFFSET 20", 500)
     assert not added
@@ -451,3 +474,36 @@ def test_the_table_cap_still_marks_a_schema_truncated(monkeypatch):
     out = asyncio.run(sql_plane.introspect("postgres", "postgres://u@h/db", max_tables=2))
     assert out["table_count"] == 5 and len(out["tables"]) == 2
     assert out["truncated"] is True
+
+
+@pytest.mark.parametrize(("engine", "dsn", "schema", "table", "quoted"), [
+    ("postgres", "postgres://u@h/db", 'pub"lic', 'we"ird', '"pub""lic"."we""ird"'),
+    ("mysql", "mysql://u@h/db", "db`name", "we`ird", "`db``name`.`we``ird`"),
+    # A name shaped like an injection is one identifier, and the gate reads it as one: on 0.41.26
+    # this one was refused as two statements, and one whose quotes balanced reached the database.
+    ("postgres", "postgres://u@h/db", "public", 'x"; DROP TABLE public.plain; --',
+     '"public"."x""; DROP TABLE public.plain; --"'),
+    # To MySQL a # outside quotes is a comment; inside a quoted name it is text.
+    ("mysql", "mysql://u@h/db", "db", "we`ird #x", "`db`.`we``ird #x`"),
+], ids=["postgres", "mysql", "postgres-injection-shaped", "mysql-hash"])
+def test_introspection_samples_identifiers_containing_quote_characters(
+        monkeypatch, engine, dsn, schema, table, quoted):
+    """Quoted schema and table names reach the driver instead of failing the read-only gate."""
+    import asyncio
+    import sql_plane
+
+    sample_sql = []
+
+    async def fake_driver(dsn, sql, timeout, max_rows):
+        if "information_schema.columns" in sql:
+            return sql_plane._rows_out(
+                ["table_schema", "table_name", "column_name", "data_type", "is_nullable"],
+                [(schema, table, "value", "text", "YES")], max_rows)
+        sample_sql.append(sql)
+        return sql_plane._rows_out(["value"], [("sampled",)], max_rows)
+
+    monkeypatch.setattr(sql_plane, f"_{'pg' if engine == 'postgres' else 'mysql'}_query", fake_driver)
+    out = asyncio.run(sql_plane.introspect(engine, dsn, sample_rows=1))
+
+    assert "sample" in out["tables"][0]
+    assert sample_sql[0].startswith(f"SELECT * FROM {quoted}")

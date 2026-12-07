@@ -3,6 +3,7 @@ check in memory_plane, and one call to the memory's provider. Nothing here knows
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import json
 import os
@@ -82,10 +83,18 @@ def _writer(request: Request) -> dict:
 async def _json(request: Request) -> dict:
     try:
         body = await request.json()
-    except ValueError:
+    except (ValueError, RecursionError):        # a body nested past the parser's depth is not a body either
         body = None
     if not isinstance(body, dict):
         raise _uhp_error(422, "memory_invalid", "The request body is a JSON object.")
+    # JSON can spell a lone surrogate (\ud800), which no UTF-8 store can hold. Taken as text, it was saved, the
+    # create answered 500, and every later list of the org's memories answered 500 too: one request broke the list.
+    try:
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise _uhp_error(422, "memory_invalid", "The request body holds text that is not valid Unicode.") from None
+    except RecursionError:
+        raise _uhp_error(422, "memory_invalid", "The request body is nested too deeply.") from None
     return body
 
 
@@ -304,6 +313,10 @@ async def get_cover(mid: str, request: Request):
 async def create_memory(request: Request) -> dict:
     org, member, ws, pr = await _who(request)
     b = await _json(request)
+    if b.get("restricted") is not None and not isinstance(b["restricted"], bool):
+        raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
+    if "parent_id" in b and b["parent_id"] is not None and not isinstance(b["parent_id"], str):
+        raise _uhp_error(422, "memory_invalid", "`parent_id` is a string or null.", "parent_id")
     m = await mp.create(org, member, ws, pr, name=b.get("name"), description=b.get("description"),
                         parent_id=b.get("parent_id"), restricted=bool(b.get("restricted")),
                         provider=b.get("provider"))
@@ -355,7 +368,12 @@ async def get_memory(mid: str, request: Request) -> dict:
 @guarded
 async def put_memory(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
-    m = await mp.update(org, mid, pr, await _json(request))
+    b = await _json(request)
+    if "restricted" in b and not isinstance(b["restricted"], bool):
+        raise _uhp_error(422, "memory_invalid", "`restricted` is a boolean.", "restricted")
+    if "parent_id" in b and b["parent_id"] is not None and not isinstance(b["parent_id"], str):
+        raise _uhp_error(422, "memory_invalid", "`parent_id` is a string or null.", "parent_id")
+    m = await mp.update(org, mid, pr, b)
     return await mp.out(org, m, pr)
 
 
@@ -379,6 +397,8 @@ async def list_grants(mid: str, request: Request) -> dict:
 async def add_grant(mid: str, request: Request) -> dict:
     org, member, _, pr = await _who(request)
     b = await _json(request)
+    if b.get("privileges") is not None and not isinstance(b["privileges"], list):
+        raise _uhp_error(422, "memory_invalid", "`privileges` is a list.", "privileges")
     g = await mp.grant(org, mid, pr, b.get("principal"), b.get("privileges") or [], member)
     if _on_grant:
         await _on_grant(org, g["principal"])
@@ -402,9 +422,29 @@ async def observe(mid: str, request: Request) -> dict:
     eps = (await _json(request)).get("episodes")
     if not isinstance(eps, list) or not eps or not all(isinstance(e, dict) for e in eps):
         raise _uhp_error(422, "memory_invalid", "`episodes` is a non-empty list, each with content.", "episodes")
+    if any(e.get("attributes") is not None and not isinstance(e["attributes"], dict) for e in eps):
+        raise _uhp_error(422, "memory_invalid", "Each episode's `attributes` is an object.", "episodes")
+    for e in eps:
+        t = e.get("time")
+        if t is not None and not isinstance(t, dict):
+            raise _uhp_error(422, "memory_invalid", "Each episode's `time` is an object.", "episodes")
+        v = (t or {}).get("valid_from")
+        if v is not None:
+            try:
+                if not isinstance(v, str):
+                    raise ValueError
+                datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+            except ValueError:
+                raise _uhp_error(422, "memory_invalid", "Each episode's `time.valid_from` is an ISO 8601 date or time.", "episodes") from None
     prov = await mp.provider_of(m)
-    eps = [{"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
-            "attributes": dict(e.get("attributes") or {})} for e in eps]
+    settled = []
+    for e in eps:
+        v = (e.get("time") or {}).get("valid_from")
+        episode = {"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
+                   "attributes": dict(e.get("attributes") or {}),
+                   **({"time": {"valid_from": v}} if v is not None else {})}
+        settled.append(episode)
+    eps = settled
 
     async def write():
         try:
@@ -491,6 +531,15 @@ async def revise(mid: str, rid: str, request: Request) -> dict:
     m, _ = await mp.need(org, mid, pr, "write")
     b = await _json(request)
     patch = {k: b[k] for k in ("title", "content", "attributes", "references", "time") if k in b}
+    if "references" in patch:
+        if not isinstance(patch["references"], list):
+            raise _uhp_error(422, "memory_invalid", "A record's `references` is a list.", "references")
+        if any(not isinstance(ref, dict) for ref in patch["references"]):
+            raise _uhp_error(422, "memory_invalid", "A reference names a record_id (and a memory_id when it is elsewhere).", "references")
+    try:
+        mp.record_shape(patch)
+    except mp.MemoryError as e:
+        raise _err(e) from None
     if not patch:
         raise _uhp_error(422, "memory_invalid", "A revision changes the title, content, attributes, references or time.")
     if "title" in patch:
@@ -556,8 +605,16 @@ async def recall(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     m, _ = await mp.need(org, mid, pr, "read")
     b = await _json(request)
+    if b.get("filters") is not None and not isinstance(b["filters"], dict):
+        raise _uhp_error(422, "memory_invalid", "`filters` is an object.", "filters")
     if not (b.get("query") or b.get("text") or b.get("filters")):
         raise _uhp_error(422, "memory_invalid", "Give a query, text or filters.")
+    types = b.get("types")
+    if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
+        raise _uhp_error(422, "memory_invalid", "`types` is a list of record types.", "types")
+    limit = b.get("limit")
+    if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
+        raise _uhp_error(422, "memory_invalid", "`limit` is a whole number: the most results to return.", "limit")
     req = {k: b.get(k) for k in ("query", "text", "filters", "types", "as_of", "include")}
     req["limit"] = max(1, min(int(b.get("limit") or 8), 100))
     depth = b.get("depth")
@@ -600,6 +657,9 @@ async def graph(mid: str, request: Request) -> dict:
     hops = b.get("hops", 1)
     if not isinstance(hops, int) or isinstance(hops, bool) or not 0 <= hops <= 3:
         raise _uhp_error(422, "memory_invalid", "`hops` is 0 to 3: how many references away from the start.", "hops")
+    limit = b.get("limit")
+    if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
+        raise _uhp_error(422, "memory_invalid", "`limit` is a whole number: the most nodes to return.", "limit")
     types = b.get("types")
     if types is not None and (not isinstance(types, list) or not all(isinstance(t, str) for t in types)):
         raise _uhp_error(422, "memory_invalid", "`types` is a list of record types.", "types")
@@ -701,6 +761,8 @@ async def free_query(mid: str, request: Request) -> dict:
     org, member, _, pr = await _who(request)
     m, privs = await mp.need(org, mid, pr, "read")
     b = await _json(request)
+    if b.get("write") is not None and not isinstance(b["write"], bool):
+        raise _uhp_error(422, "memory_invalid", "`write` is a boolean.", "write")
     prov = await mp.provider_of(m)
     free = (prov.capabilities().get("queries") or {}).get("free") or {}
     if not free:
@@ -764,11 +826,12 @@ async def snapshots(mid: str, request: Request) -> dict:
 async def consolidate(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     m, _ = await mp.need(org, mid, pr, "write")
-    try:
-        b = await request.json()
-    except ValueError:
-        b = {}
-    return await (await mp.provider_of(m)).consolidate(mid, (b or {}).get("budget"), "request")
+    # no body asks for a run with the memory's own budget; a body is an object whose budget is an object or null
+    raw = await request.body()
+    b = await _json(request) if raw.strip() else {}
+    if b.get("budget") is not None and not isinstance(b["budget"], dict):
+        raise _uhp_error(422, "memory_invalid", "`budget` is an object.", "budget")
+    return await (await mp.provider_of(m)).consolidate(mid, b.get("budget"), "request")
 
 
 @router.get("/v1/memories/{mid}/consolidations")

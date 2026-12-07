@@ -242,6 +242,43 @@ def mcp_id(url: str) -> str:
 CRM = mcp_id("https://crm.acme.example/mcp")
 
 
+@pytest.mark.parametrize(("skill", "about"), [
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\ndescription: >-\n  How the shop writes\n  to customers.\n---\n"}]},
+     "How the shop writes to customers."),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\ndescription: |\n  Line one.\n---\n"}]}, "Line one."),
+    ({"files": [{"path": "SKILL.md", "content":
+                  '---\nname: tone\ndescription: "Quoted value" # note\n---\n'}]}, "Quoted value"),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\n---\nBody.\ndescription: body only\n"}]}, ""),
+    ({"content": "---\nname: tone\ndescription: Plain content value\n---\n"}, "Plain content value"),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\npadding: " + "x" * 1500 + "\ndescription: After padding\n---\n"}]},
+     "After padding"),
+    # The console writes a description with JSON.stringify: escapes, and a ` #` that is text.
+    ({"files": [{"path": "SKILL.md", "content":
+                  '---\nname: tone\ndescription: "Formats issues like #123 and says \\"done\\""\n---\n'}]},
+     'Formats issues like #123 and says "done"'),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\ndescription: 'It''s the shop voice' # note\n---\n"}]}, "It's the shop voice"),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\ndescription: Writes replies # how\n  in the shop's voice.\n---\n"}]},
+     "Writes replies in the shop's voice."),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "---\nname: tone\ndescription:\n  Writes replies\n\n  in the shop's voice.\n---\n"}]},
+     "Writes replies in the shop's voice."),
+    ({"files": [{"path": "SKILL.md", "content":
+                  '---\nname: tone\ndescription: "Runs over\n  two lines"\n---\n'}]}, "Runs over two lines"),
+    ({"files": [{"path": "SKILL.md", "content":
+                  "\ufeff---\r\nname: tone\r\ndescription: Windows line ends\r\n---\r\nBody\r\n"}]},
+     "Windows line ends"),
+], ids=["folded", "literal", "quoted-comment", "body-only", "plain-content", "long-frontmatter",
+        "console-json", "single-quoted", "plain-continued", "plain-on-next-lines", "quoted-two-lines", "bom-crlf"])
+def test_skill_about_reads_description_from_complete_frontmatter(skill, about):
+    assert gw._setup_skill_about(skill) == about
+
+
 # ── the builder, and what it reads ───────────────────────────────────────────────────────────────
 def test_the_builder_runs_on_the_instances_own_model_reading_this_workspace_only(env):
     r = start(env)
@@ -267,7 +304,7 @@ def test_the_builder_runs_on_the_instances_own_model_reading_this_workspace_only
     assert next(x for x in ws["skills"] if x["id"] == "skill:reply-tone")["about"] == "How the shop writes to customers."
     assert [x["id"] for x in ws["mcp_servers"]] == [CRM] and "crm.acme.example" in ws["mcp_servers"][0]["about"]
     assert [x["id"] for x in ws["environments"]] == ["henv_a"]                   # the one with a built version
-    assert [x["id"] for x in ws["not_connected"]] == ["browser", "insforge", "vercel"]   # never Microsoft 365
+    assert [x["id"] for x in ws["not_connected"]] == ["browser", "insforge", "telem", "vercel"]   # never Microsoft 365
     assert "apps" not in ws
     flat = json.dumps(call0["json"])
     for theirs in ("other-secret", "other.example", "henv_b", "crm-token-not-real", "mcp.plugs"):
@@ -278,7 +315,7 @@ def test_the_builder_runs_on_the_instances_own_model_reading_this_workspace_only
     assert {(o, w) for o, w, t in env["lookups"] if t in gw._MEMORY_STACK} <= {(ORG_A, WS_A), (ORG_A, "default")}
     props = call0["json"]["tools"][1]["function"]["parameters"]["properties"]
     assert props["base"]["enum"] == ["hermes", "dsh"]                            # never one Auto may not pick
-    assert props["connections_needed"]["items"]["enum"] == ["browser", "insforge", "vercel"]
+    assert props["connections_needed"]["items"]["enum"] == ["browser", "insforge", "telem", "vercel"]
     assert "apps" not in props and "apps_needed" not in props
 
 
@@ -391,6 +428,49 @@ def test_a_chosen_harness_and_model_are_kept_and_an_environment_from_the_workspa
     assert out["config"]["base"] == "hermes" and out["config"]["model"] == "deepseek-v4-pro"
     assert out["config"]["environment"] == {"id": "henv_a", "name": "Data tools"}
     assert built(env)[0]["environment"] == "henv_a"
+
+
+def test_the_builder_reads_which_bases_take_an_environment_as_the_console_does(monkeypatch):
+    """/v1/bases' takesEnvironments, for each base the builder may choose: a remote runtime (qoder) takes none, and the
+    Realtime base, whose run_command runs with one, does."""
+    async def servable(_org, _backend):
+        return None
+
+    async def view(_h, backend, *_a, **_k):
+        return {"models": [{"id": f"{backend}-model", "available": True}]}
+    monkeypatch.setattr(gw, "_servable_models", servable)
+    monkeypatch.setattr(gw, "_harness_models_view", view)
+    monkeypatch.setattr(gw, "_backend_installed", lambda _b: True)
+    offered = asyncio.run(gw._setup_bases(ORG_A))
+    assert offered["qoder"]["environments"] is False
+    assert offered["realtime"]["environments"] is True and offered["hermes"]["environments"] is True
+    for bid, b in offered.items():
+        assert b["environments"] is gw._backend_takes_environments(gw._BASE_CATALOG[bid]["backend"]), bid
+
+
+def test_a_base_that_takes_no_environment_is_never_given_one(env, monkeypatch):
+    """Every task of a setup whose base takes no environment and names one is refused, so the builder is neither
+    shown the workspace's environments nor offered the field, and an answer that names one anyway is saved without
+    it. Where the person chose a base that takes one, the environment is offered and saved (the test above)."""
+    remote = {**BASES, "qoder": {"name": "Qoder Cloud Agent", "default": "qwen-max", "models": ["qwen-max"],
+                                 "skills": True, "environments": False, "auto": False}}
+
+    async def bases(_org):
+        return json.loads(json.dumps(remote))
+    monkeypatch.setattr(gw, "_setup_bases", bases)
+    env["chat"].answer = (200, call(sb.TOOL, configure(base="qoder", model="qwen-max", environment="henv_a")))
+    assert start(env, base="qoder", model="qwen-max").status_code == 200
+    out = settled(env)
+    assert out["status"] == "saved", out
+    asked = env["chat"].calls[0]
+    schema = next(t for t in asked["json"]["tools"] if t["function"]["name"] == sb.TOOL)["function"]["parameters"]
+    assert "environment" not in schema["properties"]
+    assert "environments" not in first_message(asked)["workspace"]
+    assert out["config"]["base"] == "qoder" and out["config"]["environment"] is None
+    assert not built(env)[0].get("environment")
+    # with Auto, a base that takes one is among the choices, so the workspace's environments are offered
+    inv = {"bases": remote, "default_base": "hermes", "environments": {"henv_a": {"name": "Data tools"}}}
+    assert sb.takes_environment(inv, "auto", "auto") and not sb.takes_environment(inv, "qoder", "auto")
 
 
 def test_a_choice_this_server_does_not_offer_is_refused_before_anything_starts(env):
@@ -721,6 +801,68 @@ def test_a_build_that_stopped_reads_failed_or_saved_by_whether_its_setup_exists(
                                                               "config": {"name": "Support replies"}})
     out = env["c"].get("/v1/harnesses/builds/b1stale002", headers=INT).json()
     assert out["status"] == "saved" and out["setupId"] == hid
+
+
+def test_reads_discard_events_for_unknown_and_expired_builds(env):
+    keys = [f"b1unknown{i}" for i in range(3)]
+    for key in keys:
+        assert env["c"].get(f"/v1/harnesses/builds/{key}", headers=INT).status_code == 404
+    assert sb.RECORDS.events == {}
+
+    member = ADA["member"]
+    key = "b1expired1"
+    rk = sb.record_key(ORG_A, member, key)
+    row = {"v": 1, "key": key, "status": "saved", "startedAt": int(time.time() * 1000)}
+    sb.RECORDS.set(rk, row)
+    assert env["c"].get(f"/v1/harnesses/builds/{key}", headers=INT).status_code == 200
+    assert rk in sb.RECORDS.rows and rk in sb.RECORDS.events
+    sb.RECORDS.rows[rk] = (time.time() - 1, row)
+    assert env["c"].get(f"/v1/harnesses/builds/{key}", headers=INT).status_code == 404
+    assert rk not in sb.RECORDS.rows and rk not in sb.RECORDS.events
+
+
+def test_records_sweep_keeps_live_events_and_wakes_expired_ones():
+    records = sb._Records()
+    live = "live"
+    live_row = {"key": live, "status": "saved"}
+    records.set(live, live_row)
+    live_event = records.changed(live)
+    assert live in records.events
+    assert records.get(live) == live_row
+    assert records.events[live] is live_event and not live_event.is_set()
+
+    expired = "expired"
+    expired_row = {"key": expired, "status": "saved"}
+    records.set(expired, expired_row)
+    expired_event = records.changed(expired)
+    assert expired in records.events
+    records.rows[expired] = (time.time() - 1, expired_row)
+    assert records.get(expired) is None
+    assert expired not in records.rows and expired not in records.events
+    assert expired_event.is_set()
+
+
+def test_a_follower_is_woken_when_its_record_expires(env):
+    async def follow_expired():
+        member = ADA["member"]
+        key = "b1follow01"
+        rk = sb.record_key(ORG_A, member, key)
+        rec = {"v": 1, "key": key, "status": "saved", "startedAt": int(time.time() * 1000)}
+        sb.RECORDS.set(rk, rec)
+
+        async def exists(_hid):
+            return False
+
+        task = asyncio.create_task(sb.follow(ORG_A, member, key, after=sb.mark(rec), exists=exists, wait=2))
+        await asyncio.sleep(0)
+        assert rk in sb.RECORDS.events and not task.done()
+        started = time.monotonic()
+        sb.RECORDS.rows[rk] = (time.time() - 1, rec)
+        assert sb.RECORDS.get(rk) is None
+        assert await asyncio.wait_for(task, 1) is None
+        assert time.monotonic() - started < 1
+
+    asyncio.run(follow_expired())
 
 
 def test_nothing_of_the_job_or_the_answer_is_logged(env, capsys):

@@ -420,6 +420,186 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
       setConvState(sid, (st) => (st.browser ? { browser: { ...st.browser, open: false, held: false } } : {})); break;
   }
 }
+// ── a voice call's turns → conv store ─────────────────────────────────────────────────────────────
+// A call on a Realtime setup is held in a task, and its turns are that task's conversation, drawn as a text task's
+// are (Richard 11-30: "the session's conversation history is streamed in realtime, including the steps, thinking and
+// tool use, all visualized the same as the chat history"). The task's live events (GET /v1/sessions/{sid}/events,
+// call/voiceCall.ts) carry the caller's words as they are transcribed (`realtime.input_transcript.delta`, drawn as a line
+// that grows at the end of the conversation while they speak) and whole once final (`realtime.input_transcript.done`,
+// one per utterance, which takes the growing line's place where the record keeps it), and each of the
+// model's turns as the same Responses events a text turn's stream does, each with `response_id` (the turn's id in the
+// task's record). They are folded here by the same dispatcher and the same block helpers as send's, one answer per
+// turn as the record keeps them, so a call reads exactly like a text task and reads the same once it is read again
+// from the record: the caller's words as their message, the spoken answer as the agent's prose, a tool call with its
+// result as a step.
+
+/** The messages of a call that are not the record's yet, at its end: every answer still drawn as running is closed as
+ *  it stands (its stream was left with the call), so nothing reads as working after the call is over. */
+function closeRunning(msgs: Msg[], at: number): Msg[] {
+  return msgs.map((m) => {
+    if (m.role !== 'assistant' || (m as AsstMsg).status !== 'running') return m;
+    const a = m as AsstMsg;
+    return { ...a, status: 'done', ...(a.clock && a.clock.status === 'running' ? { clock: finish(a.clock, 'completed', at) } : {}) };
+  });
+}
+
+/** The answer drawn for a turn of a call (its response id), or -1. */
+const answerOf = (msgs: Msg[], rid: string) => (rid ? msgs.findIndex((m) => m.role === 'assistant' && (m as AsstMsg).clock?.id === rid) : -1);
+
+/** The caller's words in the conversation: before the answer of `turn` (the turn they are the input of, when it has
+ *  already begun: the words are often transcribed after the model began answering them), else at the end, where the
+ *  next turn's answer follows them. */
+export function placeUtterance(msgs: Msg[], text: string, turn: string | null = null): Msg[] {
+  const u: UserMsg = { role: 'user', text };
+  const i = answerOf(msgs, turn || '');
+  return i < 0 ? [...msgs, u] : [...msgs.slice(0, i), u, ...msgs.slice(i)];
+}
+
+export interface CallFeed {
+  /** one of the task's live events */
+  fold(ev: Record<string, unknown>): void;
+  /** the call is over: whatever is still drawn as running is closed as it stands */
+  end(): void;
+}
+
+/** Folds a call's live events into the conversation of task `sid` (its store key). While it folds, the setup's own
+ *  feed leaves this task's deltas alone (as for a turn this tab streams), so nothing is drawn twice; a turn already
+ *  drawn (the same response id) is drawn once. */
+export function callFeed(sid: string): CallFeed {
+  _busSuppress.add(sid);
+  let over = false;
+  const heard = new Set<string>();
+  // a turn's content goes to that turn's answer while it is being said, never to another, nor to one already closed
+  // (the last answer being said, for an event that names no turn)
+  const upd = (rid: string, fn: (a: AsstMsg) => void) => setConvState(sid, (s) => {
+    let i = answerOf(s.msgs, rid);
+    if (!rid) for (let j = s.msgs.length - 1; j >= 0 && i < 0; j--) if (s.msgs[j].role === 'assistant') i = j;
+    if (i < 0 || (s.msgs[i] as AsstMsg).status !== 'running') return {};
+    const a = { ...(s.msgs[i] as AsstMsg) };
+    fn(a);
+    const out = s.msgs.slice();
+    out[i] = a;
+    return { msgs: out };
+  });
+  // one dispatcher per turn: its tool calls are paired by their place in that turn's output
+  const turns = new Map<string, ReturnType<typeof createResponsesDispatcher>>();
+  const turnOf = (rid: string) => {
+    let d = turns.get(rid);
+    if (d) return d;
+    d = createResponsesDispatcher({
+      onReasoningDelta: (x: string) => upd(rid, (a) => { a.blocks = addReasoning(a.blocks, x); }),
+      onToolCall: (name: string, args: string, callId: string) => upd(rid, (a) => { a.blocks = addStep(a.blocks, { name, args, callId }); }),
+      onToolResult: (callId: string, output: string) => upd(rid, (a) => { a.blocks = addResult(a.blocks, callId, output); }),
+      onTextDelta: (x: string) => upd(rid, (a) => { a.blocks = addText(a.blocks, x); }),
+      onFile: (f: RespFile) => upd(rid, (a) => { a.files = withFile(a.files, f); }),
+      onError: (msg: string) => upd(rid, (a) => { a.blocks = withError(a.blocks, msg); }),
+      onDone: (status: string, response: unknown) => {
+        const inc = (response as { incomplete_details?: { reason?: string; detail?: string } } | undefined)?.incomplete_details;
+        upd(rid, (a) => {
+          // a turn the caller cut off by speaking over it ends cancelled, as the record keeps it
+          a.status = status === 'completed' ? 'done'
+            : (['failed', 'cancelled', 'incomplete'].includes(status) ? status as AsstMsg['status'] : 'failed');
+          if (status === 'incomplete' && inc?.reason) a.incompleteReason = inc.reason;
+          if (status === 'incomplete' && inc?.detail) a.incompleteDetail = inc.detail;
+        });
+      },
+    });
+    turns.set(rid, d);
+    return d;
+  };
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  // the caller's words still being said, by their message id: the line drawn for them, which grows with each piece
+  const saying = new Map<string, UserMsg>();
+  return {
+    fold(ev) {
+      if (over || !ev || typeof ev.type !== 'string') return;
+      const t = ev.type;
+      if (t === 'realtime.input_transcript.delta') {
+        const id = str(ev.item_id), piece = str(ev.delta);
+        if (!id || !piece || heard.has(id)) return;
+        setConvState(sid, (s) => {
+          const was = saying.get(id);
+          const i = was ? s.msgs.indexOf(was) : -1;
+          const now: UserMsg = { role: 'user', text: (i >= 0 ? (s.msgs[i] as UserMsg).text : '') + (i >= 0 ? piece : piece.trimStart()) };
+          saying.set(id, now);
+          if (i >= 0) { const out = s.msgs.slice(); out[i] = now; return { msgs: out }; }
+          return { msgs: [...s.msgs, now], loaded: true };
+        });
+        return;
+      }
+      if (t === 'realtime.input_transcript.done') {
+        const text = str(ev.transcript).trim();
+        const id = str(ev.item_id);
+        if (id && heard.has(id)) return;
+        // the words whole take the place of the line drawn while they were said: where the record keeps them
+        const live = id ? saying.get(id) : undefined;
+        if (id) saying.delete(id);
+        if (!text) {
+          if (live) setConvState(sid, (s) => ({ msgs: s.msgs.filter((m) => m !== live) }));
+          return;
+        }
+        if (id) heard.add(id);
+        setConvState(sid, (s) => ({ msgs: placeUtterance(live ? s.msgs.filter((m) => m !== live) : s.msgs, text,
+          str(ev.response_id) || null), loaded: true }));
+        return;
+      }
+      const resp = ev.response as { id?: unknown } | undefined;
+      const rid = str(ev.response_id) || str(resp?.id);
+      if (t === 'response.created' || (t === 'response.in_progress' && rid)) {
+        // each turn is an answer of its own, as each turn of a text task (and of the task's record) is; once
+        if (answerOf(getConvState(sid).msgs, rid) < 0) {
+          const at = Date.now();
+          setConvState(sid, (s) => ({ msgs: [...s.msgs, { role: 'assistant', blocks: [], files: [], status: 'running',
+            clock: reduceTurn(newTurn({ startedAt: at }), ev as { type: string }, at) }], loaded: true }));
+          return;
+        }
+      }
+      upd(rid, (a) => { a.clock = reduceTurn(a.clock || newTurn(), ev as { type: string }, Date.now()); });
+      turnOf(rid).dispatch(ev as Parameters<ReturnType<typeof createResponsesDispatcher>['dispatch']>[0]);
+    },
+    end() {
+      if (over) return;
+      over = true;
+      _busSuppress.delete(sid);
+      setConvState(sid, (s) => ({ msgs: closeRunning(s.msgs, Date.now()) }));
+    },
+  };
+}
+
+/** How many exchanges a conversation holds: each of the caller's messages, and an answer before the first of them
+ *  (a greeting). The record and the live drawing may split an exchange's answer differently; they agree on these. */
+function exchanges(ms: Msg[]): number {
+  const users = ms.filter((x) => x.role === 'user').length;
+  return users + (ms.length && ms[0].role === 'assistant' ? 1 : 0);
+}
+
+/** A call's task read again from its record once the call is over (the record is the conversation: a reload, or a
+ *  finished call, reads like any task). It is read at once and again after each of `waits` while the record still
+ *  holds fewer exchanges than were drawn live (it writes each exchange as it completes, a moment after it ends); the
+ *  live drawing stays where the record never catches up. The clocks the live answers had are kept only where the
+ *  record holds the same answers, one for one. Resolves to the turns read (null when none could be). */
+export async function readCallRecord(sid: string, waits: readonly number[] = [0, 1500, 3000, 6000],
+  still: () => boolean = () => true): Promise<SessionTurn[] | null> {
+  let at = 0, got: SessionTurn[] | null = null;
+  const answers = (ms: Msg[]) => ms.filter((x) => x.role === 'assistant').length;
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i] > at) { await new Promise((r) => setTimeout(r, waits[i] - at)); at = waits[i]; }
+    if (!still()) return got;
+    let read: Awaited<ReturnType<typeof loadSessionTurns>>;
+    try { read = await loadSessionTurns(sid); } catch { continue; }
+    if (read.missing || !still()) return got;
+    got = read.turns;
+    const { msgs: m } = msgsFromTurns(read.turns);
+    const cur = getConvState(sid);
+    if (exchanges(m) >= exchanges(cur.msgs)) {
+      setConvState(sid, (s) => ({ msgs: answers(m) === answers(s.msgs) ? carryClocks(m, s.msgs) : m,
+        prevId: read.lastResponseId, firstTurn: false, loaded: true, busy: false }));
+      return got;
+    }
+  }
+  return got;
+}
+
 /** The browser pane on a harness page: whether it is showing, how (docked beside the conversation
  *  or full screen), and which browsers the person closed (by session and epoch) so a closed pane stays closed for that browser and comes
  *  back for the next. The page header's Browser control and the conversation share this state. */
@@ -1006,10 +1186,22 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
     return () => { timers.forEach(clearTimeout); if (!over) end('cancelled'); };
   }
 
+  /** A task made for this conversation outside send (a voice call placed on a new task, call/voiceCall.ts): from
+   *  here the conversation is that task's, under its key, as a first turn's session rebinds it. */
+  function adopt(sid: string) {
+    if (!sid || sessionId || sidRef.current) return;
+    convStore.seed(sid, { ...getConvState(convKeyRef.current), loaded: true });
+    sidRef.current = sid;
+    setBoundSid(sid);
+  }
+
   return { msgs, busy, loading, stopping, prevId, firstTurn,
+           /** the task's record has been read (or it is a new task): false while it is opening and after a read
+            *  that failed. A task read and found to hold no message is loaded, and is not still opening. */
+           loaded: conv.loaded,
            /** the task's record could not be read on open; `reload` reads it again */
            loadFailed, reload: () => setLoadTry((n) => n + 1),
 
            liveSessionId: sessionId ?? sidRef.current, convKey,
-           send, stop, replay, setMsgs, updateLast };
+           send, stop, replay, setMsgs, updateLast, adopt };
 }

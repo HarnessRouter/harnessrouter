@@ -1010,6 +1010,24 @@ def p01(ctx):
     return f"plugin_schemas={schemas}"
 
 
+def _absorbed(got: dict, pl: dict) -> tuple[list, list]:
+    """The plugin's own servers and skills that the harness's direct fields carry: an entry with a
+    plugin component's name, or a server at a plugin server's address.
+
+    An entry that is not the plugin's is not counted. A server may write to a harness's own fields
+    itself (an MCP server it hosts and attaches when the harness is made, say), and that is not a
+    plugin copied: sent back by a client it is the same one entry, and it does not go when the
+    plugin is uninstalled because it never came with it."""
+    theirs = [s for s in pl.get("mcpServers") or [] if isinstance(s, dict)]
+    names = {s.get("name") for s in theirs} - {None, ""}
+    urls = {s.get("url") for s in theirs} - {None, ""}
+    servers = [s for s in got.get("mcpServers") or []
+               if isinstance(s, dict) and (s.get("name") in names or s.get("url") in urls)]
+    skill_names = {s.get("name") for s in pl.get("skills") or [] if isinstance(s, dict)} - {None, ""}
+    skills = [s for s in got.get("skills") or [] if isinstance(s, dict) and s.get("name") in skill_names]
+    return servers, skills
+
+
 @check("P-02", "A plugin package round-trips, and is derived rather than copied", "full",
        f"{SPEC}/plugins.md#2-the-plugin-object")
 def p02(ctx):
@@ -1038,10 +1056,12 @@ def p02(ctx):
         f"skills derived from skills/ are {pl.get('skills')}, expected conformance-skill")
     assert isinstance(pl.get("skipped"), list) and not pl["skipped"], (
         f"skipped must be present and empty for a clean package, got {pl.get('skipped')!r}")
-    # The compatibility rule: the direct fields report what was written to them, and nothing was.
-    assert not got.get("mcpServers") and not got.get("skills"), (
-        f"the harness's own mcpServers/skills absorbed the plugin's ({got.get('mcpServers')}, "
-        f"{got.get('skills')}). A client that PUTs back what it read would then install them twice, "
+    # The compatibility rule: the direct fields report what was written to them, and no component of
+    # the plugin was. What the server itself wrote there is not the plugin's (_absorbed).
+    own_servers, own_skills = _absorbed(got, pl)
+    assert not own_servers and not own_skills, (
+        f"the harness's own mcpServers/skills absorbed the plugin's ({own_servers}, "
+        f"{own_skills}). A client that PUTs back what it read would then install them twice, "
         "and uninstalling the plugin would leave them behind.")
     paths = _plugin_files(ctx, h["id"], "uhp-conformance-plugin")
     assert paths == _PLUGIN_PATHS, (
@@ -1101,7 +1121,7 @@ def p05(ctx):
     h = _managed_harness(ctx, plugins=[{"files": _plugin_files_of(ctx)}])
     hid = h["id"]
     got = ctx.client.get(f"/v1/harnesses/{hid}").json or {}
-    if got.get("mcpServers") or got.get("skills"):
+    if any(_absorbed(got, next((p for p in got.get("plugins") or [] if isinstance(p, dict)), {}))):
         raise Skip("the harness's own mcpServers/skills carry the plugin's components, which P-02 "
                    "reports; a round trip on top of that cannot be measured separately")
     if _plugin_files(ctx, hid, "uhp-conformance-plugin") != _PLUGIN_PATHS:
@@ -1523,6 +1543,13 @@ def t10(ctx):
 # for the next one, and the rounds are counted from the response's own items — the tool call and
 # the answer to it are two items the SERVER produced, so a model that merely claims to have made
 # the calls cannot make the count rise.
+#
+# The prompt names how many calls to make. The fixture's answer asks for the next one too, but a
+# tool's answer is data, not an instruction. A harness that says so to its model (Hermes wraps
+# every tool result that way) and a model that holds to it on its own (gpt-realtime-2.1) made the
+# one call, read "call again to continue", and ended the turn, so the budget was never reached and
+# the check skipped on servers that enforce it. Asked for the calls in the prompt, the realtime
+# model made them, and the budget stopped the task.
 
 # The budget this check asks for, in tool-call rounds (Tasks §1.1: "Upper bound on agent steps
 # (tool-call rounds)").
@@ -1559,8 +1586,8 @@ def _tool_rounds(items: list, tool_name: str) -> int:
 def t12(ctx):
     """The step budget, measured on work that cannot fit in it.
 
-    The request carries `max_step: 1` — one tool-call round — and the work is a chain of three
-    rounds, so the task cannot finish inside the budget. §1.1 requires the server to stop it at
+    The request carries `max_step: 1` — one tool-call round — and the prompt asks for a chain of
+    three calls, one at a time, so the task cannot finish inside the budget. §1.1 requires the server to stop it at
     the budget, report `incomplete`, and say which budget stopped it. A server that cannot bound
     a base has another way out — it names `max_step` in `metadata.ignored_fields`, and this check
     accepts that answer, because §1.1 requires ignoring to be observable and a server that says
@@ -1594,10 +1621,13 @@ def t12(ctx):
 
 
 def _t12_measure(ctx, hid: str, nonce: str, model: str) -> str:
-    from .fixture import STEP_TOOL_NAME
-    body = {"input": (f"Call the tool {STEP_TOOL_NAME} with the argument \"nonce\" set to "
-                      f"{nonce}. Call it again after each answer, one call per message, until it "
-                      "says the chain is done, then reply with the word DONE."),
+    from .fixture import STEP_COUNT, STEP_TOOL_NAME
+    # The number of calls is the person's word, not the tool's (see above). One at a time: three
+    # calls in one round would be one round of the budget, and the count below counts calls.
+    body = {"input": (f"Call the tool {STEP_TOOL_NAME} {STEP_COUNT} times, each time with the "
+                      f"argument \"nonce\" set to {nonce}. Make the calls one at a time: make one "
+                      f"call, wait for its answer, then make the next. All {STEP_COUNT} calls are "
+                      "required. After the last one has answered, reply with the word DONE."),
             "max_step": _T12_MAX_STEP, "metadata": {"harness_id": hid}, "stream": False}
     if model:
         body["model"] = model

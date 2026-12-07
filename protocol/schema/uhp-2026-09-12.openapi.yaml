@@ -965,7 +965,7 @@ components:
       type: object
       required: [name]
       properties:
-        name: { type: string, description: The SKILL.md frontmatter name, equal to the directory name. }
+        name: { type: string, description: "The SKILL.md frontmatter name, equal to the directory name." }
         description: { type: string }
       additionalProperties: true
 
@@ -1156,7 +1156,7 @@ components:
           items: { type: object, additionalProperties: true }
         call_id: { type: string }
         name: { type: string }
-        arguments: { type: string, description: JSON, as a string }
+        arguments: { type: string, description: "JSON, as a string" }
         output: { type: string }
       additionalProperties: true
 
