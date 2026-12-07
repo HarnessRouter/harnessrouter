@@ -16128,7 +16128,9 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 # builder relies on (session_resume, run_model, run_skills, run_mcp, empty_tools, cancel).
 #
 # MEASURED on workswarm 0.2.8 (2026-11-18, macOS arm64 venv) against the Vercel AI Gateway through a
-# recording proxy. Each bullet is a measurement, not a reading of the docs:
+# recording proxy, and RE-MEASURED on 0.2.10 (2026-12-07, the image's Python 3.12 on amd64, the
+# installed lock) against a recording stand-in through this builder and the relay. Each bullet is a
+# measurement, not a reading of the docs; where 0.2.10 differs it says so:
 #
 #   * THE MODEL IS OURS, THROUGH THE ENVIRONMENT ALONE. With no `models:` block in config.yaml the
 #     model entry is built from API_BASE / API_KEY / MODEL_NAME / MODEL_PROVIDER (its
@@ -16175,7 +16177,10 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 JIUWENSWARM_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter"}
 JIUWENSWARM_BIN = os.environ.get("HR_JIUWENSWARM_BIN",
                                  "/data/agent-tools/jiuwenswarm-venv/bin/jiuwenswarm-process")
-JIUWENSWARM_DEFAULT_MODEL = os.environ.get("JIUWENSWARM_DEFAULT_MODEL", "gpt-5.4")
+# The newest Sol, as everywhere a GPT model is the default (never gpt-5.4, any size). It is a
+# chat-completions base, and gpt-6.2-sol takes function tools on chat completions only on a
+# translating route: the gateway greys it on the pass-through channels (_CHANNEL_REFUSES).
+JIUWENSWARM_DEFAULT_MODEL = os.environ.get("JIUWENSWARM_DEFAULT_MODEL", "gpt-6.2-sol")
 # Where the CLI's own data directory goes: under .harness/, so its config, its sessions and its
 # diagnostic logs travel in the checkpoint and stay out of the produced-files list.
 _JW_STATE = ".harness/jiuwenswarm"
@@ -16185,17 +16190,29 @@ _JW_AGENT = "hr-harness"
 # the model through JIUWENSWARM.md, which its project-memory rail reads from the workspace root —
 # BOTH were present in one measured request (31,526 characters of system prompt), so putting the
 # contract in both places would send it twice. This line is what goes in the required field.
+# The second sentence is for the one door the allowlist cannot close (an MCP turn, see
+# _JW_TOOL_DOORS): nobody can answer `ask_user` in a machine run, and a call to it fails the turn.
 _JW_INSTRUCTIONS = ("You are a coding agent working in this workspace. Your instructions are the "
-                    "project's JIUWENSWARM.md, which is already in your context; follow it.")
+                    "project's JIUWENSWARM.md, which is already in your context; follow it. Nobody "
+                    "can answer a question during this run: never ask the user, make the reasonable "
+                    "choice yourself, carry the task through, and say what you chose.")
 # What a person can switch off here, in the CLI's OWN tool names, read off a turn's own request
 # body (never from the docs, the host's permission registry — which lists 52 names, a different set
 # — or the model's narration of its own tools).
 # `ask_user` is deliberately NOT among them: the tool exists, but nobody is attached to a one-shot
-# machine run to answer it, so it is never allowed rather than offered and then failing.
+# machine run to answer it, so it is never allowed rather than offered and then failing. NEVER
+# ALLOWED MEANS THE ALLOWLIST IS ALWAYS SENT, not only when a tool is switched off. MEASURED on
+# 0.2.10 (2026-12-07): a run with no `agent.tools` declares 21 tools on the wire — these fourteen,
+# `ask_user` and the six `subagent_*` — although the runtime's own `_set_user_interaction_enabled`
+# means to hide `ask_user` from a client that cannot answer it, and a call to it raises a permission
+# prompt (`chat.ask_user_question`) that the machine path auto-denies (`interaction.auto_denied`),
+# after which the run fails `RUNTIME_FAILED: Runtime operation failed.` So a turn without an MCP
+# server always carries the allowlist below; a turn WITH one cannot (_JW_TOOL_DOORS), and there the
+# instruction above asks the model not to, and the normaliser names the failure if it does.
 #
 # _JW_TOOL_DOORS: THE POLICY HAS TWO DOORS, AND A PER-RUN `deny` IS NOT ONE OF THEM.
-# Four single-variable A/Bs on 0.2.8 (2026-11-18), each run with the custom-harness dimension's own
-# fixture — a skill whose script must run, one tool withheld, one MCP server declared:
+# Four single-variable A/Bs on 0.2.8 (2026-11-18; both crashes re-measured, still there, on
+# 0.2.10), each run with the custom-harness dimension's own fixture — a skill whose script must run, one tool withheld, one MCP server declared:
 #   * `permissions.tools: {<tool>: "deny"}` refuses the named tool AND COSTS THE SHELL. Any run
 #     permissions at all put the permission rail in the path, and `--run-json` has no duplex control
 #     channel, so the CLI sends `supports_user_interaction: false` and the first call the rail would
@@ -16224,7 +16241,8 @@ _JW_INSTRUCTIONS = ("You are a coding agent working in this workspace. Your inst
 # _JW_MAX_TURNS_AND_MCP: the per-run `max_turns` is mutually exclusive with an MCP server too, and
 # this one is not about tools at all. `max_turns` (or a host tool) is what makes the CLI call
 # `configure_process_cli_run`, whose first line is
-# `existing_names = {card.name for card in manager.list()}` (interface_deep.py:11790) — the same
+# `existing_names = {card.name for card in manager.list()}` (interface_deep.py:11790 on 0.2.8,
+# :14466 on 0.2.10, unchanged; re-measured 2026-12-07, the turn still dies the same way) — the same
 # `.name` over the same list, so a turn that declared a server and a turn budget died the same way.
 # That was EVERY MCP turn this runner sent, because the budget is always set; the five-scenario
 # column never saw it because not one of those five declares a server. With a server the budget is
@@ -16247,7 +16265,7 @@ def _jiuwenswarm_template() -> pathlib.Path | None:
     """The package's own `resources/config.yaml`, which is what a scaffolded workspace gets.
 
     Found beside the pinned binary rather than by importing the package (the builder must not pay
-    for a 1.6 GB import to write a file), and overridable for a layout this glob does not predict."""
+    for a 2.1 GB environment's import to write a file), and overridable for a layout this glob does not predict."""
     named = os.environ.get("HR_JIUWENSWARM_CONFIG_TEMPLATE", "")
     if named:
         p = pathlib.Path(named)
@@ -16302,6 +16320,15 @@ def _jiuwenswarm_config(cwd: str, mcp_servers: list[dict] | None,
     want = os.environ.get("HR_JIUWENSWARM_LANGUAGE", "en").strip().lower()
     if want in ("en", "zh"):
         base["preferred_language"] = want
+    # NO NEXT-MESSAGE SUGGESTION. 0.2.10 ends every turn with one more model call — the whole
+    # context again (a 33,652-character system prompt and the full tool list, measured on a
+    # recording stand-in) asking for "one natural user message" to offer as a composer chip — and
+    # its default is ON (DEFAULT_PROMPT_SUGGESTION_ENABLED). Nothing in this product shows that chip,
+    # so it would be a second full-price request on every turn for nothing, and its tokens land in
+    # the turn's usage. Off, and the topic cards with it (already off by default).
+    rec = base.get("recommendation")
+    base["recommendation"] = {**(rec if isinstance(rec, dict) else {}),
+                              "prompt_enabled": False, "topic_enabled": False}
     names: list[str] = []
     servers: list[dict] = []
     for server in (mcp_servers or []):
@@ -16434,6 +16461,22 @@ def _jiuwenswarm_calls(state: dict) -> list[dict]:
             for call_id in opened]
 
 
+def _jiuwenswarm_denied_reason(payload: dict) -> str:
+    """The sentence for a prompt the machine path auto-denied (0.2.10's `chat.ask_user_question`).
+
+    Its question names the tool in backticks (measured: "工具 `ask_user` 需要授权才能执行", "tool
+    `ask_user` needs authorisation to run"); the runtime words it in Chinese whatever the session's
+    language, so the reason is written here in the product's words and only the tool name is read."""
+    questions = payload.get("questions") if isinstance(payload.get("questions"), list) else []
+    text = " ".join(str((q or {}).get("question") or "") for q in questions if isinstance(q, dict))
+    match = re.search(r"`([A-Za-z0-9_.:-]+)`", text)
+    tool = match.group(1) if match else ""
+    if tool == "ask_user" or not tool:
+        return ("the agent stopped to ask a question mid-turn, which a one-shot run cannot answer; "
+                "ask again with the detail it needed")
+    return (f"the agent's call to {tool} needed an approval, which a one-shot run cannot give")
+
+
 def _jiuwenswarm_to_claude(obj: dict, state: dict) -> list[dict]:
     """Map ONE machine-protocol line to zero or more canonical claude stream-json events.
 
@@ -16492,6 +16535,17 @@ def _jiuwenswarm_to_claude(obj: dict, state: dict) -> list[dict]:
             state["_jw_blocked"] = ("the agent asked for input mid-turn, which a one-shot run "
                                     "cannot answer")
             return []
+        if event == "chat.ask_user_question":
+            # 0.2.10: a prompt the machine path cannot show, which it then auto-denies
+            # (`interaction.auto_denied`). Two different things arrive this way, and NEITHER is
+            # terminal on its own: a call to `ask_user` (whose run then ends `RUNTIME_FAILED:
+            # Runtime operation failed.`, no reason at all), and the permission rail asking to run
+            # a tool one of its `ask` rules matched — where the denial goes back to the model as the
+            # tool's result and the run can still finish. So the sentence is kept as the REASON for
+            # a run that then fails, and a run that completes stays completed.
+            state["_jw_denied"] = _jiuwenswarm_denied_reason(payload)
+            return []
+        return []
         return []
     if kind == "result":
         status = obj.get("status")
@@ -16521,7 +16575,12 @@ def _jiuwenswarm_to_claude(obj: dict, state: dict) -> list[dict]:
                  "result": "the conversation could not be continued", "usage": usage}]
         # `error.message` is the provider's or the runtime's own sentence; the driver adds no frame
         # of its own, because the gateway already prefixes one.
-        reason = (state.get("_jw_blocked") or str(error.get("message") or "")
+        message = str(error.get("message") or "")
+        if state.get("_jw_denied") and (not message or code == "RUNTIME_FAILED"):
+            # The runtime's own sentence for this end is "Runtime operation failed.", which names
+            # nothing; what the run was refused is the reason.
+            message = state["_jw_denied"]
+        reason = (state.get("_jw_blocked") or message
                   or state.get("_jw_error") or f"the run ended {status or 'without a status'}")
         subtype = "error_max_turns" if code == "TURN_LIMIT_EXCEEDED" else "error"
         return _jiuwenswarm_calls(state) + [
@@ -16576,7 +16635,10 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
     # (_JW_TOOL_DOORS).
     allowed: list[str] | None = None
     toolkits: list[str] = []
-    if denied and not servers:
+    if not servers:
+        # ALWAYS, not only when something is switched off: without it the runtime also declares
+        # `ask_user` and the `subagent_*` family, neither of which this product offers (see
+        # ALL_JIUWENSWARM_TOOLS), and a call to `ask_user` fails a machine run.
         allowed = [t for t in ALL_JIUWENSWARM_TOOLS if t not in set(denied)]
     elif denied:
         covered: set[str] = set()
@@ -16588,7 +16650,7 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
         if unreachable:
             raise HTTPException(400, (
                 "jiuwenswarm cannot switch off " + ", ".join(unreachable) + " on a turn that also "
-                "declares an MCP server: on workswarm 0.2.8 the runtime's tool allowlist walks the "
+                "declares an MCP server: on workswarm 0.2.10 the runtime's tool allowlist walks the "
                 "same ability list its MCP server configs live in and dies on them, and only "
                 "fetch_webpage can be withheld in the config instead. Switch the tool back on for "
                 "this harness, or take the MCP server off it."))

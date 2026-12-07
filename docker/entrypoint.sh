@@ -1685,24 +1685,27 @@ if not any(e.name == "fast-agent-acp" for e in md.distribution("fast-agent-mcp")
 # JiuwenSwarm (Apache-2.0, openJiuwen-ai/jiuwenswarm) from PyPI as `workswarm`, pinned to the
 # release the runner's code was measured against: the machine protocol's run/result shapes, the
 # session store's layout, the config template the builder starts from, and the tool list a turn
-# declares. Its own venv, for opensquilla's reason, and a large one: 244 distributions and 1.9 GB
-# installed (measured on arm64), which is why this base is OPT-IN rather than in the default
+# declares. Its own venv, for opensquilla's reason, and a large one: 262 distributions and 2.1 GB
+# installed (measured on amd64, 0.2.10), which is why this base is OPT-IN rather than in the default
 # HR_BACKENDS — it is more than twice the largest base of the default set, and an operator who does
 # not use it should not pay for it on every fresh volume. A base left out is not a failing row: what
 # installed is exported to the gateway as HR_BACKENDS_INSTALLED and the console does not offer the
 # rest.
 #
 # VERIFIED, not only pinned: installed from docker/locks/jiuwenswarm.lock.txt, whose workswarm entry
-# carries the sha256 of the wheel this work measured (2729746e…c956d), and whose 243 other entries
-# carry their own. `jiuwenswarm-init` is NOT used to scaffold anything: it ignores
-# JIUWENSWARM_DATA_DIR and writes into the real home directory (measured — 368 files under
-# ~/.jiuwenswarm while the variable pointed elsewhere), so the runner copies the package's own
-# config template itself.
-JIUWENSWARM_LOCKED="0.2.8"
+# carries the sha256 of the wheel this work measured (ef7d829c…4ca46c, the one PyPI serves for
+# 0.2.10), and whose 261 other entries carry their own. One of them is built here rather than
+# unpacked: jieba 0.42.1 (MIT, which 0.2.10's JiuwenMemory dependency brings in) is published as an
+# sdist only, so it is named to install_locked_venv, which builds it from its hashed archive with
+# the hashed setuptools of build.lock.txt and no isolated build. `jiuwenswarm-init` is NOT used to
+# scaffold anything: it ignores JIUWENSWARM_DATA_DIR and writes into the real home directory
+# (measured — 368 files under ~/.jiuwenswarm while the variable pointed elsewhere), so the runner
+# copies the package's own config template itself.
+JIUWENSWARM_LOCKED="0.2.10"
 install_jiuwenswarm() {
   jw_ver="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; jw_ver="${jw_ver#v}"
   if [ "$jw_ver" = "$JIUWENSWARM_LOCKED" ]; then
-    install_locked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" jiuwenswarm.lock.txt || return 1
+    install_locked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" jiuwenswarm.lock.txt jieba || return 1
   else
     install_unlocked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" "workswarm==$jw_ver" || return 1
   fi

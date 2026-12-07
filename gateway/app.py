@@ -23705,18 +23705,22 @@ _BASE_CATALOG: dict[str, dict] = {
                           "workspace with shell and file access, reading and editing files and "
                           "running commands to complete the task end to end."),
         # The tools a turn actually DECLARES to the provider, read off the requests of a measured
-        # turn on workswarm 0.2.8 rather than from the docs — and not from its host permission
-        # registry either, which lists 52 names, a different set that includes tools this surface
+        # turn on workswarm 0.2.8, and again on 0.2.10, rather than from the docs — and not from
+        # its host permission registry either, which lists 52 names, a different set that includes tools this surface
         # never declares. `tool_search` and `tool_call` are DISPATCHERS and are listed as such:
         # with progressive tool exposure on (the shipped config's default) an MCP server's tools are
         # reached THROUGH them, so a judge reading tool NAMES alone will not see an MCP call here
         # (mimo's and vibe's lesson). Held equal to the runner's ALL_JIUWENSWARM_TOOLS by
         # gateway/tests/test_jiuwenswarm_tools.py.
-        # `ask_user` is declared by this runtime and is NOT offered: nobody is attached to a
-        # one-shot machine run to answer it, so it is denied on every turn rather than offered and
-        # then ending one. The `subagent_*` family is not offered either — a custom agent
-        # definition, which is how this runner drives it, does not declare those six at all
-        # (measured on the wire).
+        # `ask_user` and the six `subagent_*` tools are declared by this runtime and are NOT
+        # offered. Nobody is attached to a one-shot machine run to answer `ask_user` (on 0.2.10 a
+        # call to it is auto-denied and the run fails), and the subagents are not a surface this
+        # product offers. Measured on 0.2.10: a run that sends no allowlist declares all 21, so the
+        # runner sends the allowlist on EVERY turn that can carry one — not only when a tool is
+        # switched off — and the wire then holds exactly the fourteen below. Beside an MCP server
+        # the allowlist cannot be sent (see the limit below) and the runtime's 21 are declared;
+        # the agent's instruction asks it never to ask, and a turn that does is failed with that
+        # sentence as its reason rather than the runtime's "Runtime operation failed".
         "tools": [("bash", "Shell"), ("read_file", "File Read"), ("write_file", "File Write"),
                   ("edit_file", "Edit"), ("glob", "Glob"), ("grep", "Grep"),
                   ("fetch_webpage", "Fetch Page"), ("skill_tool", "Skill"),
@@ -23726,8 +23730,8 @@ _BASE_CATALOG: dict[str, dict] = {
         # "hard", measured at the door: the runtime's own exact ALLOWLIST (`agent.tools`), so a
         # switched-off tool is never declared to the model at all — measured, `[]` produced no tool
         # call and no file, and a nine-name list was declared on the wire as exactly those nine.
-        # ONE LIMIT, and it is the runtime's: on workswarm 0.2.8 that allowlist cannot be used
-        # beside an MCP server, because its wrapper filters `card.name` over an ability list that
+        # ONE LIMIT, and it is the runtime's: on workswarm 0.2.8, and still on 0.2.10, that
+        # allowlist cannot be used beside an MCP server, because its wrapper filters `card.name` over an ability list that
         # also holds `McpServerConfig` objects, whose field is `server_name`, and the turn dies
         # before its first model call. The config can withhold `fetch_webpage` on its own (its
         # toolkit is simply not built), so a harness that declares an MCP server can switch that

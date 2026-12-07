@@ -67,7 +67,7 @@ def _jiuwenswarm_has_its_template(monkeypatch, tmp_path_factory):
     """jiuwenswarm's builder reads the package's own config.yaml, which only the image installs.
 
     Without it the builder stops the turn with a 503 before any key is placed — a refusal, and so
-    not a leak, but it would take this base's eight rows out of this test wherever the 1.6 GB
+    not a leak, but it would take this base's eight rows out of this test wherever the 2.1 GB
     package is absent, which is everywhere but the image: CI, a contributor's box, here. A base that
     silently stops being checked by the credential test is the failure mode this file exists to
     prevent, so the template is supplied the way the image supplies it and the rows run for real.

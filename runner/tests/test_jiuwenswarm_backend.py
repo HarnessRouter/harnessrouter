@@ -1,6 +1,7 @@
-"""The jiuwenswarm base (openJiuwen-ai/jiuwenswarm, PyPI `workswarm`), pinned at 0.2.8.
+"""The jiuwenswarm base (openJiuwen-ai/jiuwenswarm, PyPI `workswarm`), pinned at 0.2.10.
 
-Everything asserted here was MEASURED against that build on 2026-11-18 — through a proxy that
+Everything asserted here was MEASURED against 0.2.8 on 2026-11-18 and again against 0.2.10 on
+2026-12-07 (the image's Python, the installed lock, a recording stand-in behind the relay) — through a proxy that
 recorded what the CLI actually sent, and through the runner's own builder and relay against a live
 provider — not read off documentation. `fixtures/batch5/jiuwenswarm-denied-and-mcp.ndjson` is the
 captured stream of one real turn (a tool this harness switched off, refused at the call, and an MCP
@@ -43,7 +44,8 @@ from server import (ALL_JIUWENSWARM_TOOLS, Auth, BACKENDS,  # noqa: E402
 UP = "https://up.example/v1"
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures" / "batch5"
 
-# What `protocol.capabilities` reported on 0.2.8 (measured, free, --query-json): every field a `run`
+# What `protocol.capabilities` reported on 0.2.8 and, unchanged, on 0.2.10 (measured, free,
+# --query-json; protocol 0.1, revision 1): every field a `run`
 # may carry. The builder must emit a subset of these, because the protocol's own
 # `compatibility.unknown_input_fields` is "reject" — an extra field fails the run INVALID_INPUT with
 # a JSON pointer rather than being ignored.
@@ -85,7 +87,7 @@ def _template(body: dict | None = None) -> str:
 
 def _build(ws: str, monkeypatch=None, **kw) -> tuple[list[str], dict]:
     env: dict = {}
-    argv = _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key=""), kw.pop("model", "gpt-5.4"),
+    argv = _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key=""), kw.pop("model", "gpt-6.2-sol"),
                               kw.pop("prompt", "say the word"), ws, env, **kw)
     return argv, env
 
@@ -98,7 +100,7 @@ def _fixture(name: str) -> list[dict]:
     return [json.loads(l) for l in (FIX / name).read_text().splitlines() if l.strip()]
 
 
-def _norm(lines, model="gpt-5.4", cwd=""):
+def _norm(lines, model="gpt-6.2-sol", cwd=""):
     state: dict = {"model": model, "final": "", "cwd": cwd}
     out = []
     for ln in lines:
@@ -166,12 +168,12 @@ def test_the_argv_names_the_run_document_and_not_the_prompt():
 def test_the_route_rides_the_environment_so_served_model_and_usage_are_readable():
     ws = _ws()
     env: dict = {}
-    _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key=""), "gpt-5.4", "hi", ws, env)
+    _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key=""), "gpt-6.2-sol", "hi", ws, env)
     assert env["JIUWENSWARM_DATA_DIR"] == str(_jiuwenswarm_home(ws))
     # its OpenAI-compatible client's own four variables, which the config template's placeholders
     # read — _relay_served_model and _relay_usage find the route by the bearer in the ENVIRONMENT
     assert env["API_BASE"] == UP
-    assert env["MODEL_NAME"] == "gpt-5.4"
+    assert env["MODEL_NAME"] == "gpt-6.2-sol"
     assert env["MODEL_PROVIDER"] == "OpenAI"
     assert "API_KEY" in env
 
@@ -179,7 +181,7 @@ def test_the_route_rides_the_environment_so_served_model_and_usage_are_readable(
 def test_a_keyed_turn_gets_the_relays_placeholder_and_not_the_connections_key():
     ws = _ws()
     env: dict = {}
-    _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key="sk-the-real-key"), "gpt-5.4",
+    _build_jiuwenswarm("openai-api", Auth(base_url=UP, api_key="sk-the-real-key"), "gpt-6.2-sol",
                        "hi", ws, env)
     assert env["API_KEY"] != "sk-the-real-key"
     assert env["API_BASE"].startswith("http://127.0.0.1:")
@@ -234,12 +236,22 @@ def test_the_policy_is_the_runtimes_own_allowlist_and_never_a_per_run_deny():
                                      if t not in ("bash", "fetch_webpage")]
 
 
-def test_a_turn_with_nothing_switched_off_declares_no_allowlist():
-    # The sensitivity half of the test above: the key is absent because nothing was withheld, and a
-    # turn that declares `tools: [...]` of everything would still install the wrapper that cannot
-    # live beside an MCP server.
+def test_a_turn_with_nothing_switched_off_still_declares_the_allowlist():
+    # MEASURED on 0.2.10: with no `agent.tools` the runtime declares 21 tools on the wire — this
+    # base's fourteen plus `ask_user` and the six `subagent_*` — and a call to `ask_user` fails a
+    # machine run. So the allowlist is the offer itself, sent on every turn that can carry it.
     ws = _ws()
     _build(ws)
+    tools = _doc(ws)["agent"]["tools"]
+    assert tools == list(ALL_JIUWENSWARM_TOOLS)
+    assert "ask_user" not in tools and not [x for x in tools if x.startswith("subagent_")]
+
+
+def test_a_server_turn_with_nothing_switched_off_declares_no_allowlist():
+    # The other half: beside an MCP server the allowlist kills the turn before its first model call
+    # ('McpServerConfig' object has no attribute 'name', still so on 0.2.10), so it is left off.
+    ws = _ws()
+    _build(ws, mcp_servers=[{"name": "probe", "url": "https://mcp.example/mcp"}])
     assert "tools" not in _doc(ws)["agent"]
 
 
@@ -289,6 +301,19 @@ def test_ask_user_is_not_offered_because_nobody_can_answer_it():
     # The runtime declares it; a one-shot machine run has nobody attached to answer, and the
     # normaliser reports an interaction request as a turn that cannot continue.
     assert "ask_user" not in ALL_JIUWENSWARM_TOOLS
+    # ...and where the allowlist cannot go (a server turn), the instruction asks the model not to
+    from server import _JW_INSTRUCTIONS
+    assert "never ask the user" in _JW_INSTRUCTIONS
+
+
+def test_no_turn_pays_for_a_next_message_suggestion(monkeypatch):
+    # 0.2.10 ends every turn with one more full-context model call for a composer chip this product
+    # never shows, and its default is on: measured, a one-reply turn made TWO requests. Off.
+    ws = _ws()
+    _build(ws)
+    cfg = yaml.safe_load((_jiuwenswarm_home(ws) / "config" / "config.yaml").read_text())
+    assert cfg["recommendation"]["prompt_enabled"] is False
+    assert cfg["recommendation"]["topic_enabled"] is False
 
 
 def test_a_declared_server_is_also_enabled_for_the_turn():
@@ -536,6 +561,57 @@ def test_a_step_budget_reached_ends_the_turn_incomplete():
     assert events[-1]["subtype"] == "error_max_turns"
 
 
+def test_a_0210_turn_through_the_config_door_reports_the_answer_the_calls_and_the_usage():
+    # Captured on 0.2.10 (2026-12-07) through this builder and the relay, against a recording
+    # stand-in: an MCP server declared, fetch_webpage withheld in the config, a file written and the
+    # server reached through tool_search + tool_call. The dispatched call arrives under its own id
+    # (`call_20:target`), and every call opened is closed by a result.
+    events, state = _norm(_fixture("jiuwenswarm-0.2.10-mcp-config-door.ndjson"))
+    assert events[0]["subtype"] == "init"
+    assert events[0]["session_id"].startswith("process_cli_")
+    result = events[-1]
+    assert result["subtype"] == "success" and "stamped:LOOPBACK-0210" in result["result"]
+    assert result["usage"] == {"input_tokens": 400, "output_tokens": 40}
+    assert _tool_rows(events) == ["write_file", "tool_search", "tool_call", "mcp_hrprobe_stamp"]
+    assert not state.get("_jw_open")
+    assert not [b for e in events for b in ((e.get("message") or {}).get("content") or [])
+                if b.get("type") == "tool_result" and b.get("is_error")]
+
+
+def test_a_0210_ask_user_call_fails_with_a_reason_and_not_runtime_operation_failed():
+    # Captured on 0.2.10: a call to `ask_user` on a server turn (the one door the allowlist cannot
+    # close) raises a prompt the machine path auto-denies, twice, and the run ends
+    # `RUNTIME_FAILED: Runtime operation failed.` — which names nothing.
+    events, _ = _norm(_fixture("jiuwenswarm-0.2.10-ask-user-denied.ndjson"))
+    result = events[-1]
+    assert result["is_error"] is True
+    assert "Runtime operation failed" not in result["result"]
+    assert "ask a question mid-turn" in result["result"]
+
+
+def test_an_approval_the_run_could_not_get_does_not_fail_a_run_that_finished():
+    # The same prompt also carries the permission rail's own `ask` rules for a tool (its template
+    # asks before `del *` and the like); the denial goes back to the model as that tool's result and
+    # the run can still complete. A completed run stays completed...
+    ask = {"schema_version": "0.1", "type": "event", "event_type": "chat.ask_user_question",
+           "payload": {"event_type": "chat.ask_user_question", "request_id": "c1",
+                       "questions": [{"question": "工具 `bash` 需要授权才能执行"}]}}
+    denied = {"schema_version": "0.1", "type": "event", "event_type": "interaction.auto_denied",
+              "payload": {"event_type": "interaction.auto_denied"}}
+    done = {"schema_version": "0.1", "type": "result", "status": "completed", "exit_code": 0,
+            "output": "Done another way.", "error": None, "usage": {}}
+    events, _ = _norm([ask, denied, done])
+    assert events[-1]["subtype"] == "success"
+    # ...and a run that then fails says which tool needed the approval
+    failed = {"schema_version": "0.1", "type": "result", "status": "failed", "exit_code": 1,
+              "output": None, "usage": {},
+              "error": {"code": "RUNTIME_FAILED", "message": "Runtime operation failed.",
+                        "retryable": False, "details": {}}}
+    events, _ = _norm([ask, denied, failed])
+    assert events[-1]["is_error"] is True
+    assert "bash needed an approval" in events[-1]["result"]
+
+
 def test_an_interaction_request_is_reported_in_words():
     # The agent asked the caller a question in a run with nobody to answer it. Reported as that,
     # never as the protocol's own complaint.
@@ -549,7 +625,7 @@ def test_an_interaction_request_is_reported_in_words():
 
 
 def test_a_stream_that_ends_with_no_terminal_line_fails_with_room_for_the_stderr_tail():
-    state: dict = {"model": "gpt-5.4", "final": ""}
+    state: dict = {"model": "gpt-6.2-sol", "final": ""}
     events = _jiuwenswarm_eof(state, 1)
     assert events[-1]["is_error"] is True
     # EMPTY, so the run loop's own stderr tail is the reason: this CLI writes a short line there
@@ -558,7 +634,7 @@ def test_a_stream_that_ends_with_no_terminal_line_fails_with_room_for_the_stderr
 
 
 def test_an_open_tool_call_is_closed_when_the_turn_ends():
-    state: dict = {"model": "gpt-5.4", "final": "done", "_jw_open": {"c1": "bash"}}
+    state: dict = {"model": "gpt-6.2-sol", "final": "done", "_jw_open": {"c1": "bash"}}
     events = _jiuwenswarm_eof(state, 0)
     assert any(b.get("type") == "tool_result" and b.get("is_error")
                for ev in events for b in ((ev.get("message") or {}).get("content") or []))

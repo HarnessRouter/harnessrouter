@@ -1154,8 +1154,8 @@ a minute or two to install on a fresh volume. All three are in the default list;
 out of `HR_BACKENDS` if you will not use it, and the console stops offering it.
 
 JiuwenSwarm (`jiuwenswarm`) is **not** in the default list, and it is the one base where that is
-about size: its environment is 244 distributions and 1.9 GB, more than twice the largest base
-above. Add it to `HR_BACKENDS` when you want it:
+about size: its environment is 262 distributions and 2.1 GB (workswarm 0.2.10), more than twice
+the largest base above. Add it to `HR_BACKENDS` when you want it:
 
 ```bash
 docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,jiuwenswarm ...
@@ -1165,13 +1165,12 @@ It drives its own machine protocol (`jiuwenswarm-process --run-json`) on an Open
 connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, Google's
 OpenAI-compatible surface, or a custom endpoint with `api_format=openai`). A direct Anthropic
 connection does not drive it: its Anthropic dialect has not been measured here. Its instruction file
-is `JIUWENSWARM.md`. Its first support-matrix column (Vercel, 58 pairs, 290 of 290 scenario runs)
-is in [support-matrix.md](support-matrix.md), beside a second column on a bring-your-own endpoint
-(13 pairs, 65 of 65); [support-matrix-notes.md](support-matrix-notes.md) says what each column found
-and what is still unmeasured here (the browser plane, and a Google column, for want of a working
-key).
+is `JIUWENSWARM.md`. Its support-matrix columns are in [support-matrix.md](support-matrix.md), and
+[support-matrix-notes.md](support-matrix-notes.md) says what each column found, on which workswarm
+version, and what is still unmeasured here.
 
-**One limit worth knowing before you switch a tool off on this base:** on workswarm 0.2.8 the
+**One limit worth knowing before you switch a tool off on this base:** on workswarm 0.2.10 (as on
+0.2.8) the
 runtime's own tool allowlist cannot be installed on a turn that also declares an MCP server — its
 ability list holds the server configs and the allowlist reads a field they do not have — so a
 harness with an MCP server can switch off `fetch_webpage` (which the config withholds on its own)

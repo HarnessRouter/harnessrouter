@@ -5,7 +5,8 @@ disables nothing while the console reports it as off — the overstatement UHP s
 and the whole of what `tool_enforcement: "hard"` claims here.
 
 The list on both sides is MEASURED: read off the requests a real turn on workswarm 0.2.8 sent to the
-provider through a recording proxy (2026-11-18), with nothing switched off and then with a
+provider through a recording proxy (2026-11-18), and again on 0.2.10 against a recording stand-in
+(2026-12-07), with nothing switched off and then with a
 nine-name policy, which declared exactly those nine. It is NOT the host permission registry's list
 (`permission.get` reports 52 names, a different set, including tools this surface never declares),
 and it is not the model's narration of its own tools.
