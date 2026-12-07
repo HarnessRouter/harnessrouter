@@ -404,7 +404,9 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   modelRef.current = onModel;
   useEffect(() => { modelRef.current?.(taskModel); }, [taskModel]);
   useEffect(() => () => modelRef.current?.(''), []);
-  const opening = !!resume && conv.msgs.length === 0;
+  // a past task is opening until its record has been read. One that was read and holds no message (a call
+  // that ended before anyone spoke) is open and empty: drawn so, and not as a skeleton that never ends.
+  const opening = !!resume && conv.msgs.length === 0 && !conv.loaded;
   /** a message goes out on the model chosen now; the turn is recorded with it once it is taken */
   const sendNow = (text: string, files: { name: string; dataUri: string }[]) => {
     const m = model;
