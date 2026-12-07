@@ -2273,10 +2273,24 @@ install_env_only() {
   local v
   for v in $(compgen -e); do install_env_ok "$v" || export -n "$v"; done
 }
+# Every download an install makes finishes or FAILS; none may hang. An installer's `curl -fsSL` had
+# no timeout at all, and a vendor CDN that stopped sending mid-file held the instance's start there
+# for good: MEASURED 2026-12-07 on 0.44.0-rc.1, two of three fresh instances sat 27 minutes on the
+# Z Code package (79.7 MB of 212 MB written, the connection open and silent, the server never
+# started, nothing in the log after "installing Z Code"). So every curl an install runs reads this
+# file (CURL_HOME, set in try_install's subshell, so the instance's own requests after the installs
+# are untouched): a connection that does not open in 30 s, or a transfer slower than 4 KiB/s for two
+# minutes, is abandoned and tried again, three more times, and then the install fails with curl's
+# own reason, which try_install prints. A slow mirror still finishes; a dead one costs minutes, not
+# the instance. pip and npm keep their own timeouts and retries.
+INSTALL_CURL_HOME="$(mktemp -d)"
+printf '%s\n' 'connect-timeout = 30' 'speed-limit = 4096' 'speed-time = 120' 'retry = 3' \
+  'retry-delay = 5' 'retry-all-errors' > "$INSTALL_CURL_HOME/.curlrc"
+chmod 755 "$INSTALL_CURL_HOME" && chmod 644 "$INSTALL_CURL_HOME/.curlrc"
 try_install() {
   label="$1"; shift
   log="$(mktemp)"
-  if ( install_env_only; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
+  if ( install_env_only; export CURL_HOME="$INSTALL_CURL_HOME"; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
   echo "[harnessrouter] WARN: could not install $label — it will not be available:"
   tail -n 12 "$log" | sed 's/^/[harnessrouter]   /'
   rm -f "$log"
