@@ -3,3 +3,7 @@
 # 4.14.2 fixes TLS host-name encoding and a process-pool hang.
 mcp==2.2.0
 anyio==4.14.2
+# browser-use 0.13.14 pins pypdf==6.16.2. Every pypdf before 7.2.0 has open memory-exhaustion advisories on
+# crafted PDFs (GHSA-q8xc-gmv4-62h9 and others), and browser-use opens the PDFs a page downloads; it reads them
+# with PdfReader, .pages and extract_text only, which 7.2.0 keeps.
+pypdf==7.2.0
