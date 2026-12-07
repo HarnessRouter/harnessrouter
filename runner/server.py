@@ -15298,9 +15298,17 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     # conversation.
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
-    # The prompt is handed over by file, not on the command line (_prompt_handover): --prompt-file runs
-    # in programmatic mode with the prompt read from the file, as -p does with its argument.
-    cmd = [VIBE_BIN, "--prompt-file", _prompt_handover(cwd, prompt),
+    # The prompt is handed over on stdin, not on the command line (_prompt_handover, stdin=True), and
+    # --prompt-file reads it through /dev/stdin: programmatic mode with the prompt read from the file, as
+    # -p does with its argument. NOT a path to a file of its own: vibe opens that path TWICE (its Python
+    # entry point, then the vibe-rs core it starts), and _prompt_watch removes a handed-over file at the
+    # close after the first read, so the second open could find nothing — "Cannot read the prompt file …
+    # No such file or directory", a turn that never started, measured three times by the release gate
+    # (0.41.17, 0.43.20, 0.44.0-rc.4 amd64). /dev/stdin is the turn's descriptor of the already removed
+    # file, and every open of it reads the prompt from its start (measured 2026-12-07: it read, and the
+    # run went on to its provider check). Nothing of the prompt is on disk while vibe runs.
+    _prompt_handover(cwd, prompt, stdin=True)
+    cmd = [VIBE_BIN, "--prompt-file", "/dev/stdin",
            # Without it a programmatic run ignores the project's AGENTS.md, which is where the
            # harness's whole workspace contract lives (measured; stderr says so).
            "--trust",
