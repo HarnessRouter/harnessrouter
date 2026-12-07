@@ -64,7 +64,15 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # included. It does not refuse a loopback url either, which is how every base is handed
          # the product's own servers: with an MCP server at http://127.0.0.1, its own log says
          # trustedMcpServerCount 1.
-         "zcode"]
+         "zcode",
+         # 2026-11-18, batch 5. jiuwenswarm's own loader takes stdio, sse, http and
+         # streamable-http (`build_mcp_server_config`), so it is in no bridged column — and an
+         # entry whose transport that function cannot read returns None and is DROPPED, which is
+         # why its writer now spells a plugin's stdio server out as stdio instead of forcing every
+         # server to the url shape. Its MCP path is also the one the judge has to be told about:
+         # with progressive tool exposure on, the server's tools are reached through `tool_search`
+         # and `tool_call`, so the tool NAMES in a turn record are the dispatchers'.
+         "jiuwenswarm"]
 NO_STDIO: set[str] = set()
 # The public probe the remote columns call: its SSE end answers PROBE-SSE-<id>, its streamable-HTTP
 # end PROBE-HTTP-<id>. Both are the same fixed server, so a wrong answer is the base, not the probe.

@@ -45,6 +45,12 @@ const LOGO: Record<string, string> = {
   // (resources/icon_512x512.png in the digest-pinned Linux .deb) and scaled to 192 px: a
   // white Z on a black rounded square, so it carries on a light surface and on a dark one.
   zcode: '/logos/zcode.png',
+  // JiuwenSwarm's own app icon, the orange tile its browser extension ships
+  // (jiuwenswarm/channels/browser/frontend/icons/icon-128.png in the Apache-2.0 openJiuwen-ai/jiuwenswarm
+  // repository), unchanged at its own 128 px. Not the openJiuwen organization's avatar, which is the
+  // umbrella project's blue mark, and not docs/assets/images/logo.svg, whose mask names an element
+  // the file does not define and renders clipped.
+  jiuwenswarm: '/logos/jiuwenswarm.png',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.

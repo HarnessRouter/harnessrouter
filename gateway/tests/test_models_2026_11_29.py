@@ -67,9 +67,10 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
              "google", "typesafe", "qoder")
 # A base that offers the sibling offers the new id, and so does a base where the sibling is off for its own
 # measured answer (_NOT_OFFERED): that is the sibling's, not the family's, as qwen4-max went to fast-agent.
-# zcode (0.44.0) takes kimi's list, so each count but gpt-6.1-terra's is one higher than on 2026-11-29.
-BASES = {"gemini-4-neon": 27, "gemini-4-hydrogen": 27, "gemini-4-carbon": 27, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 25}   # every other new id: 26
+# zcode and jiuwenswarm (0.44.0) take kimi's list (a chat route, so not the Responses-only gpt-6.1-terra), so
+# each count but gpt-6.1-terra's is two higher than on 2026-11-29; their 0.44.0 columns measure them.
+BASES = {"gemini-4-neon": 28, "gemini-4-hydrogen": 28, "gemini-4-carbon": 28, "gpt-6.1-terra": 8,
+         "muse-ember-1.0": 26}   # every other new id: 27
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -143,6 +144,7 @@ DEFAULTS = {
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
     "zcode": "gpt-6.2-sol",   # Z Code, opt-in: the newest Sol (Richard 2026-12-05)
+    "jiuwenswarm": "gpt-6.2-sol",    # 0.44.0, with the newest-Sol default (never gpt-5.4)
 }
 
 
@@ -184,7 +186,7 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
     for m, (sibling, _) in NEW.items():
         reach = _bases(sibling) | {b for b, gone in gw._NOT_OFFERED.items() if sibling in gone}
         assert _bases(m) == reach, (m, sorted(_bases(m) ^ reach))
-        assert len(_bases(m)) == BASES.get(m, 26), (m, len(_bases(m)))
+        assert len(_bases(m)) == BASES.get(m, 27), (m, len(_bases(m)))
         assert not any(m in gone for gone in gw._NOT_OFFERED.values()), m
     # the vendor-locked and still-qualifying bases are left alone
     for base in ("claude", "roder", "systemone", "qoder"):

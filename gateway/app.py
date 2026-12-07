@@ -1637,6 +1637,20 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # and qwen's route). Its `anthropic` provider type is that surface, not Messages.
     # fast-agent, the same reach: one OpenAI shape through the relay, pointed at it by the two
     # environment variables its generic client reads.
+    # jiuwenswarm's measured client is its OpenAI-compatible one (`client_provider: OpenAI`,
+    # /chat/completions), which every row below reaches through the runner's relay. There is NO
+    # ("anthropic", "jiuwenswarm") row: the runtime also has an Anthropic dialect
+    # (`client_provider: Anthropic`, /v1/messages) and no turn has run on it here, so the row is
+    # absent rather than nearly true — a direct Anthropic connection does not drive this base yet,
+    # and docs/support-matrix-notes.md says so by name.
+    ("openai", "jiuwenswarm"): "openai",
+    ("azure-foundry", "jiuwenswarm"): "azure",
+    ("openrouter", "jiuwenswarm"): "openai-api",
+    ("tokenrouter", "jiuwenswarm"): "tokenrouter", ("vercel", "jiuwenswarm"): "tokenrouter",
+    ("llmtr", "jiuwenswarm"): "tokenrouter",
+    ("custom", "jiuwenswarm"): "openai-api",
+    ("google", "jiuwenswarm"): "openai-api",
+    ("harnessrouter", "jiuwenswarm"): "tokenrouter",
     ("anthropic", "fast-agent"): "anthropic",   ("openai", "fast-agent"): "openai",
     ("azure-foundry", "fast-agent"): "azure",
     ("openrouter", "fast-agent"): "openai-api",
@@ -7475,7 +7489,11 @@ _CUSTOM_FORMAT_BACKENDS = {
     "openai": {"hermes", "opencode", "kilo", "pi", "dsh", "qwen", "cline", "omp", "goose", "kimi",
                "aider", "openhands", "minimax", "cheetahclaws", "grok", "agentzero",
                "mimo", "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
-               "vibe", "docker-agent", "fast-agent"},
+               "vibe", "docker-agent", "fast-agent",
+               # jiuwenswarm: a custom OpenAI endpoint is what its measured client speaks. Its
+               # Anthropic dialect exists and is unmeasured here, so it stays off the anthropic set
+               # for the reason jcode's and opensquilla's Messages providers do.
+               "jiuwenswarm"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -10901,10 +10919,23 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # default is gpt-6.2-sol, not the gpt-5.4 the older chat bases above keep (Richard, 2026-12-05: GPT
 # 5.4 is never a default anywhere; a GPT default is the newest Sol): a base added after that rule
 # starts on it, and the channels that refuse it are greyed for it below (_CHANNEL_REFUSES).
+# jiuwenswarm's measured client is the same chat/completions one (`client_provider: OpenAI` reading
+# API_BASE/API_KEY/MODEL_NAME from the environment, so every keyed turn rides the relay). MEASURED
+# on it (2026-11-18, the Vercel gateway through the runner's own relay): claude-haiku-5.5 and
+# gemini-3-flash, each asked for and each served as itself, including across a mid-session switch
+# (its session pins nothing). A full column then ran on Vercel on workswarm 0.2.8 (2026-11-18: 58
+# pairs, 290 of 290 scenario runs); the list has moved with kimi's since (the 2026-11-22 to
+# 2026-12-05 ids in, the retired ones out), the pin is now 0.2.10, and the release that carries
+# this base re-measures every column on that build (docs/support-matrix-notes.md, "jiuwenswarm").
+# Its default is the newest Sol, never gpt-5.4: the coordinator's measurement of 2026-12-07 (one
+# chat/completions call with one function tool per reasoning_effort in {medium, unset, none, low})
+# found gpt-6.2-sol SERVED with the tool on the HarnessRouter API and refused only where
+# gpt-6.1-sol is (the pass-through channels, _CHANNEL_REFUSES below), where the picker greys it.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode"):
-    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below) and zcode (above)
-    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "gpt-6.2-sol"}.get(_b, "gpt-5.4"),
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm"):
+    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below), and zcode and jiuwenswarm (above)
+    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "gpt-6.2-sol",
+                                      "jiuwenswarm": "gpt-6.2-sol"}.get(_b, "gpt-5.4"),
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in
@@ -11181,10 +11212,12 @@ RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6.1-te
 # docker-agent: its provider config takes api_type `openai_chatcompletions` or
 # `openai_responses`, and this runner declares chat/completions — so a Responses-API-only id would
 # be a picker row that fails on send here too.
+# jiuwenswarm: the runner configures its OpenAI-compatible client, which posts to
+# /chat/completions, so a Responses-API-only id would be a picker row that fails on send here too.
 CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "minimax",
                       "cheetahclaws", "grok", "agentzero",
                       "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
-                      "vibe", "docker-agent", "fast-agent")
+                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11312,6 +11345,12 @@ for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "zcode")] = _CHANNEL_REFUSES.get((_p, "zcode"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
 _CHANNEL_REFUSES[("harnessrouter", "zcode")] = _HR_API_SOL_REFUSED
+# jiuwenswarm speaks chat/completions with function tools on every turn, as kimi, qwen and cline do: the
+# same refusals, and the same HarnessRouter API exception (gpt-6.2-sol's own measurement, 2026-12-07).
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "jiuwenswarm")] = (_CHANNEL_REFUSES.get((_p, "jiuwenswarm"), frozenset())
+                                             | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "jiuwenswarm")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -11349,6 +11388,39 @@ def _channel_refuses(provider: str, backend: str, model: str) -> bool:
     return (model or "").strip() in _CHANNEL_REFUSES.get((str(provider or "").lower(), backend), frozenset())
 
 
+def _chain_custom_models(conn: dict) -> dict[str, str]:
+    """A scripted `custom` connection's own canonical -> wire rows, which ARE its model list.
+
+    The integrations form says exactly this (`_integration_models`: "The custom provider is the
+    exception: it has no vendor table, so its stored rows ARE the list"), and the console path acts
+    on it — `_mapped_integration_conn` pre-resolves the wire id and sets `_model_resolved` so no
+    vendor table is consulted. A connection written into the ENVIRONMENT, the scripted-deploy path
+    the self-hosting guide documents, took neither door. MEASURED with a recording proxy in front of
+    the gateway (2026-11-19): a connection whose rows mapped `claude-sonnet-5` ->
+    `anthropic/claude-sonnet-5` sent `claude-sonnet-5` on the wire, and the picker reported all 60
+    ids of the base's catalog as available rather than the 13 the rows declared. So an endpoint
+    whose wire ids are its own — a proxy with its own SKUs, a deployment alias — was unreachable
+    from that path, and every id it does not serve was offered as if it were.
+
+    Read under the connection's OWN provider name: `_chain_wired` renames `custom` to the runner's
+    `openai-api` and keeps the vendor beside it, so a conn that has already been through it still
+    answers here."""
+    if str(conn.get("_vendor") or conn.get("provider") or "").lower() != "custom":
+        return {}
+    rows: dict[str, str] = {}
+    for m in (conn.get("models") or []):
+        if not isinstance(m, dict):
+            continue
+        canonical = str(m.get("canonical") or "").strip()
+        if canonical:
+            rows[canonical] = str(m.get("provider_id") or "").strip() or canonical
+    # An endpoint saved before rows existed carries one `model_id`, its own name for its one model.
+    one = str(conn.get("model_id") or "").strip()
+    if not rows and one:
+        rows[one] = one
+    return rows
+
+
 def _conn_serves(conn: dict, friendly: str) -> bool:
     """Whether this connection's vendor actually serves the requested model.
 
@@ -11360,7 +11432,9 @@ def _conn_serves(conn: dict, friendly: str) -> bool:
     A vendor we have no table for cannot be filtered at all; that is stated here rather than
     happening by accident, and it is NOT the path the model catalog uses (see
     _provider_model_id, which is a pure lookup and refuses anything unlisted)."""
-    table = _vendor_models(conn.get("provider") or "")
+    # A custom endpoint's own rows first: there is no vendor table to fall back on, and "no table"
+    # must not read as "serves everything" when the operator has said what it serves.
+    table = _chain_custom_models(conn) or _vendor_models(conn.get("provider") or "")
     if not table:
         return True
     m = (friendly or "").strip()
@@ -11558,7 +11632,10 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
         if conn and _chain_refusal(conn, backend):
             continue
         provider = str((conn or {}).get("provider") or "").lower()
-        table = _vendor_models(provider)
+        # A custom endpoint's rows are its table (see _chain_custom_models): without this the
+        # picker fell through to "unknown vendor, no restriction" and offered the base's whole
+        # catalog on a connection that had declared thirteen ids.
+        table = _chain_custom_models(conn or {}) or _vendor_models(provider)
         if not table:
             return None
         servable |= set(table) - _CHANNEL_REFUSES.get((provider, backend), frozenset())
@@ -12568,6 +12645,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 rec["tried"].append({"connection": name, "error": why})
                 continue
             conn = _chain_wired(conn, backend)
+            # The operator's own wire id for this canonical, where they gave one: the same
+            # pre-resolution the console path does (_mapped_integration_conn), so `_map_model`,
+            # which has no table for a custom endpoint and would send the canonical verbatim, is
+            # not consulted for an id its owner has already named.
+            pid = _chain_custom_models(conn).get(model_req or "")
+            if pid:
+                conn = {**conn, "model": pid, "_model_resolved": True}
         sandbox_auth = _auth_from_conn(conn, sid, effort)
         if sandbox_auth is None:
             # Refusing beats running: the only alternative is handing the sandbox a real provider
@@ -23665,6 +23749,51 @@ _BASE_CATALOG: dict[str, dict] = {
         # construction would have withheld the built-ins and let every MCP tool through. Measured:
         # with write_file withheld the model wrote the file with `exec` instead, which is the honest
         # limit — withholding a tool withholds that tool, not the capability.
+        "tool_enforcement": "hard",
+    },
+    "jiuwenswarm": {
+        "label": "JiuwenSwarm", "backend": "jiuwenswarm", "status": "ready",
+        "system_prompt": ("You are JiuwenSwarm, an autonomous coding agent. You work on a real git "
+                          "workspace with shell and file access, reading and editing files and "
+                          "running commands to complete the task end to end."),
+        # The tools a turn actually DECLARES to the provider, read off the requests of a measured
+        # turn on workswarm 0.2.8, and again on 0.2.10, rather than from the docs — and not from
+        # its host permission registry either, which lists 52 names, a different set that includes tools this surface
+        # never declares. `tool_search` and `tool_call` are DISPATCHERS and are listed as such:
+        # with progressive tool exposure on (the shipped config's default) an MCP server's tools are
+        # reached THROUGH them, so a judge reading tool NAMES alone will not see an MCP call here
+        # (mimo's and vibe's lesson). Held equal to the runner's ALL_JIUWENSWARM_TOOLS by
+        # gateway/tests/test_jiuwenswarm_tools.py.
+        # `ask_user` and the six `subagent_*` tools are declared by this runtime and are NOT
+        # offered. Nobody is attached to a one-shot machine run to answer `ask_user` (on 0.2.10 a
+        # call to it is auto-denied and the run fails), and the subagents are not a surface this
+        # product offers. Measured on 0.2.10: a run that sends no allowlist declares all 21, so the
+        # runner sends the allowlist on EVERY turn that can carry one — not only when a tool is
+        # switched off — and the wire then holds exactly the fourteen below. Beside an MCP server
+        # the allowlist cannot be sent (see the limit below) and the runtime's 21 are declared;
+        # the agent's instruction asks it never to ask, and a turn that does is failed with that
+        # sentence as its reason rather than the runtime's "Runtime operation failed".
+        "tools": [("bash", "Shell"), ("read_file", "File Read"), ("write_file", "File Write"),
+                  ("edit_file", "Edit"), ("glob", "Glob"), ("grep", "Grep"),
+                  ("fetch_webpage", "Fetch Page"), ("skill_tool", "Skill"),
+                  ("tool_search", "Tool Search"), ("tool_call", "Tool Call"),
+                  ("todo_create", "Todo Create"), ("todo_list", "Todo List"),
+                  ("todo_get", "Todo Get"), ("todo_modify", "Todo Modify")],
+        # "hard", measured at the door: the runtime's own exact ALLOWLIST (`agent.tools`), so a
+        # switched-off tool is never declared to the model at all — measured, `[]` produced no tool
+        # call and no file, and a nine-name list was declared on the wire as exactly those nine.
+        # ONE LIMIT, and it is the runtime's: on workswarm 0.2.8, and still on 0.2.10, that
+        # allowlist cannot be used beside an MCP server, because its wrapper filters `card.name` over an ability list that
+        # also holds `McpServerConfig` objects, whose field is `server_name`, and the turn dies
+        # before its first model call. The config can withhold `fetch_webpage` on its own (its
+        # toolkit is simply not built), so a harness that declares an MCP server can switch that
+        # one off and no other — any other combination is REFUSED with its reason rather than
+        # reported as off while it is callable (UHP §4.3). The per-run `permissions.tools: deny`
+        # door, which an earlier measurement had made look right, is not used: any run permission
+        # puts the permission rail in the path of a machine run that cannot answer it, and the
+        # first call it would ask about — bash, every time — comes back refused.
+        # The usual limit is not overstated either: withholding a tool withholds that tool, not the
+        # capability — a model left with `bash` can still write a file with a shell command.
         "tool_enforcement": "hard",
     },
     "dcode": {

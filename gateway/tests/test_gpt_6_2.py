@@ -26,6 +26,10 @@ DEFAULTS = {
     "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
     "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
+    # jiuwenswarm arrived after the 6.2 line, and its default is the newest Sol (never gpt-5.4):
+    # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
+    # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
+    "jiuwenswarm": "gpt-6.2-sol",
     "realtime": "gpt-realtime-2.1",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
     "zcode": "gpt-6.2-sol",
@@ -110,6 +114,7 @@ def test_vision_follows_the_predecessor():
     assert ASTRA not in gw._VISION_CAPABLE and "gpt-6-astra" not in gw._VISION_CAPABLE
 
 
+
 def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
     pairs = [k for k, refused in gw._CHANNEL_REFUSES.items() if "gpt-6.1-sol" in refused]
     assert len(pairs) >= 20
@@ -130,6 +135,6 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
 
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
-    # the 6.2 line moved no default when it landed; zcode, added after Richard's 2026-12-05 rule
-    # (a GPT default is the newest Sol), starts on it
-    assert {b for b, c in gw._MODEL_CATALOG.items() if c["default"] in (ASTRA, SOL)} == {"zcode"}
+    # the 6.2 line moved no default when it landed; zcode and jiuwenswarm, added after Richard's
+    # 2026-12-05 rule (a GPT default is the newest Sol, never gpt-5.4), start on it
+    assert {b for b, c in gw._MODEL_CATALOG.items() if c["default"] in (ASTRA, SOL)} == {"zcode", "jiuwenswarm"}
