@@ -296,7 +296,7 @@ def test_openrouter_is_asked_for_the_names_it_lists():
         assert gw._vendor_models("openrouter")[m] == slug, m
         assert gw._map_model({"provider": "openrouter", "backend": "hermes"}, m) == slug, m
     assert gw._vendor_models("tokenrouter")["grok-4.20"] == "x-ai/grok-4.20-beta"
-    assert gw._vendor_models("tokenrouter")["qwen3.8-max"] == "qwen/qwen3.8-max"
+    assert "qwen3.8-max" not in gw._vendor_models("tokenrouter")    # serves qwen3.8-max-vl (2026-12-07)
     assert gw._vendor_models("vercel")["muse-wonder-1.0"] == "meta/muse-wonder-1.0"
     assert gw._vendor_models("vercel")["grok-4.20"] == "spacexai/grok-4.20-reasoning"
 

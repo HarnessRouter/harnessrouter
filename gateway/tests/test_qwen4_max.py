@@ -41,7 +41,8 @@ def test_every_aggregator_that_carries_the_qwen_line_names_its_own_id():
     assert NEW not in gw._OPENROUTER_RESLUG   # OpenRouter serves it under the plain name, no dated alias
     # TokenRouter answered 404 model_not_found on three bases (2026-11-22): off its list, not out of the catalog
     assert NEW in gw._TOKENROUTER_NO_CHANNEL and NEW not in gw._vendor_models("tokenrouter")
-    assert PRED in gw._vendor_models("tokenrouter")
+    # and since 2026-12-07 neither is qwen3.8-max: TokenRouter serves qwen3.8-max-vl under that name
+    assert PRED in gw._TOKENROUTER_NO_CHANNEL and PRED not in gw._vendor_models("tokenrouter")
     # every other vendor table that carries qwen3.8-max carries qwen4-max, and no other one does
     for provider, table in gw._VENDOR_MODELS.items():
         if provider in ("harnessrouter", "tokenrouter"):

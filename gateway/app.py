@@ -9802,6 +9802,10 @@ _TOKENROUTER_NO_CHANNEL = {
     # Vercel served the same three turns as itself
     "qwen4-max",
     "claude-haiku-5.5",   # not on TokenRouter's /v1/models (2026-10-07): the vendor, OpenRouter and Vercel serve it
+    # qwen3.8-max: TokenRouter lists qwen/qwen3.8-max and SERVES qwen3.8-max-vl, another model (2026-12-07: the
+    # 0.44.0 matrix's zcode row flagged SUBSTITUTED, then a direct call answered "model": "qwen3.8-max-vl"; the
+    # bare id is 404). Vercel serves alibaba/qwen3.8-max and OpenRouter its dated qwen3.8-max-0902, each as itself.
+    "qwen3.8-max",
     # kimi-k3.1-pro: TokenRouter serves the first turn, the follow-up and a model switch, then answers 400 "Bad request"
     # to every turn that carries tool history, on opencode and on kimi (test instance, 2026-11-29); Vercel served the
     # same five scenarios on both bases as itself
@@ -11352,6 +11356,19 @@ _CHANNEL_REFUSES[("harnessrouter", "zcode")] = _HR_API_SOL_REFUSED
 # and runs claude-fable-5-2 on OpenRouter. The route decides, so the route does not offer it (the TokenRouter
 # docker-agent claude-fable-5-1 precedent above).
 _CHANNEL_REFUSES[("openrouter", "zcode")] = _CHANNEL_REFUSES.get(("openrouter", "zcode"), frozenset()) | {"claude-fable-5"}
+# Two more of zcode's OpenRouter rows, each a model the route serves and that will not do what the turn asks,
+# twice, where Vercel runs the same model on zcode 5 of 5 (the 0.44.0 matrix, 2026-12-07; the request was read
+# from the CLI's own rollout each time, the whole conversation in it):
+#   muse-spark-1.1  asked for the first message's word after a recycle, answered "M1-claude-sonnet-4.5", a word
+#                   that is nowhere in the request (2 of 2);
+#   grok-4.20       once read the artifact turn's file and answered its content as that word, once answered
+#                   "DONE" to the artifact turn with no file written (two different misses in two runs).
+_CHANNEL_REFUSES[("openrouter", "zcode")] |= {"muse-spark-1.1", "grok-4.20"}
+# And one of its Vercel rows: grok-4.5 answers a FOLLOW-UP with nothing when Vercel serves the turn from xAI's
+# cached prefix (3 of 3 in the matrix's sequence: finish "stop", all 18 output tokens reasoning, no text; the same
+# two prompts sent before the cache formed answered 4 of 4). Every follow-up in a real conversation is that case.
+# On OpenRouter zcode runs it 5 of 5.
+_CHANNEL_REFUSES[("vercel", "zcode")] = _CHANNEL_REFUSES.get(("vercel", "zcode"), frozenset()) | {"grok-4.5"}
 # jiuwenswarm speaks chat/completions with function tools on every turn, as kimi, qwen and cline do: the
 # same refusals, and the same HarnessRouter API exception (gpt-6.2-sol's own measurement, 2026-12-07).
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
