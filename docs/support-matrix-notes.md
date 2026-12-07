@@ -5773,10 +5773,10 @@ The realtime base offers `gemini-3.8-live` beside `gpt-realtime-2.1` (the defaul
 The harness's reports are in its repository (`docs/reports/realtime-checks-gemini-3.8-live-2026-11-30.json` and
 `…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.
 
-## Z Code qualification (opt-in, 2026-12-04)
+## Z Code qualification (opt-in, 2026-12-04; moved to 4.2.0 and the model switch fixed 2026-12-07)
 
 Z Code (`zai-org/ZCode`) is installed from Z Ai's own Linux desktop package: the CLI inside it
-reports itself as 0.18.3 and `doctor` calls that Node bundle the "default artifact", so running it
+reports itself as 0.18.4 (0.18.3 when this base was added) and `doctor` calls that Node bundle the "default artifact", so running it
 headless is the vendor's own path and not a workaround. There is no Linux release asset and nothing
 usable on npm — the install, and its reason, are in `docker/entrypoint.sh` (`install_zcode`) and in
 the self-hosting guide. It is **opt-in**: `HR_BACKENDS` must name it.
@@ -5786,7 +5786,7 @@ What is measured, and what is not:
 | What | How | Result |
 |---|---|---|
 | The install on Linux | The image built here, one backend installed, the install stamp waited on | 137 MB at `/data/agent-tools/zcode`; `doctor` reports version 0.18.3, process `zcode-cli`, node v22.23.5; the container logs `backends available: zcode` |
-| How the model is routed | The real 0.18.3 bundle against `rig/fake_anthropic_tool.py` and a recording chat/completions stand-in | There is no `--model` flag and no environment variable on this path. `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE`, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` and `ZCODE_STORAGE_DIR` all look like the hook and all three are dead. What the CLI reads is `$HOME/.zcode/v2/provider_config.json`, which the runner writes per turn |
+| How the model is routed | The real 0.18.3 bundle against a recording Anthropic Messages stand-in and a recording chat/completions stand-in | There is no `--model` flag and no environment variable on this path. `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE`, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` and `ZCODE_STORAGE_DIR` all look like the hook and all three are dead. What the CLI reads is `$HOME/.zcode/v2/provider_config.json`, which the runner writes per turn |
 | Both wires through the loopback relay | One turn each, headers recorded | `anthropic-messages` posts `<base>/v1/messages` with the key in **both** `authorization` and `x-api-key`; `openai-chat-completions` posts `<base>/chat/completions` with a Bearer, `stream_options` and `max_completion_tokens`. The connection's real key never reaches the agent (#615): the config carries the relay's placeholder |
 | A malformed provider config | An unsupported `schemaVersion`, one unrecognised key, and a file that is not JSON | All three produce the same single line, "Error: Select a model before sending a message", with nothing under `--verbose`, nothing with `ZCODE_DEBUG=1` and nothing in the CLI's own JSONL log, while the file is read and rejected six times per run. The driver pre-checks the file so a turn that cannot run says which file and why |
 | The tool list | `--disallowed-tools` against the recording stand-in, every switch on and off | 23 tools offered, thirteen withheld on every turn, leaving the ten the console switches. Glob and Grep are tools only while Bash is withheld. The same flag also removes an MCP tool by its `mcp__<server>__<tool>` name |
@@ -5794,9 +5794,9 @@ What is measured, and what is not:
 | Skills and AGENTS.md | One turn each | A skill at `$HOME/.zcode/skills` reaches the model; `AGENTS.md` is read on every turn, resumed turns included, so this base needs no continued-instructions note |
 | Continuity | Two processes, the provider's view of each request | `--resume <sessionId>` replays the history (three messages where the first turn sent one). `--resume` on an unknown id exits 1 without asking the model anything, so the runner drops an id its session database does not hold |
 | A live provider column, gpt-5.4 over Vercel | All five matrix scenarios through the console, on a locally built image of this branch | **4 of 5 pass**, switch n/a at that point (one model offered): first 9.2 s, follow-up 7.7 s, artifact 10.7 s (the file written, its card matching the record), recall after a sandbox recycle 7.8 s. Rule 1 `connection=vercel`, no foreign turn; rule 2 `served=openai/gpt-5.4`, no substitution, 0 unlabelled; 6 933 input and 48 640 cached tokens over four turns |
-| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after the fix below, on a fresh data volume (so the install ran again too) | **4 of 5 pass on each of the three**: first, follow-up, switch and artifact all pass, the switch in both directions (`served=openai/gpt-5.4+anthropic/claude-sonnet-5.5` and the reverse on each Sonnet pair), rule 1 `connection=vercel` with no foreign turn on any of the three. **Scenario 5 fails on all three, for the reason scenario 3 exists**: the recall after a sandbox recycle answered `DONE`, the artifact turn's answer, because the switch severed the conversation the first message belongs to. The same scenario PASSED in the single-model run above, where no switch happened — so on this base scenarios 3 and 5 cannot both pass in one pair, and that is the base's limit, not a defect of the product |
+| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after defect 3 below was fixed and BEFORE the switch was ("A Z Code conversation owns its model"), on a fresh data volume (so the install ran again too) | **4 of 5 pass on each of the three**: first, follow-up, switch and artifact all pass, the switch in both directions (`served=openai/gpt-5.4+anthropic/claude-sonnet-5.5` and the reverse on each Sonnet pair), rule 1 `connection=vercel` with no foreign turn on any of the three. **Scenario 5 fails on all three, for the reason scenario 3 exists**: the recall after a sandbox recycle answered `DONE`, the artifact turn's answer, because the switch severed the conversation the first message belongs to. The same scenario PASSED in the single-model run above, where no switch happened — so on this base scenarios 3 and 5 cannot both pass in one pair, and that is the base's limit, not a defect of the product |
 | Custom-harness (a skill, a withheld tool, an MCP server, all on a harness built by hand) | `scripts/support-matrix/custom-harness.mjs`, the same locally built image | **PASS**: the skill reached the model and its script ran (12 s, `Skill` and `Bash` in the record, `stamp.txt` written); `WebFetch` was withheld and never attempted; the deepwiki MCP server was called (`mcp__deepwiki__read_wiki_structure`, 10 s) |
-| Plugins, all five columns | `scripts/support-matrix/plugin-matrix.mjs` | **PASS on all five**: skills 7.4 s, MCP 6.7 s, rows 6.8 s (`first=1 second=2`), SSE 7.2 s and HTTP 7.2 s, every one `served=gpt-5.4`. A self-hosted instance mints no Bearer API key, so the run went through a rig-only cookie-forwarding proxy; nothing in the tree changed for it |
+| Plugins, all five columns | `scripts/support-matrix/plugins/run-matrix.py` | **PASS on all five**: skills 7.4 s, MCP 6.7 s, rows 6.8 s (`first=1 second=2`), SSE 7.2 s and HTTP 7.2 s, every one `served=gpt-5.4`. A self-hosted instance mints no Bearer API key, so the run reached the instance through a proxy that forwarded the console's sign-in; nothing in the tree changed for it |
 | The family tour, three models in one conversation | `scripts/support-matrix/family-tour.mjs` | **2 of 3**: the deck was created on gpt-5.4 (24.4 s) and edited on gpt-5.4 (12.2 s, 1 tool call) and on claude-sonnet-5.5 (21.2 s, 6 tool calls), each `served` the model asked for. `claude-sonnet-5` did not settle in 600 s — 33 tool calls, no file written, stopped. One model looping on a pptx edit is not a wiring result: the conversation carried all three, and the two that settled each came back on their own model |
 | A second provider | — | **not run, and why**: the only other live key here is Google's, and Google serves none of the three models this base offers. Adding a Gemini id to reach it is not a one-line change — `test_each_is_offered_where_its_sibling_reaches_and_nowhere_else` requires the whole gemini-4 family to come with it — and that is a measurement this base has not earned |
 | A hand pass through the console | The browser, against the same container | **PASS**: the harness picker lists Z Code with its mark; the model menu offers exactly the three, `gpt-5.4` marked default; Capabilities shows the ten tool switches and Instructions names `AGENTS.md`; a turn asked by hand ran Bash and wrote `hand-pass.txt` containing `CONSOLE` (8.0 s, footer `Z Code · gpt-5.4`), and a follow-up on the same model answered `CONSOLE` from the earlier turn **with no resume note** — defect 2 below, confirmed fixed by hand. One thing this pass could NOT cover: the "New harness" brief-expansion step wants a model key on the instance itself, which a self-hosted instance with only a connection does not have, so the harness it builds stops at "Connect a model key first". That gate is the same for every base |
@@ -5821,7 +5821,7 @@ Each was invisible to every test in the tree, and each is now pinned by one:
    scanning the turn's ENVIRONMENT for the placeholder bearer, and this base's placeholder lived
    only in its provider config file. The same defect OpenHands had, recorded beside its own fix.
 
-### A Z Code conversation owns its model
+### A Z Code conversation owns its model, and a switch keeps it anyway
 
 Scenario 3 then failed with "Error: Select a model before sending a message" — this CLI's one
 unexplained line — and the turn asked the model nothing. Measured three ways on 0.18.3 against a
@@ -5833,24 +5833,46 @@ recording stand-in:
   * the same new model with no `--resume` → the turn ran on it.
 
 Writing the session's own record (`session_entry` `runtime/model_selection`) to the new id does not
-move it either. So a model switch cannot be carried into a Z Code conversation, and the three
-options are a turn that fails for a reason nobody can read, a turn that silently runs the model the
-person switched away from (a substitution), and a new conversation that says so. The runner takes
-the third: `_zcode_session_present` asks the store both whether the conversation is there and
-whether it is on the model this turn's config names, and `_resume_lost` puts the note at the top of
-the reply. A store with no model record still resumes.
+move it either. The first answer to that was a new conversation with a note at the top of the reply,
+and the three-model column above shows what it cost: a question about the turns before a switch
+could not be answered, so scenarios 3 and 5 could not both pass. That is a fresh session on a model
+switch, which the product does not do on any base, so it was replaced (2026-12-07).
 
-What that costs is visible in the three-model column above and is worth stating plainly: a switch
-starts a new conversation, so every turn after it is in that new one, and a question about the turns
-BEFORE the switch cannot be answered. The matrix runs its switch (scenario 3) before its recall
-after a recycle (scenario 5), so on this base those two scenarios cannot both pass in one pair —
-scenario 5 passed in the single-model run, where nothing switched. A base whose runtime pinned the
-conversation to its model will always read this way; what the product owes the person is the note,
-and that is what it does.
+The runner now keeps the CLI's own model and moves the provider's. The provider config names the
+model the conversation is bound to (read from its store, `runtime/model_selection`), so `--resume`
+always continues it whole, and the turn's relay route carries `model_as`, the model the turn asked
+for: every chat/completions and Messages request on that route is sent as that model. The provider
+answers as the model it ran, so rule 2 reads the truth off the answer and not off the config. Every
+Z Code turn rides the relay, a keyless one too, because the relay is what carries the switch. Proved
+on CLI 0.18.4 through the runner's own builder, relay and driver against a recording stand-in, one
+conversation (`sess_9e3b…`, chat/completions wire): turn 1 on `gpt-6.2-sol` sent 9 messages; turn
+2, switched to `claude-sonnet-5.5`, resumed the same session and sent 11 messages with
+`claude-sonnet-5.5` on the wire and served; turn 3, back on `gpt-6.2-sol`, resumed it again and sent
+13; turn 4 called `Write` and the file was on disk. The same on the Messages wire (`sess_4a6b…`):
+`claude-sonnet-5-5`, then `claude-opus-5-5` on the same session (1, then 3, then 5 messages), then
+back. No turn was told its conversation was lost.
 
-Because only part of a column has run, the catalog offers **three** models: `gpt-5.4`, measured
-above, and `claude-sonnet-5.5` with `claude-sonnet-5`, added so scenario 3 has a switch partner and
-kept together because the catalog-wide sibling rule holds for every base that offers 5.5. The base
-is named in the gateway's `_STILL_QUALIFYING`, as Roder and the Realtime base are. Widening the list
-further is a measurement, not an edit. No `_NOT_OFFERED` entry exists for it either: that table
-records what a model DID on a base, and this base has no finished column yet.
+### Moved to Z Code 4.2.0 (CLI 0.18.4), 2026-12-07
+
+The vendor's CDN published 4.2.0 on 2026-12-07; the base moved to it the same day. Both `.deb`
+files were checked against the sha512 in their `latest.yml`, and the bundle is in the same place with
+the same source (`apps/zcode-cli/packages/cli/dist/zcode.cjs`). Re-measured through the runner's own
+code against a recording stand-in, on both wires:
+
+| What | Result on 0.18.4 |
+|---|---|
+| The provider config, its strict schema, and a malformed one | Accepted as written; a malformed one gives the same single line, now ending in ` (traceId: …)`, which the driver takes off the reason |
+| The tool list | The same 23 as 0.18.3 (ten offered, thirteen withheld), Glob and Grep only while Bash is withheld, and `--disallowed-tools` removes an `mcp__<server>__<tool>` too — **once the CLI's bundled plugins are off**. With them on (the default in 4.2.0), a turn was offered 21 more tools nobody configured: `mcp__node_repl__js`, a JavaScript REPL that runs code with the shell switched off, and the documents, pdf, presentations and spreadsheets viewers, which show into a desktop window a headless turn does not have; and three bundled skills sat beside the person's own. The runner writes `plugins.enabled: false` on every turn |
+| MCP, skills and `AGENTS.md` | A stdio, an SSE and a streamable-HTTP server each listed and each called (`ECHO:hi`); the person's skill and the `AGENTS.md` sentinel in the first request |
+| Continuity and the session store | `--resume` replays the history; an unknown id is `Error: Session not found` and exit 1; `session` (with `time_deleted`) and `session_entry` (`runtime/model_selection`) as before |
+| A subagent | The `Agent` tool now launches subagents in the background by default; the headless turn waited for the subagent and answered with its result, in the same turn |
+| What the CLI contacts besides the model | One `GET https://zcode.z.ai/api/v1/client/configs?app_version=…&platform=…` per run (no body, no key, no prompt, no workspace content; captured with a local resolver and listener). The answer can carry the vendor's own built-in provider list, which a runner turn never selects. With no network at all every turn ran normally |
+| A provider that refuses | The relay's words lead the turn's reason ("The model provider refused the request (status=401: …)") |
+
+Because the switch keeps the conversation, the catalog offers the chat/completions list every base
+of this shape offers, and the base is no longer in `_STILL_QUALIFYING`, which is for a base offering
+only the ids it has run. Its default is `gpt-6.2-sol`: GPT 5.4 is never a default (2026-12-05), and
+the passthrough channels that refuse the Sol line with function tools grey it for this base, as they
+do for the other chat bases (measured 2026-12-07; the HarnessRouter API served `gpt-6.2-sol` and
+refused `gpt-6.1-sol`). Each provider column measures the list; a model a column cannot run goes to
+`_NOT_OFFERED` with its reason.

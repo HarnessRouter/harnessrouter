@@ -57,11 +57,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
 _OUT = sys.stdout
-# The CLI's own streaming kinds (its L2r enum, read out of the 0.18.3 bundle): start, finish, error,
+# The CLI's own streaming kinds (its L2r enum, read out of the 0.18.3 bundle, and the same on 0.18.4): start, finish, error,
 # text_*, reasoning_*, tool_input_* and tool_call. Only the four below carry transcript; the rest are
 # brackets around them and an IDE's progress.
 _TEXT = "text_delta"
@@ -73,6 +74,9 @@ _STREAM_ERROR = "error"
 # carries output.
 _TOOL_RESULT = "result"
 _TOOL_OUT_MAX = 8000
+# CLI 0.18.4 ends each of its own error lines with the vendor's trace id ("Error: Session not found:
+# sess_x (traceId: 0fafdc75-...)"); it names nothing a person reading the turn can use.
+_TRACE_ID = re.compile(r"\s*\(traceId: [0-9A-Za-z-]+\)\s*$")
 
 
 def _emit(ev: dict) -> None:
@@ -205,7 +209,7 @@ def _run(job: dict) -> int:
             except ValueError:
                 # The CLI prints its own errors as prose on this stream ("Error: Select a model
                 # before sending a message"). Kept as the reason rather than dropped.
-                turn.error = turn.error or line[:500]
+                turn.error = turn.error or _TRACE_ID.sub("", line)[:500]
                 continue
             if not isinstance(ev, dict):
                 continue

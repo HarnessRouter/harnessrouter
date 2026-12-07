@@ -1,6 +1,6 @@
 """The Z Code base as the gateway offers it, held to what the runner and the installer can do.
 
-  * the tool ids are the runner's ALL_ZCODE_TOOLS — the tools CLI 0.18.3 sent a recording stand-in
+  * the tool ids are the runner's ALL_ZCODE_TOOLS — the tools CLI 0.18.3 and 0.18.4 sent a recording stand-in
     under the runner's config, minus the thirteen the runner withholds on every turn — so no
     console toggle names a tool `--disallowed-tools` cannot remove (UHP section 4.3)
   * the ids the runner never offers are not toggles at all
@@ -29,7 +29,7 @@ def test_zcode_offers_exactly_the_tools_the_runner_can_withhold():
         f"only in catalog: {offered - set(ALL_ZCODE_TOOLS)}, "
         f"only in the runner: {set(ALL_ZCODE_TOOLS) - offered}")
     assert not offered & set(_ZCODE_NEVER)
-    # measured both ways on 0.18.3: a withheld tool is absent from the request, and the same flag
+    # measured both ways on 0.18.3 and 0.18.4: a withheld tool is absent from the request, and the same flag
     # removes an MCP tool by its mcp__<server>__<tool> name
     assert A._BASE_CATALOG["zcode"]["tool_enforcement"] == "hard"
 
@@ -53,24 +53,27 @@ def test_zcode_takes_a_custom_endpoint_in_either_format_and_no_responses_model()
     assert not set(A._MODEL_CATALOG["zcode"]["models"]) & A.RESPONSES_ONLY_MODELS
 
 
-def test_a_base_whose_column_has_not_run_offers_only_the_model_it_starts_from():
-    """Roder's shape, and for Roder's reason. Z Code's ROUTING is measured — the provider config the
-    runner writes per turn, both wires, through the loopback relay — but no live provider column has
-    run on it, so the catalog is not the chat/completions family list its wires would allow: it is
-    the one model that column starts from, and the base is named in _STILL_QUALIFYING, the one place
-    that exception is written. Widening it is a measurement, not an edit: the family rules the dated
-    catalog tests hold every measured base to (a new id offered wherever its sibling is, and counted)
-    begin to apply the moment an id is added here.
-    A withholding also stays unwritten: _NOT_OFFERED carries what a model DID on a base, and with no
-    column there is nothing to carry."""
-    assert A._MODEL_CATALOG["zcode"] == {
-        "default": "gpt-5.4", "models": ["gpt-5.4", "claude-sonnet-5.5", "claude-sonnet-5"]}
-    assert "zcode" in A._STILL_QUALIFYING
-    assert "zcode" not in A._NOT_OFFERED
-    # and the console's placeholder says the same thing, so first paint cannot advertise more
-    assert re.search(
-        r"id: 'zcode',[^}]*?models: \['gpt-5\.4', 'claude-sonnet-5\.5', 'claude-sonnet-5'\], defaultModel: 'gpt-5\.4'",
-        HARNESS_TS)
+def test_it_offers_the_chat_completions_list_with_the_newest_sol_as_its_default():
+    """Its wire is chat/completions through the relay, which is kimi's reach, so it carries kimi's
+    list as every base of that shape does, and the provider columns measure each id on it. Its
+    default is gpt-6.2-sol: GPT 5.4 is never a default (Richard, 2026-12-05), and a GPT default is
+    the newest Sol. The channels that refuse that model with function tools grey it for this base
+    (_CHANNEL_REFUSES), measured 2026-12-07."""
+    cat = A._MODEL_CATALOG["zcode"]
+    assert cat["models"] == A._MODEL_CATALOG["kimi"]["models"]
+    assert cat["default"] == "gpt-6.2-sol"
+    assert "zcode" not in A._STILL_QUALIFYING
+    for p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+        assert A._channel_refuses(p, "zcode", "gpt-6.2-sol"), p
+        assert A._channel_refuses(p, "zcode", "gpt-6.1-sol"), p
+    # the HarnessRouter API served gpt-6.2-sol with a function tool and refused gpt-6.1-sol
+    assert not A._channel_refuses("harnessrouter", "zcode", "gpt-6.2-sol")
+    assert A._channel_refuses("harnessrouter", "zcode", "gpt-6.1-sol")
+    # the aggregators translate to the Responses API upstream and serve it
+    assert not A._channel_refuses("openrouter", "zcode", "gpt-6.2-sol")
+    assert not A._channel_refuses("vercel", "zcode", "gpt-6.2-sol")
+    # and the console's placeholder says the same thing at first paint
+    assert re.search(r"id: 'zcode',[^}]*?defaultModel: 'gpt-6\.2-sol'", HARNESS_TS)
 
 
 def test_the_console_label_is_the_package_the_installer_pins():
@@ -79,7 +82,7 @@ def test_the_console_label_is_the_package_the_installer_pins():
     label = re.search(r"id: 'zcode',[^}]*?version: 'v([0-9.]+)'", HARNESS_TS)
     assert label and label.group(1) == pin.group(1), (label and label.group(1), pin.group(1))
     # the CLI inside that package is a second version, and the installer refuses any other
-    assert re.search(r'^ZCODE_CLI_PIN="0\.18\.3"$', ENTRY, re.M)
+    assert re.search(r'^ZCODE_CLI_PIN="0\.18\.4"$', ENTRY, re.M)
     assert 'version: $ZCODE_CLI_PIN' in ENTRY
 
 

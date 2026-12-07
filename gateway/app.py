@@ -10896,33 +10896,34 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # each asked for and each served as itself over /v1/responses, across a mid-session switch its
 # session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.2-astra, gpt-6-astra) are
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
+# zcode (Z Code) is the same reach once more: its provider config's `openai-chat-completions` wire
+# is a chat/completions client, and every turn rides the relay, so it takes kimi's list. Its
+# default is gpt-6.2-sol, not the gpt-5.4 the older chat bases above keep (Richard, 2026-12-05: GPT
+# 5.4 is never a default anywhere; a GPT default is the newest Sol): a base added after that rule
+# starts on it, and the channels that refuse it are greyed for it below (_CHANNEL_REFUSES).
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode"):
-    # gpt-5.4 by default, but dcode: see _GPT_6_1_DEFAULT below
-    _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else "gpt-5.4",
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode"):
+    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below) and zcode (above)
+    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "gpt-6.2-sol"}.get(_b, "gpt-5.4"),
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
-# Z Code is opt-in and still qualifying too, and for the same reason: it offers the models its own
-# column has actually run, not the chat-completions family list its wires would allow, so it joins
-# _STILL_QUALIFYING rather than the loop above. MEASURED 2026-12-05 on this build, the Vercel
-# connection through the runner's own relay, all five matrix scenarios per model: gpt-5.4 (the
-# default), claude-sonnet-5.5 and claude-sonnet-5, each asked for and each served as itself, across
-# a mid-session switch. The two Sonnet ids are there together because the catalog-wide rule says so
-# (claude-sonnet-5.5 sits beside claude-sonnet-5 wherever Sonnet 5 is offered): being still
-# qualifying narrows what a base may offer, it does not exempt what it does offer. All three ride
-# this base's `openai-chat-completions` wire; the Messages wire it also speaks (an Anthropic
-# CONNECTION, not an Anthropic model id) is measured by hand only.
-_MODEL_CATALOG["zcode"] = {"default": "gpt-5.4",
-                           "models": ["gpt-5.4", "claude-sonnet-5.5", "claude-sonnet-5"]}
+# Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
+# fast-agent did before their columns ran, so its provider columns measure every id on it; it is
+# therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
+# model a column finds it cannot run goes to _NOT_OFFERED with the reason. MEASURED before the list
+# was widened (2026-12-05, the Vercel connection through the runner's own relay, all five matrix
+# scenarios per model, CLI 0.18.3): gpt-5.4, claude-sonnet-5.5 and claude-sonnet-5, each asked for
+# and each served as itself. The Messages wire it also speaks (an Anthropic CONNECTION, not an
+# Anthropic model id) is the Anthropic provider's column.
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "zcode"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -11297,6 +11298,17 @@ for _b in ("openhands", "cheetahclaws"):
 # cline and cheetahclaws fail the same way; openhands completed (DONE, a Shell call).
 for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
     _CHANNEL_REFUSES[("harnessrouter", _b)] = _CHANNEL_REFUSES.get(("harnessrouter", _b), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+# zcode drives chat completions with function tools on every turn, so the passthrough channels refuse
+# the Sol line for it exactly as they do for the bases above. MEASURED 2026-12-07 (one
+# chat/completions call carrying one function tool, at reasoning_effort medium, unset, none and low):
+# gpt-6.2-sol was refused on OpenAI direct and on My TokenRouter in the words quoted above, 'none'
+# included, as gpt-6.1-sol is; the HarnessRouter API SERVED gpt-6.2-sol (200, one tool call, at all
+# four levels, served as openai/gpt-6.2-sol) and refused gpt-6.1-sol; Azure OpenAI had no gpt-6.2-sol
+# deployment to ask (404) and refused gpt-6.1-sol the same way. So the HarnessRouter API greys
+# gpt-6.1-sol alone for this base.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "zcode")] = _CHANNEL_REFUSES.get((_p, "zcode"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+_CHANNEL_REFUSES[("harnessrouter", "zcode")] = frozenset({"gpt-6.1-sol"})
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -23772,8 +23784,9 @@ _BASE_CATALOG: dict[str, dict] = {
                           "access. Read and edit the files, run the commands, and carry the task "
                           "through to a working result."),
         # The tools Z Code 0.18.3 offers a turn under the runner's config, CAPTURED from the
-        # request a recording stand-in received rather than asked of the agent (2026-12-04): it
-        # sends 23, and the runner withholds thirteen of them on every turn (runner/server.py
+        # request a recording stand-in received rather than asked of the agent (2026-12-04; the
+        # same 23 from 0.18.4 on 2026-12-07, with the CLI's bundled plugins off as the runner
+        # writes them): it sends 23, and the runner withholds thirteen of them on every turn (runner/server.py
         # _ZCODE_NEVER: nine cross-session tools, ListModels, SendMessage, AskUserQuestion and the
         # two plan-mode switches), which leaves these ten. Pinned equal to ALL_ZCODE_TOOLS by its
         # tests. Glob and Grep are deliberately absent: with Bash offered this CLI sends neither,
@@ -23784,7 +23797,7 @@ _BASE_CATALOG: dict[str, dict] = {
                   ("TodoRead", "Todo Read"), ("TodoWrite", "Todo Write"),
                   ("Skill", "Skills"), ("Agent", "Subagent"), ("TaskStop", "Task Stop")],
         # "hard": the runner passes the disabled tools to --disallowed-tools, which the CLI
-        # documents as removing whole tools for the run. MEASURED both ways on 0.18.3: a withheld
+        # documents as removing whole tools for the run. MEASURED both ways on 0.18.3 and 0.18.4: a withheld
         # tool is absent from the request the provider receives, and the same flag removes an MCP
         # tool by its `mcp__<server>__<tool>` name — so this is the one door and it covers MCP.
         "tool_enforcement": "hard",

@@ -174,6 +174,15 @@ def test_a_stream_with_no_result_line_fails_the_turn(tmp_path, recorded):
     assert events[-1]["subtype"] == "error" and events[-1]["is_error"] is True
 
 
+def test_the_clis_own_error_line_is_the_reason_without_its_trace_id(tmp_path):
+    """CLI 0.18.4 prints its own failures as prose on the event stream and ends each with the
+    vendor's trace id (measured 2026-12-07); the sentence is the reason, the id is not."""
+    rc, events, _ = _run(tmp_path, "Error: Session not found: sess_nope (traceId: 0fafdc75-35b8-4813-828d-799f162a959b)\n")
+    assert rc == 1
+    assert events[-1]["is_error"] is True
+    assert events[-1]["result"] == "Error: Session not found: sess_nope"
+
+
 def test_a_missing_provider_config_names_the_file(tmp_path):
     bad = tmp_path / "nowhere"
     rc, events, _ = _run(tmp_path, "", home=str(bad))

@@ -123,10 +123,10 @@ run, by you, under their own licenses:
                               Python 3.14; the rest of the image keeps its own interpreter.
   Z Code (zcode)              Apache-2.0 (zai-org/ZCode). The CLI is NOT taken from that repository
                               or from npm, neither of which publishes a usable Linux build: it is
-                              the Node bundle inside Z Ai's own Linux desktop package, the 4.1.2
+                              the Node bundle inside Z Ai's own Linux desktop package, the 4.2.0
                               .deb from its updater CDN (cdn-zcode.z.ai), pinned by version and by
                               the per-architecture digests committed in docker/entrypoint.sh. Only
-                              resources/glm (the bundle, which reports itself as zcode-cli 0.18.3)
+                              resources/glm (the bundle, which reports itself as zcode-cli 0.18.4)
                               and the built-in provider descriptor beside it are unpacked; the
                               Electron runtime and the desktop app are not. Opt-in: installed only
                               when HR_BACKENDS names it. The console's Z Code mark,

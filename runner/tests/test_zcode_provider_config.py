@@ -106,10 +106,16 @@ def test_the_connections_real_key_is_never_what_the_file_holds(ws):
     assert KEY not in json.dumps(out["cmd"]) and KEY not in json.dumps(out["env"])
 
 
-def test_a_keyless_connection_is_written_without_a_relay_route(ws):
+def test_a_keyless_connection_rides_the_relay_too(ws):
+    """The relay is what carries a switched model to the provider (`model_as`), and a keyless
+    connection switches models as a keyed one does, so its turn rides the relay too, with no key
+    behind the placeholder."""
     out = _built(ws, key="")
-    assert _rule(out["provider_config"])["access"]["apiKey"] == ""
-    assert _rule(out["provider_config"])["api"]["baseUrl"] == "https://up.example/v1"
+    held = _rule(out["provider_config"])["access"]["apiKey"]
+    assert held.startswith("hr-relay-")
+    assert _rule(out["provider_config"])["api"]["baseUrl"].startswith("http://127.0.0.1:")
+    upstream, key, flags = server._HERMES_RELAY["routes"][held]
+    assert upstream == "https://up.example/v1" and key == ""
 
 
 def test_both_files_are_private_to_the_session(ws):
@@ -157,6 +163,15 @@ def test_the_cli_s_own_memory_is_switched_off_only_when_the_platform_s_is_attach
     assert cfg["features"]["memory"] is False and cfg["memory"]["use"] is False
 
 
+def test_the_clis_bundled_plugins_are_off_on_every_turn(ws):
+    """Measured on CLI 0.18.4 (Z Code 4.2.0): with its bundled plugins on, a turn was offered 21
+    tools nobody configured, among them mcp__node_repl__js, a JavaScript REPL that runs code with
+    the shell switched off, so a switched-off shell would not have been off. Off, the request
+    carries exactly ALL_ZCODE_TOOLS, and the turn's own MCP servers are unaffected."""
+    assert _built(ws)["config"]["plugins"] == {"enabled": False}
+    assert _built(ws, own_memory_off=True)["config"]["plugins"] == {"enabled": False}
+
+
 # ── the command line ──────────────────────────────────────────────────────────────────────────
 def test_the_turn_runs_the_headless_surface_with_the_mode_pinned(ws):
     job = _built(ws)["job"]
@@ -199,9 +214,10 @@ def test_the_relay_placeholder_rides_the_environment_as_well_as_the_file(ws):
     assert all(k.startswith("HR_") or k == "HOME" for k in out["env"]), out["env"].keys()
 
 
-def test_a_turn_with_no_key_registers_no_route_and_sets_no_token(ws):
-    out = _built(ws, key="")
-    assert not any(str(v).startswith("hr-relay-") for v in out["env"].values())
+def test_the_turns_route_sends_the_model_the_turn_asked_for(ws):
+    out = _built(ws, model="served/model")
+    flags = server._HERMES_RELAY["routes"][out["env"]["HR_ZCODE_RELAY_TOKEN"]][2]
+    assert flags["model_as"] == "served/model" and flags["stream_usage"] is True
 
 
 def test_whether_a_conversation_is_there_is_asked_of_the_store_not_of_argv():
@@ -247,37 +263,52 @@ def _session_row(ws, sid: str, model_id: str | None) -> None:
     con.close()
 
 
+def _route_flags(out: dict) -> dict:
+    return server._HERMES_RELAY["routes"][out["env"]["HR_ZCODE_RELAY_TOKEN"]][2]
+
+
 def test_a_turn_on_the_model_the_conversation_owns_resumes(ws):
     _session_row(ws, "sess_a", "openai/gpt-5.4")
     out = _built(ws, model="openai/gpt-5.4", resume_session_id="sess_a")
     assert out["job"]["resume_session_id"] == "sess_a"
+    assert out["provider_config"]["config"]["defaultModelSelection"]["modelId"] == "openai/gpt-5.4"
+    assert _route_flags(out)["model_as"] == "openai/gpt-5.4"
     assert server._zcode_session_present(str(ws), [], "sess_a") is True
 
 
-def test_a_turn_on_another_model_starts_a_new_conversation_and_the_reply_says_so(ws):
-    """MEASURED on 0.18.3: this CLI cannot carry a model switch into a conversation. Resumed with
-    only the new model in the provider config it answers "Select a model before sending a message"
-    and asks nothing; resumed with the old model listed beside the new one it RUNS THE OLD ONE —
-    a substitution, which rule 2 of docs/harness-verification.md forbids. A new conversation with
-    the note the gateway renders from resume_lost is the only honest third option."""
+def test_a_switch_keeps_the_conversation_and_the_relay_asks_for_the_new_model(ws):
+    """MEASURED on 0.18.3: a Z Code conversation is bound to the model it started on. Resumed with
+    only the new model in the provider config the CLI answers "Select a model before sending a
+    message" and asks nothing; resumed with the old one listed it runs the old one. So the config
+    keeps naming the conversation's own model, --resume carries the whole thread, and the turn's
+    relay route sends every request as the model the person switched to (`model_as`): never a
+    fresh conversation, never the old model on the wire."""
     _session_row(ws, "sess_b", "openai/gpt-5.4")
     out = _built(ws, model="anthropic/claude-sonnet-5.5", resume_session_id="sess_b")
-    assert out["job"]["resume_session_id"] == ""
-    assert server._zcode_session_present(str(ws), [], "sess_b") is False
-    # and _resume_lost is what turns that into the note, for the id the caller asked to continue
-    assert server._resume_lost("zcode", out["cmd"], "sess_b", str(ws)) == "sess_b"
+    assert out["job"]["resume_session_id"] == "sess_b"
+    assert out["job"]["model"] == "anthropic/claude-sonnet-5.5"
+    sel = out["provider_config"]["config"]["defaultModelSelection"]
+    assert sel["modelId"] == "openai/gpt-5.4"
+    assert _rule(out["provider_config"])["personalModelIds"] == ["openai/gpt-5.4"]
+    assert _route_flags(out)["model_as"] == "anthropic/claude-sonnet-5.5"
+    assert server._zcode_session_present(str(ws), [], "sess_b") is True
+    # and nothing tells the gateway the conversation was lost
+    assert server._resume_lost("zcode", out["cmd"], "sess_b", str(ws)) is None
 
 
 def test_a_conversation_with_no_model_record_is_still_resumed(ws):
     """Not every store has that row (an older schema, a session that never completed a turn), and a
-    conversation is not dropped over a question it cannot answer."""
+    conversation is not dropped over a question it cannot answer: the config names the turn's
+    model, as for a conversation that never switched."""
     _session_row(ws, "sess_c", None)
     assert server._zcode_session_present(str(ws), [], "sess_c") is True
     out = _built(ws, model="anthropic/claude-sonnet-5.5", resume_session_id="sess_c")
     assert out["job"]["resume_session_id"] == "sess_c"
+    assert server._zcode_turn_model(str(ws)) == "anthropic/claude-sonnet-5.5"
 
 
-def test_the_model_compared_is_the_one_this_turns_config_names(ws):
-    _session_row(ws, "sess_d", "openai/gpt-5.4")
-    _built(ws, model="openai/gpt-5.4", resume_session_id="sess_d")
-    assert server._zcode_turn_model(str(ws)) == "openai/gpt-5.4"
+def test_a_new_conversation_starts_on_the_turns_model(ws):
+    out = _built(ws, model="anthropic/claude-sonnet-5.5", resume_session_id="sess_gone")
+    assert out["job"]["resume_session_id"] == ""
+    assert server._zcode_turn_model(str(ws)) == "anthropic/claude-sonnet-5.5"
+    assert _route_flags(out)["model_as"] == "anthropic/claude-sonnet-5.5"

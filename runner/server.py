@@ -644,8 +644,9 @@ _ZCODE_SESSION_DB = _ZCODE_STORE / "cli" / "db" / "db.sqlite"
 
 def _zcode_turn_model(cwd: str) -> str:
     """The model id the provider config this turn wrote names, "" when there is none yet. That file
-    is the only place this CLI takes a model from (there is no --model flag), so it is also the one
-    statement of what the turn ASKED for that both _build_zcode and _resume_lost can read."""
+    is the only place this CLI takes a model from (there is no --model flag); on a resumed
+    conversation it names the conversation's own model (_zcode_conversation_model), not the one the
+    turn asked for, which the relay puts on the wire instead (_build_zcode)."""
     try:
         with open(pathlib.Path(cwd) / _ZCODE_PROVIDER_CONFIG, encoding="utf-8") as fh:
             sel = (json.load(fh).get("config") or {}).get("defaultModelSelection") or {}
@@ -654,62 +655,54 @@ def _zcode_turn_model(cwd: str) -> str:
         return ""
 
 
-def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
-    """Whether `--resume <session_id>` would continue this conversation ON THIS TURN'S MODEL.
-
-    Two things have to hold, and the second is this base's own rule.
-
-    The row has to be there. MEASURED: `--resume` on an id the store does not hold is a hard
-    failure ("Error: Session not found: sess_...", exit 1) with no model request at all - never a
-    silent new conversation.
-
-    And the conversation has to be on the model this turn asks for, because A Z CODE SESSION OWNS
-    ITS MODEL. Measured three ways on 0.18.3 (2026-12-05, against a recording stand-in, after the
-    first live column failed its switch scenario on exactly this):
-      * resumed with only the NEW model in the provider config -> "Error: Select a model before
-        sending a message", the same unexplained line a malformed config gives, and no request;
-      * resumed with the old model and the new one both in it -> the turn RAN, and the request
-        carried the OLD model. defaultModelSelection picks the model of a NEW session, nothing more;
-      * the same new model with no --resume -> the turn ran on it.
-    Writing the session's own record (session_entry runtime/model_selection) to the new id does not
-    move it either. So a model switch cannot be carried into a Z Code conversation, and the choice
-    is between a turn that fails for a reason nobody can read, a turn that silently runs the model
-    the person switched AWAY from (a substitution, matrix rule 2), and a new conversation that says
-    so. This returns False for the third, and the gateway puts the note at the top of the reply.
-
-    _build_zcode asks this and passes --resume only on a hit; _SESSION_PRESENT asks it again after
-    the builders' scope has closed, so the note is this store's answer and not an inference from a
-    command line the job never travels on (_driver_cmd puts it in the environment)."""
+def _zcode_store_read(cwd: str, session_id: str) -> tuple[bool, str]:
+    """(whether the store holds this conversation, the model id it was started on or "")."""
     db = pathlib.Path(cwd) / _ZCODE_SESSION_DB
     if not session_id or not db.is_file():
-        return False
+        return False, ""
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
         try:
             if con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
                            (session_id,)).fetchone() is None:
-                return False
+                return False, ""
             try:
                 row = con.execute("SELECT data FROM session_entry WHERE session_id = ? AND type = ?",
                                   (session_id, "runtime/model_selection")).fetchone()
             except sqlite3.Error:
-                # A store whose schema has no such table says nothing about the model, and a
-                # conversation that IS there is not dropped over a question it cannot answer.
-                row = None
+                row = None      # a schema with no such table says nothing about the model
         finally:
             con.close()
     except sqlite3.Error:
-        return False
-    want = _zcode_turn_model(cwd)
-    if not row or not want:
-        # No record of what it ran on, or no config written yet: resume, rather than drop a
-        # conversation over a question that was not asked.
-        return True
+        return False, ""
     try:
-        had = str(((json.loads(row[0]) or {}).get("modelSelection") or {}).get("modelId") or "")
-    except (ValueError, AttributeError):
-        return True
-    return not had or had == want
+        had = str(((json.loads(row[0]) or {}).get("modelSelection") or {}).get("modelId") or "") if row else ""
+    except (ValueError, AttributeError, TypeError):
+        had = ""
+    return True, had
+
+
+def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Whether `--resume <session_id>` would continue this conversation: its row is in the store.
+    MEASURED: `--resume` on an id the store does not hold is a hard failure ("Error: Session not
+    found: sess_...", exit 1) with no model request at all - never a silent new conversation - so
+    _build_zcode passes --resume only on a hit, and _SESSION_PRESENT asks again after the builders'
+    scope has closed, so the "could not be restored" note is this store's answer and not an
+    inference from a command line the job never travels on (_driver_cmd puts it in the
+    environment).
+
+    A model switch does NOT make a conversation absent. A Z Code conversation is bound to the model
+    it started on (measured on 0.18.3: resumed with only the new model in the provider config, the
+    CLI refuses with "Select a model before sending a message" and asks nothing; with both listed,
+    it runs the OLD one), so the provider config keeps naming the conversation's own model and the
+    turn's relay route sends every request as the model the turn asked for (`model_as`): the
+    conversation is resumed whole, and the provider runs the new model on it."""
+    return _zcode_store_read(cwd, session_id)[0]
+
+
+def _zcode_conversation_model(cwd: str, session_id: str) -> str:
+    """The model a stored conversation is bound to, "" when the store does not say."""
+    return _zcode_store_read(cwd, session_id)[1]
 
 
 _SESSION_PRESENT = {
@@ -758,8 +751,7 @@ _SESSION_PRESENT = {
     # Measured on the first live column (2026-12-05): the CLI had resumed correctly (one row in its
     # session table, one conversation's worth of messages) while the product put "the earlier
     # conversation could not be restored" at the top of every reply after the first. Its store is
-    # asked here, the same lookup _build_zcode makes — and that lookup also answers False when the
-    # turn's model is not the one the conversation owns, which on this base cannot be changed.
+    # asked here, the same lookup _build_zcode makes.
     "zcode": _zcode_session_present,
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.
@@ -2023,7 +2015,7 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # $HOME already this session's .harness/home. Not a workspace root: those sit where every
         # file is a deliverable of the person's own task (goose's lesson). MEASURED on 0.18.3: a
         # skill written here was listed by `zcode skills list` as "user/zcode" and its name and body
-        # reached the model's request.
+        # reached the model's request; on 0.18.4 (2026-12-07) its description reached it again.
         rootrels = [str(_ZCODE_STORE / "skills")]
         entryroot = str(_ZCODE_STORE / "skills")
     else:
@@ -2565,7 +2557,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    # Z Code's own context-source list is literally ["AGENTS.md"],
                                    # walked from the workspace up to the git root (with
                                    # <ws>/.zcode/AGENTS.md and $HOME/.zcode/AGENTS.md beside it).
-                                   # MEASURED on 0.18.3 against a recording stand-in: a sentinel in
+                                   # MEASURED on 0.18.3 (and on 0.18.4, 2026-12-07) against a recording stand-in: a sentinel in
                                    # this file was in the model's first request, and a RESUMED turn
                                    # carried the CURRENT file as well as the first turn's copy in
                                    # its replayed history — so it is not in the continued-instructions
@@ -6754,6 +6746,19 @@ def _temperature_refused(data: bytes) -> bool:
     return bool(_TEMPERATURE_REFUSED_RE.search(data or b""))
 
 
+def _with_model(body: bytes, model: str) -> bytes:
+    """The JSON request with its top-level `model` set to `model` (a route's `model_as`); anything
+    that is not a JSON object naming a model is returned as it came."""
+    try:
+        doc = json.loads(body or b"")
+    except (ValueError, UnicodeDecodeError):
+        return body
+    if not isinstance(doc, dict) or "model" not in doc or doc.get("model") == model:
+        return body
+    doc["model"] = model
+    return json.dumps(doc).encode()
+
+
 def _drop_top_level_field(body: bytes, field: str) -> bytes:
     """The JSON request without one top-level field; anything else is returned as it came."""
     try:
@@ -7360,6 +7365,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if (flags.get("model_as") and body is not None
+                and (tail.split("?", 1)[0] == "/messages"
+                     or self.path.split("?", 1)[0].endswith("/chat/completions"))):
+            # Before every repair below, so each one (and every per-model flag keyed by the body's
+            # model) reads the model the provider will actually be asked for.
+            body = _with_model(body, str(flags["model_as"]))
+            headers["content-length"] = str(len(body))
         # Anthropic itself reads the key from x-api-key on EVERY path (/v1/messages/count_tokens too), and a
         # bearer there is an OAuth token it refuses; the claude CLI on a direct key rides this relay.
         anthropic_host = (urllib.parse.urlsplit(base).hostname or "").lower() == "api.anthropic.com"
@@ -9110,7 +9122,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         aux: bool = False, plain_stream: bool = False,
                         tool_index_fill: bool = False, turn_reasoning_only: bool = False,
                         split_finish_content: bool = False, chat_cache: bool = False,
-                        tool_call_deltas_no_empty: bool = False) -> tuple[str, str]:
+                        tool_call_deltas_no_empty: bool = False, model_as: str = "") -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9135,7 +9147,11 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     turn's thinking level is the main model's and stays off it, and what it serves is not the turn's
     (_turn_relay_flags passes it over). `tool_call_deltas_no_empty` drops an empty-string id or name
     from a streamed tool-call delta, for a client that lets a continuation delta's "" overwrite the
-    call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime)."""
+    call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime).
+    `model_as` sends every chat/completions and Messages request on this route as that model,
+    whatever the client named, for a client whose stored conversation is bound to the model it
+    started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
+    answer still names what served it, so the served-model check reads the truth (_with_model)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
             srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
@@ -9155,6 +9171,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "tool_index_fill": bool(tool_index_fill), "turn_reasoning_only": bool(turn_reasoning_only),
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
+                 **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
         # forwards, and the relay's own threads never see the turn's context variables.
@@ -16211,7 +16228,9 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 ZCODE_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
 ZCODE_BIN = os.environ.get("HR_ZCODE_BIN", "/data/agent-tools/bin/zcode")
 ZCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_driver.py")
-ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "gpt-5.4")
+# gpt-6.2-sol, the newest Sol: GPT 5.4 is never a default (Richard, 2026-12-05). The gateway's
+# catalog names the same default (_MODEL_CATALOG["zcode"]); this is the one a bare turn falls back on.
+ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "gpt-6.2-sol")
 
 # The one provider this runner declares. The id is ours and appears in the model selection, the
 # request's `metadata` and the CLI's own session records.
@@ -16237,7 +16256,9 @@ _ZCODE_NEVER = ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
                 "WaitSessions", "InterruptSession", "RenameSession", "SendMessage", "ListModels")
 # The tools a zcode turn is offered, and the only ones. CAPTURED, not asked of the agent: a fake
 # Anthropic-Messages server recorded the request CLI 0.18.3 sends under this runner's config
-# (2026-12-04). It sent 23 tools; the thirteen in _ZCODE_NEVER are withheld, leaving these ten.
+# (2026-12-04). It sent 23 tools; the thirteen in _ZCODE_NEVER are withheld, leaving these ten. CLI
+# 0.18.4 (Z Code 4.2.0, 2026-12-07) sends the same 23 on both wires once its bundled plugins are off
+# (_zcode_config), which they must be: on, they add 21 more.
 # Pinned equal to the gateway's _BASE_CATALOG["zcode"] tool ids by its tests.
 # Glob and Grep are NOT here, and that is measured rather than assumed: with Bash offered the CLI
 # sends neither, and when Bash is withheld both appear in its place (its own search fallback). So a
@@ -16307,7 +16328,16 @@ def _zcode_config(cwd: str, mcp_servers: list[dict] | None, own_memory_off: bool
     --prompt, enable automatic Memory extraction", its own help), which the runner never passes."""
     path = pathlib.Path(cwd) / _ZCODE_USER_CONFIG
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc: dict = {"mcp": {"servers": _zcode_mcp(mcp_servers)}}
+    # `plugins.enabled: false`: the CLI's BUNDLED plugins stay off. MEASURED on CLI 0.18.4 (Z Code
+    # 4.2.0, 2026-12-07, a recording stand-in): with them on, a turn's request carried 21 tools nobody
+    # configured — mcp__node_repl__js, a JavaScript REPL that runs code with the shell switched off
+    # (so `tool_enforcement: hard` would have been a lie), and the documents, pdf, presentations and
+    # spreadsheets viewers, which show into a desktop window a headless turn does not have — plus
+    # three bundled skills (skill-creator, plugin-creator, zcode-guide) beside the person's own. With
+    # this switch the request carries exactly ALL_ZCODE_TOOLS and only the person's skills, and the
+    # turn's own MCP servers (mcp.servers) are unaffected. A person adds capabilities through the
+    # product's plugins and skills, which every base shares.
+    doc: dict = {"mcp": {"servers": _zcode_mcp(mcp_servers)}, "plugins": {"enabled": False}}
     if own_memory_off:
         doc["features"] = {"memory": False}
         doc["memory"] = {"use": False}
@@ -16320,7 +16350,8 @@ def _zcode_provider_config(cwd: str, auth: Auth, model: str, anthropic: bool) ->
     it.
 
     THE SHAPE IS NOT A DETAIL. The bundle validates this file with a strict schema and, when it
-    fails, discards it IN SILENCE: measured on 0.18.3, an unsupported schemaVersion, one
+    fails, discards it IN SILENCE: measured on 0.18.3 (and the same line on 0.18.4, which appends
+    " (traceId: …)"), an unsupported schemaVersion, one
     unrecognised key, and a file that is not JSON at all all produce the same single line, "Error:
     Select a model before sending a message", with nothing under --verbose, nothing with
     ZCODE_DEBUG=1 and nothing in the CLI's own JSONL log, while the file is read and rejected six
@@ -16393,30 +16424,40 @@ def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     if not auth.base_url:
         raise HTTPException(400, f"zcode provider '{pr}' needs a base_url (none configured)")
     anthropic = _anthropic_native(pr, auth)
-    if auth.api_key:
-        # EVERY keyed turn rides the loopback relay: the real key would otherwise sit in a file
-        # under the agent's own workspace, which its shell can read (#615), and the relay's taps are
-        # the only place this base's served model and token split can come from — its own result
-        # line carries usage, but a base's own numbers are not what this product reports (rule 2).
-        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, stream_usage=True)
-        auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
-                                       "api_key": relay_tok})
-        # And the placeholder rides the turn's ENVIRONMENT as well as the file. _relay_served_model
-        # and _relay_usage find the turn's route by scanning the env values for the bearer, so a
-        # token that lives ONLY in a config file leaves the turn with no served model and no token
-        # split — measured on the first live column (2026-12-05, vercel x gpt-5.4): four turns,
-        # every one `unlabelled`, input and cache_read 0, rule 2 unanswerable. This CLI reads no
-        # key from the environment (all three of its config-file variables are dead), so this
-        # variable is for the taps and nothing else; the HR_ prefix keeps it out of the environment
-        # a stdio MCP server starts from.
-        env["HR_ZCODE_RELAY_TOKEN"] = relay_tok
+    resume = resume_session_id or ""
+    present, owned = _zcode_store_read(cwd, resume) if resume else (False, "")
+    if not present:
+        resume = ""                         # an id its store does not hold is exit 1, not a new conversation
+    # The provider config names the model the CONVERSATION is bound to, and the relay route sends
+    # every request as the model THIS TURN asked for (`model_as`). A Z Code conversation cannot be
+    # resumed under another model id (_zcode_session_present has the measurement), so this is how a
+    # mid-conversation switch keeps the whole thread AND runs on the new model: the CLI replays its
+    # history under the name it knows, and the provider is asked for the turn's model, which its
+    # answer names (the served-model check reads that, not the config). A new conversation is
+    # simply started on the turn's model.
+    conv_model = (owned or model) if resume else model
+    # EVERY turn rides the loopback relay, a keyless one too. The real key would otherwise sit in a
+    # file under the agent's own workspace, which its shell can read (#615); the relay's taps are
+    # the only place this base's served model and token split come from (its own result line
+    # carries usage, but a base's own numbers are not what this product reports, rule 2); and the
+    # relay is what carries a switched model to the provider, which a keyless connection needs as
+    # much as a keyed one.
+    relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key or "", stream_usage=True,
+                                                model_as=model)
+    auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
+                                   "api_key": relay_tok})
+    # And the placeholder rides the turn's ENVIRONMENT as well as the file. _relay_served_model and
+    # _relay_usage find the turn's route by scanning the env values for the bearer, so a token that
+    # lives ONLY in a config file leaves the turn with no served model and no token split - measured
+    # on the first live column (2026-12-05, vercel x gpt-5.4): four turns, every one `unlabelled`,
+    # input and cache_read 0, rule 2 unanswerable. This CLI reads no key from the environment (all
+    # three of its config-file variables are dead), so this variable is for the taps and nothing
+    # else; the HR_ prefix keeps it out of the environment a stdio MCP server starts from.
+    env["HR_ZCODE_RELAY_TOKEN"] = relay_tok
     _zcode_config(cwd, mcp_servers, own_memory_off)
-    _zcode_provider_config(cwd, auth, model, anthropic)
+    _zcode_provider_config(cwd, auth, conv_model, anthropic)
     home = str(pathlib.Path(cwd) / _ZCODE_HOME)
     env["HOME"] = home                      # turn() points it here already; named so the job stands alone
-    resume = resume_session_id or ""
-    if resume and not _zcode_session_present(cwd, [], resume):
-        resume = ""                         # an id its store does not hold is exit 1, not a new conversation
     job = {"zcode": ZCODE_BIN, "home": home, "cwd": cwd, "model": model, "prompt": prompt,
            "resume_session_id": resume,
            "tools_disabled": sorted({str(x).split(" (")[0].strip() for x in (tools_disabled or []) if x}

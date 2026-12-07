@@ -28,7 +28,7 @@ DEFAULTS = {
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
     # Z Code, opt-in and still qualifying: gpt-5.4, the model its first column starts from.
-    "zcode": "gpt-5.4",
+    "zcode": "gpt-6.2-sol",
 }
 
 
@@ -76,7 +76,7 @@ def test_it_is_offered_where_qwen3_8_max_is_and_on_fast_agent():
     for base in pred_bases:
         models = gw._MODEL_CATALOG[base]["models"]
         assert models.index(NEW) + 1 == models.index(PRED), base   # directly before its predecessor
-    assert len(new_bases) == 25
+    assert len(new_bases) == 26   # the 25 measured on 2026-11-22, + zcode (0.44.0), which takes kimi's list
     # still-qualifying bases and the vendor-locked ones are left alone
     for base in ("roder", "codex", "claude", "gemini", "systemone", "qoder"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base

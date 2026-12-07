@@ -1394,7 +1394,8 @@ install_zeroclaw() {
 #
 # There is no GitHub release asset to take: v4.0.0 ships ZCode-4.0.0-mac-{arm64,x64}.{dmg,zip} and
 # -win-{arm64,x64}.exe and nothing else, and the product's real release channel is its own Electron
-# updater CDN, which was two versions ahead of that tag when this was written. npm is a dead end
+# updater CDN, which was two versions ahead of that tag when this base was added (4.1.2) and three
+# when it was moved to 4.2.0 (released there 2026-12-07). npm is a dead end
 # too: zcode-cli@0.0.1 is a placeholder whose own --help says "This package name is reserved", and
 # the glm-cli its README claims to alias does not exist on the registry. @zcode/cli, the package the
 # repository builds, is "private": true and has never been published.
@@ -1407,36 +1408,38 @@ install_zeroclaw() {
 # WHAT IS INSTALLED IS NOT THE DESKTOP APP. Inside the package, opt/ZCode/resources/glm/ is the CLI
 # and what it looks for beside itself: zcode.cjs (the build output of the repository's private
 # apps/zcode-cli package, named as such by the .node-bundle-meta.json next to it) and its bundled
-# plugins — 125 MB of an 823 MB package (Installed-Size: 843120) that otherwise brings libgtk-3,
+# plugins — 137 MB of an 824 MB package (4.2.0, Installed-Size: 843496) that otherwise brings libgtk-3,
 # libnotify4, libnss3, libxss1, libxtst6, libatspi2.0 and libsecret-1. Only that subtree and the
 # provider catalogue below are unpacked, so none of the desktop stack is installed or needed.
 #
 # The package's resources/tools/{ripgrep,bfs,ugrep} are deliberately LEFT BEHIND. They are not tools
 # the model is offered: the CLI writes a shell snippet that redefines `find` and `grep` for its Bash
 # tool and falls back to the system ones with `command -v`, which this image has. MEASURED
-# 2026-12-04 on CLI 0.18.3: with Bash offered the request carries no Glob and no Grep whether or not
-# those binaries are present, and when Bash is withheld the CLI sends Glob and Grep in its place —
+# 2026-12-04 on CLI 0.18.3, and again 2026-12-07 on 0.18.4 (without them): with Bash offered the
+# request carries no Glob and no Grep, and when Bash is withheld the CLI sends Glob and Grep in its place —
 # so the tool list does not depend on them, and three native binaries and a PATH entry on every
 # other base are not worth a faster find. The arch-matched package is still fetched: the bundle's
 # own plugin payloads are built per platform.
 #
-# IT IS NOT AN ELECTRON PROGRAM. Measured 2026-12-03 on 4.1.2 (CLI 0.18.3): the bundle contains no
-# require("electron"), and `node zcode.cjs --version`, `--help` and `doctor` all answer under a
-# plain Node with an empty environment. Its own doctor reports `default artifact: node-bundle` and
+# IT IS NOT AN ELECTRON PROGRAM. Measured 2026-12-03 on 4.1.2 (CLI 0.18.3) and 2026-12-07 on 4.2.0
+# (CLI 0.18.4): the bundle contains no require("electron"), and `node zcode.cjs --version`, `--help`
+# and `doctor` all answer under the image's plain Node 22, as every turn of the runner's checks did.
+# (Its .node-bundle-meta.json says `"runtime": "electron-node"`, which is where the desktop app runs
+# the same file; nothing in it needs Electron.) Its own doctor reports `default artifact: node-bundle` and
 # `sea: no (optional)` — the node bundle is the vendor's own default way to run this, not a trick —
 # so the image's Node 22 runs it and `$TOOLS/bin/zcode` is a wrapper around that, the kilo
 # precedent, so the bundle's own path (and the helpers beside it) stay real.
 #
 # Pinned EXACTLY, like every other backend here. The digests below are OUR sha256 of the two .deb
-# files, computed 2026-12-04, the way kilo's and zeroclaw's are; each was also checked against the
+# files, computed 2026-12-07, the way kilo's and zeroclaw's are; each was also checked against the
 # sha512 the vendor publishes in latest.yml for the same bytes, and both matched. The app version
-# (4.1.2) is what the URL and the stamp name; the CLI inside it reports 0.18.3, which is what
-# `doctor` prints and what the runner's code was read against.
-ZCODE_PIN="${HR_ZCODE_VERSION:-4.1.2}"; ZCODE_PIN="${ZCODE_PIN#v}"
-ZCODE_CLI_PIN="0.18.3"
-ZCODE_SHA="$(pin_sha ZCODE 4.1.2 "$ZCODE_PIN" "$(by_arch \
-  6499bd8d26ea87ca9372b3e68fd512f0fd51fd210e3eef979a60e5c9c55c9f34 \
-  d149b53dcb5af44c8b65975bc703b305396898fc84a7fd6f810c2f35900c6f97)")"
+# (4.2.0, the vendor's newest on the day) is what the URL and the stamp name; the CLI inside it
+# reports 0.18.4, which is what `doctor` prints and what the runner's code was checked against.
+ZCODE_PIN="${HR_ZCODE_VERSION:-4.2.0}"; ZCODE_PIN="${ZCODE_PIN#v}"
+ZCODE_CLI_PIN="0.18.4"
+ZCODE_SHA="$(pin_sha ZCODE 4.2.0 "$ZCODE_PIN" "$(by_arch \
+  789c58b5ab465ee3a088a27c49a0f0e9b1ee5bdf788610a2fb64547066d758da \
+  7396758096b1b78fcf74b6bff11ebd0e3945390d955cc038ce40034c640ad656)")"
 install_zcode() {
   case "$HR_ARCH" in
     amd64) zd_arch="x64" ;;
@@ -2393,7 +2396,7 @@ install_backends() {
     install_base zeroclaw "zeroclaw" install_zeroclaw || true
   fi
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
-  # The pin names the desktop package the CLI came out of (4.1.2); the CLI inside it is 0.18.3, and
+  # The pin names the desktop package the CLI came out of (4.2.0); the CLI inside it is 0.18.4, and
   # install_zcode fails unless doctor says so.
   if wanted zcode && ! current zcode "$(ident "$ZCODE_PIN" "$ZCODE_SHA")"; then
     echo "[harnessrouter] installing Z Code $ZCODE_PIN, CLI $ZCODE_CLI_PIN (Apache-2.0)…"
