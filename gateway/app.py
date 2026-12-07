@@ -11347,6 +11347,11 @@ for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "zcode")] = _CHANNEL_REFUSES.get((_p, "zcode"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
 _CHANNEL_REFUSES[("harnessrouter", "zcode")] = _HR_API_SOL_REFUSED
+# OpenRouter's route for claude-fable-5 declines zcode's first turn before a word is written (finish_reason
+# content_filter, 2 of 2, 163 and 184 s, the 0.44.0 matrix, 2026-12-07), while zcode runs it on Vercel (5 of 5)
+# and runs claude-fable-5-2 on OpenRouter. The route decides, so the route does not offer it (the TokenRouter
+# docker-agent claude-fable-5-1 precedent above).
+_CHANNEL_REFUSES[("openrouter", "zcode")] = _CHANNEL_REFUSES.get(("openrouter", "zcode"), frozenset()) | {"claude-fable-5"}
 # jiuwenswarm speaks chat/completions with function tools on every turn, as kimi, qwen and cline do: the
 # same refusals, and the same HarnessRouter API exception (gpt-6.2-sol's own measurement, 2026-12-07).
 for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
