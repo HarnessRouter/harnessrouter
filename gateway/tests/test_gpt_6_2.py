@@ -27,6 +27,8 @@ DEFAULTS = {
     "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
+    # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
+    "zcode": "gpt-6.2-sol",
 }
 
 
@@ -116,8 +118,8 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
             # 6.2's own measurement (2026-12-07): this one channel serves gpt-6.2-sol with function
             # tools on chat completions and still refuses gpt-6.1-sol, so it is the one exception.
             assert SOL not in refused, k
-            continue
-        assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
+        else:
+            assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
         assert ("gpt-6-astra" in refused) == (ASTRA in refused), k
     assert gw._channel_refuses("tokenrouter", "vibe", SOL) and gw._channel_refuses("openai", "kimi", SOL)
     assert not gw._channel_refuses("openrouter", "kimi", SOL)              # the aggregator translates
@@ -128,4 +130,6 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
 
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
-    assert not any(c["default"] in (ASTRA, SOL) for c in gw._MODEL_CATALOG.values())
+    # the 6.2 line moved no default when it landed; zcode, added after Richard's 2026-12-05 rule
+    # (a GPT default is the newest Sol), starts on it
+    assert {b for b, c in gw._MODEL_CATALOG.items() if c["default"] in (ASTRA, SOL)} == {"zcode"}

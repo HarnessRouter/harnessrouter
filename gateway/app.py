@@ -1903,6 +1903,15 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("tokenrouter", "zeroclaw"): "tokenrouter", ("vercel", "zeroclaw"): "tokenrouter",
     ("llmtr", "zeroclaw"): "tokenrouter",      ("custom", "zeroclaw"): "openai-api",
     ("google", "zeroclaw"): "openai-api",      ("harnessrouter", "zeroclaw"): "tokenrouter",
+    # Z Code speaks BOTH shapes through the loopback relay — its provider config takes
+    # `anthropic-messages` or `openai-chat-completions` and the runner picks by the connection's
+    # format (_build_zcode) — so it is wired row for row with zeroclaw.
+    ("anthropic", "zcode"): "anthropic",       ("openai", "zcode"): "openai",
+    ("azure-foundry", "zcode"): "azure",
+    ("openrouter", "zcode"): "openai-api",
+    ("tokenrouter", "zcode"): "tokenrouter",   ("vercel", "zcode"): "tokenrouter",
+    ("llmtr", "zcode"): "tokenrouter",         ("custom", "zcode"): "openai-api",
+    ("google", "zcode"): "openai-api",         ("harnessrouter", "zcode"): "tokenrouter",
 }
 
 
@@ -7458,12 +7467,17 @@ _CUSTOM_FORMAT_BACKENDS = {
     # kilo passes api_format to the same ai-sdk package choice opencode makes (_opencode_npm).
     # vibe: a custom OpenAI endpoint is exactly what its `generic` provider backend speaks, and it
     # has no Messages client at all (Backend is MISTRAL | GENERIC), so the openai set alone.
+    # zcode is in BOTH sets, as mimo is, and for a measured reason rather than a declared one: its
+    # provider config's `api.type` takes `anthropic-messages` or `openai-chat-completions`, and a
+    # turn was recorded on each — POST <base>/v1/messages with the key in `authorization` and
+    # `x-api-key`, and POST <base>/chat/completions with a Bearer — so a custom integration
+    # declaring either format is offered a path the runner actually takes for it.
     "openai": {"hermes", "opencode", "kilo", "pi", "dsh", "qwen", "cline", "omp", "goose", "kimi",
                "aider", "openhands", "minimax", "cheetahclaws", "grok", "agentzero",
-               "mimo", "jcode", "opensquilla", "nanobot", "zeroclaw",
+               "mimo", "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
                "vibe", "docker-agent", "fast-agent"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
-                  "mimo"},
+                  "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
     # custom connection, whose explicit format takes precedence over model-family inference.
     "responses": {"codex", "dcode", "roder", "omp", "pi"},
@@ -10882,15 +10896,28 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # each asked for and each served as itself over /v1/responses, across a mid-session switch its
 # session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.2-astra, gpt-6-astra) are
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
+# zcode (Z Code) is the same reach once more: its provider config's `openai-chat-completions` wire
+# is a chat/completions client, and every turn rides the relay, so it takes kimi's list. Its
+# default is gpt-6.2-sol, not the gpt-5.4 the older chat bases above keep (Richard, 2026-12-05: GPT
+# 5.4 is never a default anywhere; a GPT default is the newest Sol): a base added after that rule
+# starts on it, and the channels that refuse it are greyed for it below (_CHANNEL_REFUSES).
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode"):
-    # gpt-5.4 by default, but dcode: see _GPT_6_1_DEFAULT below
-    _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else "gpt-5.4",
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode"):
+    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below) and zcode (above)
+    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "gpt-6.2-sol"}.get(_b, "gpt-5.4"),
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
+# fast-agent did before their columns ran, so its provider columns measure every id on it; it is
+# therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
+# model a column finds it cannot run goes to _NOT_OFFERED with the reason. MEASURED before the list
+# was widened (2026-12-05, the Vercel connection through the runner's own relay, all five matrix
+# scenarios per model, CLI 0.18.3): gpt-5.4, claude-sonnet-5.5 and claude-sonnet-5, each asked for
+# and each served as itself. The Messages wire it also speaks (an Anthropic CONNECTION, not an
+# Anthropic model id) is the Anthropic provider's column.
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
@@ -11156,7 +11183,7 @@ RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6.1-te
 # be a picker row that fails on send here too.
 CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "minimax",
                       "cheetahclaws", "grok", "agentzero",
-                      "jcode", "opensquilla", "nanobot", "zeroclaw",
+                      "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
                       "vibe", "docker-agent", "fast-agent")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
@@ -11279,6 +11306,12 @@ for _b in ("openhands", "cheetahclaws"):
 # cline and cheetahclaws fail the same way; openhands completed (DONE, a Shell call).
 for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
     _CHANNEL_REFUSES[("harnessrouter", _b)] = _CHANNEL_REFUSES.get(("harnessrouter", _b), frozenset()) | _HR_API_SOL_REFUSED
+# zcode drives chat completions with function tools on every turn, so the passthrough channels refuse
+# the Sol line for it exactly as they do for the bases above, and the HarnessRouter API refuses 6.1
+# alone (gpt-6.2-sol's own measurement, 2026-12-07, above _SOL_PASSTHROUGH_REFUSED).
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "zcode")] = _CHANNEL_REFUSES.get((_p, "zcode"), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+_CHANNEL_REFUSES[("harnessrouter", "zcode")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -23746,6 +23779,30 @@ _BASE_CATALOG: dict[str, dict] = {
         # absent from the agent's own list) and is the one door that also removes MCP tools. As on
         # every base, withholding a tool withholds that tool, not the capability: with file_write
         # off, `shell` can still write a file.
+        "tool_enforcement": "hard",
+    },
+    "zcode": {
+        "label": "Z Code", "backend": "zcode", "status": "ready",
+        "system_prompt": ("You are Z Code working on a real git workspace with shell and file "
+                          "access. Read and edit the files, run the commands, and carry the task "
+                          "through to a working result."),
+        # The tools Z Code 0.18.3 offers a turn under the runner's config, CAPTURED from the
+        # request a recording stand-in received rather than asked of the agent (2026-12-04; the
+        # same 23 from 0.18.4 on 2026-12-07, with the CLI's bundled plugins off as the runner
+        # writes them): it sends 23, and the runner withholds thirteen of them on every turn (runner/server.py
+        # _ZCODE_NEVER: nine cross-session tools, ListModels, SendMessage, AskUserQuestion and the
+        # two plan-mode switches), which leaves these ten. Pinned equal to ALL_ZCODE_TOOLS by its
+        # tests. Glob and Grep are deliberately absent: with Bash offered this CLI sends neither,
+        # and it sends both in Bash's place when the shell is withheld — so a turn with the shell
+        # off keeps a way to search, and neither is a switch of its own.
+        "tools": [("Read", "Read"), ("Write", "Write"), ("Edit", "Edit"), ("Bash", "Shell"),
+                  ("WebFetch", "Web Fetch"),
+                  ("TodoRead", "Todo Read"), ("TodoWrite", "Todo Write"),
+                  ("Skill", "Skills"), ("Agent", "Subagent"), ("TaskStop", "Task Stop")],
+        # "hard": the runner passes the disabled tools to --disallowed-tools, which the CLI
+        # documents as removing whole tools for the run. MEASURED both ways on 0.18.3 and 0.18.4: a withheld
+        # tool is absent from the request the provider receives, and the same flag removes an MCP
+        # tool by its `mcp__<server>__<tool>` name — so this is the one door and it covers MCP.
         "tool_enforcement": "hard",
     },
 }

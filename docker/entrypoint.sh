@@ -362,6 +362,9 @@ backend_bin() {
     dcode) echo "$TOOLS/dcode-venv/bin/dcode" ;;
     nanobot) echo "$TOOLS/nanobot-venv/bin/nanobot" ;;
     zeroclaw) echo "$TOOLS/bin/zeroclaw" ;;
+    # zcode is the CLI out of the Linux desktop package, run by the image's node through a
+    # wrapper (install_zcode): the wrapper is what "installed" means here.
+    zcode)  echo "$TOOLS/bin/zcode" ;;
   esac
 }
 
@@ -451,7 +454,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -613,6 +616,29 @@ iu_untar() {
 unpacked() { [ -f "$1/$2" ] && [ "$(realpath -e -- "$1/$2" 2>/dev/null)" = "$(realpath -e -- "$1")/$2" ]; }
 # unpack_dir <tmp>: a new directory <tmp>/x for iu_untar, with <tmp> (root's, from mktemp) passable.
 unpack_dir() { chmod 711 "$1" && mkdir "$1/x" && echo "$1/x"; }
+# iu_undeb <deb> <dir> [<tar argument>…]: unpack a .deb whose digest was checked into <dir>, as the
+# install uid. Same contract as iu_untar, and for the same reason: <dir> is a new, empty directory
+# root made in a directory of root's, and it is root's and sealed when this returns. A .deb is an ar
+# archive whose data member is a compressed tar, so this is two uid processes rather than one, each
+# written `iu` so scripts/check-install-pins.py sees it — dpkg-deb (the image's own, from essential
+# dpkg) turns the ar archive into a tar on stdout, and tar unpacks the paths asked for. NOTHING in
+# the package is executed: --fsys-tarfile reads the data member and never the maintainer scripts, and
+# the control member is not read at all. Root opens the .deb and hands the uid nothing else.
+iu_undeb() {
+  ud_deb="$1"; ud_dir="$2"; shift 2
+  if [ ! -d "$ud_dir" ] || [ -L "$ud_dir" ] || [ -n "$(ls -A "$ud_dir" 2>/dev/null)" ] \
+     || [ "$(stat -c %u "$(dirname "$ud_dir")")" != 0 ]; then
+    echo "iu_undeb: $ud_dir is not a new directory in one of root's"; return 1
+  fi
+  chown "$IU_UID:$IU_UID" "$ud_dir" || return 1
+  IU_HELD[$ud_dir]=1; IU_MINE[$ud_dir]=1
+  iu dpkg-deb --fsys-tarfile /dev/stdin < "$ud_deb" \
+    | iu tar -x --no-same-owner -C "$ud_dir" "$@"
+  ud_st=("${PIPESTATUS[@]}"); ud_rc=0
+  for ud_s in "${ud_st[@]}"; do [ "$ud_s" = 0 ] || ud_rc=1; done
+  iu_give "$ud_dir" || return 1
+  return "$ud_rc"
+}
 # install_as_uid <base> <command…>: <command>, whose iu steps run as <base>'s install uid, and nothing
 # of that uid left behind afterwards: no process, no directory it holds, no HOME.
 install_as_uid() {
@@ -1361,6 +1387,121 @@ install_zeroclaw() {
   mkdir -p "$TOOLS/bin" && install -m 755 "$zc_x/zeroclaw" "$TOOLS/bin/zeroclaw" \
     || { rm -rf "$zc_tmp"; return 1; }
   rm -rf "$zc_tmp"
+}
+
+# Z Code (zai-org/ZCode, Apache-2.0) — installed out of the Linux DESKTOP package, because that is
+# the only artifact its vendor ships for Linux and the CLI is inside it.
+#
+# There is no GitHub release asset to take: v4.0.0 ships ZCode-4.0.0-mac-{arm64,x64}.{dmg,zip} and
+# -win-{arm64,x64}.exe and nothing else, and the product's real release channel is its own Electron
+# updater CDN, which was two versions ahead of that tag when this base was added (4.1.2) and three
+# when it was moved to 4.2.0 (released there 2026-12-07). npm is a dead end
+# too: zcode-cli@0.0.1 is a placeholder whose own --help says "This package name is reserved", and
+# the glm-cli its README claims to alias does not exist on the registry. @zcode/cli, the package the
+# repository builds, is "private": true and has never been published.
+#
+# cdn-zcode.z.ai/zcode/electron/releases/<version>/linux-{x64,arm64}/ carries .AppImage, .deb, .rpm
+# and .pkg.tar.zst per arch, each with a sha512 in the sibling latest.yml. The .deb is the one taken
+# here because dpkg-deb is already in this Debian image (essential dpkg), so unpacking it needs no
+# new tool and no apt step.
+#
+# WHAT IS INSTALLED IS NOT THE DESKTOP APP. Inside the package, opt/ZCode/resources/glm/ is the CLI
+# and what it looks for beside itself: zcode.cjs (the build output of the repository's private
+# apps/zcode-cli package, named as such by the .node-bundle-meta.json next to it) and its bundled
+# plugins — 137 MB of an 824 MB package (4.2.0, Installed-Size: 843496) that otherwise brings libgtk-3,
+# libnotify4, libnss3, libxss1, libxtst6, libatspi2.0 and libsecret-1. Only that subtree and the
+# provider catalogue below are unpacked, so none of the desktop stack is installed or needed.
+#
+# The package's resources/tools/{ripgrep,bfs,ugrep} are deliberately LEFT BEHIND. They are not tools
+# the model is offered: the CLI writes a shell snippet that redefines `find` and `grep` for its Bash
+# tool and falls back to the system ones with `command -v`, which this image has. MEASURED
+# 2026-12-04 on CLI 0.18.3, and again 2026-12-07 on 0.18.4 (without them): with Bash offered the
+# request carries no Glob and no Grep, and when Bash is withheld the CLI sends Glob and Grep in its place —
+# so the tool list does not depend on them, and three native binaries and a PATH entry on every
+# other base are not worth a faster find. The arch-matched package is still fetched: the bundle's
+# own plugin payloads are built per platform.
+#
+# IT IS NOT AN ELECTRON PROGRAM. Measured 2026-12-03 on 4.1.2 (CLI 0.18.3) and 2026-12-07 on 4.2.0
+# (CLI 0.18.4): the bundle contains no require("electron"), and `node zcode.cjs --version`, `--help`
+# and `doctor` all answer under the image's plain Node 22, as every turn of the runner's checks did.
+# (Its .node-bundle-meta.json says `"runtime": "electron-node"`, which is where the desktop app runs
+# the same file; nothing in it needs Electron.) Its own doctor reports `default artifact: node-bundle` and
+# `sea: no (optional)` — the node bundle is the vendor's own default way to run this, not a trick —
+# so the image's Node 22 runs it and `$TOOLS/bin/zcode` is a wrapper around that, the kilo
+# precedent, so the bundle's own path (and the helpers beside it) stay real.
+#
+# Pinned EXACTLY, like every other backend here. The digests below are OUR sha256 of the two .deb
+# files, computed 2026-12-07, the way kilo's and zeroclaw's are; each was also checked against the
+# sha512 the vendor publishes in latest.yml for the same bytes, and both matched. The app version
+# (4.2.0, the vendor's newest on the day) is what the URL and the stamp name; the CLI inside it
+# reports 0.18.4, which is what `doctor` prints and what the runner's code was checked against.
+ZCODE_PIN="${HR_ZCODE_VERSION:-4.2.0}"; ZCODE_PIN="${ZCODE_PIN#v}"
+ZCODE_CLI_PIN="0.18.4"
+ZCODE_SHA="$(pin_sha ZCODE 4.2.0 "$ZCODE_PIN" "$(by_arch \
+  789c58b5ab465ee3a088a27c49a0f0e9b1ee5bdf788610a2fb64547066d758da \
+  7396758096b1b78fcf74b6bff11ebd0e3945390d955cc038ce40034c640ad656)")"
+install_zcode() {
+  case "$HR_ARCH" in
+    amd64) zd_arch="x64" ;;
+    arm64) zd_arch="arm64" ;;
+    *) echo "unsupported architecture $HR_ARCH for zcode"; return 1 ;;
+  esac
+  zd_url="https://cdn-zcode.z.ai/zcode/electron/releases/${ZCODE_PIN}/linux-${zd_arch}/ZCode-${ZCODE_PIN}-linux-${zd_arch}.deb"
+  zd_tmp="$(mktemp -d)"
+  curl -fsSL "$zd_url" -o "$zd_tmp/zcode.deb" || { rm -rf "$zd_tmp"; return 1; }
+  check_sha "zcode $ZCODE_PIN" "$zd_tmp/zcode.deb" "$ZCODE_SHA" || { rm -rf "$zd_tmp"; return 1; }
+  # Unpacked BESIDE its destination on the tools volume, so the swap below is a rename and not a
+  # 125 MB copy across filesystems that a full disk or a kill could leave half done with the old
+  # install already gone. kilo's precedent, and for the same reason.
+  zd_stage="$(mktemp -d -p "$TOOLS" .zcode-stage.XXXXXX)" || { rm -rf "$zd_tmp"; return 1; }
+  # TWO subtrees, not one. glm/ is the CLI, and resources/config/provider/zcode-builtin.json is the
+  # provider catalogue it cannot start a turn without: measured 2026-12-04, a CLI with only glm/ in
+  # place dies with "\u65e0\u6cd5\u5b9a\u4f4d CLI ZCode Built-in Provider Config", and the two paths that error
+  # names are <bundle dir>/provider/zcode-builtin.json and <bundle dir>/../../config/provider/
+  # zcode-builtin.json. The first is used below, so the whole install is one directory.
+  iu_undeb "$zd_tmp/zcode.deb" "$zd_stage" ./opt/ZCode/resources/glm ./opt/ZCode/resources/config \
+    || { rm -rf "$zd_tmp" "$zd_stage"; return 1; }
+  rm -rf "$zd_tmp"
+  zd_glm="$zd_stage/opt/ZCode/resources/glm"
+  unpacked "$zd_stage" opt/ZCode/resources/glm/zcode.cjs \
+    || { echo "the package held no opt/ZCode/resources/glm/zcode.cjs"; rm -rf "$zd_stage"; return 1; }
+  unpacked "$zd_stage" opt/ZCode/resources/config/provider/zcode-builtin.json \
+    || { echo "the package held no opt/ZCode/resources/config/provider/zcode-builtin.json"; rm -rf "$zd_stage"; return 1; }
+  mkdir -p "$zd_glm/provider" \
+    && cp "$zd_stage/opt/ZCode/resources/config/provider/zcode-builtin.json" "$zd_glm/provider/zcode-builtin.json" \
+    || { rm -rf "$zd_stage"; return 1; }
+  # The package's own note on what this file is. Read, not trusted: it is the one place the vendor
+  # says which of its source trees produced the bundle, so a release that moves the CLI somewhere
+  # else fails HERE rather than on a live turn.
+  grep -q 'apps/zcode-cli' "$zd_glm/.node-bundle-meta.json" 2>/dev/null \
+    || { echo "glm/.node-bundle-meta.json does not name apps/zcode-cli as the bundle's source"; rm -rf "$zd_stage"; return 1; }
+  # A session uid must be able to read the bundle and run the helpers beside it; the package's own
+  # owners and modes are not trusted for that.
+  chmod -R a+rX "$zd_glm" || { rm -rf "$zd_stage"; return 1; }
+  rm -rf "$TOOLS/zcode" && mv "$zd_glm" "$TOOLS/zcode" || { rm -rf "$zd_stage"; return 1; }
+  rm -rf "$zd_stage"
+  chmod 755 "$TOOLS/zcode" || return 1
+  mkdir -p "$TOOLS/bin" \
+    && printf '#!/bin/sh\nexec node "%s/zcode/zcode.cjs" "$@"\n' "$TOOLS" > "$TOOLS/bin/zcode" \
+    && chmod 755 "$TOOLS/bin/zcode" || return 1
+  # The proof, the way every other installer here proves its own: the CLI answers, and it answers as
+  # the CLI and not as something else that happens to be at that path. doctor is the vendor's own
+  # "inspect runtime and packaging assumptions" command, so it is also the cheapest check that the
+  # node bundle is the artifact this install thinks it is.
+  zd_doctor="$(iu node "$TOOLS/zcode/zcode.cjs" doctor 2>&1)" || {
+    echo "zcode doctor did not run under the image's node:"; printf '%s\n' "$zd_doctor"; return 1; }
+  case "$zd_doctor" in
+    *"process: zcode-cli"*) : ;;
+    *) echo "zcode doctor did not report process: zcode-cli:"; printf '%s\n' "$zd_doctor"; return 1 ;;
+  esac
+  case "$zd_doctor" in
+    *"version: $ZCODE_CLI_PIN"*) : ;;
+    *) echo "zcode $ZCODE_PIN holds a CLI other than $ZCODE_CLI_PIN:"; printf '%s\n' "$zd_doctor"; return 1 ;;
+  esac
+  # doctor answers without the catalogue, so it is checked separately: this file is what a turn
+  # needs, and the failure without it is at the first prompt rather than here.
+  [ -s "$TOOLS/zcode/provider/zcode-builtin.json" ] \
+    || { echo "zcode installed without provider/zcode-builtin.json beside the bundle"; return 1; }
 }
 
 # omp (Oh My Pi, MIT) ships standalone prebuilt binaries on GitHub releases. Pinned EXACTLY, like
@@ -2255,6 +2396,13 @@ install_backends() {
     install_base zeroclaw "zeroclaw" install_zeroclaw || true
   fi
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
+  # The pin names the desktop package the CLI came out of (4.2.0); the CLI inside it is 0.18.4, and
+  # install_zcode fails unless doctor says so.
+  if wanted zcode && ! current zcode "$(ident "$ZCODE_PIN" "$ZCODE_SHA")"; then
+    echo "[harnessrouter] installing Z Code $ZCODE_PIN, CLI $ZCODE_CLI_PIN (Apache-2.0)…"
+    install_base zcode "Z Code" install_zcode || true
+  fi
+  [ -x "$(backend_bin zcode)" ] && export HR_ZCODE_BIN="$(backend_bin zcode)"
   # Both venv bases are reached by PATH from the runner, so the interpreter and the console script
   # are named explicitly — $TOOLS/bin is what PATH carries, and neither of these lives there.
   [ -x "$TOOLS/opensquilla-venv/bin/opensquilla" ] && export HR_OPENSQUILLA_BIN="$TOOLS/opensquilla-venv/bin/opensquilla"
