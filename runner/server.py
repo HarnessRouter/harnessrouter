@@ -5642,6 +5642,16 @@ def _tool_images_as_text(body: bytes) -> bytes:
 _EMPTY_CALL_ID = re.compile(rb'"(?:tool_call_)?id"\s*:\s*""')
 
 
+def _duplicate_call_id_refused(code: int, data: bytes) -> bool:
+    """A provider's refusal of a history in which two tool calls share an id, in either wording
+    measured: chat completions' `Duplicate tool call id in assistant message` (Mistral, 2026-10-03)
+    and the Responses API's `Duplicate function_call_output for call_id '…'. Each function_call must
+    have exactly one matching function_call_output` (Meta behind Vercel, 2026-12-07)."""
+    return code in (400, 422) and (b"uplicate tool call id" in data
+                                   or b"uplicate function_call_output" in data
+                                   or b"exactly one matching function_call_output" in data)
+
+
 def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
     """A chat-completions body in which every tool call has an id of its own and every tool message
     names the call it answers.
@@ -5654,9 +5664,16 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
         string tool_call_id` (grok, two of fourteen families).
       a DUPLICATE id inside one assistant message (parallel calls a provider numbered alike):
         Mistral, `Duplicate tool call id in assistant message` (kilo, one of fourteen).
-    An empty id is never valid, so it is filled whenever one is present. Duplicates are renamed only
-    when `dedupe` is set (after a provider says so): tool messages are matched to calls in order, the
-    order every client writes them in."""
+      the SAME id in two assistant messages of one conversation: a route that derives a call's id
+        from the call itself gave two identical `read_file` calls, turns apart, one id, and Meta's
+        Responses endpoint behind Vercel refused the whole history: `Duplicate function_call_output
+        for call_id '…'. Each function_call must have exactly one matching function_call_output`
+        (jiuwenswarm, muse-spark-1.3, the 0.44.0 family tour, 2026-12-07).
+    An empty id is never valid, so it is filled whenever one is present. Duplicates — within a message
+    or across the conversation, where the first use keeps the id — are renamed only when `dedupe` is
+    set (after a provider says so): tool messages are matched to the calls of the assistant message
+    before them, in order, the order every client writes them in. The new ids depend only on the
+    message's place, so every later request of the turn renames them alike."""
     try:
         obj = json.loads(body)
         msgs = obj.get("messages")
@@ -5664,6 +5681,7 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
             return body
         changed = False
         owed: list[tuple[str, str]] = []     # (the id as the client wrote it, the id it has now), in call order
+        used: set[str] = set()               # every id an EARLIER assistant message's calls now carry
         for mi, m in enumerate(msgs):
             if not isinstance(m, dict):
                 continue
@@ -5674,12 +5692,13 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
                         continue
                     old = c.get("id") if isinstance(c.get("id"), str) else ""
                     new = old
-                    if not old or (dedupe and old in seen):
+                    if not old or (dedupe and (old in seen or old in used)):
                         new = f"call_hr_{mi}_{ci}"
                         c["id"] = new
                         changed = True
                     seen.add(new)
                     owed.append((old, new))
+                used |= seen
             elif m.get("role") == "tool":
                 tid = m.get("tool_call_id") if isinstance(m.get("tool_call_id"), str) else ""
                 hit = next((i for i, (old, _) in enumerate(owed) if old == tid), None)
@@ -7661,7 +7680,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     body = stringified
                     headers["content-length"] = str(len(body))
                     continue
-                if (attempt < 2 and e.code in (400, 422) and b"uplicate tool call id" in data
+                if (attempt < 2 and _duplicate_call_id_refused(e.code, data)
                         and body is not None and not flags.get("dedupe_tool_call_ids")):
                     unique = _repair_tool_call_ids(body, dedupe=True)
                     if unique != body:
