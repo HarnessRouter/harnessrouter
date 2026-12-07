@@ -11253,10 +11253,18 @@ async def _vision_auth(sid: str, backend: str) -> dict | None:
 # neither offers a row that fails on send. Keyed by the provider in both vocabularies (the
 # integrations' and the runner-native names a chain connection may carry).
 _CHAT_PASSTHROUGH = ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure", "harnessrouter")
-# gpt-6.2-sol rides every pair below as gpt-6.1-sol; the 6.2 line's own measurement follows.
+# gpt-6.2-sol's own measurement (2026-12-07, one /chat/completions call carrying one function tool for
+# each reasoning_effort of medium, unset, none and low): OpenAI direct and My TokenRouter refuse it in
+# the words they refuse gpt-6.1-sol with ("Function tools with reasoning_effort are not supported for
+# gpt-6.2-sol in /v1/chat/completions", and 'none' is not a supported value), while the HarnessRouter
+# API SERVES it (200, the tool called, served openai/gpt-6.2-sol, all four efforts) and still refuses
+# gpt-6.1-sol. So that one channel refuses only 6.1 (_HR_API_SOL_REFUSED). Azure was not measured for
+# 6.2 (the test resource holds no gpt-6.2-sol deployment) and keeps 6.1's refusal.
 _SOL_PASSTHROUGH_REFUSED = frozenset({"gpt-6.1-sol", "gpt-6.2-sol"})
+_HR_API_SOL_REFUSED = frozenset({"gpt-6.1-sol"})
 _CHANNEL_REFUSES: dict[tuple[str, str], frozenset[str]] = {
-    (p, b): _SOL_PASSTHROUGH_REFUSED for p in _CHAT_PASSTHROUGH for b in ("vibe", "docker-agent", "fast-agent")}
+    (p, b): (_HR_API_SOL_REFUSED if p == "harnessrouter" else _SOL_PASSTHROUGH_REFUSED)
+    for p in _CHAT_PASSTHROUGH for b in ("vibe", "docker-agent", "fast-agent")}
 # The older chat-completions bases, the same refusal, measured the same way (2026-10-25, one tool turn
 # each, 0.37.0-rc.13): kimi, qwen and cline fail on My TokenRouter, OpenAI and Azure OpenAI; openhands
 # and cheetahclaws on My TokenRouter (openhands reaches OpenAI and Azure through litellm's Responses
@@ -11270,7 +11278,7 @@ for _b in ("openhands", "cheetahclaws"):
 # And on the HarnessRouter API, measured once it had credit (0.37.0-rc.15, one tool turn each): kimi, qwen,
 # cline and cheetahclaws fail the same way; openhands completed (DONE, a Shell call).
 for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
-    _CHANNEL_REFUSES[("harnessrouter", _b)] = _CHANNEL_REFUSES.get(("harnessrouter", _b), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+    _CHANNEL_REFUSES[("harnessrouter", _b)] = _CHANNEL_REFUSES.get(("harnessrouter", _b), frozenset()) | _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent

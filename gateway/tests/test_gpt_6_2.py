@@ -112,11 +112,18 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
     pairs = [k for k, refused in gw._CHANNEL_REFUSES.items() if "gpt-6.1-sol" in refused]
     assert len(pairs) >= 20
     for k, refused in gw._CHANNEL_REFUSES.items():
+        if k[0] == "harnessrouter":
+            # 6.2's own measurement (2026-12-07): this one channel serves gpt-6.2-sol with function
+            # tools on chat completions and still refuses gpt-6.1-sol, so it is the one exception.
+            assert SOL not in refused, k
+            continue
         assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
         assert ("gpt-6-astra" in refused) == (ASTRA in refused), k
     assert gw._channel_refuses("tokenrouter", "vibe", SOL) and gw._channel_refuses("openai", "kimi", SOL)
     assert not gw._channel_refuses("openrouter", "kimi", SOL)              # the aggregator translates
     assert not gw._channel_refuses("openai", "openhands", SOL)             # litellm's Responses path
+    assert not gw._channel_refuses("harnessrouter", "kimi", SOL)            # measured served, 2026-12-07
+    assert gw._channel_refuses("harnessrouter", "kimi", "gpt-6.1-sol")     # and 6.1 still refused there
 
 
 def test_no_default_changed():
