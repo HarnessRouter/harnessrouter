@@ -47,9 +47,10 @@ def test_its_successor_is_carbon_and_carbon_is_offered_where_argon_was_and_on_fa
     assert gw._VENDOR_MODELS["google"][CARBON] == CARBON
     assert gw._VENDOR_MODELS["openrouter"][CARBON] == "google/gemini-4-carbon"
     assert gw._VENDOR_MODELS["vercel"][CARBON] == "google/gemini-4-carbon"
-    # the 25 bases that offered argon, and fast-agent, where argon was off for its own answer (2026-10-27)
+    # the 25 bases that offered argon, and fast-agent, where argon was off for its own answer (2026-10-27),
+    # and jiuwenswarm (0.44.0), which takes kimi's list
     bases = {b for b, c in gw._MODEL_CATALOG.items() if CARBON in c["models"]}
-    assert len(bases) == 26 and {"gemini", "fast-agent", "hermes", "opencode"} <= bases
+    assert len(bases) == 27 and {"gemini", "fast-agent", "hermes", "opencode"} <= bases
     # the newest Gemini 4 ids lead the family on every base that offers the pro model
     for b, c in gw._MODEL_CATALOG.items():
         if "gemini-3.1-pro-preview" in c["models"]:

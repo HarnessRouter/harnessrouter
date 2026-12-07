@@ -41,10 +41,13 @@ const LOGO: Record<string, string> = {
   'docker-agent': '/logos/docker-agent.svg',   // the Docker mark as the Apache-2.0 docker/docker-agent repository ships it (docs/assets/docker-mark.svg)
   'fast-agent': '/logos/fast-agent.svg',       // fast-agent's own icon, the amber chevron (docs/docs/assets/brand/fast-agent-icon.svg in the Apache-2.0 evalstate/fast-agent repository)
   dcode: '/logos/dcode.svg',                   // the square icon of the Deep Agents logo (.github/images/logo-light.svg in the MIT langchain-ai/deepagents repository), cut from its wordmark
+  // JiuwenSwarm's own app icon, the orange tile its browser extension ships
+  // (jiuwenswarm/channels/browser/frontend/icons/icon-128.png in the Apache-2.0 openJiuwen-ai/jiuwenswarm
+  // repository), unchanged at its own 128 px. Not the openJiuwen organization's avatar, which is the
+  // umbrella project's blue mark, and not docs/assets/images/logo.svg, whose mask names an element
+  // the file does not define and renders clipped.
+  jiuwenswarm: '/logos/jiuwenswarm.png',
 };
-// No entry for jiuwenswarm yet: upstream publishes a mark, but the marks here are added when the
-// maintainer picks one, and a mapping to a file that does not exist renders a broken image — worse
-// than the generic glyph a base with no entry draws.
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.
 

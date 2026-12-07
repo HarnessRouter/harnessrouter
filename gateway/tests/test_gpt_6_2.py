@@ -26,9 +26,10 @@ DEFAULTS = {
     "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
     "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
-    # jiuwenswarm arrived after the 6.2 line and takes the same default the four bases above it
-    # take; the 6.2 ids are offered on it and none has been measured there.
-    "jiuwenswarm": "gpt-5.4",
+    # jiuwenswarm arrived after the 6.2 line, and its default is the newest Sol (never gpt-5.4):
+    # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
+    # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
+    "jiuwenswarm": "gpt-6.2-sol",
     "realtime": "gpt-realtime-2.1",
 }
 
@@ -111,10 +112,20 @@ def test_vision_follows_the_predecessor():
     assert ASTRA not in gw._VISION_CAPABLE and "gpt-6-astra" not in gw._VISION_CAPABLE
 
 
+# Pairs where 6.2-sol was MEASURED served with function tools while 6.1-sol is refused (2026-12-07,
+# one chat/completions call with one tool per reasoning_effort in {medium, unset, none, low}: the
+# HarnessRouter API answered 200 with a tool call, served openai/gpt-6.2-sol). Everywhere else 6.2-sol
+# still rides the 6.1-sol row until its own measurement says otherwise.
+SOL_62_SERVED_WHERE_61_REFUSED = {("harnessrouter", "jiuwenswarm")}
+
+
 def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
     pairs = [k for k, refused in gw._CHANNEL_REFUSES.items() if "gpt-6.1-sol" in refused]
     assert len(pairs) >= 20
     for k, refused in gw._CHANNEL_REFUSES.items():
+        if k in SOL_62_SERVED_WHERE_61_REFUSED:
+            assert "gpt-6.1-sol" in refused and SOL not in refused, k
+            continue
         assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
         assert ("gpt-6-astra" in refused) == (ASTRA in refused), k
     assert gw._channel_refuses("tokenrouter", "vibe", SOL) and gw._channel_refuses("openai", "kimi", SOL)
@@ -124,4 +135,6 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
 
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
-    assert not any(c["default"] in (ASTRA, SOL) for c in gw._MODEL_CATALOG.values())
+    # jiuwenswarm is the one base whose default is a 6.2 id: it arrived with Richard's rule that a
+    # GPT default is the newest Sol and never gpt-5.4 (2026-12-05), and its column measures it.
+    assert {b for b, c in gw._MODEL_CATALOG.items() if c["default"] in (ASTRA, SOL)} == {"jiuwenswarm"}

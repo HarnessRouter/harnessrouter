@@ -10904,14 +10904,19 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # API_BASE/API_KEY/MODEL_NAME from the environment, so every keyed turn rides the relay). MEASURED
 # on it (2026-11-18, the Vercel gateway through the runner's own relay): claude-haiku-5.5 and
 # gemini-3-flash, each asked for and each served as itself, including across a mid-session switch
-# (its session pins nothing). The FULL column then ran on Vercel (2026-11-18): 58 pairs, 290 of 290
-# scenario runs, no substitution and no unlabelled turn, with one row retested once — so every id
-# this list offers has been measured on this base on that provider. The two ids the account was not
-# served, and the row that needed the retest, are named in docs/support-matrix-notes.md.
+# (its session pins nothing). A full column then ran on Vercel on workswarm 0.2.8 (2026-11-18: 58
+# pairs, 290 of 290 scenario runs); the list has moved with kimi's since (the 2026-11-22 to
+# 2026-12-05 ids in, the retired ones out), the pin is now 0.2.10, and the release that carries
+# this base re-measures every column on that build (docs/support-matrix-notes.md, "jiuwenswarm").
+# Its default is the newest Sol, never gpt-5.4: the coordinator's measurement of 2026-12-07 (one
+# chat/completions call with one function tool per reasoning_effort in {medium, unset, none, low})
+# found gpt-6.2-sol SERVED with the tool on the HarnessRouter API and refused only where
+# gpt-6.1-sol is (the pass-through channels, _CHANNEL_REFUSES below), where the picker greys it.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
            "vibe", "docker-agent", "fast-agent", "dcode", "jiuwenswarm"):
-    # gpt-5.4 by default, but dcode: see _GPT_6_1_DEFAULT below
-    _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else "gpt-5.4",
+    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below) and jiuwenswarm (above)
+    _MODEL_CATALOG[_b] = {"default": ("gpt-6.1-sol" if _b == "dcode"
+                                      else "gpt-6.2-sol" if _b == "jiuwenswarm" else "gpt-5.4"),
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in
@@ -11299,6 +11304,20 @@ for _b in ("openhands", "cheetahclaws"):
 # cline and cheetahclaws fail the same way; openhands completed (DONE, a Shell call).
 for _b in ("kimi", "qwen", "cline", "cheetahclaws"):
     _CHANNEL_REFUSES[("harnessrouter", _b)] = _CHANNEL_REFUSES.get(("harnessrouter", _b), frozenset()) | _SOL_PASSTHROUGH_REFUSED
+# jiuwenswarm speaks chat/completions with function tools on every turn, as kimi, qwen and cline do,
+# and its Sol rows were measured the same way (the coordinator, 2026-12-07, hr-test, one
+# chat/completions call with one function tool per reasoning_effort in {medium, unset, none, low}):
+# gpt-6.2-sol is REFUSED with the tool on OpenAI direct and on My TokenRouter exactly as gpt-6.1-sol
+# is ("Function tools with reasoning_effort are not supported for gpt-6.2-sol in
+# /v1/chat/completions", and 'none' refused too), and Azure E2 has no gpt-6.2-sol deployment (404)
+# while refusing gpt-6.1-sol the same way. The HarnessRouter API SERVED gpt-6.2-sol with the tool
+# (200, one tool call, all four efforts, served openai/gpt-6.2-sol), so only gpt-6.1-sol is refused
+# there.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "jiuwenswarm")] = (_CHANNEL_REFUSES.get((_p, "jiuwenswarm"), frozenset())
+                                             | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "jiuwenswarm")] = (
+    _CHANNEL_REFUSES.get(("harnessrouter", "jiuwenswarm"), frozenset()) | {"gpt-6.1-sol"})
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
