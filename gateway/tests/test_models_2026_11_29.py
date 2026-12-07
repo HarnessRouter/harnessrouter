@@ -143,8 +143,8 @@ DEFAULTS = {
     "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
-    "zcode": "gpt-6.2-sol",   # Z Code, opt-in: the newest Sol (Richard 2026-12-05)
-    "jiuwenswarm": "gpt-6.2-sol",    # 0.44.0, with the newest-Sol default (never gpt-5.4)
+    "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
+    "jiuwenswarm": "claude-sonnet-5.5",    # 0.44.0: measured, never gpt-5.4
 }
 
 

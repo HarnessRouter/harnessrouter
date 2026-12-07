@@ -10916,9 +10916,8 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
 # zcode (Z Code) is the same reach once more: its provider config's `openai-chat-completions` wire
 # is a chat/completions client, and every turn rides the relay, so it takes kimi's list. Its
-# default is gpt-6.2-sol, not the gpt-5.4 the older chat bases above keep (Richard, 2026-12-05: GPT
-# 5.4 is never a default anywhere; a GPT default is the newest Sol): a base added after that rule
-# starts on it, and the channels that refuse it are greyed for it below (_CHANNEL_REFUSES).
+# default is claude-sonnet-5.5 (see jiuwenswarm's below for the measurement), not the gpt-5.4 the older
+# chat bases above keep (Richard, 2026-12-05: GPT 5.4 is never a default anywhere).
 # jiuwenswarm's measured client is the same chat/completions one (`client_provider: OpenAI` reading
 # API_BASE/API_KEY/MODEL_NAME from the environment, so every keyed turn rides the relay). MEASURED
 # on it (2026-11-18, the Vercel gateway through the runner's own relay): claude-haiku-5.5 and
@@ -10927,15 +10926,18 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # pairs, 290 of 290 scenario runs); the list has moved with kimi's since (the 2026-11-22 to
 # 2026-12-05 ids in, the retired ones out), the pin is now 0.2.10, and the release that carries
 # this base re-measures every column on that build (docs/support-matrix-notes.md, "jiuwenswarm").
-# Its default is the newest Sol, never gpt-5.4: the coordinator's measurement of 2026-12-07 (one
-# chat/completions call with one function tool per reasoning_effort in {medium, unset, none, low})
-# found gpt-6.2-sol SERVED with the tool on the HarnessRouter API and refused only where
-# gpt-6.1-sol is (the pass-through channels, _CHANNEL_REFUSES below), where the picker greys it.
+# Both defaults are claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and chosen by measurement
+# rather than by family (0.44.0-rc.2, 2026-12-07, Vercel, the custom-harness fixture: a skill whose
+# script must RUN, its proof an env nonce the script writes). claude-sonnet-5.5 ran the script 4 of 4
+# on each base; gpt-6.2-sol, the newest Sol, read the script and answered with the line it would print
+# without running it: zcode 2 of 4 ran, jiuwenswarm 0 of 4 — a default that does not do the work a
+# person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
+# gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
            "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm"):
     # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below), and zcode and jiuwenswarm (above)
-    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "gpt-6.2-sol",
-                                      "jiuwenswarm": "gpt-6.2-sol"}.get(_b, "gpt-5.4"),
+    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "claude-sonnet-5.5",
+                                      "jiuwenswarm": "claude-sonnet-5.5"}.get(_b, "gpt-5.4"),
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in

@@ -16279,9 +16279,10 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 ZCODE_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
 ZCODE_BIN = os.environ.get("HR_ZCODE_BIN", "/data/agent-tools/bin/zcode")
 ZCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_driver.py")
-# gpt-6.2-sol, the newest Sol: GPT 5.4 is never a default (Richard, 2026-12-05). The gateway's
-# catalog names the same default (_MODEL_CATALOG["zcode"]); this is the one a bare turn falls back on.
-ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "gpt-6.2-sol")
+# claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured (the gateway's _MODEL_CATALOG note:
+# the newest Sol skipped a skill's script it was told to run). The gateway's catalog names the same
+# default; this is the one a bare turn falls back on.
+ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "claude-sonnet-5.5")
 
 # The one provider this runner declares. The id is ours and appears in the model selection, the
 # request's `metadata` and the CLI's own session records.
@@ -16574,10 +16575,9 @@ def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
 JIUWENSWARM_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter"}
 JIUWENSWARM_BIN = os.environ.get("HR_JIUWENSWARM_BIN",
                                  "/data/agent-tools/jiuwenswarm-venv/bin/jiuwenswarm-process")
-# The newest Sol, as everywhere a GPT model is the default (never gpt-5.4, any size). It is a
-# chat-completions base, and gpt-6.2-sol takes function tools on chat completions only on a
-# translating route: the gateway greys it on the pass-through channels (_CHANNEL_REFUSES).
-JIUWENSWARM_DEFAULT_MODEL = os.environ.get("JIUWENSWARM_DEFAULT_MODEL", "gpt-6.2-sol")
+# claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured: the newest Sol read a skill's
+# script and answered for it instead of running it (0 of 4 here; the gateway's _MODEL_CATALOG note).
+JIUWENSWARM_DEFAULT_MODEL = os.environ.get("JIUWENSWARM_DEFAULT_MODEL", "claude-sonnet-5.5")
 # Where the CLI's own data directory goes: under .harness/, so its config, its sessions and its
 # diagnostic logs travel in the checkpoint and stay out of the produced-files list.
 _JW_STATE = ".harness/jiuwenswarm"

@@ -53,15 +53,16 @@ def test_zcode_takes_a_custom_endpoint_in_either_format_and_no_responses_model()
     assert not set(A._MODEL_CATALOG["zcode"]["models"]) & A.RESPONSES_ONLY_MODELS
 
 
-def test_it_offers_the_chat_completions_list_with_the_newest_sol_as_its_default():
+def test_it_offers_the_chat_completions_list_with_a_measured_default():
     """Its wire is chat/completions through the relay, which is kimi's reach, so it carries kimi's
     list as every base of that shape does, and the provider columns measure each id on it. Its
-    default is gpt-6.2-sol: GPT 5.4 is never a default (Richard, 2026-12-05), and a GPT default is
-    the newest Sol. The channels that refuse that model with function tools grey it for this base
-    (_CHANNEL_REFUSES), measured 2026-12-07."""
+    default is claude-sonnet-5.5: GPT 5.4 is never a default (Richard, 2026-12-05), and the newest
+    Sol, gpt-6.2-sol, skipped a skill's script it was told to run (2 of 4 ran) where Sonnet ran it
+    4 of 4 (0.44.0-rc.2, 2026-12-07). The channels that refuse the Sol line with function tools grey
+    it for this base (_CHANNEL_REFUSES), measured 2026-12-07."""
     cat = A._MODEL_CATALOG["zcode"]
     assert cat["models"] == A._MODEL_CATALOG["kimi"]["models"]
-    assert cat["default"] == "gpt-6.2-sol"
+    assert cat["default"] == "claude-sonnet-5.5"
     assert "zcode" not in A._STILL_QUALIFYING
     for p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
         assert A._channel_refuses(p, "zcode", "gpt-6.2-sol"), p
@@ -73,7 +74,7 @@ def test_it_offers_the_chat_completions_list_with_the_newest_sol_as_its_default(
     assert not A._channel_refuses("openrouter", "zcode", "gpt-6.2-sol")
     assert not A._channel_refuses("vercel", "zcode", "gpt-6.2-sol")
     # and the console's placeholder says the same thing at first paint
-    assert re.search(r"id: 'zcode',[^}]*?defaultModel: 'gpt-6\.2-sol'", HARNESS_TS)
+    assert re.search(r"id: 'zcode',[^}]*?defaultModel: 'claude-sonnet-5\.5'", HARNESS_TS)
 
 
 def test_the_console_label_is_the_package_the_installer_pins():

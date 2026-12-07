@@ -6275,8 +6275,10 @@ code against a recording stand-in, on both wires:
 
 Because the switch keeps the conversation, the catalog offers the chat/completions list every base
 of this shape offers, and the base is no longer in `_STILL_QUALIFYING`, which is for a base offering
-only the ids it has run. Its default is `gpt-6.2-sol`: GPT 5.4 is never a default (2026-12-05), and
-the passthrough channels that refuse the Sol line with function tools grey it for this base, as they
-do for the other chat bases (measured 2026-12-07; the HarnessRouter API served `gpt-6.2-sol` and
-refused `gpt-6.1-sol`). Each provider column measures the list; a model a column cannot run goes to
+only the ids it has run. Its default is `claude-sonnet-5.5`, never GPT 5.4 (2026-12-05), and chosen
+by measurement: on 0.44.0-rc.2 the custom-harness skill, whose script must really run, ran 4 of 4 on
+Sonnet and 2 of 4 on `gpt-6.2-sol`, which read the script and answered with the line it would print
+(JiuwenSwarm: 4 of 4 and 0 of 4). The passthrough channels that refuse the Sol line with function
+tools grey it for this base, as they do for the other chat bases (measured 2026-12-07; the
+HarnessRouter API served `gpt-6.2-sol` and refused `gpt-6.1-sol`). Each provider column measures the list; a model a column cannot run goes to
 `_NOT_OFFERED` with its reason.

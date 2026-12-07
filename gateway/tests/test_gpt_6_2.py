@@ -29,10 +29,10 @@ DEFAULTS = {
     # jiuwenswarm arrived after the 6.2 line, and its default is the newest Sol (never gpt-5.4):
     # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
-    "jiuwenswarm": "gpt-6.2-sol",
+    "jiuwenswarm": "claude-sonnet-5.5",
     "realtime": "gpt-realtime-2.1",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
-    "zcode": "gpt-6.2-sol",
+    "zcode": "claude-sonnet-5.5",
 }
 
 
@@ -135,6 +135,6 @@ def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
 
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
-    # the 6.2 line moved no default when it landed; zcode and jiuwenswarm, added after Richard's
-    # 2026-12-05 rule (a GPT default is the newest Sol, never gpt-5.4), start on it
-    assert {b for b, c in gw._MODEL_CATALOG.items() if c["default"] in (ASTRA, SOL)} == {"zcode", "jiuwenswarm"}
+    # the 6.2 line moved no default when it landed; zcode and jiuwenswarm (0.44.0) start on
+    # claude-sonnet-5.5, measured: gpt-6.2-sol skipped a skill's script it was told to run there
+    assert not any(c["default"] in (ASTRA, SOL) for c in gw._MODEL_CATALOG.values())
