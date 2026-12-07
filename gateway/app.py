@@ -11829,7 +11829,10 @@ def _public_response(rec: dict) -> dict:
 # Instruction files WE write into the workspace — one per backend family. A new backend that
 # introduces a new context-file name must add it here or the harness's own instructions get
 # collected as a "produced" deliverable on the first turn (QWEN.md did, 2026-08-25).
-_OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md"}
+# JIUWENSWARM.md was the one missed (0.44.0-rc.3, 2026-12-07: every JiuwenSwarm turn handed it back as a
+# file card beside the person's own, "Download all (2)"); gateway/tests/test_agent_doc_not_an_output.py
+# now holds this set to the runner's _agent_doc_path for every base, so the next one cannot be missed.
+_OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md"}
 
 
 def _is_internal_output(name: str) -> bool:
@@ -15444,7 +15447,10 @@ async def _resolve_uploads(files_in: list[dict], org: str) -> None:
 # resolves by extracting from the checkpoint. One id scheme, one download URL, everything reachable.
 _WS_HIDE_PREFIXES = (".git/", ".harness/", ".claude/", ".codex/", "tmp/",
                      "node_modules/", "__pycache__/", ".venv/", "venv/", ".cache/", ".next/")
-_WS_HIDE_NAMES = {".gitignore", "AGENTS.md", "CLAUDE.md"}
+# The files the runner writes for the agent are hidden here as they are from a turn's outputs: the same
+# set, so the workspace view never shows an instruction file the output list hides (QWEN.md and
+# GEMINI.md were shown here while hidden there).
+_WS_HIDE_NAMES = {".gitignore", *_OUTPUT_EXCLUDE_NAMES}
 
 
 def _ws_path_allowed(path: str) -> bool:
