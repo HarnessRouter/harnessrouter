@@ -137,8 +137,8 @@ const results = {};
 // would have broken the fixture's MCP half for this dimension's own reason rather than the base's —
 // vibe's run_typescript lesson in a third spelling.
 // jiuwenswarm also has the narrowest spare set of any base here, and not by choice: on workswarm
-// 0.2.10 (as on 0.2.8) the runtime's own tool allowlist cannot be installed beside an MCP server (its ability list
-// holds the server configs and the wrapper reads `.name` off them), so the ONLY tool this harness
+// 0.2.10 (as on 0.2.8) the runtime's own tool allowlist cannot be installed beside an MCP server
+// (its ability list holds the server configs and the wrapper reads `.name` off them), so the ONLY tool this harness
 // can withhold while this dimension's server is declared is `fetch_webpage`, through the config.
 // Anything else switched off here comes back as the product's own refusal — correctly, since the
 // alternative would be reporting a tool as off while it is callable — and the row then measures that

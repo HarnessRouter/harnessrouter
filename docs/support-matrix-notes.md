@@ -6,7 +6,70 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
-## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.8), its columns and its dimensions
+## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.10; first measured on 0.2.8), its columns and its dimensions
+
+**Superseded by the 0.44.0 columns.** Every column, count and table in this section below the
+0.2.10 part was measured on workswarm 0.2.8, on a build of 2026-11-18. The release that ships this
+base pins 0.2.10 and re-measures each column on its own build; those runs replace this base's rows
+in [support-matrix.md](support-matrix.md) and `support-matrix-results.json`. What follows the 0.2.10
+part stays as the record of what 0.2.8 measured and of why the runner is shaped as it is.
+
+### workswarm 0.2.10 (2026-12-07): what the bump changed
+
+Measured through this branch's own builder, the runner's relay and the real CLI from the installed
+lock (the image's Python 3.12, amd64), against a recording stand-in for the provider: every request
+the CLI sent was kept, so a tool list or a call count below is read off the wire, not off the docs.
+
+- **The lock.** 262 distributions and 2.1 GB installed (0.2.8: 244 and 1.9 GB); openjiuwen 0.1.20 to
+  0.1.22, and new beside it JiuwenMemory, openjiuwen-computeruse, -e2a, -agent-gateway,
+  -runtime-foundation and -security. One of them, jieba 0.42.1 (MIT, through JiuwenMemory), is
+  published as an sdist only, so the installer builds it from its hashed archive with the hashed
+  setuptools of `build.lock.txt` (`install_locked_venv … jieba`).
+- **Unchanged, and checked:** the machine protocol (schema 0.1, revision 1, a superset of the
+  features the runner needs), the session store (`agent/sessions/<id>/metadata.json`), the skills
+  root, `JIUWENSWARM.md` reaching the system prompt, the template's `${API_BASE}`/`${MODEL_NAME}`
+  placeholders (no key on disk), and a resumed turn carrying the earlier messages.
+- **Both MCP crashes are still there.** `agent.tools` beside a declared server, and `max_turns`
+  beside one, each end the run with `'McpServerConfig' object has no attribute 'name'` before the
+  first model call (`tool_allowlist.py`'s `limited_list`, `interface_deep.py:14466`). Both guards
+  stay.
+- **Fixed here: the allowlist is sent on every turn that can carry it.** A run with no `agent.tools`
+  declares 21 tools: this base's fourteen, `ask_user` and the six `subagent_*`. The runtime means to
+  hide `ask_user` from a client that cannot answer it, and does not. So the runner now sends the
+  fourteen-name allowlist on every turn without an MCP server, not only when a tool is switched off,
+  and the wire holds exactly those fourteen.
+- **Fixed here: no second model call per turn.** 0.2.10 ends every turn with a next-message
+  suggestion: the whole context again (a 33,652-character system prompt and every tool) to fill a
+  composer chip this product never shows, on by default. A one-reply turn made two requests. The
+  config the runner writes sets `recommendation.prompt_enabled: false` (and `topic_enabled`), and the
+  same turn makes one.
+- **Fixed here: an `ask_user` call says what happened.** On an MCP turn, where the allowlist cannot
+  go, a call to `ask_user` raises a permission prompt the machine path auto-denies
+  (`chat.ask_user_question`, then `interaction.auto_denied`), and the run ends `RUNTIME_FAILED:
+  Runtime operation failed.`. The turn now fails with "the agent stopped to ask a question mid-turn,
+  which a one-shot run cannot answer". A prompt for another tool's approval, after which the run can
+  still finish, is kept only as the reason for a run that then fails. The agent's instruction also
+  tells it never to ask.
+
+| stand-in turn on 0.2.10 | what the wire and the record showed |
+|---|---|
+| nothing switched off, no server | 14 tools, no `ask_user`, no `subagent_*`; one request; the answer |
+| the same session resumed | the earlier user and assistant messages in the request; one request |
+| `fetch_webpage` off, a skill, a turn budget | 13 tools; the skill named in the request; its script run through `bash` wrote `stamp.txt` |
+| a stdio server, `fetch_webpage` off, a budget asked | `fetch_webpage` withheld in the config; the budget left off; the server's tool reached through `tool_search` and `tool_call` and run |
+| a stdio server, `bash` off | refused before the run, naming `bash` and the reason |
+| a stdio server, `ask_user` called | failed with the sentence above, not "Runtime operation failed" |
+
+Two captures of 0.2.10 streams are fixtures beside the 0.2.8 one
+(`runner/tests/fixtures/batch5/jiuwenswarm-0.2.10-*.ndjson`), replayed through the normaliser.
+
+**Not fixable from here, and worth an upstream issue each:** the two `.name` walks over an ability list
+that holds `McpServerConfig`; `ask_user` declared on a non-interactive machine run; and the user
+message's timestamp, which the machine path always renders in `Asia/Shanghai` (`user_turn.py`
+`_resolve_timezone` takes a zone only from request metadata, and `--run-json` has no field for it),
+so the model reads the right instant under a zone the person may not be in. The repository's
+`docs/assets/images/logo.svg` also names a mask it does not define, which is why the console's mark is
+the browser extension's `icon-128.png` instead.
 
 **Where the six-step order stands** (the order itself is in
 [harness-verification.md](harness-verification.md)): step 1 the Vercel column, 58 pairs / 290 of 290;
@@ -214,7 +277,7 @@ charge", while the column's own pass rule requires the stop row the vendor's met
 (`unit: browser.usd`). A run on that path would therefore record a refusal about this rig. What the
 column would have asked of THIS base — whether its MCP client will talk to a server on a loopback
 address, the class that left nanobot with no browser at all — is already answered twice above: the
-custom-harness turn's own config carried the gateway's broker at `http://127.0.0.1:34913/…` and the
+custom-harness turn's own config carried the gateway's broker at `http://127.0.0.1:<port>/…` and the
 server's tool was called through it, and the captured fixture in the runner's tests is a turn that
 answered from a loopback server. What is unmeasured is the browser plane itself on this base.
 
