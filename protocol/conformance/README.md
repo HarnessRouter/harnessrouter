@@ -106,7 +106,8 @@ A few of them are worth calling out, because they catch things a schema check ne
   count it was sent, and references the id from a task.
 - **P-02/P-06** — a plugin package is derived, not copied, and a harness exports as a package
   that installs again. P-02 fails a server whose own `mcpServers` absorb a plugin's servers, the
-  mistake that makes every read-then-write install them twice; P-06 fails an export that carries
+  mistake that makes every read-then-write install them twice (an entry the server wrote there
+  itself, such as an MCP server it hosts, is not the plugin's and is not counted); P-06 fails an export that carries
   the operator's credentials, and one that omits them without saying so. Both series skip, never
   fail, on a server that reports the `plugins` capability false, because the chapter is optional.
 - **P-11** — the one plugin check that runs a task. It installs a plugin whose only server is the

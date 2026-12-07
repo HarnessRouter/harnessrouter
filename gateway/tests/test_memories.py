@@ -289,6 +289,49 @@ def test_observe_attributes_requires_an_object_before_files_are_settled(people, 
     assert settled is False and provider.mem[tree["acme"]] == before
 
 
+def test_observe_keeps_when_an_episode_happened(people, tree):
+    ada, _ = people
+    happened = "2023-05-08T13:56:00Z"
+    records = ada.post(f"/v1/memories/{tree['acme']}/observe", json={"episodes": [
+        {"content": "This happened in May 2023.", "time": {"valid_from": happened, "valid_to": "2023-05-09"}},
+        {"content": "This happened on a date.", "time": {"valid_from": "2023-05-08"}},
+        {"content": "This happened on the earliest date.", "time": {"valid_from": "0001-01-01"}},
+        {"content": "This happened at the latest time.", "time": {"valid_from": "9999-12-31T23:59:59Z"}},
+        {"content": "This episode has no supplied time."},
+    ]}).json()["data"]
+    assert records[0]["time"]["valid_from"] == happened
+    assert records[0]["time"]["valid_to"] is None
+    assert records[1]["time"]["valid_from"] == "2023-05-08"
+    assert records[2]["time"]["valid_from"] == "0001-01-01"
+    assert records[3]["time"]["valid_from"] == "9999-12-31T23:59:59Z"
+    assert records[4]["time"]["valid_from"] is None
+
+
+@pytest.mark.parametrize("bad", [
+    "2023", 5, [1], {"valid_from": True}, {"valid_from": [1]}, {"valid_from": 5},
+    {"valid_from": "last spring"},
+])
+def test_observe_time_requires_dates_before_files_are_settled(people, tree, monkeypatch, bad):
+    ada, _ = people
+    provider = memory_plane.PROVIDERS["fixture"]
+    before = list(provider.mem[tree["acme"]])
+    settled = False
+
+    async def settle(*_args, **_kwargs):
+        nonlocal settled
+        settled = True
+        raise AssertionError("invalid episode time reached file settling")
+
+    monkeypatch.setattr(memory_plane, "settle_files", settle)
+    r = ada.post(f"/v1/memories/{tree['acme']}/observe",
+                 json={"episodes": [{"content": "must not be kept", "time": bad}]})
+    assert r.status_code == 422 and _code(r) == "memory_invalid"
+    assert r.json()["error"]["param"] == "episodes"
+    if isinstance(bad, dict):
+        assert r.json()["error"]["message"] == "Each episode's `time.valid_from` is an ISO 8601 date or time."
+    assert settled is False and provider.mem[tree["acme"]] == before
+
+
 @pytest.mark.parametrize("bad", ["fact", 3, ["fact", 3]])
 def test_recall_types_requires_a_list_of_strings_before_reaching_the_tree(people, tree, monkeypatch, bad):
     ada, _ = people

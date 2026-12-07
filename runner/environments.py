@@ -434,6 +434,21 @@ def _missing_dirs(src: pathlib.Path, p: pathlib.Path) -> int:
     return n
 
 
+def _refuse_file_conflict(src: pathlib.Path, p: pathlib.Path, target: pathlib.Path) -> None:
+    """Make a file blocking mkdir a 400 instead of an OSError becoming a 500."""
+    root = src.resolve()
+    q = p
+    while q != root and not os.path.lexists(q):
+        q = q.parent
+    if q != root and not q.is_dir():
+        conflict = q.relative_to(root)
+        target_rel = target.relative_to(root)
+        detail = f"a file is at `{conflict}`"
+        if conflict != target_rel:
+            detail += f", so `{target_rel}` cannot be made"
+        raise HTTPException(400, detail)
+
+
 def read_file(env_id: str, rel: str) -> tuple[bytes, str]:
     p = _safe_rel(source_dir(env_id), rel)
     if not p.is_file():
@@ -448,6 +463,7 @@ def write_file(env_id: str, rel: str, data: bytes) -> dict:
         p = _safe_rel(src, rel)
         if p.is_dir():
             raise HTTPException(409, "a directory is at that path")
+        _refuse_file_conflict(src, p.parent, p)
         before = _source_usage(src)
         try:
             ost = os.lstat(p)
@@ -474,6 +490,7 @@ def make_dir(env_id: str, rel: str) -> dict:
         src = _source(env_id)
         key = str(src)
         p = _safe_rel(src, rel)
+        _refuse_file_conflict(src, p, p)
         before = _source_usage(src)
         after = (before[0] + _missing_dirs(src, p), before[1])
         _check_quota(before, after)
