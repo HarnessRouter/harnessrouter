@@ -1010,6 +1010,24 @@ def p01(ctx):
     return f"plugin_schemas={schemas}"
 
 
+def _absorbed(got: dict, pl: dict) -> tuple[list, list]:
+    """The plugin's own servers and skills that the harness's direct fields carry: an entry with a
+    plugin component's name, or a server at a plugin server's address.
+
+    An entry that is not the plugin's is not counted. A server may write to a harness's own fields
+    itself (an MCP server it hosts and attaches when the harness is made, say), and that is not a
+    plugin copied: sent back by a client it is the same one entry, and it does not go when the
+    plugin is uninstalled because it never came with it."""
+    theirs = [s for s in pl.get("mcpServers") or [] if isinstance(s, dict)]
+    names = {s.get("name") for s in theirs} - {None, ""}
+    urls = {s.get("url") for s in theirs} - {None, ""}
+    servers = [s for s in got.get("mcpServers") or []
+               if isinstance(s, dict) and (s.get("name") in names or s.get("url") in urls)]
+    skill_names = {s.get("name") for s in pl.get("skills") or [] if isinstance(s, dict)} - {None, ""}
+    skills = [s for s in got.get("skills") or [] if isinstance(s, dict) and s.get("name") in skill_names]
+    return servers, skills
+
+
 @check("P-02", "A plugin package round-trips, and is derived rather than copied", "full",
        f"{SPEC}/plugins.md#2-the-plugin-object")
 def p02(ctx):
@@ -1038,10 +1056,12 @@ def p02(ctx):
         f"skills derived from skills/ are {pl.get('skills')}, expected conformance-skill")
     assert isinstance(pl.get("skipped"), list) and not pl["skipped"], (
         f"skipped must be present and empty for a clean package, got {pl.get('skipped')!r}")
-    # The compatibility rule: the direct fields report what was written to them, and nothing was.
-    assert not got.get("mcpServers") and not got.get("skills"), (
-        f"the harness's own mcpServers/skills absorbed the plugin's ({got.get('mcpServers')}, "
-        f"{got.get('skills')}). A client that PUTs back what it read would then install them twice, "
+    # The compatibility rule: the direct fields report what was written to them, and no component of
+    # the plugin was. What the server itself wrote there is not the plugin's (_absorbed).
+    own_servers, own_skills = _absorbed(got, pl)
+    assert not own_servers and not own_skills, (
+        f"the harness's own mcpServers/skills absorbed the plugin's ({own_servers}, "
+        f"{own_skills}). A client that PUTs back what it read would then install them twice, "
         "and uninstalling the plugin would leave them behind.")
     paths = _plugin_files(ctx, h["id"], "uhp-conformance-plugin")
     assert paths == _PLUGIN_PATHS, (
@@ -1101,7 +1121,7 @@ def p05(ctx):
     h = _managed_harness(ctx, plugins=[{"files": _plugin_files_of(ctx)}])
     hid = h["id"]
     got = ctx.client.get(f"/v1/harnesses/{hid}").json or {}
-    if got.get("mcpServers") or got.get("skills"):
+    if any(_absorbed(got, next((p for p in got.get("plugins") or [] if isinstance(p, dict)), {}))):
         raise Skip("the harness's own mcpServers/skills carry the plugin's components, which P-02 "
                    "reports; a round trip on top of that cannot be measured separately")
     if _plugin_files(ctx, hid, "uhp-conformance-plugin") != _PLUGIN_PATHS:

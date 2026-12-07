@@ -51,11 +51,13 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _run_series(defect: str) -> dict[str, Outcome]:
-    """Every P- check against a stub carrying `defect`, in registration order."""
+def _run_series(defect: str, own_entry: bool = False) -> dict[str, Outcome]:
+    """Every P- check against a stub carrying `defect`, in registration order. `own_entry`: the stub
+    also attaches an MCP server of its own to every harness it makes, which is not a defect."""
     port = _free_port()
     srv = subprocess.Popen([sys.executable, str(STUB)],
-                           env={"DEFECT": defect, "PORT": str(port), "PATH": "/usr/bin:/bin"},
+                           env={"DEFECT": defect, "PORT": str(port), "PATH": "/usr/bin:/bin",
+                                "OWN_ENTRY": "1" if own_entry else ""},
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.time() + 10
@@ -104,6 +106,40 @@ def test_no_check_errors_on_any_defect():
     for defect in ["none", *CAUGHT_BY]:
         out = _run_series(defect)
         assert Outcome.ERROR not in out.values(), f"{defect}: {out}"
+
+
+def test_a_server_that_attaches_a_server_of_its_own_passes_every_check():
+    """A harness's own mcpServers may hold an entry the server wrote itself (an MCP server it hosts,
+    attached when the harness is made). That is not a plugin's component copied, so P-02 passes and
+    P-05 measures its round trip instead of skipping."""
+    out = _run_series("none", own_entry=True)
+    assert all(o is Outcome.PASS for o in out.values()), out
+
+
+@pytest.mark.parametrize("defect,expected", sorted(CAUGHT_BY.items()))
+def test_each_defect_is_still_caught_beside_a_server_of_its_own(defect, expected):
+    """The server's own entry hides nothing: every defect is caught by its own check and by no other,
+    the plugin's servers copied into the direct fields (P-02) among them."""
+    out = _run_series(defect, own_entry=True)
+    assert out[expected] is Outcome.FAIL, f"{defect!r} was not caught by {expected}: {out}"
+    assert not [i for i, o in out.items() if o is Outcome.FAIL and i != expected], out
+    assert Outcome.ERROR not in out.values(), out
+
+
+def test_a_plugins_server_copied_under_another_name_is_still_absorbed():
+    """Absorbed is by name or by address: a copy the server renamed is the plugin's server all the same."""
+    from uhp_conformance.checks import _absorbed
+    pl = {"mcpServers": [{"name": "a", "url": "https://mcp.example/a"}, {"name": "b", "command": "./b"}],
+          "skills": [{"name": "s"}]}
+    hosted = {"id": "mcp.hosted", "name": "hosted", "url": "https://server.example/hosted/mcp"}
+    assert _absorbed({"mcpServers": [hosted], "skills": [{"name": "its-own"}]}, pl) == ([], [])
+    # the plugin's `b` is a process and has no address: an entry with no address is not it for that alone
+    assert _absorbed({"mcpServers": [{"name": "its-own-process", "command": "./c"}]}, pl) == ([], [])
+    renamed = {"name": "plugin-a", "url": "https://mcp.example/a"}
+    assert _absorbed({"mcpServers": [hosted, renamed, {"name": "b", "url": "https://x.example"}],
+                      "skills": [{"name": "s"}]}, pl) == (
+        [renamed, {"name": "b", "url": "https://x.example"}], [{"name": "s"}])
+    assert _absorbed({}, {}) == ([], [])
 
 
 def test_a_server_without_the_capability_skips_the_series():

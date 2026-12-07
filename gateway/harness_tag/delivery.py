@@ -7,6 +7,7 @@ module knows no channel; adapters depend on it, never the other way.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 RATE_LIMITED = "rate_limited"   # wait retry_after, then the same call may go
@@ -38,24 +39,78 @@ def _cut(text: str, limit: int, measure: Callable[[str], int]) -> int:
     return n
 
 
+def _split_at(text: str, limit: int, measure: Callable[[str], int]) -> int:
+    """Where to end a part: a blank line in its second half, else a line break, else a space, else hard."""
+    n = _cut(text, limit, measure)
+    head = text[:n]
+    at = max(head.rfind("\n\n"), -1)
+    if at < n // 2:
+        at = head.rfind("\n")
+    if at < n // 2:
+        at = head.rfind(" ")
+    return n if at <= 0 else at
+
+
+# ``` read in order: two on one line are inline code; one with no other ``` on its line opens a block, which the
+# next ``` closes (group 1 is its opening line). A ``` that nothing closes is split like any other text.
+_TICKS = re.compile(r"```[^\n]*?```|(```[^`\n]*)\n.*?```", re.S)
+_CLOSE = "\n```"
+
+
+def _skip_space(text: str, pos: int) -> int:
+    return len(text) - len(text[pos:].lstrip())
+
+
 def chunk(text: str, limit: int, measure: Callable[[str], int] = len) -> list[str]:
     """Split a reply into messages of at most `limit`, as the platform counts (`measure`): at a blank line
-    if one fits, else a line break, else a space, else hard."""
+    if one fits, else a line break, else a space, else hard. A code block cut in two is closed at the end of
+    one message and opened again, indentation kept, at the start of the next."""
     text = (text or "").strip()
+    # found once, in the whole reply: a ``` that a cut moves to the start of a message does not open a block
+    blocks = [(m.start(), m.end(), m.group(1).strip()) for m in _TICKS.finditer(text) if m.group(1)]
     out: list[str] = []
-    while text:
-        if measure(text) <= limit:
-            out.append(text)
+    pos, reopen = 0, ""            # how far into the reply, and the opening line to repeat inside a block
+
+    def block_at(at: int) -> tuple[str, int]:
+        """The opening line of the block a cut at `at` falls inside, and where it starts; ('', 0) when none."""
+        cut = pos + at - len(reopen)
+        for start, end, fence in blocks:
+            if start < cut <= end - 3:
+                return fence, max(start - pos + len(reopen), 0)
+        return "", 0
+
+    while pos < len(text):
+        rest = reopen + text[pos:]
+        if measure(rest) <= limit:
+            out.append(rest)
             break
-        n = _cut(text, limit, measure)
-        head = text[:n]
-        at = max(head.rfind("\n\n"), -1)
-        if at < n // 2:
-            at = head.rfind("\n")
-        if at < n // 2:
-            at = head.rfind(" ")
-        if at <= 0:
-            at = n
-        out.append(text[:at].rstrip())
-        text = text[at:].lstrip()
+        room = limit - measure(_CLOSE)                   # what a part that must close a block can hold
+        at = _split_at(rest, limit, measure)
+        fence, start = block_at(at)
+        if fence:
+            at = _split_at(rest, room, measure)
+            fence, start = block_at(at)
+        if fence and not rest[start:at].strip().removeprefix(fence).strip():
+            # none of its code would go with it: cut before the block, or through its long first line
+            at = start or _cut(rest, room, measure)
+            fence, start = block_at(at)
+        if at <= len(reopen):                            # no room for any code after the repeated opening line
+            reopen = ""
+            continue
+        if at <= len(fence) + 1:                         # a part that would be its opening line alone
+            fence = ""
+        head = rest[:at].rstrip()
+        pos += at - len(reopen)
+        reopen = ""
+        if fence:
+            head += _CLOSE
+            while text.startswith("\n", pos):            # a line of code keeps its indentation
+                pos += 1
+            if text.startswith("```", _skip_space(text, pos)):     # cut just before its own close
+                pos = _skip_space(text, _skip_space(text, pos) + 3)
+            else:
+                reopen = fence + "\n"
+        else:
+            pos = _skip_space(text, pos)
+        out.append(head)
     return [c for c in out if c]
