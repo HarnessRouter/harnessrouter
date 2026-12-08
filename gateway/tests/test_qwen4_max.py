@@ -20,11 +20,11 @@ APP_PY = Path(__file__).resolve().parents[1] / "app.py"
 DEFAULTS = {
     "codex": "gpt-6.1-sol", "claude": "claude-sonnet-5.5", "hermes": "gpt-6.1-sol", "dsh": "deepseek-v4-pro",
     "opencode": "gpt-6.1-sol", "aider": "gpt-6.1-sol", "kimi": "kimi-k3", "minimax": "minimax-m3",
-    "grok": "grok-4.6", "openhands": "gpt-5.4", "cheetahclaws": "gpt-5.4", "agentzero": "gpt-6.1-sol",
-    "qwen": "qwen3.7-max", "cline": "gpt-5.4", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
+    "grok": "grok-4.6", "openhands": "claude-sonnet-5.5", "cheetahclaws": "claude-sonnet-5.5", "agentzero": "gpt-6.1-sol",
+    "qwen": "qwen3.7-max", "cline": "claude-sonnet-5.5", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
-    "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
-    "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
+    "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
+    "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
     # zcode and jiuwenswarm (0.44.0): claude-sonnet-5.5, measured (never gpt-5.4)

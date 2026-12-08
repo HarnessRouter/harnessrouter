@@ -1293,7 +1293,7 @@ OPENCODE_DEFAULT_MODEL = os.environ.get("OPENCODE_DEFAULT_MODEL", "gpt-6.1-sol")
 KILO_DEFAULT_MODEL = os.environ.get("KILO_DEFAULT_MODEL", "gpt-6.1-sol")
 QWEN_DEFAULT_MODEL = os.environ.get("QWEN_DEFAULT_MODEL", "qwen3.7-max")
 GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_DEFAULT_MODEL", "gemini-3.8-flash")
-CLINE_DEFAULT_MODEL = os.environ.get("CLINE_DEFAULT_MODEL", "gpt-5.4")
+CLINE_DEFAULT_MODEL = os.environ.get("CLINE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 DSH_DEFAULT_MODEL = os.environ.get("DSH_DEFAULT_MODEL", "deepseek-v4-pro")
 OMP_DEFAULT_MODEL = os.environ.get("OMP_DEFAULT_MODEL", "gpt-6.1-sol")
 GOOSE_DEFAULT_MODEL = os.environ.get("GOOSE_DEFAULT_MODEL", "gpt-6.1-sol")
@@ -1302,16 +1302,16 @@ KIMI_DEFAULT_MODEL = os.environ.get("KIMI_DEFAULT_MODEL", "kimi-k3")
 MINIMAX_DEFAULT_MODEL = os.environ.get("MINIMAX_DEFAULT_MODEL", "minimax-m3")
 GROK_DEFAULT_MODEL = os.environ.get("GROK_DEFAULT_MODEL", "grok-4.6")
 AIDER_DEFAULT_MODEL = os.environ.get("AIDER_DEFAULT_MODEL", "gpt-6.1-sol")
-OPENHANDS_DEFAULT_MODEL = os.environ.get("OPENHANDS_DEFAULT_MODEL", "gpt-5.4")
-CHEETAHCLAWS_DEFAULT_MODEL = os.environ.get("CHEETAHCLAWS_DEFAULT_MODEL", "gpt-5.4")
+OPENHANDS_DEFAULT_MODEL = os.environ.get("OPENHANDS_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+CHEETAHCLAWS_DEFAULT_MODEL = os.environ.get("CHEETAHCLAWS_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 AGENTZERO_DEFAULT_MODEL = os.environ.get("AGENTZERO_DEFAULT_MODEL", "gpt-6.1-sol")
 # MiMo Code is an opencode fork (its repo root package.json is still literally "opencode"), so it
 # shares opencode's default for the same reason: multi-family through one connection.
 MIMO_DEFAULT_MODEL = os.environ.get("MIMO_DEFAULT_MODEL", "gpt-6.1-sol")
-JCODE_DEFAULT_MODEL = os.environ.get("JCODE_DEFAULT_MODEL", "gpt-5.4")
-OPENSQUILLA_DEFAULT_MODEL = os.environ.get("OPENSQUILLA_DEFAULT_MODEL", "gpt-5.4")
-NANOBOT_DEFAULT_MODEL = os.environ.get("NANOBOT_DEFAULT_MODEL", "gpt-5.4")
-ZEROCLAW_DEFAULT_MODEL = os.environ.get("ZEROCLAW_DEFAULT_MODEL", "gpt-5.4")
+JCODE_DEFAULT_MODEL = os.environ.get("JCODE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+OPENSQUILLA_DEFAULT_MODEL = os.environ.get("OPENSQUILLA_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+NANOBOT_DEFAULT_MODEL = os.environ.get("NANOBOT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+ZEROCLAW_DEFAULT_MODEL = os.environ.get("ZEROCLAW_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 CODEX_REASONING_EFFORT = os.environ.get("CODEX_REASONING_EFFORT", "medium")
 # The window Codex plans compaction against. Its own catalog says 272k for every gpt-5.x; a larger
 # number here made it compact late and let a long thread overflow the real window first.
@@ -14959,7 +14959,7 @@ _agentzero_to_claude.eof = _agentzero_eof   # type: ignore[attr-defined]
 #     against a tool the base really has.
 VIBE_PROVIDERS = {"anthropic", "openai", "azure", "openai-api", "tokenrouter"}
 VIBE_BIN = os.environ.get("HR_VIBE_BIN", "/data/agent-tools/vibe-venv/bin/vibe")
-VIBE_DEFAULT_MODEL = os.environ.get("VIBE_DEFAULT_MODEL", "gpt-5.4")
+VIBE_DEFAULT_MODEL = os.environ.get("VIBE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 # The provider and profile names inside the config this builder writes. Both are ours: VIBE_HOME is
 # per session and lives under .harness/, so nothing here can collide with a user's own file.
 _VIBE_PROVIDER = "harness"
@@ -15371,7 +15371,7 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
 #     asks for it up front rather than paying the first failure on every gemini turn.
 DOCKER_AGENT_PROVIDERS = {"anthropic", "openai", "azure", "openai-api", "tokenrouter"}
 DOCKER_AGENT_BIN = os.environ.get("HR_DOCKER_AGENT_BIN", "/data/agent-tools/bin/docker-agent")
-DOCKER_AGENT_DEFAULT_MODEL = os.environ.get("DOCKER_AGENT_DEFAULT_MODEL", "gpt-5.4")
+DOCKER_AGENT_DEFAULT_MODEL = os.environ.get("DOCKER_AGENT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 _DA_PROVIDER = "harness"
 _DA_AGENT = "root"
 _DA_KEY_ENV = "HR_DOCKER_AGENT_RELAY_KEY"
@@ -15883,7 +15883,7 @@ FAST_AGENT_ACP_BIN = os.environ.get("HR_FAST_AGENT_ACP_BIN",
                                     "/data/agent-tools/fast-agent-venv/bin/fast-agent-acp")
 FAST_AGENT_PYTHON = os.environ.get("HR_FAST_AGENT_PYTHON", "/data/agent-tools/fast-agent-venv/bin/python")
 FAST_AGENT_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fast_agent_driver.py")
-FAST_AGENT_DEFAULT_MODEL = os.environ.get("FAST_AGENT_DEFAULT_MODEL", "gpt-5.4")
+FAST_AGENT_DEFAULT_MODEL = os.environ.get("FAST_AGENT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 # The agent's name inside the session store, which is also the key under
 # `continuation.agents` that carries the model. It is ours: `--name` sets it.
 _FA_AGENT = "harness"

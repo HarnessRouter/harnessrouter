@@ -67,7 +67,15 @@ def test_gpt_6_1_sol_is_the_default_where_gpt_5_4_was_and_it_runs():
     # where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter (2026-10-22; dcode 2026-10-27)
     assert sol == sorted(["codex", "hermes", "pi", "opencode", "kilo", "omp", "goose", "aider", "agentzero", "mimo",
                           "dcode"])
-    # refused it on a common connection (chat/completions with function tools, at any effort), or not offered it
+    # refused it on a common connection (chat/completions with function tools, at any effort), or not offered it:
+    # these default to claude-sonnet-5.5 (they kept gpt-5.4 until 0.44.0; GPT 5.4 is never a default, 2026-12-05)
     for b in ("cline", "cheetahclaws", "jcode", "nanobot", "zeroclaw", "openhands", "opensquilla",
-              "vibe", "docker-agent", "fast-agent"):
-        assert gw._MODEL_CATALOG[b]["default"] == "gpt-5.4", b
+              "vibe", "docker-agent", "fast-agent", "zcode", "jiuwenswarm"):
+        assert gw._MODEL_CATALOG[b]["default"] == gw._CHAT_BASE_DEFAULT == "claude-sonnet-5.5", b
+
+
+def test_no_base_defaults_to_gpt_5_4_of_any_size():
+    """Richard, 2026-12-05: GPT 5.4 is never a default anywhere. A stale default makes the product look old beside
+    the other choices, and the console, the runner and the gateway each carry one."""
+    bad = {b: e["default"] for b, e in gw._MODEL_CATALOG.items() if e["default"].startswith("gpt-5.4")}
+    assert not bad, bad

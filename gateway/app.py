@@ -10233,6 +10233,15 @@ def _map_model(conn: dict, friendly: str) -> str | None:
 # authoritative allowed set for server-side permission validation: a request for a model outside
 # the harness's backend family is NOT run; it is refused with 400 model_not_available before
 # anything starts (_resolve_model_policy).
+# The default of the bases that speak chat/completions to their model (openhands, cheetahclaws, cline, jcode,
+# opensquilla, nanobot, zeroclaw, vibe, docker-agent, fast-agent, and since 0.44.0 zcode and jiuwenswarm). It was
+# gpt-5.4; GPT 5.4 is never a default anywhere (Richard, 2026-12-05). Not the newest Sol: OpenAI, Azure and TokenRouter
+# refuse gpt-6.x-sol with function tools on /v1/chat/completions at any effort (_CHANNEL_REFUSES), and on 0.44.0's two
+# chat bases gpt-6.2-sol answered a skill whose script must run with the line it would print, without running it
+# (2 of 4 and 0 of 4), where claude-sonnet-5.5 ran it 4 of 4. claude-sonnet-5.5 is offered on every one of these bases
+# and measured on each (docs/support-matrix-notes.md, "0.44.0"); it is the claude base's own default.
+_CHAT_BASE_DEFAULT = "claude-sonnet-5.5"
+
 _MODEL_CATALOG: dict[str, dict] = {
     # THE BAR FOR ADDING A MODEL, both halves required:
     #   1. It is a chat model the agent loop can drive — text in, text out, and tool calling.
@@ -10698,7 +10707,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # VERCEL_AI_GATEWAY_API_KEY` on a resumed turn. It was `openai/` until 2026-09-27, which is
     # stripped twice on the way to the wire, so an aggregator's openai/<id> reached TokenRouter bare
     # and was refused; the gpt-6 tokenrouter column found it (runner/server.py, _build_openhands).
-    "openhands": {"default": "gpt-5.4",
+    "openhands": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
                   "models": [
                       "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                       "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
@@ -10717,7 +10726,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # PR that added the base ran its column on a custom OpenAI-format connection only, and the
     # hosted provider columns decide which of these ids stay. The id reaches the provider verbatim
     # (the runner sends `custom/<id>`, and providers.py strips the prefix before the request).
-    "cheetahclaws": {"default": "gpt-5.4",
+    "cheetahclaws": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
                      "models": [
                          "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
                          "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5",
@@ -10772,7 +10781,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # operator whose integration reaches gpt-5.6 via a plain chat/completions aggregator will
     # see every agent turn fail, not an edge case. Same trap class as _TOKENROUTER_NO_CHANNEL:
     # the CHANNEL decides, not the model.
-    "cline": {"default": "gpt-5.4",
+    "cline": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
               "models": ["gpt-5.4", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
                          "gpt-5.5", "gpt-5.4-mini", "gpt-5.2", "claude-opus-5.5", "claude-opus-5",
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
@@ -10945,9 +10954,8 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
            "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm"):
-    # gpt-5.4 by default, but dcode (see _GPT_6_1_DEFAULT below), and zcode and jiuwenswarm (above)
-    _MODEL_CATALOG[_b] = {"default": {"dcode": "gpt-6.1-sol", "zcode": "claude-sonnet-5.5",
-                                      "jiuwenswarm": "claude-sonnet-5.5"}.get(_b, "gpt-5.4"),
+    # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
+    _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
 # Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
 # one model its process suite has run until its live provider column is measured, so it is named in
