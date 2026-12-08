@@ -614,3 +614,7 @@
 #hrui .mgv .sp-explore-bar .mgv-fold{flex:none;background:var(--bg);color:var(--muted)}
 /* with the fold chevron in its bar, the search gives up a little room before the depth wraps under it */
 #hrui .mgv .sp-explore-bar:has(>.mgv-fold) .sbar{min-width:112px;flex-basis:112px}
+/* the save card's memory tile names the memory it got: two of its group's columns, so a long engine name reads whole beside
+   the chevron, and two lines at most where even that is short (the hosted console's, 2026-12-08) */
+#hrui .bs-save .bs-board .bs-grid.bs-g3>.am-cardw,#hrui .bs-save .bs-board .bs-grid.bs-g3>.am-card{grid-column:span 2}
+#hrui .bs-save .bs-board .am-card .bs-x b{white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
