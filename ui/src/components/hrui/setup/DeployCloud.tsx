@@ -29,7 +29,7 @@ export const SIGNIN_MAX_MS = 30 * 60_000;
 
 type Phase = 'idle' | 'signin' | 'deploying';
 
-export function DeployCloud({ id, name }: { id: string; name: string }) {
+export function DeployCloud({ id, name, primary = false }: { id: string; name: string; primary?: boolean }) {
   const [status, setStatus] = useState<CloudStatus | null>(null);
   // the destinations this instance keeps (null while read): known before the click, so the click
   // decides at once whether it deploys or opens the sign-in (a tab opened after a wait is blocked)
@@ -144,7 +144,7 @@ export function DeployCloud({ id, name }: { id: string; name: string }) {
           : `Deploy ${name} to HarnessRouter Cloud.`;
   return (
     <span ref={wrap} className="dc-w">
-      <button type="button" className={`btn small ag-act dc-b${inCloud ? ' on' : ''}`} aria-label={label} title={tip}
+      <button type="button" className={`btn small ag-act dc-b${primary ? ' primary' : ''}${inCloud ? ' on' : ''}`} aria-label={label} title={tip}
         aria-haspopup={inCloud ? 'menu' : undefined} aria-expanded={inCloud ? menu : undefined}
         aria-busy={phase !== 'idle' || undefined} disabled={phase === 'deploying' || targets === null}
         onClick={() => (inCloud && phase === 'idle' ? setMenu(!menu) : deploy())}>
