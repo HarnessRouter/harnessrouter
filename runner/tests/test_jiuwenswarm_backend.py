@@ -638,3 +638,16 @@ def test_an_open_tool_call_is_closed_when_the_turn_ends():
     events = _jiuwenswarm_eof(state, 0)
     assert any(b.get("type") == "tool_result" and b.get("is_error")
                for ev in events for b in ((ev.get("message") or {}).get("content") or []))
+
+
+def test_a_resume_id_that_is_not_a_plain_token_names_no_conversation(tmp_path):
+    """A resume id with a separator or a dot name would lead the store lookup out of the store."""
+    import server as rs
+    store = rs._jiuwenswarm_session_dir(str(tmp_path), "process_cli_1a2b_3c4d")
+    assert store is not None and store.name == "process_cli_1a2b_3c4d"
+    store.mkdir(parents=True)
+    (store / "metadata.json").write_text("{}")
+    assert rs._jiuwenswarm_session_present(str(tmp_path), [], "process_cli_1a2b_3c4d")
+    for bad in ("../x", "..", ".", "a/b", "a\\b", ""):
+        assert rs._jiuwenswarm_session_dir(str(tmp_path), bad) is None, bad
+        assert not rs._jiuwenswarm_session_present(str(tmp_path), [], bad), bad

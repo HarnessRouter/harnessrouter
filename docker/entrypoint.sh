@@ -2290,7 +2290,7 @@ chmod 755 "$INSTALL_CURL_HOME" && chmod 644 "$INSTALL_CURL_HOME/.curlrc"
 try_install() {
   label="$1"; shift
   log="$(mktemp)"
-  if ( install_env_only; export CURL_HOME="$INSTALL_CURL_HOME"; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
+  if ( install_env_only; [ -z "${INSTALL_CURL_HOME:-}" ] || export CURL_HOME="$INSTALL_CURL_HOME"; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
   echo "[harnessrouter] WARN: could not install $label — it will not be available:"
   tail -n 12 "$log" | sed 's/^/[harnessrouter]   /'
   rm -f "$log"

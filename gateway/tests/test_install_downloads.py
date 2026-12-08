@@ -27,5 +27,7 @@ def test_a_stalled_or_unreachable_download_is_abandoned_and_retried():
 def test_every_install_runs_with_it_and_nothing_after_the_installs_does():
     body = EP[EP.index("try_install() {"):EP.index("\n}\n", EP.index("try_install() {"))]
     assert 'export CURL_HOME="$INSTALL_CURL_HOME"' in body
+    # and the function stands alone (scripts/test-install-env.py runs it lifted out, under set -u)
+    assert '"${INSTALL_CURL_HOME:-}"' in body
     # exported only inside the install's subshell: the instance's own requests keep curl's defaults
     assert not re.search(r"^export CURL_HOME", EP, re.M)

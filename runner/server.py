@@ -628,7 +628,12 @@ def _jiuwenswarm_home(cwd: str) -> pathlib.Path:
     return pathlib.Path(cwd) / ".harness" / "jiuwenswarm"
 
 
-def _jiuwenswarm_session_dir(cwd: str, session_id: str) -> pathlib.Path:
+def _jiuwenswarm_session_dir(cwd: str, session_id: str) -> pathlib.Path | None:
+    """The store's folder for one conversation, or None for an id that is not a plain token. The CLI's own
+    ids are (process_cli_<hex>_<hex>); one carrying a separator or naming "." or ".." would lead the lookup
+    out of the store, so it names no conversation at all (the session identifier's own rule, _ws)."""
+    if not session_id or _SID_SAFE.search(session_id) or session_id in (".", ".."):
+        return None
     return _jiuwenswarm_home(cwd) / "agent" / "sessions" / session_id
 
 
@@ -639,7 +644,8 @@ def _jiuwenswarm_session_present(cwd: str, cmd: list[str], session_id: str) -> b
     and writes `metadata.json` beside its history, so the question has an exact answer (the goose
     lesson — `_goose_has_session` once matched the session NAME inside an unrelated path and failed
     a turn that could have continued)."""
-    return bool(session_id) and (_jiuwenswarm_session_dir(cwd, session_id) / "metadata.json").is_file()
+    d = _jiuwenswarm_session_dir(cwd, session_id)
+    return d is not None and (d / "metadata.json").is_file()
 
 
 
