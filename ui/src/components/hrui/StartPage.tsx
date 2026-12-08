@@ -1,45 +1,51 @@
 'use client';
-// Start (docs/uxuidesign/console-79, view `start`: startView, startAsk, startDemo, wayArt, wayPlay):
-// the question, the box that answers it, then the three ways in side by side, each with its brick
-// story. The box is the first way's own door: Continue opens "Set up an agent harness" with what you
-// wrote. A demo task types its sentence into the box, so you see how to put it; Continue then opens
-// it with the harness and model the design pairs with it, and saving makes a real setup like any other.
-// The other two ways open the coding-agent setup guide and the migration guide.
+// Start (docs/uxuidesign/console-79, view `start`), put in the order a person reads it (Vivian, 12-03; ported from the
+// hosted console, PR #421):
+//   1. the question, the one the box answers: "What should your agent do for your users?";
+//   2. the box that answers it, drawn as the chat box people know: the sentence on top, and under it one bar with a
+//      microphone (start/dictate.ts, in browsers that can) and the round arrow that continues. Empty, it types its
+//      examples to itself;
+//   3. the three demo tasks, as buttons right under the box: one types its sentence into the box, so you see how to
+//      put it; Continue then opens it with the harness and model the design pairs with it, and saving makes a real
+//      setup like any other. For a picked demo, the stack it is built on is assembled inside the box, to the right of
+//      the sentence (start/Assembled);
+//   4. the two ways that start from the person's own code, side by side: the coding-agent setup guide and the
+//      migration guide (start/Handoff). Each leads with the API key and the guide it gets.
+// The box is the first way ("Start in HarnessRouter"), so that way has no card of its own. Continue (the arrow) opens
+// "Set up an agent harness" with what you wrote. This edition has no first-run tour and no demo video, and its
+// examples are only the box's own.
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { useBases, useModelCatalog } from '@/lib/harness';
-import { wayPic, type Way } from './start/art';
 import { DEMOS, baseName, demoOf, demoPick } from './start/demos';
 import { Handoff, type HandKind } from './start/Handoff';
+import { AssembledPanel, AssembledStrip, lastStep, useAssembly, type Added } from './start/Assembled';
+import { loadRecording } from './start/replay';
+import { DICTATION_NOTE, useDictation } from './start/dictate';
 import { NewSetup, type NewSetupPre } from './NewSetup';
-import { useHtml } from './Markup';
 
 const PLAY = <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor" /></svg>;
-// the stories play once, on the first Start of this tab (the design's stPlayedAt)
-let playedAt = 0;
-// a hover replays a way's story, at most once every 2.6 s
-const lastPlay = new WeakMap<Element, number>();
-
-function Pic({ kind, play }: { kind: Way; play: boolean }) {
-  const [svg] = useState(() => wayPic(kind, play));
-  const html = useHtml(svg);
-  return <span className="sg-art" aria-hidden="true" dangerouslySetInnerHTML={html} />;
-}
-
-function replay(e: MouseEvent<HTMLElement>) {
-  const a = e.currentTarget.querySelector<SVGSVGElement>('.wa');
-  const now = Date.now();
-  if (!a || now - (lastPlay.get(a) || 0) < 2600) return;
-  lastPlay.set(a, now);
-  a.style.setProperty('--wd', '0');
-  a.classList.remove('play');
-  void a.getBoundingClientRect();
-  a.classList.add('play');
-}
-
+// the box's own button: the arrow a chat box sends with (its name is still Continue)
+const UP = <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+// What the empty box types to itself, one after another, to show how a job is put: the box's own example, then
+// two of the setup sheet's (NewSetup's NW_SAMPLES). Example sentences only, never a value read from anywhere.
+// Five, one at a time in the box, so the range costs the page no room (Vivian, 12-04: people need to see what they
+// could build, voice agents among it, without the page filling up). They are kinds the three demo tasks under the
+// box do not show: mail, a phone call, research, a document, a listing.
+const SAMPLES = [
+  'Answer support emails: look up the order, then draft a reply in our tone.',
+  'Voice agent: take a call about a repair, ask what is wrong, then send a quote.',
+  'Research a question and cite every statement to its source.',
+  'Review a contract and flag the risky clauses.',
+  'Write a product listing for each marketplace from one photo.',
+];
+// the voice button: a microphone, and the square that stops it while it listens
+const MIC = <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" /><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2" /></svg>;
+const STOP = <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" /></svg>;
+const PH = (t: string) => `e.g. ${t}`;
+const TYPE_MS = 34, ERASE_MS = 14, HOLD_MS = 2200, GAP_MS = 420;
 export function StartPage() {
   const bases = useBases();
   const catalog = useModelCatalog();
-  const [play] = useState(() => { if (!playedAt) playedAt = Date.now(); return Date.now() - playedAt < 400; });
   const [ask, setAsk] = useState('');
   const [typingDemo, setTypingDemo] = useState<number | null>(null);
   const [pulse, setPulse] = useState(false);
@@ -63,21 +69,47 @@ export function StartPage() {
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
   }, [typingDemo]);
 
+  // The empty box types its examples as its placeholder, one after another (Vivian, 12-03). Written straight to
+  // the element, so the page is not drawn again for every letter; the placeholder in the markup is the first
+  // example whole, which is what reduced motion, and a box with the cursor in it, keep. It stops while there is
+  // text, while a demo is typing, and while the cursor is in the box.
+  const [focused, setFocused] = useState(false);
+  // speaking into the box: what is heard is written after what the box already held
+  const voice = useDictation((t) => { typeTok.current++; setTypingDemo(null); setPulse(false); setAsk(t); });
+  const idle = !ask && typingDemo == null && !focused && !voice.on;
+  const sample = useRef(0);
+  useEffect(() => {
+    const el = ta.current;
+    if (!el) return;
+    if (!idle || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { el.placeholder = PH(SAMPLES[sample.current]); return; }
+    let timer: ReturnType<typeof setTimeout>;
+    let n = 0;
+    const type = () => {
+      const txt = SAMPLES[sample.current];
+      n = Math.min(txt.length, n + 1);
+      el.placeholder = PH(txt.slice(0, n));
+      timer = setTimeout(n < txt.length ? type : erase, n < txt.length ? TYPE_MS : HOLD_MS);
+    };
+    const erase = () => {
+      n = Math.max(0, n - 2);
+      el.placeholder = PH(SAMPLES[sample.current].slice(0, n));
+      if (n > 0) { timer = setTimeout(erase, ERASE_MS); return; }
+      sample.current = (sample.current + 1) % SAMPLES.length;
+      timer = setTimeout(type, GAP_MS);
+    };
+    // the first example is already there whole: it stays a moment, then the typing begins
+    n = SAMPLES[sample.current].length;
+    timer = setTimeout(erase, HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [idle]);
+
   // the box grows with what is written, up to a point
   useEffect(() => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 240) + 'px'; } }, [ask]);
 
-  // the first way starts in the box above it: a click on its card (not on a demo task) puts the cursor there, at the end of
-  // anything already written (Richard, 10-21: the card did nothing when clicked)
-  const focusAsk = () => {
-    const el = ta.current;
-    if (!el) return;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
-    box.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  };
   const startAsk = () => {
     const v = ask.trim();
     if (!v) return;
+    voice.stop();
     typeTok.current++;
     const di = demoOf(v);
     setNw(di >= 0 ? { demo: di } : { job: v });
@@ -85,6 +117,7 @@ export function StartPage() {
 
   // a demo writes its sentence into the box, as if someone were typing it; reduced motion gets it at once
   const startDemo = (i: number) => {
+    voice.stop();
     const txt = DEMOS[i].instr, tok = ++typeTok.current;
     setTypingDemo(i); setPulse(false);
     const bx = box.current;
@@ -107,6 +140,32 @@ export function StartPage() {
   };
 
   const onDemo = typingDemo ?? demoOf(ask);
+  // "Your agent is assembled": a picked demo's stack is put together inside the box, to the right of its sentence
+  // (one line in the box's bar where the box is narrow; start/Assembled). Drawn only when the server's list is in
+  // and this account can run the demo's own agent harness and model.
+  const asm = (() => {
+    if (onDemo < 0 || !catalog) return null;
+    const p = demoPick(onDemo, bases);
+    return p.base && p.model ? { harness: baseName(p.base, bases), model: p.model } : null;
+  })();
+  // The skills and plugins that demo's setup is saved with, read from its recording's own template (the one
+  // "Set up an agent harness" presets it from; a demo's recording is the one recorded for its own index,
+  // start/replay.ts): undefined until read, and when there is none or it could not be read, so nothing is said
+  // about its parts then.
+  const [added, setAdded] = useState<Record<number, Added>>({});
+  useEffect(() => {
+    if (onDemo < 0 || added[onDemo]) return;
+    let live = true;
+    const i = onDemo;
+    loadRecording(i).then((run) => {
+      if (!live) return;
+      const t = run?.template;
+      setAdded((a) => ({ ...a, [i]: { skill: (t?.skills || []).map((x) => x.name), plugin: (t?.plugins || []).map((x) => x.name) } }));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [onDemo, added]);
+  const asmAdded = onDemo >= 0 ? added[onDemo] : undefined;
+  const asmStep = useAssembly(asm ? String(onDemo) : null, lastStep(asmAdded));
   const titleOf = (i: number) => {
     if (!catalog) return undefined;
     const p = demoPick(i, bases);
@@ -116,48 +175,50 @@ export function StartPage() {
 
   return (
     <div className="scroll">
-      <div className="sg sg5">
+      <div className="sg sg5 sg-talk">
         <header className="sg-head">
-          <p className="sg-eye">Three ways to start</p>
-          <h1 className="sg-q"><label htmlFor="stAsk">What do you want to ship to your users?</label></h1>
+          <h1 className="sg-q"><label htmlFor="stAsk">What should your agent do for your users?</label></h1>
+          <p className="sg-lead">Plug a complete agent harness into your app with one API key. No harness engineering.</p>
         </header>
-        <div ref={box} className="st-ask-box sg-ask">
-          <textarea ref={ta} id="stAsk" rows={1} placeholder="e.g. Support replies: look up the order, then draft an answer in our tone." value={ask}
+        <div ref={box} className={`st-ask-box sg-ask${asm ? ' has-asm' : ''}`}>
+          <textarea ref={ta} id="stAsk" rows={2} placeholder={PH(SAMPLES[0])} value={ask}
+            onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             onChange={(e) => { typeTok.current++; setTypingDemo(null); setAsk(e.target.value); }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); startAsk(); } }} />
+          {asm ? <AssembledPanel harness={asm.harness} model={asm.model} step={asmStep} added={asmAdded} about={ask} /> : null}
           <div className="st-ask-bar">
-            <span className="st-ask-n" id="stAskN" />
-            <button ref={go} type="button" className={`btn primary${pulse ? ' pulse' : ''}`} id="stAskGo" disabled={!ask.trim() || typingDemo != null} onClick={startAsk}>Continue</button>
+            <span className={`st-ask-n${voice.note ? ' bad' : ''}`} id="stAskN" role="status">{voice.on ? `Listening… ${DICTATION_NOTE}` : voice.note}</span>
+            {asm && !voice.on && !voice.note ? <AssembledStrip harness={asm.harness} model={asm.model} step={asmStep} added={asmAdded} /> : null}
+            {voice.can ? (
+              <button type="button" className={`icon-btn st-mic${voice.on ? ' on' : ''}`} id="stAskMic" aria-pressed={voice.on}
+                aria-label={voice.on ? 'Stop listening' : 'Speak'} title={voice.on ? 'Stop listening' : `Speak. ${DICTATION_NOTE}`}
+                disabled={typingDemo != null} onClick={() => voice.toggle(ask)}>{voice.on ? STOP : MIC}</button>
+            ) : null}
+            <button ref={go} type="button" className={`send${pulse ? ' cue' : ''}`} id="stAskGo" aria-label="Continue" title="Continue" disabled={!ask.trim() || typingDemo != null} onClick={startAsk}>{UP}</button>
           </div>
         </div>
-        <div className="sg-tiles">
-          <section className="tile tile-demo sg-way sg-main" style={{ '--wd': 0 } as CSSProperties} aria-labelledby="sgMainT" onMouseEnter={replay}
-            onClick={(e) => { if (!(e.target as HTMLElement).closest('button, a')) focusAsk(); }}>
-            <Pic kind="hr" play={play} />
-            <h2 className="sg-tt" id="sgMainT">Start in HarnessRouter</h2>
-            <p className="sg-d"><span className="sg-d1">Choose an agent harness and model, and run a task.</span> <span className="sg-d2">Then your coding agent connects it to your app.</span></p>
-            <div className="sg-ex">
-              <span className="sg-exl">Pick a demo task</span>
-              <div className="td-list">
-                {DEMOS.map((d, i) => (
-                  <button key={i} type="button" className={`td${onDemo === i ? ' on' : ''}`} aria-pressed={onDemo === i} title={titleOf(i)} onClick={() => startDemo(i)}>
-                    <span className="hx-play" aria-hidden="true">{PLAY}</span><b>{d.from}</b><span>→ {d.to}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-          <button type="button" className="tile sg-way sg-side" style={{ '--wd': 1 } as CSSProperties} onMouseEnter={replay} onClick={() => setHand('new')}>
-            <Pic kind="build" play={play} />
+        <div className="sg-picks">
+          <span className="sg-exl" id="sgPicksL">Or pick an agent to build</span>
+          <div className="td-list" role="group" aria-labelledby="sgPicksL">
+            {DEMOS.map((d, i) => (
+              <button key={i} type="button" className={`td${onDemo === i ? ' on' : ''}`} aria-pressed={onDemo === i} title={titleOf(i)} onClick={() => startDemo(i)}>
+                <span className="hx-play" aria-hidden="true">{PLAY}</span><b>{d.short}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="sg-or" id="sgOr">Starting from your coding agent / CLI?</p>
+        {/* two plain rows, no drawing: with the box above, the page is three ways to begin and nothing else (Vivian, 12-04) */}
+        <div className="sg-tiles" role="group" aria-labelledby="sgOr">
+          <button type="button" className="tile sg-way sg-side" style={{ '--wd': 0 } as CSSProperties} onClick={() => setHand('new')}>
             <span className="sg-go" aria-hidden="true">›</span>
             <h2 className="sg-tt">Start in your codebase</h2>
-            <p className="sg-d"><span className="sg-d1">Use the setup guide with your coding agent to build a new agent feature in your app</span> <span className="sg-d2">and connect the app to HarnessRouter.</span></p>
+            <p className="sg-d"><span className="sg-d1">Get an API key and the setup guide.</span> <span className="sg-d2">Your coding agent builds the feature and its interface, then connects it to HarnessRouter.</span></p>
           </button>
-          <button type="button" className="tile sg-way sg-side" style={{ '--wd': 2 } as CSSProperties} onMouseEnter={replay} onClick={() => setHand('move')}>
-            <Pic kind="move" play={play} />
+          <button type="button" className="tile sg-way sg-side" style={{ '--wd': 1 } as CSSProperties} onClick={() => setHand('move')}>
             <span className="sg-go" aria-hidden="true">›</span>
-            <h2 className="sg-tt">Migrate an existing agent</h2>
-            <p className="sg-d"><span className="sg-d1">Use the migration guide with your coding agent to move your existing agent’s execution to HarnessRouter</span> <span className="sg-d2">while keeping your app and user experience.</span></p>
+            <h2 className="sg-tt">Migrate without lock-in</h2>
+            <p className="sg-d"><span className="sg-d1">Already run an agent? Get an API key and the migration guide.</span> <span className="sg-d2">Your coding agent moves it over and your app stays the same. After that, the agent harness or model switches with one config line.</span></p>
           </button>
         </div>
       </div>

@@ -1,11 +1,10 @@
 /** @jest-environment jsdom */
-// Start's first way starts in the box above it: a click on its card puts the cursor there (Richard, 10-21: the card
-// did nothing when clicked), while its demo tasks keep their own buttons and the other two ways open their guides.
+// Start: the box is the first way, with its demo tasks as buttons right under it; the other two ways open their
+// guides. After a demo task types its sentence, the cursor goes where the person can act next.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 jest.mock('@/lib/harness', () => ({ ...jest.requireActual('@/lib/harness'), useBases: () => null, useModelCatalog: () => null }));
-jest.mock('./start/art', () => ({ wayPic: () => '<svg></svg>' }));
 jest.mock('./start/Handoff', () => ({ Handoff: ({ kind }: { kind: string }) => <div id="handoff">{kind}</div> }));
 jest.mock('./NewSetup', () => ({ NewSetup: () => <div id="newsetup" /> }));
 
@@ -27,15 +26,25 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
-test('a click on the first card puts the cursor in the box above it, at the end of what is written', async () => {
-  expect(document.activeElement).not.toBe(box());
-  await click(el.querySelector('#sgMainT'));
-  expect(document.activeElement).toBe(box());
-  expect(box().selectionStart).toBe(box().value.length);
+test('the box is the first way: no card of its own, and two ways that start from your own code', () => {
+  expect(el.querySelector('.sg-main')).toBeNull();
+  expect(el.querySelectorAll('.sg-tiles .sg-side').length).toBe(2);
+});
+
+test('the line beside the demo tasks says what picking one does (this edition has no guided tour)', () => {
+  expect(el.querySelector('#sgPicksL')?.textContent).toBe('Or pick an agent to build');
+  // each demo task is named by the setup it makes
+  expect(Array.from(el.querySelectorAll('.sg-picks .td-list button b')).map((b) => b.textContent)).toEqual(['Product images', 'Contract review', 'Safety check']);
+});
+
+test('this edition is not the hosted service: no Cloud, no showcase link, no tour marks', () => {
+  expect(el.textContent).not.toContain('Cloud');
+  expect(el.querySelector('a[href*="community"], .sg-more')).toBeNull();
+  expect(el.querySelector('[data-tour]')).toBeNull();
 });
 
 test("a demo task's own button still starts that demo, not the box", async () => {
-  const demo = el.querySelector('.sg-main .td-list button');
+  const demo = el.querySelector('.sg-picks .td-list button');
   expect(demo).not.toBeNull();
   await click(demo);
   expect(document.activeElement).not.toBe(box());
@@ -58,7 +67,7 @@ describe('after a demo task types its sentence', () => {
     window.matchMedia = realMM;
   });
   const typed = async () => {
-    await click(el.querySelector('.sg-main .td-list button'));
+    await click(el.querySelector('.sg-picks .td-list button'));
     await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
     await flush();
   };
