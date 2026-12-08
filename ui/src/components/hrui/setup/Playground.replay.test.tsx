@@ -175,7 +175,11 @@ test('where the server cannot continue a recording, a bar says so, with Follow u
   const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Follow up') as HTMLButtonElement;
   act(() => { btn.click(); });
   expect(followUp).toHaveBeenCalledTimes(1);
-  expect(text()).not.toMatch(/trace/i);
+  // a recorded task offers no trace of its own: nothing outside the Next card (whose note is about the tasks a
+  // connected app will send) speaks of one
+  const outside = el.cloneNode(true) as HTMLElement;
+  outside.querySelectorAll('.bs-next').forEach((n) => n.remove());
+  expect(outside.textContent).not.toMatch(/trace/i);
 });
 
 test('where the server takes input history, a message written under it goes on as a task of your own', async () => {

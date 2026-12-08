@@ -4,7 +4,8 @@
 // the Agent stack column beside the work, its 56 px head on the same line as every other column's.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { isoSvg, LAYERS, PARTS, SUBS, withMemories, type Drops } from '../tower';
+import { isoSvg, PARTS, SUBS, withMemories, type Drops } from '../tower';
+import { Fig3D, figKind } from '../start/Fig3D';
 import { useHarnessMemories } from './harnessMemories';
 import { partIcon } from '../bricks';
 import { tabKeys } from '../tabKeys';
@@ -191,7 +192,14 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
   const harnessDefault = model ? '' : oobDefaultModel(oobById(r.h.base));
   const tower = live ? liveTower(set, live) : set;
   const st = tower.st;
-  const built = LAYERS.filter((L) => st[L.key] === 'built' || st[L.key] === 'run').length;
+  // the stack, or the same setup standing as its agent (Vivian, 12-04; PROTOTYPE, start/Fig3D; ported from the hosted
+  // console, PR #421): a switch at the drawing's top right, since a press on the stack itself already opens the brick
+  // pressed. Large here, its base carries the whole logo
+  const [asAgent, setAsAgent] = useState(false);
+  const [flat, setFlat] = useState(false);
+  // where a browser cannot draw the agent (no WebGL), there is one view, the brick, and no tabs to choose between
+  const agent = asAgent && !flat;
+  const agentName = /\bagent$/i.test(r.h.name.trim()) ? r.h.name : `${r.h.name} agent`;
   const running = runningNames(tower, !!live);
   // the parts HarnessRouter runs for it
   const subsOn = SUBS.filter(([k]) => st[k] === 'built' || st[k] === 'run').length;
@@ -209,19 +217,38 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
     <div className="zr" data-zone={z}><button type="button" className="zr-b" data-tw={tw}><span className="zr-k">{kick}</span><span className={`zr-v${cls ? ` ${cls}` : ''}`}>{val}</span></button></div>
   );
   return (
-    <aside className="agent-side" aria-label="Agent stack" data-focus={focus}>
-      <div className="ins-h stack-h"><span>Agent stack</span><span className="stack-n">{built} of {LAYERS.length} layers</span>
-        <button type="button" className="icon-btn side-tog" aria-expanded={!off} aria-label={`${off ? 'Show' : 'Hide'} agent stack`} title={`${off ? 'Show' : 'Hide'} agent stack`} onClick={onToggle}>
+    <aside className="agent-side" aria-label="Agent brick" data-focus={focus}>
+      {/* open, the column needs no name over its own drawing (Vivian, 12-04); folded to a rail, the name is all there
+          is to say what the rail is, so it stays there */}
+      <div className="ins-h stack-h">{off ? <span>Agent brick</span> : null}
+        <button type="button" className="icon-btn side-tog" aria-expanded={!off} aria-label={`${off ? 'Show' : 'Hide'} agent brick`} title={`${off ? 'Show' : 'Hide'} agent brick`} onClick={onToggle}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={off ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'} /></svg>
         </button>
       </div>
       {/* the status floats over the top of the illustration's room, so one line or two never moves it */}
       <div className="stack-art">
+        {/* two small tabs at the drawing's own top right, beside what they change (Vivian, 12-04): the brick, or the
+            same harness standing as its agent */}
+        {r.h.id && !flat ? (
+          <div className="stack-as" role="tablist" aria-label="Show as" onKeyDown={(e) => tabKeys(e, ['stack', 'agent'] as const, asAgent ? 'agent' : 'stack', (k) => setAsAgent(k === 'agent'))}>
+            <button type="button" role="tab" aria-selected={!asAgent} tabIndex={asAgent ? -1 : 0} onClick={() => setAsAgent(false)}>Brick</button>
+            <button type="button" role="tab" aria-selected={asAgent} tabIndex={asAgent ? 0 : -1} onClick={() => setAsAgent(true)}>Agent</button>
+          </div>
+        ) : null}
         <div className="now">
           {now ? <><span className="dot run" /><span>{now}</span></> : running.length ? <><span className="dot run" /><span><b>Running now</b> · {running.join(', ')}</span></>
             : <><span className="dot" /><span>Idle{r.lastAny ? ` · last task ${ago(r.lastAny)}` : ''}</span></>}
         </div>
-        <Markup as="div" className="iso-wrap" html={isoSvg(tower, 24, true, false, drops || null)} />
+        {/* the brick keeps its place under the agent, unseen, so the column is the same height either way and nothing
+            under it moves when the two are switched (Vivian, 12-04); the agent is laid over it, whole at once */}
+        <div className="stack-box">
+          <Markup as="div" className={`iso-wrap${agent ? ' under' : ''}`} html={isoSvg(tower, 24, true, false, drops || null)} />
+          {agent ? (
+            <div className="stack-fig">
+              <Fig3D tower={tower} kind={figKind(`${r.h.name} ${r.h.systemPrompt || ''}`)} label={agentName} wordmark built onFail={() => setFlat(true)} />
+            </div>
+          ) : null}
+        </div>
       </div>
       {/* the optional parts, as a person added them in Settings (setupParts.ts, scope 'added'): how
           many are on, never a built-in skill or tool; a part with none added says none yet */}
