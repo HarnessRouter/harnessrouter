@@ -10910,16 +10910,37 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
-# (_STILL_QUALIFYING): no live provider column has run on it, so it offers the one model its default
-# names until one has. Its stills and clips come from the media server (runner/vimax_media.py).
+# (_STILL_QUALIFYING): one provider column has run on it (Vercel, 2026-12-08, the five scenarios), and
+# the steps after it have not. It offers the 68 models that passed all five there, in cline's order
+# (the candidates were cline's list: the measured base that speaks chat completions as this one
+# does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
+# twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
+# the region the column ran in, so not measured). Its stills and clips come from the media server
+# (runner/vimax_media.py).
 # gpt-5.4, the default the other chat-completions-only bases with a measured GPT hold (openhands,
 # cline). Its first default, gpt-6.1-sol, was never measured and failed its first live turn
 # (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
 # "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
 # 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
 # so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
-# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen).
-_MODEL_CATALOG["vimax"] = {"default": "gpt-5.4", "models": ["gpt-5.4"]}
+# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen). On Vercel it passed
+# the column; the default stays the one the runs so far were made with.
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.4", "models": [
+    "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2",
+    "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+    "claude-haiku-5.5", "claude-haiku-4.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7",
+    "grok-4.5", "grok-4.3", "grok-4.20", "deepseek-v4.1-flash", "deepseek-v4-pro",
+    "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+    "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
+    "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
+    "nemotron-3-super", "mimo-v2.6-flash", "seed-2.1-turbo"
+]}
 # Bases still qualifying their wider catalog. Each offers only the models measured on it so far, and
 # its default was chosen for that start rather than measured across every provider column, so the
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,

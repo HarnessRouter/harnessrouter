@@ -4,6 +4,8 @@
   the tools the console can switch off are ViMax's own names, the shell is not among them, and the
       three pipeline tools are
   it is opt-in and still qualifying, Auto never picks it, and it mounts no environment layer
+  it offers the models its one measured column passed, each once, its default among them, and none of
+      the ones that column left out
   it is a chat-completions base: a custom connection in another format is not offered it
 """
 import pathlib
@@ -35,10 +37,25 @@ def test_the_catalog_entry():
     assert entry["environments"] is False and A._backend_takes_environments("vimax") is False
 
 
-def test_it_is_still_qualifying_and_offers_the_one_model_its_default_names():
+def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed():
     assert "vimax" in A._STILL_QUALIFYING
-    assert A._MODEL_CATALOG["vimax"] == {"default": "gpt-5.4", "models": ["gpt-5.4"]}
-    assert vb.DEFAULT_MODEL == A._MODEL_CATALOG["vimax"]["default"]
+    entry = A._MODEL_CATALOG["vimax"]
+    models = entry["models"]
+    assert set(entry) == {"default", "models"} and entry["default"] == "gpt-5.4" == vb.DEFAULT_MODEL
+    assert len(models) == 68 == len(set(models)) and entry["default"] in models
+    # the candidates were cline's list, and the order is cline's
+    cline = A._MODEL_CATALOG["cline"]["models"]
+    assert models == [m for m in cline if m in set(models)]
+    # what the column left out: declined twice, failed its one run, refused for the region (not measured)
+    left_out = {"grok-4.6", "mimo-v2.6-pro", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1",
+                "muse-ember-1.0", "muse-glimmer-30b"}
+    assert not left_out & set(models)
+    # every one of them is in the checked-in column, with all five scenarios passed
+    import json
+    column = json.loads((pathlib.Path(__file__).resolve().parents[2] / "docs" / "support-matrix-results.json").read_text(encoding="utf-8"))
+    for m in models:
+        row = column[f"vercel|vimax|{m}"]
+        assert all(row[s]["ok"] is True for s in ("first", "followup", "switch", "artifact", "recycle")), m
 
 
 def test_auto_never_picks_it_and_it_speaks_chat_completions_only():

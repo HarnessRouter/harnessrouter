@@ -75,7 +75,8 @@ def test_it_is_offered_where_qwen3_8_max_is_and_on_fast_agent():
     for base in pred_bases:
         models = gw._MODEL_CATALOG[base]["models"]
         assert models.index(NEW) + 1 == models.index(PRED), base   # directly before its predecessor
-    assert len(new_bases) == 25
+    # the 25 measured on 2026-11-22, and vimax, whose own column ran it (2026-12-08, Vercel)
+    assert len(new_bases) == 26 and "vimax" in new_bases
     # still-qualifying bases and the vendor-locked ones are left alone
     for base in ("roder", "codex", "claude", "gemini", "systemone", "qoder"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base

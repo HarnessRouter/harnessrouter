@@ -31,6 +31,11 @@ instance serves. The system prompt says so.
   planning pipelines inside its tools call the model too.
 - **The default model is `gpt-5.4`.** `gpt-6.1-sol` refused ViMax's request on the provider the
   live runs used (400, `'reasoning_effort' does not support 'none'`).
+- **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
+  provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them
+  runs the conversation and the planning; the pictures and clips are the media server's choice.
+- **`write_file`** is the base's addition for text files (ViMax writes JSON only). It does not write
+  under `.working_dir/`, `.vimax/` or `.harness/`: a file there is not shown to the person.
 - **Pictures and clips** go through the gateway's media server. The driver replaces ViMax's two generator
   builders (`runner/vimax_media.py`), so the session budget, the choice of provider and the
   stored copies are the media server's, and ViMax holds no media key either.

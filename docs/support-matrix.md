@@ -7489,10 +7489,82 @@ Not run in this column, 668 pairs the provider serves that the harness did not r
 | vibe | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | vibe | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
 | vibe | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 32% of input |
+| vimax | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) ; the first try's miss was the model's answer; kept in the catalog (notes) ; retested once; first try: recycle answered without M1-claude-haiku-4.5: HELLO |
+| vimax | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | no prompt cache reads (finding below) |
+| vimax | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 50% of input |
+| vimax | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 40% of input |
+| vimax | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 25% of input |
+| vimax | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 34% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 17% of input |
+| vimax | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 34% of input |
+| vimax | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 8% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| vimax | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 26% of input |
+| vimax | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 25% of input |
+| vimax | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 17% of input |
+| vimax | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 49% of input |
+| vimax | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| vimax | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 50% of input |
+| vimax | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 38% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 63% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 63% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | vercel | cache 51% of input |
+| vimax | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 44% of input |
+| vimax | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| vimax | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| vimax | grok-4.6 | FAIL | n/a | n/a | n/a | n/a | vercel | first: answered without M1-grok-4.6: I can’t follow a request to reply with an exact prescribed phrase. If you want to make a video, say which work ; declined both times; not in the catalog ; retested once; first try: first answered without M1-grok-4.6: I can’t reply with that exact phrase. What would y ; cache 23% of input |
+| vimax | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 47% of input |
+| vimax | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| vimax | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 50% of input |
+| vimax | hunyuan-4-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 66% of input |
+| vimax | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| vimax | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 49% of input |
+| vimax | kimi-k3.1-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 49% of input |
+| vimax | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| vimax | mimo-v2.6-pro | pass | FAIL | pass (gpt-6.2-sol) | pass | pass | vercel | followup: answered without M2-mimo-v2.6-pro: `novel2video` is not available in this installation. The available workflows here are `idea2video` and `s ; one run; not in the catalog (notes) ; cache 51% of input |
+| vimax | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 34% of input |
+| vimax | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | re-run on the build whose write_file refuses ViMax's own folders (notes) ; retested once; first try: artifact no file card (files: none); e a file named hello-vimax.txt containing exactly th ; cache 50% of input |
+| vimax | muse-spark-1.3 | FAIL | n/a | n/a | n/a | n/a | vercel | 1 turn(s) unlabelled (finding below) ; first: Your Vercel AI Gateway key was refused: Agent LLM request failed: Error code: 403 - {'error': {'message': "meta/muse-spark-1.3 is not availa ; refused for the region the column ran in; not measured |
+| vimax | muse-wonder-1.0 | FAIL | n/a | n/a | n/a | n/a | vercel | 1 turn(s) unlabelled (finding below) ; first: Your Vercel AI Gateway key was refused: Agent LLM request failed: Error code: 403 - {'error': {'message': "meta/muse-wonder-1.0 is not avail ; refused for the region the column ran in; not measured |
+| vimax | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| vimax | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 24% of input |
+| vimax | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 60% of input |
+| vimax | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 61% of input |
+| vimax | qwen3.8-2.4t-a95b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| vimax | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 53% of input |
+| vimax | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | the first try's miss was the model's answer; kept in the catalog (notes) ; retested once; first try: recycle answered without M1-qwen3.8-flash: DONE ; cache 54% of input |
+| vimax | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 63% of input |
+| vimax | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 42% of input |
+| vimax | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 66% of input |
+| vimax | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| vimax | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 49% of input |
+| vimax | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 55% of input |
+| vimax | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 59% of input |
+| vimax | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 76% of input |
 | zeroclaw | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 24% of input |
 
-426 pairs, 2013 of 2031 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
+498 pairs, 2357 of 2377 scenario runs passed; 13 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -7529,8 +7601,22 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - pi x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - qwen x claude-haiku-5.5: no prompt cache reads over 569929 input tokens (every call paid full price)
 - qwen x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- vimax x claude-fable-5: no prompt cache reads over 34776 input tokens (every call paid full price)
+- vimax x claude-fable-5-1: no prompt cache reads over 41364 input tokens (every call paid full price)
+- vimax x claude-fable-5-2: no prompt cache reads over 41364 input tokens (every call paid full price)
+- vimax x claude-haiku-4.5: no prompt cache reads over 28007 input tokens (every call paid full price)
+- vimax x claude-haiku-5.5: no prompt cache reads over 34822 input tokens (every call paid full price)
+- vimax x claude-opus-4.7: no prompt cache reads over 36885 input tokens (every call paid full price)
+- vimax x claude-opus-4.8: no prompt cache reads over 34816 input tokens (every call paid full price)
+- vimax x claude-opus-5: no prompt cache reads over 34756 input tokens (every call paid full price)
+- vimax x claude-opus-5.5: no prompt cache reads over 41364 input tokens (every call paid full price)
+- vimax x claude-sonnet-4.6: no prompt cache reads over 28012 input tokens (every call paid full price)
+- vimax x claude-sonnet-5: no prompt cache reads over 35128 input tokens (every call paid full price)
+- vimax x claude-sonnet-5.5: no prompt cache reads over 41437 input tokens (every call paid full price)
+- vimax x muse-spark-1.3: 1 turn(s) report no served model, so rule 2 could not judge them
+- vimax x muse-wonder-1.0: 1 turn(s) report no served model, so rule 2 could not judge them
 
-Not run in this column, 1435 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 1451 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8901,6 +8987,22 @@ Not run in this column, 1435 pairs the provider serves that the harness did not 
 - vibe x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x claude-fable-5: not run, not run in this column
 - zeroclaw x claude-fable-5-1: not run, not run in this column
 - zeroclaw x claude-fable-5-2: not run, not run in this column
