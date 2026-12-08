@@ -20,12 +20,12 @@ since could touch them; every row a later fix could touch was measured again on 
 |---|---|---|
 | Vercel AI Gateway | 77 pairs, 384 of 385 | 77 pairs, 384 of 385 |
 | OpenRouter | 79 pairs, 388 of 395 | 79 pairs, 394 of 395 |
-| TokenRouter | 55 pairs, 260 of 275 (qwen3.8-max substituted; three hunyuan ids refused on the account's billing) | 55 pairs, 260 of 275 (the same) |
+| TokenRouter | 52 pairs, 260 of 260; qwen3.8-max served as another model (a finding, now off TokenRouter) | 52 pairs, 260 of 260; the same finding |
 | HarnessRouter API | 58 pairs, 287 of 290 | 58 pairs, 288 of 290 |
 | OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
 | Google AI Studio | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
 | Azure OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
-| Anthropic | not measurable: the test connection's key is refused by Anthropic itself (401 on a direct call) | not wired |
+| Anthropic | not measurable: the test connection's key was refused by Anthropic (401); its replacement's workspace is capped at 1 input token per minute (429 on every turn) | not wired |
 | LLMTR | not run: no LLMTR connection on the test instance | not run, the same |
 
 Every row that failed was re-run alone. What failed twice the same way is not offered (below); what passed on its
@@ -84,8 +84,13 @@ Also measured on the HarnessRouter API for the seven older chat bases this relea
 that connection (the test instance's model map pointed there for the run and restored after). cline's turns
 carry no served model on any provider, as its recorded rows never have: not this release's.
 
-Not measurable here, and why: the TokenRouter test account has no Tencent credit (every hunyuan id refused on
-billing); Azure has no gpt-6.2-sol deployment; the Anthropic key is dead.
+Off TokenRouter, by decision: hunyuan-4, hunyuan-4-flash and hunyuan-4-preview. TokenRouter's route to Tencent
+refused every turn on billing (sweep 1 and all six rows here), so they could never be measured there; OpenRouter
+and Vercel serve all three and ran them on both bases, so TokenRouter stops offering them for every base and their
+TokenRouter rows are gone from the results.
+
+Not measurable here, and why: Azure has no gpt-6.2-sol deployment; the Anthropic column waits for a key whose
+workspace allows more than 1 input token per minute.
 
 ## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.10; first measured on 0.2.8), its columns and its dimensions
 

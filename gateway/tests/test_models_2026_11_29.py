@@ -45,10 +45,9 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                              "vercel": "alibaba/qwen3.8-omni-flash"}),
     "glm-5.3-flashx": ("glm-5.3-flash", {"openrouter": "z-ai/glm-5.3-flashx", "vercel": "zai/glm-5.3-flashx",
                                          "tokenrouter": "z-ai/glm-5.3-flashx"}),
-    "hunyuan-4": ("hunyuan-4-preview", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4",
-                                        "tokenrouter": "tencent/hy4"}),
-    "hunyuan-4-flash": ("hunyuan-4-preview", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash",
-                                              "tokenrouter": "tencent/hy4-flash"}),
+    # off TokenRouter since 2026-12-07: its route to Tencent refused every turn on billing (_TOKENROUTER_NO_CHANNEL)
+    "hunyuan-4": ("hunyuan-4-preview", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4"}),
+    "hunyuan-4-flash": ("hunyuan-4-preview", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash"}),
     "mimo-v2.6-pro": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-pro", "vercel": "xiaomi/mimo-v2.6-pro",
                                          "tokenrouter": "xiaomi/mimo-v2.6-pro"}),
     "mimo-v2.6-flash": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-flash", "vercel": "xiaomi/mimo-v2.6-flash",

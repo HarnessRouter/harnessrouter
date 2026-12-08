@@ -9802,6 +9802,12 @@ _TOKENROUTER_NO_CHANNEL = {
     # Vercel served the same three turns as itself
     "qwen4-max",
     "claude-haiku-5.5",   # not on TokenRouter's /v1/models (2026-10-07): the vendor, OpenRouter and Vercel serve it
+    # hunyuan-4, hunyuan-4-flash, hunyuan-4-preview: TokenRouter's route to Tencent refused every turn on billing
+    # ("Your TokenRouter account has no quota or credit left … tokenhub"), in sweep 1 (2026-11-29) and again on all
+    # six rows of the 0.44.0 matrix (2026-12-07), so they could never be measured there; OpenRouter and Vercel serve
+    # all three (tencent/hy4*) and ran them on both of 0.44.0's bases. Richard's call (2026-12-07): off TokenRouter,
+    # taken from the vendors that serve them.
+    "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview",
     # qwen3.8-max: TokenRouter lists qwen/qwen3.8-max and SERVES qwen3.8-max-vl, another model (2026-12-07: the
     # 0.44.0 matrix's zcode row flagged SUBSTITUTED, then a direct call answered "model": "qwen3.8-max-vl"; the
     # bare id is 404). Vercel serves alibaba/qwen3.8-max and OpenRouter its dated qwen3.8-max-0902, each as itself.
