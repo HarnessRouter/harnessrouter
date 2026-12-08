@@ -17,7 +17,7 @@ const tabNamed = (t: string) => Array.from(document.querySelectorAll<HTMLElement
 afterEach(() => { act(() => root.unmount()); el.remove(); document.body.innerHTML = ''; });
 
 function draw(tab: SetupTab, onTab: (t: SetupTab) => void) {
-  act(() => { root.render(<AgentHead r={ROW} tab={tab} onTab={onTab} onSetUpApp={() => {}} />); });
+  act(() => { root.render(<AgentHead r={ROW} tab={tab} onTab={onTab} />); });
 }
 
 test('an arrow picks the next tab, and the bar drawn for it puts the keyboard on that tab', () => {
@@ -48,11 +48,11 @@ test('the bar no longer carries the Harness ID: it lives in Settings', () => {
   draw('tasks', () => {});
   expect(el.textContent).not.toContain('chrn_0123456789abcdef');
   expect(el.querySelector('[aria-label="Copy Harness ID"]')).toBeNull();
-  expect(el.querySelector('[aria-label="Connect your app"]')).not.toBeNull();
+  expect(el.querySelector('[aria-label="Connect your app"]')).toBeNull();
 });
 
 // the hosted console's setup page redesign: Tasks · Settings · Publish at the bar's right end, each with its icon; this
-// edition's two actions (Deploy to Cloud, Connect your app) sit just before them
+// edition's action (Deploy to Cloud, the primary one) sits just before them
 test('Tasks · Settings · Publish carry their icons and end the bar, after its actions', () => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
   draw('tasks', () => {});

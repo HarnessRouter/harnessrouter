@@ -1096,6 +1096,9 @@
 #hrui .dc-b{position:relative}
 #hrui .dc-b.on>svg{color:var(--accent)}
 #hrui .dc-dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--bg)}
+/* the primary Deploy to Cloud (blue, white words): its In Cloud check and its changed-since dot read white on it */
+#hrui .dc-b.primary.on>svg{color:inherit}
+#hrui .dc-b.primary .dc-dot{background:#fff;box-shadow:0 0 0 2px var(--accent)}
 #hrui .dc-pop{min-width:232px;white-space:nowrap}
 
 /* the workspace menu never runs off the window (Shell sets its height to the room it has): its
