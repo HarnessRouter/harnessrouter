@@ -11168,6 +11168,13 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
                              "qwen3.8-max", "nemotron-3-super", "nemotron-3.5-lightning"}),
     "dcode": frozenset({"grok-4.5", "kimi-k2.7-code", "hunyuan-4-preview", "muse-glimmer-30b", "muse-spark-1.1",
                         "llama-3.3-70b", "nemotron-3.5-lightning"}),
+    # jiuwenswarm, its 0.44.0 columns (2026-12-07), each id failing the same way twice:
+    #   llama-3.3-70b           the artifact turn wrote its write_file call into the answer as text (OpenRouter,
+    #                           2 of 2; Vercel does not serve it), the shape that took it off vibe and goose
+    #   nemotron-3.5-lightning  asked after a recycle for the first message's word, answered the artifact
+    #                           turn's "HELLO" (Vercel, 2 of 2) with the whole conversation in its input; zcode
+    #                           answers it on the same route
+    "jiuwenswarm": frozenset({"llama-3.3-70b", "nemotron-3.5-lightning"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
