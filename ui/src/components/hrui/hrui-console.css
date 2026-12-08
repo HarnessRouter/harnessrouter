@@ -511,6 +511,8 @@
    "Not connected" and the service's name were both cut to a few letters beside the button (audit, 10-21) */
 #hrui .bs-t .bs-act{flex:none;margin-left:auto;white-space:nowrap}
 #hrui .bs-save .bs-grid.bs-g3>.bs-need{grid-column:1/-1}
+/* a part that draws nothing (the memory where the service says nothing of it) leaves no empty row */
+#hrui .bs-save .bs-board .bs-grid:empty{display:none}
 /* HarnessRouter's included parts on the save card: as many columns as names that fit (at least 150px each),
    and a long name wraps to a second line rather than ending in "…" ("Orchestration", "Cancellation &
    errors" were cut at four to a row; audit, 10-21) */

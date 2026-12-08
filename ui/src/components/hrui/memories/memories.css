@@ -481,10 +481,9 @@
 
 /* ---- memories without friction (the memories spec, C) ---- */
 /* An agent's own memory, one line: on a new setup's save card and wherever its engine is changed (AgentMemory.tsx) */
-#hrui .am-line{margin:12px 2px 0;font-size:13.5px;line-height:1.55;color:var(--muted);text-wrap:pretty}
-#hrui .am-line .am-k{color:var(--faint)}
-#hrui .am-line b{color:var(--fg);font-weight:600}
-#hrui .am-line .am-menu{vertical-align:baseline;margin-left:4px}
+/* the agent's memory on the save card: a part like the skills (start/Assembly MemoryChip), the whole tile opens Change */
+#hrui .am-cardw{display:flex;min-width:0}
+#hrui .am-pop.end{left:auto;right:0}
 #hrui .am-pop{min-width:260px;max-width:min(320px,calc(100vw - 32px))}
 #hrui .am-pop .mm-mi:disabled{cursor:default}
 #hrui .am-pop .mm-mi:disabled:not(.on){opacity:.55}
