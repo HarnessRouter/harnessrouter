@@ -602,7 +602,9 @@ def test_a_share_link_shows_no_memory_tools_answer_and_no_record_of_a_memory(cli
     from tasks the link was never about. The operator reads it; whoever holds a share link never does, and the turn's
     memory note says how many things, never which records in which memory."""
     _hid, sid, rid = _observed_turn(client, "Shared desk")
-    found = json.dumps({"results": [{"record": {"id": "r1", "content": [{"type": "text", "text": "Dana's locker code is 4512."}]}}]})
+    # The recalled fact is a word no random id can contain: a share-link answer carries hex session and record
+    # ids, and the bare number this used to be ("4512") turned up inside one ("…45121b4b63…", #869's CI).
+    found = json.dumps({"results": [{"record": {"id": "r1", "content": [{"type": "text", "text": "Dana's locker code is LOCKERCODE-QZ-4512."}]}}]})
     output = [{"type": "function_call", "call_id": "c1", "name": "mcp__memories__memory_recall", "arguments": '{"query": "locker"}'},
               {"type": "function_call_output", "call_id": "c1", "output": found},
               {"type": "message", "content": [{"type": "output_text", "text": "Your locker is ready."}]}]
@@ -611,11 +613,11 @@ def test_a_share_link_shows_no_memory_tools_answer_and_no_record_of_a_memory(cli
     note = {"remembered": 1, "records": [{"id": "hrec_kept1", "memory_id": "hmem_" + "a" * 32}], "pending": False}
     run(gw._vg_upsert("HarnessResponse", rid, {"memory_note": json.dumps(note), "memory_recalled": "2"}))
     own = client.get(f"/v1/sessions/{sid}/turns", headers=ADA).json()["turns"][0]
-    assert "4512" in own["tools"][0]["output"] and own["memory"]["records"], "the operator reads both"
+    assert "LOCKERCODE-QZ-4512" in own["tools"][0]["output"] and own["memory"]["records"], "the operator reads both"
     token = client.post(f"/v1/sessions/{sid}/share", headers=ADA).json()["token"]
     shared = client.get(f"/share/{token}/turns")
     assert shared.status_code == 200, shared.text
-    assert "4512" not in shared.text and "hrec_kept1" not in shared.text and "hmem_" not in shared.text
+    assert "LOCKERCODE-QZ" not in shared.text and "hrec_kept1" not in shared.text and "hmem_" not in shared.text
     turn = shared.json()["turns"][0]
     assert turn["tools"] == [{"name": "memory", "arguments": ""}], "that memory was used, never what it looked up"
     assert turn["memory"] == {"remembered": 1, "pending": False, "recalled_at_start": 2}
