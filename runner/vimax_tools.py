@@ -19,7 +19,10 @@ server this base cannot start. The driver ends the turn at an accepted call (vim
 
 WRITE_FILE. ViMax writes JSON and nothing else (`write_json`), so a person who asks for a script or
 a shot list as a text file gets it wrapped in quotes. This is its `write_json` for text: one UTF-8
-file inside the workspace. Our addition, not ViMax's.
+file inside the workspace. Our addition, not ViMax's. It does not write into the folders the person
+is not shown (KEPT_FROM_THE_PERSON): a model that takes ViMax's own working tree for the place to put
+a file was told "Wrote 5 bytes" and the person got nothing (measured, mistral-medium-3.5). It is
+refused there with the reason, so the model writes the file where the person will see it.
 """
 from __future__ import annotations
 
@@ -45,6 +48,9 @@ MAX_FILE_BYTES = 1024 * 1024
 _SERVER_RE = re.compile(r"[^A-Za-z0-9_-]")
 _FUNCTION_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")      # what a chat-completions function may be called
 WRITE_FILE = "write_file"
+# The folders at the top of the workspace whose files the person is not shown: ViMax's own two
+# (vimax_backend.OWN_FILES) and the harness's.
+KEPT_FROM_THE_PERSON = (".working_dir", ".vimax", ".harness")
 ASK = ask_user_mcp.TOOL_NAME
 # The name the trace gives the built-in ask_user: the one the runner ends a turn at (server.py _is_ask_tool).
 ASK_SHOWN = f"mcp__harnessrouter__{ASK}"
@@ -297,6 +303,11 @@ def write_spec(spec_type, argument_type, result_type, root: pathlib.Path):
         path = (root / raw).resolve()
         if path == root or root not in path.parents:
             return result_type(WRITE_FILE, False, "The path is outside the workspace.")
+        top = path.relative_to(root).parts[0]
+        if top in KEPT_FROM_THE_PERSON:
+            return result_type(WRITE_FILE, False, f"{top}/ is ViMax's own folder and the person is not shown what is "
+                                                  "in it. Write the file again with a path outside it, for "
+                                                  f"example {path.name}.")
         if path.is_dir():
             return result_type(WRITE_FILE, False, "The path is a folder.")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,5 +315,7 @@ def write_spec(spec_type, argument_type, result_type, root: pathlib.Path):
         return result_type(WRITE_FILE, True, f"Wrote {len(data)} bytes to {path.relative_to(root).as_posix()}.")
 
     return spec_type(WRITE_FILE, "Write a UTF-8 text file inside the workspace, replacing it if it exists. "
-                                 "The content is written exactly as given.", run,
+                                 "The content is written exactly as given. The path is relative to the "
+                                 "workspace, for example notes.txt; a file under .working_dir/, .vimax/ or "
+                                 ".harness/ is not shown to the person and is refused.", run,
                      schema={"path": argument_type(str, True), "content": argument_type(str, True)})

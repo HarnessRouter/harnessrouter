@@ -11,7 +11,8 @@ What these pin:
   a disabled tool is not offered, by the harness's list and by the server's own
   ask_user is offered only when the job says the turn takes a question; an accepted call ends the turn
       as incomplete with the question, under the name the runner ends a turn at; a refused call ends nothing
-  write_file writes text inside the workspace and nowhere else
+  write_file writes text inside the workspace and nowhere else, and not into the folders the person is
+      not shown: it is refused there with the reason, and a model that writes again is not stopped
 
 The driver's tests run on ViMax's own source (HR_VIMAX_SRC); the module's own need nothing.
 """
@@ -403,6 +404,24 @@ def test_write_file_does_not_follow_a_link_out_of_the_workspace(tmp_path):
     assert got.ok is False and not (out / "x.txt").exists()
 
 
+def test_write_file_does_not_write_where_the_person_is_not_shown(tmp_path):
+    import vimax_backend
+    root = tmp_path / "ws"
+    root.mkdir()
+    spec = vt.write_spec(Spec, Arg, Result, root)
+    # ViMax's own two folders are among them: a file there is ViMax's state, never the task's output
+    assert {f.rstrip("/") for f in vimax_backend.OWN_FILES} <= set(vt.KEPT_FROM_THE_PERSON)
+    for top in vt.KEPT_FROM_THE_PERSON:
+        for path in (f"{top}/hello.txt", f"{top}/20261208-081337-vimax/hello.txt", f"./{top}/a/../hello.txt"):
+            got = spec.handler({"path": path, "content": "HELLO"})
+            assert got.ok is False and got.content.startswith(f"{top}/ is ViMax's own folder") and "hello.txt" in got.content, path
+        assert not (root / top).exists()                                   # refused before a folder is made
+        assert top in spec.description
+    # only the top of the workspace counts, and only the name itself
+    for path in ("notes/.vimax/a.txt", ".working_dir.txt", ".vimaxes/a.txt"):
+        assert spec.handler({"path": path, "content": "x"}).ok, path
+
+
 # ── ask_user, on its own ──────────────────────────────────────────────────────────────────────
 def test_ask_user_is_the_stdio_servers_tool_and_takes_one_question():
     import ask_user_mcp
@@ -494,6 +513,17 @@ def test_write_file_is_offered_beside_vimaxs_own_and_can_be_disabled(tmp_path):
     llm = script(("call", "write_file", {"path": "third.txt"}), "ok")
     events, _ = turn(tmp_path, llm)
     assert results(events)[0]["is_error"] is True and "content" in results(events)[0]["content"]
+
+
+@vimax
+def test_a_file_refused_in_vimaxs_own_folder_is_written_again_where_the_person_sees_it(tmp_path):
+    llm = script(("call", "write_file", {"path": ".working_dir/20261208-081337-vimax/hello.txt", "content": "HELLO"}),
+                 ("call", "write_file", {"path": "hello.txt", "content": "HELLO"}), "DONE")
+    events, result = turn(tmp_path, llm)
+    first, second = results(events)
+    assert first["is_error"] is True and ".working_dir/ is ViMax's own folder" in first["content"]
+    assert second["is_error"] is False and (tmp_path / "hello.txt").read_text(encoding="utf-8") == "HELLO"
+    assert not (tmp_path / ".working_dir" / "20261208-081337-vimax" / "hello.txt").exists()
 
 
 @vimax
