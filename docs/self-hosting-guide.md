@@ -1161,11 +1161,12 @@ the largest base above. Add it to `HR_BACKENDS` when you want it:
 docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,jiuwenswarm ...
 ```
 
-It drives its own machine protocol (`jiuwenswarm-process --run-json`) on an OpenAI-compatible
-connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, Google's
-OpenAI-compatible surface, or a custom endpoint with `api_format=openai`). A direct Anthropic
-connection does not drive it: its Anthropic dialect has not been measured here. Its instruction file
-is `JIUWENSWARM.md`. Its support-matrix columns are in [support-matrix.md](support-matrix.md), and
+It drives its own machine protocol (`jiuwenswarm-process --run-json`) through its OpenAI-compatible
+client on an OpenAI-compatible connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR,
+TokenRouter, HarnessRouter, Google's OpenAI-compatible surface, or a custom endpoint with
+`api_format=openai`), and through its own Anthropic client on a direct Anthropic connection (since
+0.44.0, measured on every Claude model it offers). Its default model is `claude-sonnet-5.5`. Its
+instruction file is `JIUWENSWARM.md`. Its support-matrix columns are in [support-matrix.md](support-matrix.md), and
 [support-matrix-notes.md](support-matrix-notes.md) says what each column found, on which workswarm
 version, and what is still unmeasured here.
 
@@ -1620,8 +1621,9 @@ conversation (the relay asks the provider for the new model), and the workspace'
 read on every turn. The CLI's own bundled plugins are switched off on every turn: a task gets the
 tools and skills you configure, not extra ones of the vendor's.
 
-It offers the same chat/completions model list as the other bases of that shape, with `gpt-6.2-sol`
-as its default. At start the CLI also asks `zcode.z.ai` for its client configuration (the app
+It offers the same chat/completions model list as the other bases of that shape, with
+`claude-sonnet-5.5` as its default. At start the CLI also asks `zcode.z.ai` for its client configuration (the app
 version and the platform; no prompt, key or workspace content); a turn runs whether or not that
 answers (measured with no network at all). What was measured on it, and what was not, is listed in
-[support-matrix-notes.md](support-matrix-notes.md) under "Z Code qualification".
+[support-matrix-notes.md](support-matrix-notes.md) under "0.44.0: Z Code and JiuwenSwarm, the release matrix" and
+"Z Code qualification".
