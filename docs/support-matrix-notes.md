@@ -6,6 +6,87 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.44.0: Z Code and JiuwenSwarm, the release matrix (2026-12-07)
+
+Both bases were measured on the release's own candidates, not on the builds their pull requests were written
+against: rc.1 to rc.6 of this release, on instances seeded with the test instance's connections and holding
+one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory
+(see "The matrix's own fault" below). Rows recorded on an earlier candidate stand where nothing that changed
+since could touch them; every row a later fix could touch was measured again on the fixed build.
+
+### Columns
+
+| Provider | Z Code | JiuwenSwarm |
+|---|---|---|
+| Vercel AI Gateway | 77 pairs, 384 of 385 | 77 pairs, 384 of 385 |
+| OpenRouter | 79 pairs, 388 of 395 | 79 pairs, 394 of 395 |
+| TokenRouter | 55 pairs, 260 of 275 (qwen3.8-max substituted; three hunyuan ids refused on the account's billing) | 55 pairs, 260 of 275 (the same) |
+| HarnessRouter API | 58 pairs, 287 of 290 | 58 pairs, 288 of 290 |
+| OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Google AI Studio | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Azure OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Anthropic | not measurable: the test connection's key is refused by Anthropic itself (401 on a direct call) | not wired |
+| LLMTR | not run: no LLMTR connection on the test instance | not run, the same |
+
+Every row that failed was re-run alone. What failed twice the same way is not offered (below); what passed on its
+re-run is kept and its first try is in the notes of its row. Not one row failed because of the harness: each
+failure was read down to the request the CLI sent (Z Code's own rollout, JiuwenSwarm's own record of each model
+call), and in every one the whole conversation was there.
+
+### The other steps (docs/harness-verification.md)
+
+| Step | Z Code | JiuwenSwarm |
+|---|---|---|
+| 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass | pass |
+| 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | 5 of 5 | 5 of 5 |
+| 4. Family tour (one conversation, 14 families) | 14 of 14 | 14 of 14 |
+| 6. A pass through the console (Playwright, the test instance at four widths) | pass | pass |
+| Fresh volume: root boundary, secret-canary gate | holds; clean | holds; clean |
+
+### What the matrix found and what was done
+
+Product faults, each fixed in this release and each pinned by a test:
+
+1. **An install could hang the instance for good.** No installer's curl had a timeout; two of three fresh
+   instances sat 27 minutes on Z Code's package with the vendor's connection open and silent, the server never
+   starting. Every install's curl now gives up on a stalled or unreachable transfer and tries again.
+2. **The newest Sol skipped the person's skill script.** On the custom-harness step gpt-6.2-sol read the script
+   and answered with the line it would print without running it (Z Code 2 of 4, JiuwenSwarm 0 of 4) where
+   claude-sonnet-5.5 ran it 4 of 4: both bases default to claude-sonnet-5.5 (never gpt-5.4).
+3. **A tool call id reused across a conversation ended it for a strict provider.** The relay renamed duplicates
+   only inside one message and only on Mistral's wording; it now does so across the conversation and on the
+   Responses API's ("Duplicate function_call_output …").
+4. **JiuwenSwarm's instruction file was handed back as the person's file** on every turn. The gateway hides it,
+   and a test holds the hidden names to the runner's own list.
+5. **vibe could not read its own prompt** when the runner removed the file between its two opens (three release
+   gates). It reads the turn's descriptor through /dev/stdin.
+6. **TokenRouter serves qwen3.8-max-vl when asked for qwen3.8-max**: off TokenRouter for every base.
+
+The matrix's own fault: its setups were made with the platform's default memory, so a recycle question could
+be answered from memory rather than from the restored conversation (seen once: the previous pair's word, read
+from AGENTS.md's recalled memory). The runner now makes its setups with no memory; every recycle row recorded
+before it was measured again.
+
+Not offered, each failing the same way twice (a model the route serves that will not do what the turn asks):
+
+| Base | Model | Where | What it did |
+|---|---|---|---|
+| Z Code | grok-4.5 | every route | a cached follow-up answered with nothing (Vercel, HarnessRouter API) |
+| Z Code | muse-spark-1.1 | every route | a recall answered with a word nowhere in the request (OpenRouter, HarnessRouter API) |
+| Z Code | llama-3.3-70b | every route | a recall answered "DONE" (HarnessRouter API, OpenRouter) |
+| Z Code | claude-fable-5 | OpenRouter | declined the first turn (content_filter) |
+| Z Code | grok-4.20 | OpenRouter | two different instructions missed in two runs |
+| JiuwenSwarm | llama-3.3-70b | every route | wrote its tool call into the answer as text |
+| JiuwenSwarm | nemotron-3.5-lightning | every route | a recall answered with a later turn's word |
+
+Also measured on the HarnessRouter API for the seven older chat bases this release un-greys gpt-6.2-sol on
+(kimi, qwen, cline, cheetahclaws, vibe, docker-agent, fast-agent): 35 of 35 scenario runs, every turn served by
+that connection (the test instance's model map pointed there for the run and restored after). cline's turns
+carry no served model on any provider, as its recorded rows never have: not this release's.
+
+Not measurable here, and why: the TokenRouter test account has no Tencent credit (every hunyuan id refused on
+billing); Azure has no gpt-6.2-sol deployment; the Anthropic key is dead.
+
 ## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.10; first measured on 0.2.8), its columns and its dimensions
 
 **Superseded by the 0.44.0 columns.** Every column, count and table in this section below the
