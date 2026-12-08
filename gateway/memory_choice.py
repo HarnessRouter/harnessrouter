@@ -276,9 +276,12 @@ _HINT_SAYS_NONE = re.compile(r"^\W*(?:none|nothing|n/?a|no one|nobody|-+)\W*$")
 
 
 def asks_to_keep(hint: str) -> bool:
-    """Whether a memory hint names something to keep (rather than being empty or saying none)."""
+    """Whether a memory hint names something to keep (rather than being empty or saying none). A build's hint is the
+    person's own goal when the goal names a nature clearly (app._setup_build_hint), and that nature can be "works on
+    what it is given" ("Translate these PDFs into French"): such a hint asks to keep nothing."""
     h = (hint or "").strip().lower()
-    return bool(h) and not _HINT_SAYS_NONE.match(h) and not _NO_KEEPING.search(h)
+    return (bool(h) and not _HINT_SAYS_NONE.match(h) and not _NO_KEEPING.search(h)
+            and _clear(_score_text(h)) != NONE)
 
 
 def choose(*, running=None, failing=None, **agent) -> Choice:

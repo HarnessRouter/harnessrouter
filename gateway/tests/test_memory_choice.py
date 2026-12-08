@@ -305,3 +305,18 @@ def test_a_hint_that_names_what_to_keep_gets_memory_whatever_the_instructions_sa
 def test_a_hint_that_is_empty_or_says_none_leaves_a_works_on_what_it_is_given_agent_without_memory(hint):
     c = mc.choose(name="Bakery bookkeeping", hint=hint, instructions=_BAKERY_INSTRUCTIONS)
     assert c.engine is None and c.reason == mc.REASON[mc.NONE]
+
+
+@pytest.mark.parametrize("goal", ["Translate these PDFs into French", "Convert CSV files to JSON",
+                                  "Lint the Python file I paste", "Review the diff I give you"])
+def test_a_goal_that_clearly_works_on_what_it_is_given_is_no_hint_to_keep(goal):
+    # A build's hint is the person's goal when the goal names a nature clearly (app._setup_build_hint), and these name
+    # "works on what it is given": as hints they ask to keep nothing, so the agent gets no memory (the hosted service's
+    # read of the first version of the hint rule, 2026-12-08)
+    assert mc.named_clearly(goal) == mc.NONE
+    assert not mc.asks_to_keep(goal)
+    assert mc.choose(name="Agent", hint=goal, instructions="").engine is None
+
+
+def test_the_bakery_hint_still_asks_to_keep():
+    assert mc.asks_to_keep("the bakery owner's suppliers and their payment terms")
