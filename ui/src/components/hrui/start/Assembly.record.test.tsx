@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 // A new setup's save card shows what was saved, read again from the setup's record (the memories walkthrough, 11-09:
-// the card kept the name and the plugins the build proposed after Settings changed them), and one line for its memory,
-// "Memory: <Engine>, <why>", with Change: the four engines and None (the memories spec, C1).
+// the card kept the name and the plugins the build proposed after Settings changed them), and its memory as a part like
+// the skills, inside the board: "Memory" over the engine's name, the tile opening Change, the four engines and None (the
+// memories spec, C1).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { CustomHarness } from '@/lib/harness';
@@ -70,14 +71,16 @@ describe('the plugins on the card', () => {
   });
 });
 
-describe('the memory line', () => {
+describe('the memory part', () => {
   let root: Root; let el: HTMLElement;
   const flush = async () => { for (let i = 0; i < 12; i++) await act(async () => { await Promise.resolve(); }); };
   beforeEach(() => { el = document.createElement('div'); el.id = 'hrui'; document.body.appendChild(el); root = createRoot(el); });
   afterEach(() => { act(() => root.unmount()); el.remove(); });
   const OWN = { id: 'hmem_a', name: 'ux-walk-support', engine: 'mem0', scope: 'per_user', reason: 'It serves people, so it keeps each person’s facts and preferences, separately per person.' };
+  const card = () => el.querySelector('.bs-board .bs-g3 .am-card') as HTMLElement | null;
+  const said = () => { const c = card(); return c ? [c.tagName, c.querySelector('small')?.textContent, c.querySelector('b')?.textContent, c.title] : null; };
 
-  test('saved: the engine and why, read from the harness, and Change offers the four engines and None', async () => {
+  test('saved: a tile in the board, the engine read from the harness and why as its tooltip; the tile opens Change', async () => {
     let mem: unknown = OWN;
     const s = service({
       'GET /v1/harnesses/chrn_t': () => ({ id: 'chrn_t', memory: mem }),
@@ -88,40 +91,47 @@ describe('the memory line', () => {
     (harnessFetch as jest.Mock).mockImplementation(s.fetcher);
     await act(async () => { root.render(<Assembly s={withRecord(SAVED, rowOf(H(), 'Hermes', [], false))} />); });
     await flush();
-    expect(el.querySelector('.am-line')?.textContent).toBe('Memory: Mem0, it serves people, so it keeps each person’s facts and preferences, separately per person. Change');
-    await act(async () => { (el.querySelector('.am-line button') as HTMLButtonElement).click(); });
+    expect(said()).toEqual(['BUTTON', 'Memory', 'Mem0', 'Memory: Mem0. It serves people, so it keeps each person’s facts and preferences, separately per person.']);
+    expect(card()?.classList.contains('on')).toBe(true);
+    expect(card()?.querySelector('.bs-c .f-memory')).not.toBeNull();       // memory's own yellow brick
+    expect(el.textContent).not.toContain('It serves people');            // the reason is the tooltip, not text on the card
+    expect(card()?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => { card()!.click(); });
+    expect(card()?.getAttribute('aria-expanded')).toBe('true');
     expect(Array.from(el.querySelectorAll('.am-pop .mm-mi b')).map((b) => b.textContent)).toEqual(['Mem0', 'Graphiti', 'Hindsight', 'ReMe', 'None']);
     await act(async () => { (Array.from(el.querySelectorAll('.am-pop .mm-mi')).find((b) => b.textContent?.startsWith('None')) as HTMLButtonElement).click(); });
     await flush();
     expect(s.sent('PUT', '/v1/harnesses/chrn_t/memory')[0].body).toEqual({ memory: 'none' });
-    expect(el.querySelector('.am-line')?.textContent).toBe('Memory: None, turned off here. Change');
+    expect(said()).toEqual(['BUTTON', 'Memory', 'None', 'Memory: None. Turned off here.']);
+    expect(card()?.classList.contains('wait')).toBe(true);              // no memory: the brick drawn empty, no check
+    expect(card()?.querySelector('.bs-ok')).toBeNull();
   });
 
-  test('a service before 0.40 says nothing of an agent’s memory, and the card draws no line', async () => {
+  test('a service before 0.40 says nothing of an agent’s memory, and the card draws no memory part', async () => {
     const s = service({ 'GET /v1/harnesses/chrn_t': { id: 'chrn_t', name: 'x' } });
     (harnessFetch as jest.Mock).mockImplementation(s.fetcher);
     await act(async () => { root.render(<Assembly s={withRecord(SAVED, rowOf(H(), 'Hermes', [], false))} />); });
     await flush();
-    expect(el.querySelector('.am-line')).toBeNull();
+    expect(card()).toBeNull();
   });
 
-  test('the build’s record, as the service writes it while it saves, draws the proposed line', async () => {
+  test('the build’s record, as the service writes it while it saves, draws the proposed memory', async () => {
     const raw = { key: 'k-build-1', status: 'building', step: 'saving',
       config: { name: CFG.name, instructions: CFG.instructions, base: 'hermes', model: 'gpt-5.4', skills: [], plugins: [], connectionsNeeded: [],
         memoryHint: 'each customer’s plan', memory: { engine: 'graphiti', scope: 'shared', reason: 'It tracks people, things and how they relate over time.' } } };
     const rec = readRecord(raw, { base: 'auto', model: 'auto', baseName: '' });
     await act(async () => { root.render(<Assembly s={{ cfg: rec!.config!, savedAt: null, plugins: {}, done: false }} />); });
-    expect(el.querySelector('.am-line')?.textContent).toBe('Memory: Graphiti, it tracks people, things and how they relate over time.');
+    expect(said()).toEqual(['DIV', 'Memory', 'Graphiti', 'Memory: Graphiti. It tracks people, things and how they relate over time.']);
     // none running: the service's reason, with no engine
     const none = readRecord({ ...raw, config: { ...raw.config, memory: { engine: null, scope: 'per_user', reason: 'No memory engine is running here; one command starts them: deploy/memories/up.sh' } } },
       { base: 'auto', model: 'auto', baseName: '' });
     await act(async () => { root.render(<Assembly s={{ cfg: none!.config!, savedAt: null, plugins: {}, done: false }} />); });
-    expect(el.querySelector('.am-line')?.textContent).toBe('Memory: None, no memory engine is running here; one command starts them: deploy/memories/up.sh');
+    expect(said()).toEqual(['DIV', 'Memory', 'None', 'Memory: None. No memory engine is running here; one command starts them: deploy/memories/up.sh']);
   });
 
-  test('before the harness exists, the line is what the build proposes, with nothing to change yet', async () => {
+  test('before the harness exists, the part is what the build proposes, with nothing to change yet', async () => {
     await act(async () => { root.render(<Assembly s={{ cfg: { ...CFG, memory: { memory: { ...OWN, engine: 'graphiti', scope: 'shared', reason: 'It tracks people, things and how they relate over time.' }, reason: '' } }, savedAt: null, plugins: {}, done: false }} />); });
-    expect(el.querySelector('.am-line')?.textContent).toBe('Memory: Graphiti, it tracks people, things and how they relate over time.');
-    expect(el.querySelector('.am-line button')).toBeNull();
+    expect(said()).toEqual(['DIV', 'Memory', 'Graphiti', 'Memory: Graphiti. It tracks people, things and how they relate over time.']);
+    expect(el.querySelector('.am-card button, button.am-card')).toBeNull();
   });
 });

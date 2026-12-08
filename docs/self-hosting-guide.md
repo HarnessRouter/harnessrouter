@@ -443,18 +443,18 @@ offers you providers that work.
 
 | Connection `provider` | Backends that can use it |
 |---|---|
-| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe |
-| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe |
+| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm |
+| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder |
+| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Claude Code, Roder |
+| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, Realtime Harness |
+| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, Docker Agent, fast-agent, Realtime Harness |
 | `typesafe` | System One (Jev on TypeSafe's own API: `jev-latest`, `jev-preview`) |
 | `bedrock` | Claude Code, Hermes |
-| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format) |
+| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder |
+| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder |
+| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder |
+| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm (OpenAI format), Roder (Responses format) |
 
 </details>
 
@@ -1153,6 +1153,30 @@ Aider, OpenHands and Agent Zero are the largest of the set: each environment is 
 a minute or two to install on a fresh volume. All three are in the default list; leave any of them
 out of `HR_BACKENDS` if you will not use it, and the console stops offering it.
 
+JiuwenSwarm (`jiuwenswarm`) is **not** in the default list, and it is the one base where that is
+about size: its environment is 262 distributions and 2.1 GB (workswarm 0.2.10), more than twice
+the largest base above. Add it to `HR_BACKENDS` when you want it:
+
+```bash
+docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,jiuwenswarm ...
+```
+
+It drives its own machine protocol (`jiuwenswarm-process --run-json`) on an OpenAI-compatible
+connection (OpenAI, Azure Foundry, OpenRouter, Vercel, LLMTR, TokenRouter, HarnessRouter, Google's
+OpenAI-compatible surface, or a custom endpoint with `api_format=openai`). A direct Anthropic
+connection does not drive it: its Anthropic dialect has not been measured here. Its instruction file
+is `JIUWENSWARM.md`. Its support-matrix columns are in [support-matrix.md](support-matrix.md), and
+[support-matrix-notes.md](support-matrix-notes.md) says what each column found, on which workswarm
+version, and what is still unmeasured here.
+
+**One limit worth knowing before you switch a tool off on this base:** on workswarm 0.2.10 (as on
+0.2.8) the
+runtime's own tool allowlist cannot be installed on a turn that also declares an MCP server — its
+ability list holds the server configs and the allowlist reads a field they do not have — so a
+harness with an MCP server can switch off `fetch_webpage` (which the config withholds on its own)
+and nothing else. Any other combination is refused with that reason rather than reported as off
+while it is still callable. A harness with no MCP server can switch off any of the fourteen.
+
 Agent Zero (`agentzero`) is a framework rather than a CLI, so it is installed from its tagged source
 archive (digest-pinned) into a virtualenv rather than from a package registry: 569 MB of virtualenv
 and 69 MB of source, 83 seconds on a fresh volume (measured on Linux arm64). It takes upstream's own
@@ -1575,3 +1599,29 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### Z Code
+
+Add `zcode` to `HR_BACKENDS` to install Z Code (`zai-org/ZCode`, Apache-2.0). It is opt-in for two
+reasons worth knowing before you enable it. Upstream publishes no Linux release asset and nothing
+usable on npm: the agent ships inside the Linux **desktop** package, so the installer downloads a
+digest-pinned `.deb` (Z Code 4.2.0, whose CLI reports itself as 0.18.4) from the vendor's own
+updater CDN (`cdn-zcode.z.ai`, not GitHub, and that CDN runs ahead of the newest GitHub tag) and
+unpacks only the CLI subtree out of it — about 137 MB kept from a 212 MB download, with none of the
+Electron runtime and none of the desktop libraries. Nothing in the package is executed while it is
+installed.
+
+It runs on the image's Node. The model is routed through the runner's loopback relay by a file the
+runner writes per turn (`$HOME/.zcode/v2/provider_config.json`): this CLI has no `--model` flag and
+no base-url or key environment variable, so that file is both the endpoint and the model. Anthropic
+connections take its Messages wire, every other connection its chat/completions wire. Its own
+session store keeps continuity across turns, a model switched mid-conversation keeps the whole
+conversation (the relay asks the provider for the new model), and the workspace's `AGENTS.md` is
+read on every turn. The CLI's own bundled plugins are switched off on every turn: a task gets the
+tools and skills you configure, not extra ones of the vendor's.
+
+It offers the same chat/completions model list as the other bases of that shape, with `gpt-6.2-sol`
+as its default. At start the CLI also asks `zcode.z.ai` for its client configuration (the app
+version and the platform; no prompt, key or workspace content); a turn runs whether or not that
+answers (measured with no network at all). What was measured on it, and what was not, is listed in
+[support-matrix-notes.md](support-matrix-notes.md) under "Z Code qualification".

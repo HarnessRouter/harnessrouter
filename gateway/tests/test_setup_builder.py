@@ -1027,3 +1027,14 @@ def test_the_builder_sends_on_the_client_its_wire_carries(env, monkeypatch):
     assert start(env).status_code == 200
     assert settled(env)["status"] == "saved"
     assert own.calls and not env["chat"].calls
+
+
+def test_the_output_shape_is_set_by_who_reads_it_and_a_person_talking_gets_no_form():
+    """A harness a person talks with was given a fixed reply form and answered a chat message under its headings
+    (2026-12-08). The shape the instructions state depends on who reads the result."""
+    s = sb.SYSTEM
+    assert ("when the app reads the result or it is a document, file or image, its sections or fields in order, "
+            "and its format") in s
+    assert "when the user talks with the harness, a natural reply in plain sentences, short for a short message" in s
+    assert "never headed sections or a fixed form" in s
+    assert "what to return and in what shape," not in s

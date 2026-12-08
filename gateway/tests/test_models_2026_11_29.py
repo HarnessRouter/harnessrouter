@@ -45,10 +45,9 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                              "vercel": "alibaba/qwen3.8-omni-flash"}),
     "glm-5.3-flashx": ("glm-5.3-flash", {"openrouter": "z-ai/glm-5.3-flashx", "vercel": "zai/glm-5.3-flashx",
                                          "tokenrouter": "z-ai/glm-5.3-flashx"}),
-    "hunyuan-4": ("hunyuan-4-preview", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4",
-                                        "tokenrouter": "tencent/hy4"}),
-    "hunyuan-4-flash": ("hunyuan-4-preview", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash",
-                                              "tokenrouter": "tencent/hy4-flash"}),
+    # off TokenRouter since 2026-12-07: its route to Tencent refused every turn on billing (_TOKENROUTER_NO_CHANNEL)
+    "hunyuan-4": ("hunyuan-4-preview", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4"}),
+    "hunyuan-4-flash": ("hunyuan-4-preview", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash"}),
     "mimo-v2.6-pro": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-pro", "vercel": "xiaomi/mimo-v2.6-pro",
                                          "tokenrouter": "xiaomi/mimo-v2.6-pro"}),
     "mimo-v2.6-flash": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-flash", "vercel": "xiaomi/mimo-v2.6-flash",
@@ -67,8 +66,10 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
              "google", "typesafe", "qoder")
 # A base that offers the sibling offers the new id, and so does a base where the sibling is off for its own
 # measured answer (_NOT_OFFERED): that is the sibling's, not the family's, as qwen4-max went to fast-agent.
-BASES = {"gemini-4-neon": 26, "gemini-4-hydrogen": 26, "gemini-4-carbon": 26, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 24}   # every other new id: 25
+# zcode and jiuwenswarm (0.44.0) take kimi's list (a chat route, so not the Responses-only gpt-6.1-terra), so
+# each count but gpt-6.1-terra's is two higher than on 2026-11-29; their 0.44.0 columns measure them.
+BASES = {"gemini-4-neon": 28, "gemini-4-hydrogen": 28, "gemini-4-carbon": 28, "gpt-6.1-terra": 8,
+         "muse-ember-1.0": 26}   # every other new id: 27
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -134,13 +135,15 @@ RETIRING = {
 DEFAULTS = {
     "codex": "gpt-6.1-sol", "claude": "claude-sonnet-5.5", "hermes": "gpt-6.1-sol", "dsh": "deepseek-v4-pro",
     "opencode": "gpt-6.1-sol", "aider": "gpt-6.1-sol", "kimi": "kimi-k3", "minimax": "minimax-m3",
-    "grok": "grok-4.6", "openhands": "gpt-5.4", "cheetahclaws": "gpt-5.4", "agentzero": "gpt-6.1-sol",
-    "qwen": "qwen3.7-max", "cline": "gpt-5.4", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
+    "grok": "grok-4.6", "openhands": "claude-sonnet-5.5", "cheetahclaws": "claude-sonnet-5.5", "agentzero": "gpt-6.1-sol",
+    "qwen": "qwen3.7-max", "cline": "claude-sonnet-5.5", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
-    "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
-    "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
+    "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
+    "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
+    "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
+    "jiuwenswarm": "claude-sonnet-5.5",    # 0.44.0: measured, never gpt-5.4
 }
 
 
@@ -182,7 +185,7 @@ def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
     for m, (sibling, _) in NEW.items():
         reach = _bases(sibling) | {b for b, gone in gw._NOT_OFFERED.items() if sibling in gone}
         assert _bases(m) == reach, (m, sorted(_bases(m) ^ reach))
-        assert len(_bases(m)) == BASES.get(m, 25), (m, len(_bases(m)))
+        assert len(_bases(m)) == BASES.get(m, 27), (m, len(_bases(m)))
         assert not any(m in gone for gone in gw._NOT_OFFERED.values()), m
     # the vendor-locked and still-qualifying bases are left alone
     for base in ("claude", "roder", "systemone", "qoder"):
@@ -292,7 +295,7 @@ def test_openrouter_is_asked_for_the_names_it_lists():
         assert gw._vendor_models("openrouter")[m] == slug, m
         assert gw._map_model({"provider": "openrouter", "backend": "hermes"}, m) == slug, m
     assert gw._vendor_models("tokenrouter")["grok-4.20"] == "x-ai/grok-4.20-beta"
-    assert gw._vendor_models("tokenrouter")["qwen3.8-max"] == "qwen/qwen3.8-max"
+    assert "qwen3.8-max" not in gw._vendor_models("tokenrouter")    # serves qwen3.8-max-vl (2026-12-07)
     assert gw._vendor_models("vercel")["muse-wonder-1.0"] == "meta/muse-wonder-1.0"
     assert gw._vendor_models("vercel")["grok-4.20"] == "spacexai/grok-4.20-reasoning"
 

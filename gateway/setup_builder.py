@@ -151,6 +151,10 @@ def builder_models(default: str, runs: list[str], known: set[str]) -> list[str]:
     return out
 
 
+# The output's shape is set by who reads it. Asked of every harness as "what to return and in what shape", a harness a
+# person talks with was given a reply form ("Return plain text with these sections in order: …") and answered a
+# person's "I just moved to Lisbon" under those headings (the hosted service's builder, 2026-12-08; 3 runs per job: a
+# reply form on the chat jobs 6 of 6 before, 0 of 6 after, and a structured job's own shape kept 6 of 6 both ways).
 SYSTEM = (
     "You build an agent harness for a product team. Their app sends the harness one request at a time "
     "from their end users; the harness does that job and returns the result to the app. You are given what "
@@ -168,7 +172,10 @@ SYSTEM = (
     "- instructions: the harness's standing instructions, addressed to it as \"you\", written by you for this "
     "job, never the team's sentence repeated. Say who sends the requests, what one request contains, what to "
     "do with it step by step, which of the attached plugins, apps and skills to use for what (by their names), "
-    "what to return and in what shape, and what to do when a request is unclear, unsafe or out of scope. 120 "
+    "what to return and its shape, set by who reads it (when the app reads the result or it is a document, file "
+    "or image, its sections or fields in order, and its format; when the user talks with the harness, a natural "
+    "reply in plain sentences, short for a short message, never headed sections or a fixed form), and what to do "
+    "when a request is unclear, unsafe or out of scope. 120 "
     "to 350 words, plain sentences or a short list. Use only facts the team gave: never invent their company, "
     "policies, prices, links or data.\n"
     "- example_task: one realistic request exactly as an end user would send it through the app, concrete, "

@@ -20,13 +20,16 @@ APP_PY = Path(__file__).resolve().parents[1] / "app.py"
 DEFAULTS = {
     "codex": "gpt-6.1-sol", "claude": "claude-sonnet-5.5", "hermes": "gpt-6.1-sol", "dsh": "deepseek-v4-pro",
     "opencode": "gpt-6.1-sol", "aider": "gpt-6.1-sol", "kimi": "kimi-k3", "minimax": "minimax-m3",
-    "grok": "grok-4.6", "openhands": "gpt-5.4", "cheetahclaws": "gpt-5.4", "agentzero": "gpt-6.1-sol",
-    "qwen": "qwen3.7-max", "cline": "gpt-5.4", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
+    "grok": "grok-4.6", "openhands": "claude-sonnet-5.5", "cheetahclaws": "claude-sonnet-5.5", "agentzero": "gpt-6.1-sol",
+    "qwen": "qwen3.7-max", "cline": "claude-sonnet-5.5", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
-    "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
-    "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
+    "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
+    "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
+    # zcode and jiuwenswarm (0.44.0): claude-sonnet-5.5, measured (never gpt-5.4)
+    "zcode": "claude-sonnet-5.5",
+    "jiuwenswarm": "claude-sonnet-5.5",
 }
 
 
@@ -38,7 +41,8 @@ def test_every_aggregator_that_carries_the_qwen_line_names_its_own_id():
     assert NEW not in gw._OPENROUTER_RESLUG   # OpenRouter serves it under the plain name, no dated alias
     # TokenRouter answered 404 model_not_found on three bases (2026-11-22): off its list, not out of the catalog
     assert NEW in gw._TOKENROUTER_NO_CHANNEL and NEW not in gw._vendor_models("tokenrouter")
-    assert PRED in gw._vendor_models("tokenrouter")
+    # and since 2026-12-07 neither is qwen3.8-max: TokenRouter serves qwen3.8-max-vl under that name
+    assert PRED in gw._TOKENROUTER_NO_CHANNEL and PRED not in gw._vendor_models("tokenrouter")
     # every other vendor table that carries qwen3.8-max carries qwen4-max, and no other one does
     for provider, table in gw._VENDOR_MODELS.items():
         if provider in ("harnessrouter", "tokenrouter"):
@@ -74,7 +78,7 @@ def test_it_is_offered_where_qwen3_8_max_is_and_on_fast_agent():
     for base in pred_bases:
         models = gw._MODEL_CATALOG[base]["models"]
         assert models.index(NEW) + 1 == models.index(PRED), base   # directly before its predecessor
-    assert len(new_bases) == 25
+    assert len(new_bases) == 27   # the 25 measured on 2026-11-22, + zcode and jiuwenswarm (0.44.0), which take kimi's list
     # still-qualifying bases and the vendor-locked ones are left alone
     for base in ("roder", "codex", "claude", "gemini", "systemone", "qoder"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base

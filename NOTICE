@@ -121,11 +121,29 @@ run, by you, under their own licenses:
                               3.14.9, pinned by the sha256 that release publishes. Installed
                               beside dcode's venv only, because deepagents-code 0.2 requires
                               Python 3.14; the rest of the image keeps its own interpreter.
+  Z Code (zcode)              Apache-2.0 (zai-org/ZCode). The CLI is NOT taken from that repository
+                              or from npm, neither of which publishes a usable Linux build: it is
+                              the Node bundle inside Z Ai's own Linux desktop package, the 4.2.0
+                              .deb from its updater CDN (cdn-zcode.z.ai), pinned by version and by
+                              the per-architecture digests committed in docker/entrypoint.sh. Only
+                              resources/glm (the bundle, which reports itself as zcode-cli 0.18.4)
+                              and the built-in provider descriptor beside it are unpacked; the
+                              Electron runtime and the desktop app are not. Opt-in: installed only
+                              when HR_BACKENDS names it. The console's Z Code mark,
+                              ui/public/logos/zcode.png, is that package's own application icon
+                              (resources/icon_512x512.png), scaled to 192 px.
   Roder (roder)               MIT (RoderAI/roder; the 0.4.8 release archive from its GitHub
                               releases, tag roder/v0.4.8, pinned by version and by the digests
                               committed in docker/entrypoint.sh). Opt-in: installed only when
                               HR_BACKENDS names it. No mark of its own is redistributed: the
                               console falls back to its generic glyph.
+  JiuwenSwarm (jiuwenswarm)   Apache-2.0 (openJiuwen-ai/jiuwenswarm, PyPI workswarm; 0.2.10 from
+                              PyPI, with its whole dependency tree pinned by version and hash in
+                              docker/locks, jieba (MIT) built there from its hashed sdist). Opt-in:
+                              installed only when HR_BACKENDS names it. The console's JiuwenSwarm
+                              mark, ui/public/logos/jiuwenswarm.png, is that project's own app icon
+                              (jiuwenswarm/channels/browser/frontend/icons/icon-128.png), unchanged
+                              at 128 px, under the same license.
 
 Claude Code is distributed under Anthropic's terms and may not be redistributed inside a
 public image; hermes-agent's publisher declared no license before 0.19.0. Installing the
