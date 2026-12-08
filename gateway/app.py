@@ -9842,14 +9842,17 @@ _TOKENROUTER_NO_CHANNEL = {
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
 # user can make. Canonical → provider id, same shape, resolved by _image_auth only.
+# The image models a connection serves, measured. OpenAI and Vercel serve gpt-image-2 and no longer serve gpt-image-1
+# or gpt-image-1-mini (2026-12-08, through a test instance's own connections: OpenAI answers 400 "The model
+# 'gpt-image-1' does not exist", Vercel 404 model_not_found for both, and gpt-image-2 answered 200 with a 1024x1024
+# image on each). A turn's image model is the first of these in sorted order (_image_auth), so a dead id left here
+# is the one every image turn asks for: the demo agent's "make a product image" failed this way on 0.44.0. Azure's
+# names are the operator's own deployment names (a stored image_models entry renames them), unmeasured here.
 _IMAGE_VENDOR_MODELS: dict[str, dict[str, str]] = {
-    "openai": {"gpt-image-1": "gpt-image-1", "gpt-image-1-mini": "gpt-image-1-mini"},
+    "openai": {"gpt-image-2": "gpt-image-2"},
     "azure":  {"gpt-image-1": "gpt-image-1"},
     "azure-foundry": {"gpt-image-1": "gpt-image-1"},
-    # Verified on the live gateway 2026-08-16: gpt-image-1-mini returned a 1,286,643 byte PNG at
-    # 1024x1024 through the ordinary /v1/images/generations path.
-    "vercel": {"gpt-image-1": "openai/gpt-image-1",
-               "gpt-image-1-mini": "openai/gpt-image-1-mini"},
+    "vercel": {"gpt-image-2": "openai/gpt-image-2"},
 }
 
 
