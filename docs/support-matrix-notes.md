@@ -92,6 +92,16 @@ TokenRouter rows are gone from the results.
 Not measurable here, and why: Azure has no gpt-6.2-sol deployment; the Anthropic column waits for a key whose
 workspace allows more than 1 input token per minute.
 
+The ten chat bases' new default (0.44.0-rc.10, 2026-12-08). openhands, cheetahclaws, cline, jcode, opensquilla,
+nanobot, zeroclaw, vibe, docker-agent and fast-agent defaulted to gpt-5.4, and GPT 5.4 is never a default; they now
+default to claude-sonnet-5.5, as the two new bases do. All ten ran it through the five scenarios on the test
+instance, every turn served by its Vercel connection: 50 of 50. Seven had no Vercel row for it and have one now; vibe,
+docker-agent and fast-agent already passed it on five connections. Two things to know about the change. Through
+Vercel these bases read no prompt cache on Claude models (cheetahclaws, cline, nanobot, opensquilla and zeroclaw here,
+as on every Claude row of the column), so each call pays full input price. And OpenAI and Azure do not serve
+claude-sonnet-5.5: a harness on one of these bases with no model of its own, on an instance that connects only those,
+needs a model set (the release notes say so).
+
 ## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.10; first measured on 0.2.8), its columns and its dimensions
 
 **Superseded by the 0.44.0 columns.** Every column, count and table in this section below the

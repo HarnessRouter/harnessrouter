@@ -8949,6 +8949,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | aider | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 47% of input |
 | aider | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 46% of input |
 | cheetahclaws | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) |
+| cheetahclaws | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se |
 | cheetahclaws | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | served as openai/gpt-6-luna (the provider's alias of the same model) |
 | cheetahclaws | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Vercel AI Gateway | served as openai/gpt-6-sol (the provider's alias of the same model) |
 | cheetahclaws | gpt-6.1-sol | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | served as openai/gpt-6.1-sol (the provider's alias of the same model) ; cache 17% of input |
@@ -8956,6 +8957,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | cheetahclaws | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
 | claude-code | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) ; cache 99% of input |
 | cline | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 4 turn(s) unlabelled (finding below) |
+| cline | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 4 turn(s) unlabelled (finding below) ; 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se |
 | cline | deepseek-v4.1-flash | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway |  |
 | cline | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway |  |
 | cline | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Vercel AI Gateway |  |
@@ -9190,6 +9192,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | hermes | qwen3.8-27b | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway |  |
 | hermes | qwen3.8-flash | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway |  |
 | hermes | qwen4-max | pass | pass | pass (gpt-6.2-astra) | pass | pass | Vercel AI Gateway | cache 80% of input |
+| jcode | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se ; cache 100% of input |
 | jcode | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 100% of input |
 | jcode | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 100% of input |
 | jiuwenswarm | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 18% of input |
@@ -9286,6 +9289,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | minimax | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 71% of input |
 | minimax | minimax-m3.1-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 73% of input |
 | minimax | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
+| nanobot | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se |
 | nanobot | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 71% of input |
 | nanobot | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
 | omp | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) ; cache 100% of input |
@@ -9325,11 +9329,13 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | opencode | qwen3.8-flash | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.8-flash (the provider's alias of the same model) |
 | opencode | qwen4-max | pass | pass | pass (gpt-6.2-astra) | pass | pass | Vercel AI Gateway | cache 82% of input |
 | openhands | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) ; cache 69% of input |
+| openhands | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se ; cache 71% of input |
 | openhands | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | served as openai/gpt-6-luna (the provider's alias of the same model) |
 | openhands | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Vercel AI Gateway | served as openai/gpt-6-sol (the provider's alias of the same model) |
 | openhands | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
 | openhands | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
 | openhands | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
+| opensquilla | claude-sonnet-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se |
 | opensquilla | qwen4-max | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | cache 75% of input |
 | pi | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) ; cache 83% of input |
 | pi | deepseek-v4.1-flash | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as deepseek/deepseek-v4.1-flash (the provider's alias of the same model) |
@@ -9517,18 +9523,22 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | zcode | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 65% of input |
 | zcode | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
 | zcode | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
+| zeroclaw | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; 0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding se |
 | zeroclaw | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 24% of input |
 
-580 pairs, 2781 of 2801 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
+587 pairs, 2811 of 2831 scenario runs passed; 12 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
 - agentzero x claude-haiku-5.5: no prompt cache reads over 56653 input tokens (every call paid full price)
 - aider x claude-haiku-5.5: no prompt cache reads over 24423 input tokens (every call paid full price)
 - cheetahclaws x claude-haiku-5.5: no prompt cache reads over 75392 input tokens (every call paid full price)
+- cheetahclaws x claude-sonnet-5.5: no prompt cache reads over 72616 input tokens (every call paid full price)
 - cline x claude-haiku-5.5: 4 turn(s) report no served model, so rule 2 could not judge them
 - cline x claude-haiku-5.5: no prompt cache reads over 51624 input tokens (every call paid full price)
+- cline x claude-sonnet-5.5: 4 turn(s) report no served model, so rule 2 could not judge them
+- cline x claude-sonnet-5.5: no prompt cache reads over 49195 input tokens (every call paid full price)
 - cline x gpt-6.1-sol: 4 turn(s) report no served model, so rule 2 could not judge them
 - cline x gpt-6.2-sol: 4 turn(s) report no served model, so rule 2 could not judge them
 - cline x qwen4-max: 4 turn(s) report no served model, so rule 2 could not judge them
@@ -9552,8 +9562,10 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - hermes x claude-haiku-5.5: no prompt cache reads over 124056 input tokens (every call paid full price)
 - kimi x claude-haiku-5.5: no prompt cache reads over 184677 input tokens (every call paid full price)
 - minimax x claude-haiku-5.5: no prompt cache reads over 83965 input tokens (every call paid full price)
+- nanobot x claude-sonnet-5.5: no prompt cache reads over 69723 input tokens (every call paid full price)
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 - opencode x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- opensquilla x claude-sonnet-5.5: no prompt cache reads over 81157 input tokens (every call paid full price)
 - pi x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - qwen x claude-haiku-5.5: no prompt cache reads over 569929 input tokens (every call paid full price)
 - qwen x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
@@ -9569,8 +9581,9 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-4.6: no prompt cache reads over 45059 input tokens (every call paid full price)
 - zcode x claude-sonnet-5: no prompt cache reads over 56820 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
+- zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 2003 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 1996 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9749,7 +9762,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - cheetahclaws x claude-opus-5.5: not run, not run in this column
 - cheetahclaws x claude-sonnet-4.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-5: not run, not run in this column
-- cheetahclaws x claude-sonnet-5.5: not run, not run in this column
 - cheetahclaws x deepseek-v4-flash: not run, not run in this column
 - cheetahclaws x deepseek-v4-pro: not run, not run in this column
 - cheetahclaws x deepseek-v4.1-flash: not run, not run in this column
@@ -9918,7 +9930,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - cline x claude-opus-5.5: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
-- cline x claude-sonnet-5.5: not run, not run in this column
 - cline x deepseek-v4-flash: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
 - cline x gemini-3-flash-preview: not run, not run in this column
@@ -10490,7 +10501,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - jcode x claude-opus-5.5: not run, not run in this column
 - jcode x claude-sonnet-4.6: not run, not run in this column
 - jcode x claude-sonnet-5: not run, not run in this column
-- jcode x claude-sonnet-5.5: not run, not run in this column
 - jcode x deepseek-v4-flash: not run, not run in this column
 - jcode x deepseek-v4-pro: not run, not run in this column
 - jcode x deepseek-v4.1-flash: not run, not run in this column
@@ -10922,7 +10932,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - nanobot x claude-opus-5.5: not run, not run in this column
 - nanobot x claude-sonnet-4.6: not run, not run in this column
 - nanobot x claude-sonnet-5: not run, not run in this column
-- nanobot x claude-sonnet-5.5: not run, not run in this column
 - nanobot x deepseek-v4-flash: not run, not run in this column
 - nanobot x deepseek-v4-pro: not run, not run in this column
 - nanobot x deepseek-v4.1-flash: not run, not run in this column
@@ -11152,7 +11161,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - openhands x claude-opus-5.5: not run, not run in this column
 - openhands x claude-sonnet-4.6: not run, not run in this column
 - openhands x claude-sonnet-5: not run, not run in this column
-- openhands x claude-sonnet-5.5: not run, not run in this column
 - openhands x deepseek-v4-flash: not run, not run in this column
 - openhands x deepseek-v4-pro: not run, not run in this column
 - openhands x deepseek-v4.1-flash: not run, not run in this column
@@ -11235,7 +11243,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - opensquilla x claude-opus-5.5: not run, not run in this column
 - opensquilla x claude-sonnet-4.6: not run, not run in this column
 - opensquilla x claude-sonnet-5: not run, not run in this column
-- opensquilla x claude-sonnet-5.5: not run, not run in this column
 - opensquilla x deepseek-v4-flash: not run, not run in this column
 - opensquilla x deepseek-v4-pro: not run, not run in this column
 - opensquilla x deepseek-v4.1-flash: not run, not run in this column
@@ -11500,7 +11507,6 @@ Not run in this column, 2003 pairs the provider serves that the harness did not 
 - zeroclaw x claude-opus-5.5: not run, not run in this column
 - zeroclaw x claude-sonnet-4.6: not run, not run in this column
 - zeroclaw x claude-sonnet-5: not run, not run in this column
-- zeroclaw x claude-sonnet-5.5: not run, not run in this column
 - zeroclaw x deepseek-v4-flash: not run, not run in this column
 - zeroclaw x deepseek-v4-pro: not run, not run in this column
 - zeroclaw x deepseek-v4.1-flash: not run, not run in this column
