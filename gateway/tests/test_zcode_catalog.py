@@ -61,7 +61,10 @@ def test_it_offers_the_chat_completions_list_with_a_measured_default():
     4 of 4 (0.44.0-rc.2, 2026-12-07). The channels that refuse the Sol line with function tools grey
     it for this base (_CHANNEL_REFUSES), measured 2026-12-07."""
     cat = A._MODEL_CATALOG["zcode"]
-    assert cat["models"] == A._MODEL_CATALOG["kimi"]["models"]
+    # kimi's list, less the three its own columns measured failing on two routes of three (_NOT_OFFERED)
+    gone = A._NOT_OFFERED["zcode"]
+    assert gone == {"grok-4.5", "muse-spark-1.1", "llama-3.3-70b"}
+    assert cat["models"] == [m for m in A._MODEL_CATALOG["kimi"]["models"] if m not in gone]
     assert cat["default"] == "claude-sonnet-5.5"
     assert "zcode" not in A._STILL_QUALIFYING
     for p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
