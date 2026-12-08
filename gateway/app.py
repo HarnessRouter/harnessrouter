@@ -1972,6 +1972,20 @@ async def _image_model_map_doc() -> dict:
         return {}
 
 
+# Which image model a turn gets when several are served: the newest first, then any other in name order. Plain name
+# order put gpt-image-1 first, and on an instance whose Azure connection claims it (an Azure entry names the operator's
+# deployment, which may not exist) every image turn went there and failed, while gpt-image-2 on the same instance's
+# OpenAI and Vercel connections, which works, was never tried (0.44.1's demo recording on a test instance holding all
+# three, 2026-12-08: "The API deployment for this resource does not exist").
+_IMAGE_PREFERENCE = ("gpt-image-2", "gpt-image-1", "gpt-image-1-mini")
+
+
+def _image_order(models) -> list[str]:
+    """The image models in the order a turn tries them: _IMAGE_PREFERENCE's first, then the rest by name."""
+    rank = {m: i for i, m in enumerate(_IMAGE_PREFERENCE)}
+    return sorted(models, key=lambda m: (rank.get(m, len(rank)), m))
+
+
 def _integration_image_models(integ: dict) -> dict[str, str]:
     """Canonical → provider-native id for one integration's IMAGE models.
 
@@ -2102,9 +2116,9 @@ async def _image_auth(sid: str, backend: str) -> dict | None:
     if not mm:
         return None
     by_name = {str(i.get("name") or ""): i for i in await _integrations_doc()}
-    # Deterministic: sorted, so which model serves a turn never depends on dict insertion order.
+    # Deterministic, newest first (_image_order), so which model serves a turn never depends on dict insertion order.
     # An operator who wants a specific one routes it in Integrations.
-    for canonical in sorted(mm):
+    for canonical in _image_order(mm):
         integ = by_name.get(mm[canonical])
         if not integ:
             continue
