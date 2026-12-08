@@ -81,12 +81,12 @@ def test_every_provider_the_runner_accepts_can_be_wired_to_this_base():
     assert wired <= JIUWENSWARM_PROVIDERS, wired - JIUWENSWARM_PROVIDERS
 
 
-def test_a_direct_anthropic_connection_is_not_claimed():
-    # The runtime has an Anthropic dialect (`client_provider: Anthropic`, /v1/messages) and no turn
-    # has run on it here, so the row is absent rather than nearly true. When one does, this test is
-    # what has to change with it.
-    assert ("anthropic", "jiuwenswarm") not in A._INTEGRATION_WIRING
-    assert "anthropic" not in JIUWENSWARM_PROVIDERS
+def test_a_direct_anthropic_connection_drives_its_anthropic_dialect():
+    # The runtime's Anthropic dialect (`client_provider: Anthropic`, /v1/messages) was left unclaimed until a turn had
+    # run on it; 0.44.0's Anthropic column ran it, so the row is claimed now, and only for a direct Anthropic connection
+    # (a custom endpoint in the anthropic format is still not one this base takes, below).
+    assert A._INTEGRATION_WIRING[("anthropic", "jiuwenswarm")] == "anthropic"
+    assert "anthropic" in JIUWENSWARM_PROVIDERS
 
 
 def test_the_base_is_a_chat_completions_client_so_a_responses_only_id_is_not_offered():

@@ -187,6 +187,25 @@ def test_a_keyed_turn_gets_the_relays_placeholder_and_not_the_connections_key():
     assert env["API_BASE"].startswith("http://127.0.0.1:")
 
 
+def test_an_anthropic_connection_drives_its_anthropic_dialect_at_the_relays_origin():
+    """A direct Anthropic connection runs the runtime's Anthropic client (`client_provider: Anthropic`), whose SDK
+    appends /v1/messages itself: it gets the relay's ORIGIN, never a /v1 base, and the relay's token, never the key."""
+    ws = _ws()
+    env: dict = {}
+    _build_jiuwenswarm("anthropic", Auth(base_url="https://api.anthropic.com", api_key="sk-ant-the-real-key"),
+                       "claude-sonnet-5-5", "hi", ws, env)
+    assert env["MODEL_PROVIDER"] == "Anthropic"
+    assert env["API_BASE"].startswith("http://127.0.0.1:")
+    assert "/" not in env["API_BASE"].split("://", 1)[1]   # the origin: scheme://host:port, no path
+    assert env["API_KEY"] and env["API_KEY"] != "sk-ant-the-real-key"
+    assert env["MODEL_NAME"] == "claude-sonnet-5-5"
+    # every other provider keeps the OpenAI-compatible client at the relay's /v1 base
+    env2: dict = {}
+    _build_jiuwenswarm("openai", Auth(base_url="https://api.openai.com/v1", api_key="sk-the-real-key"),
+                       "gpt-6.2-sol", "hi", _ws(), env2)
+    assert env2["MODEL_PROVIDER"] == "OpenAI" and "/" in env2["API_BASE"].split("://", 1)[1]
+
+
 # ── the run document ──────────────────────────────────────────────────────────────────────────
 
 def test_the_document_carries_only_fields_the_schema_knows():

@@ -16605,7 +16605,9 @@ def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
 #     messages/model/stream/stream_options/tool_choice/tools at the top level.
 #   * `result.usage` is ACCUMULATED across the turn's model calls (97521 = 31184 + 32457 + 33880 on
 #     a three-call turn), so unlike jcode's `done.usage` it can be read as the turn's own total.
-JIUWENSWARM_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter"}
+# `anthropic` runs its Anthropic dialect (`client_provider: Anthropic`, /v1/messages with the key in x-api-key), every
+# other one its OpenAI-compatible client (/chat/completions). Both through the relay (_build_jiuwenswarm).
+JIUWENSWARM_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter", "anthropic"}
 JIUWENSWARM_BIN = os.environ.get("HR_JIUWENSWARM_BIN",
                                  "/data/agent-tools/jiuwenswarm-venv/bin/jiuwenswarm-process")
 # claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured: the newest Sol read a skill's
@@ -17047,9 +17049,14 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
                                  f"(one of {sorted(JIUWENSWARM_PROVIDERS)})")
     if not auth.base_url:
         raise HTTPException(400, f"jiuwenswarm provider '{pr}' needs a base_url (none configured)")
+    # An Anthropic connection drives its Anthropic dialect: the Anthropic SDK appends /v1/messages itself, so it is
+    # given the relay's ORIGIN (_relay_origin), as hermes and zcode are, and sends the relay's token as x-api-key, which
+    # the relay reads. Every other provider drives its OpenAI-compatible client at the relay's /v1 base.
+    anthropic = _anthropic_native(pr, auth)
     if auth.api_key:
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True)
-        auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
+        auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
+                                       "api_key": relay_tok})
     # Its machinery follows workspace.cwd, which is the session directory (see the header). Hidden
     # from the deliverables list, and left in place: the next turn reads its own memory and logs.
     _git_exclude(cwd, list(_JW_MACHINERY),
@@ -17088,11 +17095,11 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
     # disagree about what this turn has.
     _, servers = _jiuwenswarm_config(cwd, mcp_servers, toolkits)
     env["JIUWENSWARM_DATA_DIR"] = str(_jiuwenswarm_home(cwd))
-    # Its OpenAI-compatible client's own four variables, read by the config template's placeholders.
+    # Its model client's own four variables, read by the config template's placeholders; MODEL_PROVIDER picks the client.
     env["API_BASE"] = (auth.base_url or "").rstrip("/")
     env["API_KEY"] = auth.api_key or ""
     env["MODEL_NAME"] = model
-    env["MODEL_PROVIDER"] = "OpenAI"
+    env["MODEL_PROVIDER"] = "Anthropic" if anthropic else "OpenAI"
     known = bool(resume_session_id) and _jiuwenswarm_session_present(cwd, [], resume_session_id)
     doc = _jiuwenswarm_run_doc(cwd, prompt, model, resume_session_id if known else "",
                                _jiuwenswarm_skills(cwd), servers, allowed)

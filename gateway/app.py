@@ -1637,12 +1637,11 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # and qwen's route). Its `anthropic` provider type is that surface, not Messages.
     # fast-agent, the same reach: one OpenAI shape through the relay, pointed at it by the two
     # environment variables its generic client reads.
-    # jiuwenswarm's measured client is its OpenAI-compatible one (`client_provider: OpenAI`,
-    # /chat/completions), which every row below reaches through the runner's relay. There is NO
-    # ("anthropic", "jiuwenswarm") row: the runtime also has an Anthropic dialect
-    # (`client_provider: Anthropic`, /v1/messages) and no turn has run on it here, so the row is
-    # absent rather than nearly true — a direct Anthropic connection does not drive this base yet,
-    # and docs/support-matrix-notes.md says so by name.
+    # jiuwenswarm drives two clients of its own, both through the runner's relay: its OpenAI-compatible one
+    # (`client_provider: OpenAI`, /chat/completions) for every row below but one, and its Anthropic dialect
+    # (`client_provider: Anthropic`, /v1/messages) for a direct Anthropic connection. The Anthropic row was absent until
+    # a turn had run on that dialect; 0.44.0's Anthropic column ran it (docs/support-matrix-notes.md, "0.44.0").
+    ("anthropic", "jiuwenswarm"): "anthropic",
     ("openai", "jiuwenswarm"): "openai",
     ("azure-foundry", "jiuwenswarm"): "azure",
     ("openrouter", "jiuwenswarm"): "openai-api",
