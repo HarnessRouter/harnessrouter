@@ -285945,5 +285945,2117 @@
   },
   "deleted": 200,
   "note": "0.44.0-rc.10, 2026-12-08: the new default of this base, measured through the Vercel connection of an instance holding several; every turn of the five was served by Vercel."
+ },
+ "anthropic|zcode|claude-fable-5-2": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-fable-5-2",
+  "at": "2026-12-08T20:10:27.397Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.2,
+   "tail": "Reply with exactly: M1-claude-fable-5-2 M1-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 7.8 s",
+   "answer": "M1-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess923cf4613bc1423482701d195e8ded86",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.51,
+   "tail": "Reply with exactly: M2-claude-fable-5-2 M2-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.3 s",
+   "answer": "M2-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-1",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.26,
+   "tail": "Reply with exactly: M3-claude-fable-5-1 M3-claude-fable-5-1 Z Code \u00b7 claude-fable-5-1 \u00b7 Done in 6.1 s",
+   "answer": "M3-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.58,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 7.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 8.44,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.6 s",
+   "answer": "M1-claude-fable-5-2",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess923cf4613bc1423482701d195e8ded86\",\"checkpoint_sha\":\"b8978409bcf02da4b6e7aba03c4640d1ad67de9911642653c94825e6a73f2f98\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5-2",
+   "claude-fable-5-1"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-1"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 40168,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-fable-5-1": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-fable-5-1",
+  "at": "2026-12-08T20:11:27.156Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.61,
+   "tail": "Reply with exactly: M1-claude-fable-5-1 M1-claude-fable-5-1 Z Code \u00b7 claude-fable-5-1 \u00b7 Done in 8.0 s",
+   "answer": "M1-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess1d8bdee639e6485ca6926f18782a9a60",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.09,
+   "tail": "Reply with exactly: M2-claude-fable-5-1 M2-claude-fable-5-1 Z Code \u00b7 claude-fable-5-1 \u00b7 Done in 6.0 s",
+   "answer": "M2-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.95,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.8 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.42,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-fable-5-1 \u00b7 Done in 7.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.2,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-1 Z Code \u00b7 claude-fable-5-1 \u00b7 Done in 5.9 s",
+   "answer": "M1-claude-fable-5-1",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess1d8bdee639e6485ca6926f18782a9a60\",\"checkpoint_sha\":\"736bb481b9f6638281d417f198a5b22fa6deac2a4502204bda24c7505f3b1f3f\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5-1",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 50610,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-fable-5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-fable-5",
+  "at": "2026-12-08T20:12:25.857Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.37,
+   "tail": "Reply with exactly: M1-claude-fable-5 M1-claude-fable-5 Z Code \u00b7 claude-fable-5 \u00b7 Done in 8.9 s",
+   "answer": "M1-claude-fable-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess8d9bf8da86ac4aacbbee7740f3b66adc",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.83,
+   "tail": "Reply with exactly: M2-claude-fable-5 M2-claude-fable-5 Z Code \u00b7 claude-fable-5 \u00b7 Done in 7.4 s",
+   "answer": "M2-claude-fable-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.4,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.3 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.7,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-fable-5 \u00b7 Done in 11.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.79,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5 Z Code \u00b7 claude-fable-5 \u00b7 Done in 7.8 s",
+   "answer": "M1-claude-fable-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess8d9bf8da86ac4aacbbee7740f3b66adc\",\"checkpoint_sha\":\"faf1199fa2343bf10798884e87c19a7600ff491c078b810728c4639c65aef90b\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 45543,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-opus-5.5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-opus-5.5",
+  "at": "2026-12-08T20:13:31.305Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.47,
+   "tail": "Reply with exactly: M1-claude-opus-5.5 M1-claude-opus-5.5 Z Code \u00b7 claude-opus-5.5 \u00b7 Done in 8.1 s",
+   "answer": "M1-claude-opus-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess86bd3570b1b640f2a95fb820866841e2",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.64,
+   "tail": "Reply with exactly: M2-claude-opus-5.5 M2-claude-opus-5.5 Z Code \u00b7 claude-opus-5.5 \u00b7 Done in 6.2 s",
+   "answer": "M2-claude-opus-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.23,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.1 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.3,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-opus-5.5 \u00b7 Done in 8.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.34,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5.5 Z Code \u00b7 claude-opus-5.5 \u00b7 Done in 6.5 s",
+   "answer": "M1-claude-opus-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess86bd3570b1b640f2a95fb820866841e2\",\"checkpoint_sha\":\"664bc9457454d140aa77212c2a2bfe48805209b64afd49cb25939598aa894af0\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 45393,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-opus-5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-opus-5",
+  "at": "2026-12-08T20:14:30.796Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.2,
+   "tail": "Reply with exactly: M1-claude-opus-5 M1-claude-opus-5 Z Code \u00b7 claude-opus-5 \u00b7 Done in 7.9 s",
+   "answer": "M1-claude-opus-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessae70ac846c1644e4ae861d239e213eac",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.49,
+   "tail": "Reply with exactly: M2-claude-opus-5 M2-claude-opus-5 Z Code \u00b7 claude-opus-5 \u00b7 Done in 6.2 s",
+   "answer": "M2-claude-opus-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.3,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.4 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.42,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-opus-5 \u00b7 Done in 8.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.26,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5 Z Code \u00b7 claude-opus-5 \u00b7 Done in 6.4 s",
+   "answer": "M1-claude-opus-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessae70ac846c1644e4ae861d239e213eac\",\"checkpoint_sha\":\"c33eedb73ed324ec847bc6d99d32487e1bb9966cd61b360bb0d095f1dcd863fa\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 45317,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-sonnet-5.5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-sonnet-5.5",
+  "at": "2026-12-08T20:15:29.820Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.48,
+   "tail": "Reply with exactly: M1-claude-sonnet-5.5 M1-claude-sonnet-5.5 Z Code \u00b7 claude-sonnet-5.5 \u00b7 Done in 7.2 s",
+   "answer": "M1-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessf6013190c4594bdc89f0b942d84e4530",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.22,
+   "tail": "Reply with exactly: M2-claude-sonnet-5.5 M2-claude-sonnet-5.5 Z Code \u00b7 claude-sonnet-5.5 \u00b7 Done in 6.0 s",
+   "answer": "M2-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.39,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.4 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.54,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-sonnet-5.5 \u00b7 Done in 7.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.33,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5.5 Z Code \u00b7 claude-sonnet-5.5 \u00b7 Done in 6.1 s",
+   "answer": "M1-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessf6013190c4594bdc89f0b942d84e4530\",\"checkpoint_sha\":\"c316821df34a1b8833d4d984aac5022fb9cbdbe6fb7f2eb0776a7a173596098f\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 45413,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-sonnet-5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-sonnet-5",
+  "at": "2026-12-08T20:16:27.361Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.54,
+   "tail": "Reply with exactly: M1-claude-sonnet-5 M1-claude-sonnet-5 Z Code \u00b7 claude-sonnet-5 \u00b7 Done in 7.3 s",
+   "answer": "M1-claude-sonnet-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessbe31973270fd465a9d9c9959ef08d98e",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.14,
+   "tail": "Reply with exactly: M2-claude-sonnet-5 M2-claude-sonnet-5 Z Code \u00b7 claude-sonnet-5 \u00b7 Done in 5.7 s",
+   "answer": "M2-claude-sonnet-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.36,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.1 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.48,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-sonnet-5 \u00b7 Done in 7.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.23,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5 Z Code \u00b7 claude-sonnet-5 \u00b7 Done in 6.0 s",
+   "answer": "M1-claude-sonnet-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessbe31973270fd465a9d9c9959ef08d98e\",\"checkpoint_sha\":\"c8ae0d3adf5d88d3ed7b343e014dbf605926d779316f182315c11bd1b8cabc35\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 45712,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-opus-4.8": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-opus-4.8",
+  "at": "2026-12-08T20:17:24.589Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.59,
+   "tail": "Reply with exactly: M1-claude-opus-4.8 M1-claude-opus-4.8 Z Code \u00b7 claude-opus-4.8 \u00b7 Done in 7.4 s",
+   "answer": "M1-claude-opus-4.8",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessdacdde44ea214249b22ff966ab622f9e",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.27,
+   "tail": "Reply with exactly: M2-claude-opus-4.8 M2-claude-opus-4.8 Z Code \u00b7 claude-opus-4.8 \u00b7 Done in 6.1 s",
+   "answer": "M2-claude-opus-4.8",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 8.4,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.6 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.29,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-opus-4.8 \u00b7 Done in 7.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.28,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.8 Z Code \u00b7 claude-opus-4.8 \u00b7 Done in 6.2 s",
+   "answer": "M1-claude-opus-4.8",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessdacdde44ea214249b22ff966ab622f9e\",\"checkpoint_sha\":\"a2ff899366e85a17ee40533f71c5e3bbe9b68caf69e3ce804cfb771355656896\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-4-8",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 45395,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-opus-4.7": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-opus-4.7",
+  "at": "2026-12-08T20:18:21.746Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.48,
+   "tail": "Reply with exactly: M1-claude-opus-4.7 M1-claude-opus-4.7 Z Code \u00b7 claude-opus-4.7 \u00b7 Done in 7.5 s",
+   "answer": "M1-claude-opus-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse48d77214e5b43a2b18fd29a019ce220",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.22,
+   "tail": "Reply with exactly: M2-claude-opus-4.7 M2-claude-opus-4.7 Z Code \u00b7 claude-opus-4.7 \u00b7 Done in 6.0 s",
+   "answer": "M2-claude-opus-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.32,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.5 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.39,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-opus-4.7 \u00b7 Done in 8.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.17,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.7 Z Code \u00b7 claude-opus-4.7 \u00b7 Done in 6.3 s",
+   "answer": "M1-claude-opus-4.7",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse48d77214e5b43a2b18fd29a019ce220\",\"checkpoint_sha\":\"91b0bf871039766cdf92bbc85d0c2586ca38f972e18cae73405016ff410dc43c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-4-7",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 29,
+   "cache_read": 47064,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-sonnet-4.6": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-sonnet-4.6",
+  "at": "2026-12-08T20:19:18.733Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.58,
+   "tail": "Reply with exactly: M1-claude-sonnet-4.6 M1-claude-sonnet-4.6 Z Code \u00b7 claude-sonnet-4.6 \u00b7 Done in 7.2 s",
+   "answer": "M1-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess9802fb776b354e8cb7e8ce9ee62cb023",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.23,
+   "tail": "Reply with exactly: M2-claude-sonnet-4.6 M2-claude-sonnet-4.6 Z Code \u00b7 claude-sonnet-4.6 \u00b7 Done in 5.7 s",
+   "answer": "M2-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.23,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.0 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.47,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-sonnet-4.6 \u00b7 Done in 8.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.17,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-4.6 Z Code \u00b7 claude-sonnet-4.6 \u00b7 Done in 5.9 s",
+   "answer": "M1-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess9802fb776b354e8cb7e8ce9ee62cb023\",\"checkpoint_sha\":\"0cb685f07e1947cb8e6ba3b67d32d865d76f36455b17f0e3c6d349c2cfb5876c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-4-6",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 17,
+   "cache_read": 36274,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-haiku-5.5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-haiku-5.5",
+  "at": "2026-12-08T20:20:16.074Z",
+  "first": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.69,
+   "tail": "Reply with exactly: M1-claude-haiku-5.5 M1-claude-haiku-5.5 Z Code \u00b7 claude-haiku-5.5 \u00b7 Done in 7.2 s",
+   "answer": "M1-claude-haiku-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess7111658190964a07b84938cc8b05dea9",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.15,
+   "tail": "Reply with exactly: M2-claude-haiku-5.5 M2-claude-haiku-5.5 Z Code \u00b7 claude-haiku-5.5 \u00b7 Done in 6.0 s",
+   "answer": "M2-claude-haiku-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.68,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.9 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.61,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-haiku-5.5 \u00b7 Done in 7.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.68,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-haiku-5.5 Z Code \u00b7 claude-haiku-5.5 \u00b7 Done in 7.7 s",
+   "answer": "M1-claude-haiku-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess7111658190964a07b84938cc8b05dea9\",\"checkpoint_sha\":\"94444c47663cfda0198dc08ecdabb5625a930d980880f881c6dbb25473bc256a\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-haiku-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 45430,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|zcode|claude-haiku-4.5": {
+  "provider": "anthropic",
+  "harness": "zcode",
+  "model": "claude-haiku-4.5",
+  "at": "2026-12-08T20:21:16.454Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.23,
+   "tail": "Reply with exactly: M1-claude-haiku-4.5 M1-claude-haiku-4.5 Z Code \u00b7 claude-haiku-4.5 \u00b7 Done in 7.9 s",
+   "answer": "M1-claude-haiku-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess0ff7156b41d243118bf915fa2a781fff",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.6,
+   "tail": "Reply with exactly: M2-claude-haiku-4.5 M2-claude-haiku-4.5 Z Code \u00b7 claude-haiku-4.5 \u00b7 Done in 6.3 s",
+   "answer": "M2-claude-haiku-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 9.79,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 Z Code \u00b7 claude-fable-5-2 \u00b7 Done in 6.9 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.51,
+   "tail": "Create a file named hello-zcode.txt containing exactly the word HELLO, then reply DONE. Created hello-zcode.txt +1 \u22120 DONE txt hello-zcode.txt TXT Z Code \u00b7 claude-haiku-4.5 \u00b7 Done in 7.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-zcode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-zcode.txt"
+   ],
+   "record_files": [
+    "hello-zcode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.46,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-haiku-4.5 Z Code \u00b7 claude-haiku-4.5 \u00b7 Done in 6.4 s",
+   "answer": "M1-claude-haiku-4.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess0ff7156b41d243118bf915fa2a781fff\",\"checkpoint_sha\":\"18d76d3ca804a5e6e79204f15764cbeba9521bfae8ad0d5bab27ba4f06639479\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-haiku-4-5-20251001",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21,
+   "cache_read": 36510,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection."
+ },
+ "anthropic|jiuwenswarm|claude-fable-5-2": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-fable-5-2",
+  "at": "2026-12-08T20:31:12.659Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.78,
+   "tail": "Reply with exactly: M1-claude-fable-5-2 M1-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.8 s",
+   "answer": "M1-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessbdbecc4895954d2ab9826e2e90a36e95",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.96,
+   "tail": "Reply with exactly: M2-claude-fable-5-2 M2-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.4 s",
+   "answer": "M2-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-1",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.77,
+   "tail": "Reply with exactly: M3-claude-fable-5-1 M3-claude-fable-5-1 JiuwenSwarm \u00b7 claude-fable-5-1 \u00b7 Done in 17.5 s",
+   "answer": "M3-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 42.53,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Creating the file in the workspace. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 20.3 s",
+   "answer": "Creating the file in the workspace.\n\nDONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.08,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 18.0 s",
+   "answer": "M1-claude-fable-5-2",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessbdbecc4895954d2ab9826e2e90a36e95\",\"checkpoint_sha\":\"b63499813892fd898fe8487572e1d507585b5f4dc171f9e145f0ccec58eb5d0b\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5-2",
+   "claude-fable-5-1"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-1"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 78472,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-fable-5-1": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-fable-5-1",
+  "at": "2026-12-08T20:33:29.690Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.75,
+   "tail": "Reply with exactly: M1-claude-fable-5-1 M1-claude-fable-5-1 JiuwenSwarm \u00b7 claude-fable-5-1 \u00b7 Done in 17.5 s",
+   "answer": "M1-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess9356ac7f69d84f31a5403af23ec8f479",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.97,
+   "tail": "Reply with exactly: M2-claude-fable-5-1 M2-claude-fable-5-1 JiuwenSwarm \u00b7 claude-fable-5-1 \u00b7 Done in 17.6 s",
+   "answer": "M2-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.07,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.4 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.11,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-fable-5-1 \u00b7 Done in 20.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.86,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-1 JiuwenSwarm \u00b7 claude-fable-5-1 \u00b7 Done in 18.0 s",
+   "answer": "M1-claude-fable-5-1",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess9356ac7f69d84f31a5403af23ec8f479\",\"checkpoint_sha\":\"5e8f57318465dc18246110d318abc2a6d8d5be802c2f17a9e26be274b73c803a\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5-1",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 91681,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-fable-5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-fable-5",
+  "at": "2026-12-08T20:35:27.939Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.68,
+   "tail": "Reply with exactly: M1-claude-fable-5 M1-claude-fable-5 JiuwenSwarm \u00b7 claude-fable-5 \u00b7 Done in 18.8 s",
+   "answer": "M1-claude-fable-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc0e35f34fb7749f99d928e7a11be2082",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.91,
+   "tail": "Reply with exactly: M2-claude-fable-5 M2-claude-fable-5 JiuwenSwarm \u00b7 claude-fable-5 \u00b7 Done in 18.3 s",
+   "answer": "M2-claude-fable-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.13,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.9 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 27.36,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-fable-5 \u00b7 Done in 22.8 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.84,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5 JiuwenSwarm \u00b7 claude-fable-5 \u00b7 Done in 18.0 s",
+   "answer": "M1-claude-fable-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc0e35f34fb7749f99d928e7a11be2082\",\"checkpoint_sha\":\"83456c5869c883cdfc4dac1385088526dce99393de2fa1d865d8edee2b83be1d\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-fable-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 78457,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-opus-5.5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-5.5",
+  "at": "2026-12-08T20:37:29.769Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.5,
+   "tail": "Reply with exactly: M1-claude-opus-5.5 M1-claude-opus-5.5 JiuwenSwarm \u00b7 claude-opus-5.5 \u00b7 Done in 18.7 s",
+   "answer": "M1-claude-opus-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessfbd8fccbf4c349d991b3e0a8a061d727",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.18,
+   "tail": "Reply with exactly: M2-claude-opus-5.5 M2-claude-opus-5.5 JiuwenSwarm \u00b7 claude-opus-5.5 \u00b7 Done in 17.5 s",
+   "answer": "M2-claude-opus-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.94,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.8 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.27,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-opus-5.5 \u00b7 Done in 19.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.95,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5.5 JiuwenSwarm \u00b7 claude-opus-5.5 \u00b7 Done in 17.4 s",
+   "answer": "M1-claude-opus-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessfbd8fccbf4c349d991b3e0a8a061d727\",\"checkpoint_sha\":\"bff01dd5177e77a3bb51f87622b87e042a3cc886c4b316b5f77f834f130f294b\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 78491,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-opus-5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-5",
+  "at": "2026-12-08T20:39:28.256Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.75,
+   "tail": "Reply with exactly: M1-claude-opus-5 M1-claude-opus-5 JiuwenSwarm \u00b7 claude-opus-5 \u00b7 Done in 17.7 s",
+   "answer": "M1-claude-opus-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess1f70d2ebcadc490aaffc15cf06d37e73",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.04,
+   "tail": "Reply with exactly: M2-claude-opus-5 M2-claude-opus-5 JiuwenSwarm \u00b7 claude-opus-5 \u00b7 Done in 17.4 s",
+   "answer": "M2-claude-opus-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.09,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.2 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.19,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-opus-5 \u00b7 Done in 20.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.82,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5 JiuwenSwarm \u00b7 claude-opus-5 \u00b7 Done in 17.8 s",
+   "answer": "M1-claude-opus-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess1f70d2ebcadc490aaffc15cf06d37e73\",\"checkpoint_sha\":\"26a630d60c3be782929f2b5a69e90e501c1a65f716caec52e0982c209e5453a3\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 78472,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-sonnet-5.5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-5.5",
+  "at": "2026-12-08T20:41:26.795Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.75,
+   "tail": "Reply with exactly: M1-claude-sonnet-5.5 M1-claude-sonnet-5.5 JiuwenSwarm \u00b7 claude-sonnet-5.5 \u00b7 Done in 17.8 s",
+   "answer": "M1-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess59596e8f8d92437ea4267d97f9f3adac",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.72,
+   "tail": "Reply with exactly: M2-claude-sonnet-5.5 M2-claude-sonnet-5.5 JiuwenSwarm \u00b7 claude-sonnet-5.5 \u00b7 Done in 17.3 s",
+   "answer": "M2-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.72,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 16.8 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-sonnet-5.5 \u00b7 Done in 18.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.78,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5.5 JiuwenSwarm \u00b7 claude-sonnet-5.5 \u00b7 Done in 17.6 s",
+   "answer": "M1-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess59596e8f8d92437ea4267d97f9f3adac\",\"checkpoint_sha\":\"6e77c722665f602ceb63b4ec58017b0fb7db73338c7c3c202051f0be617117f2\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 78477,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-sonnet-5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-5",
+  "at": "2026-12-08T20:43:21.305Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.72,
+   "tail": "Reply with exactly: M1-claude-sonnet-5 M1-claude-sonnet-5 JiuwenSwarm \u00b7 claude-sonnet-5 \u00b7 Done in 17.6 s",
+   "answer": "M1-claude-sonnet-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc9ddb191c98649149ef8edb5d639977b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.04,
+   "tail": "Reply with exactly: M2-claude-sonnet-5 M2-claude-sonnet-5 JiuwenSwarm \u00b7 claude-sonnet-5 \u00b7 Done in 17.2 s",
+   "answer": "M2-claude-sonnet-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.05,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.8 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.06,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-sonnet-5 \u00b7 Done in 20.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.1,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5 JiuwenSwarm \u00b7 claude-sonnet-5 \u00b7 Done in 17.5 s",
+   "answer": "M1-claude-sonnet-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc9ddb191c98649149ef8edb5d639977b\",\"checkpoint_sha\":\"b3cf980474773a98eabb983f549cc1eca8d78cc4c3e06ac0ae0d344bca87b028\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 78523,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-opus-4.8": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-4.8",
+  "at": "2026-12-08T20:45:19.958Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.67,
+   "tail": "Reply with exactly: M1-claude-opus-4.8 M1-claude-opus-4.8 JiuwenSwarm \u00b7 claude-opus-4.8 \u00b7 Done in 18.0 s",
+   "answer": "M1-claude-opus-4.8",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess916e9bc6021445ac8f7db96b60931945",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.04,
+   "tail": "Reply with exactly: M2-claude-opus-4.8 M2-claude-opus-4.8 JiuwenSwarm \u00b7 claude-opus-4.8 \u00b7 Done in 16.8 s",
+   "answer": "M2-claude-opus-4.8",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.3,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 20.0 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 27.32,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-opus-4.8 \u00b7 Done in 22.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.98,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.8 JiuwenSwarm \u00b7 claude-opus-4.8 \u00b7 Done in 18.9 s",
+   "answer": "M1-claude-opus-4.8",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess916e9bc6021445ac8f7db96b60931945\",\"checkpoint_sha\":\"9acdc16733f1b358802f329677ae797102ea26c5a6946fb33a3d165818c937cb\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-4-8",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14,
+   "cache_read": 78476,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-opus-4.7": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-4.7",
+  "at": "2026-12-08T20:47:25.430Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.87,
+   "tail": "Reply with exactly: M1-claude-opus-4.7 M1-claude-opus-4.7 JiuwenSwarm \u00b7 claude-opus-4.7 \u00b7 Done in 20.9 s",
+   "answer": "M1-claude-opus-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess19a179f9791046fbad0013b6fc3a028b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.05,
+   "tail": "Reply with exactly: M2-claude-opus-4.7 M2-claude-opus-4.7 JiuwenSwarm \u00b7 claude-opus-4.7 \u00b7 Done in 18.9 s",
+   "answer": "M2-claude-opus-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.16,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 20.3 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 45.35,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Creating the file now. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-opus-4.7 \u00b7 Done in 23.7 s",
+   "answer": "Creating the file now.\n\nDONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.96,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.7 JiuwenSwarm \u00b7 claude-opus-4.7 \u00b7 Done in 18.3 s",
+   "answer": "M1-claude-opus-4.7",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess19a179f9791046fbad0013b6fc3a028b\",\"checkpoint_sha\":\"028e0385f2f31b678916bdc89d2c1a9f7f0aace73580e78b6f7aaf30bf25ef7c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-opus-4-7",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 29,
+   "cache_read": 78945,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-sonnet-4.6": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-4.6",
+  "at": "2026-12-08T20:49:51.703Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.91,
+   "tail": "Reply with exactly: M1-claude-sonnet-4.6 M1-claude-sonnet-4.6 JiuwenSwarm \u00b7 claude-sonnet-4.6 \u00b7 Done in 19.7 s",
+   "answer": "M1-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess66fd9e30c7e847608e6b9183a5b96325",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 27.26,
+   "tail": "Reply with exactly: M2-claude-sonnet-4.6 M2-claude-sonnet-4.6 JiuwenSwarm \u00b7 claude-sonnet-4.6 \u00b7 Done in 22.8 s",
+   "answer": "M2-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 22.49,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 19.2 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.18,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-sonnet-4.6 \u00b7 Done in 20.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.05,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-4.6 JiuwenSwarm \u00b7 claude-sonnet-4.6 \u00b7 Done in 18.5 s",
+   "answer": "M1-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess66fd9e30c7e847608e6b9183a5b96325\",\"checkpoint_sha\":\"b3d6b70dd79fff40b74842d1ef3aa2dd33e8f151d85498f726af010f3c79bd99\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-sonnet-4-6",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 17,
+   "cache_read": 64237,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-haiku-5.5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-haiku-5.5",
+  "at": "2026-12-08T20:52:01.259Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.98,
+   "tail": "Reply with exactly: M1-claude-haiku-5.5 M1-claude-haiku-5.5 JiuwenSwarm \u00b7 claude-haiku-5.5 \u00b7 Done in 18.1 s",
+   "answer": "M1-claude-haiku-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessd979478da572419c94bbe7b2cddc5189",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.04,
+   "tail": "Reply with exactly: M2-claude-haiku-5.5 M2-claude-haiku-5.5 JiuwenSwarm \u00b7 claude-haiku-5.5 \u00b7 Done in 17.4 s",
+   "answer": "M2-claude-haiku-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.67,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 17.9 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.16,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-haiku-5.5 \u00b7 Done in 19.4 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.97,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-haiku-5.5 JiuwenSwarm \u00b7 claude-haiku-5.5 \u00b7 Done in 18.9 s",
+   "answer": "M1-claude-haiku-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessd979478da572419c94bbe7b2cddc5189\",\"checkpoint_sha\":\"924ef946a164e30e93104bcb85638f31fdb3ecf32bccd6a7ef4d40d7636ec441\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-haiku-5-5",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 22,
+   "cache_read": 78437,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "anthropic|jiuwenswarm|claude-haiku-4.5": {
+  "provider": "anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-haiku-4.5",
+  "at": "2026-12-08T20:53:59.679Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.78,
+   "tail": "Reply with exactly: M1-claude-haiku-4.5 M1-claude-haiku-4.5 JiuwenSwarm \u00b7 claude-haiku-4.5 \u00b7 Done in 18.7 s",
+   "answer": "M1-claude-haiku-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc526b73f0f7546c08ae1d67636bd7bb1",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.88,
+   "tail": "Reply with exactly: M2-claude-haiku-4.5 M2-claude-haiku-4.5 JiuwenSwarm \u00b7 claude-haiku-4.5 \u00b7 Done in 17.9 s",
+   "answer": "M2-claude-haiku-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-fable-5-2",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.85,
+   "tail": "Reply with exactly: M3-claude-fable-5-2 M3-claude-fable-5-2 JiuwenSwarm \u00b7 claude-fable-5-2 \u00b7 Done in 18.4 s",
+   "answer": "M3-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.18,
+   "tail": "Create a file named hello-jiuwenswarm.txt containing exactly the word HELLO, then reply DONE. Created hello-jiuwenswarm.txt +1 \u22120 DONE txt hello-jiuwenswarm.txt TXT JiuwenSwarm \u00b7 claude-haiku-4.5 \u00b7 Done in 20.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "record_files": [
+    "hello-jiuwenswarm.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.73,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-haiku-4.5 JiuwenSwarm \u00b7 claude-haiku-4.5 \u00b7 Done in 18.2 s",
+   "answer": "M1-claude-haiku-4.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc526b73f0f7546c08ae1d67636bd7bb1\",\"checkpoint_sha\":\"ab043b977e9fe5ecd1e0b60c08c057702382e14ef51f2a12bdfacb9cf2667164\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "claude-haiku-4-5-20251001",
+   "claude-fable-5-2"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "claude-fable-5-2"
+  ],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21,
+   "cache_read": 92129,
+   "turns_with_usage": 5
+  },
+  "deleted": 200,
+  "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
  }
 }

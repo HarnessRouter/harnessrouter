@@ -138,6 +138,18 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | hermes | claude-opus-5 | pass | pass | pass (claude-fable-5) | pass | pass | Anthropic |  |
 | hermes | claude-sonnet-4.6 | pass | pass | pass (claude-opus-5) | pass | pass | Anthropic |  |
 | hermes | claude-sonnet-5 | pass | pass | pass (claude-opus-5) | pass | pass | Anthropic |  |
+| jiuwenswarm | claude-fable-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-fable-5-1 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-fable-5-2 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-haiku-4.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-haiku-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-opus-4.7 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-opus-4.8 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-opus-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-opus-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-sonnet-4.6 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-sonnet-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
+| jiuwenswarm | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11). ; cache 100% of input |
 | kilo | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Anthropic | served as claude-haiku-5-5 (the provider's alias of the same model) ; cache 99% of input |
 | kimi | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Anthropic | no prompt cache reads (finding below) ; served as claude-haiku-5-5 (the provider's alias of the same model) |
 | minimax | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Anthropic | no prompt cache reads (finding below) ; served as claude-haiku-5-5 (the provider's alias of the same model) |
@@ -177,8 +189,20 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | vibe | claude-sonnet-4.6 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
 | vibe | claude-sonnet-5 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
 | vibe | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| zcode | claude-fable-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-fable-5-1 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-fable-5-2 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-haiku-4.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-haiku-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-opus-4.7 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-opus-4.8 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-opus-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-opus-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-sonnet-4.6 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-sonnet-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
+| zcode | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
 
-96 pairs, 469 of 470 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
+120 pairs, 589 of 590 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 

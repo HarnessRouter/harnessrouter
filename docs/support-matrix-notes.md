@@ -25,7 +25,7 @@ since could touch them; every row a later fix could touch was measured again on 
 | OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
 | Google AI Studio | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
 | Azure OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
-| Anthropic | not measurable: the test connection's key was refused by Anthropic (401); its replacement's workspace is capped at 1 input token per minute (429 on every turn) | not wired |
+| Anthropic | 12 pairs, 60 of 60 | 12 pairs, 60 of 60, through its own Anthropic client (wired in this release) |
 | LLMTR | not run: no LLMTR connection on the test instance | not run, the same |
 
 Every row that failed was re-run alone. What failed twice the same way is not offered (below); what passed on its
@@ -89,8 +89,16 @@ refused every turn on billing (sweep 1 and all six rows here), so they could nev
 and Vercel serve all three and ran them on both bases, so TokenRouter stops offering them for every base and their
 TokenRouter rows are gone from the results.
 
-Not measurable here, and why: Azure has no gpt-6.2-sol deployment; the Anthropic column waits for a key whose
-workspace allows more than 1 input token per minute.
+Not measurable here, and why: Azure has no gpt-6.2-sol deployment.
+
+The Anthropic column (2026-12-08). Every Claude model both bases offer, on an instance holding only the Anthropic
+connection: 60 of 60 each, every turn served by Anthropic. It waited on the test key's workspace, whose configured rate
+limit was 1 input token per minute (Anthropic's own 429 says so; a lone small call passes after the workspace is idle,
+so a probe could answer while every real turn was refused) until the limit was raised. JiuwenSwarm could not run on
+Anthropic at all before this release: the runner gave it only its OpenAI-compatible client, so an instance whose only
+connection is Anthropic offered it 0 of 78 models. Its runtime has an Anthropic client of its own (`client_provider:
+Anthropic`, `/v1/messages`), which an Anthropic connection now drives, at the relay's origin as hermes and Z Code are;
+with it the same instance offers 12 of 78, and all twelve passed.
 
 The ten chat bases' new default (0.44.0-rc.10, 2026-12-08). openhands, cheetahclaws, cline, jcode, opensquilla,
 nanobot, zeroclaw, vibe, docker-agent and fast-agent defaulted to gpt-5.4, and GPT 5.4 is never a default; they now
@@ -477,9 +485,9 @@ every dependency; the installer then runs what it installed, compares the distri
 requires the five capabilities above, because `jiuwenswarm-process --version` is not a recognised
 argument.
 
-**A direct Anthropic connection does not drive it yet.** The runtime has an Anthropic dialect
-(`client_provider: Anthropic`, `/v1/messages`) and no turn here has run on it, so there is no
-`("anthropic", "jiuwenswarm")` wiring row — absent rather than nearly true.
+**A direct Anthropic connection drives its Anthropic client** (since 0.44.0). The runtime has an Anthropic
+dialect (`client_provider: Anthropic`, `/v1/messages`); the row was left out until a turn had run on it, and the
+0.44.0 Anthropic column ran all twelve Claude models on it (above).
 
 ## durable-harness reviewed, not supported (2026-11-18)
 
