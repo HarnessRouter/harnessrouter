@@ -43,7 +43,11 @@ instance serves. The system prompt says so.
   which file was revised, by ViMax's own table; a revision inside one scene reaches that scene and
   the joined film, and the story, the script, the characters and their portraits are kept. One
   addition to that table: a revised story has the script written again from it, since ViMax's
-  table leaves the script as it was and the film then comes out without the change. The film
+  table leaves the script as it was and the film then comes out without the change. ViMax also
+  keeps the requirement and the style of the first plan in the session and uses both for everything
+  made later; a revision changes neither. After a revision the model is shown both and told how
+  ViMax takes corrected ones; whether the change contradicts them is the model's to judge, and the
+  driver writes neither. The film
   from before the change stays with the person as `films/<session>/earlier-<n>/final_video.mp4`.
   A change is paid for like a render: the same estimate at the end of the turn, the same ceilings.
   Not offered: another take of the same plan with nothing revised (`force` alone renders nothing and

@@ -417,6 +417,52 @@ def test_a_vimax_without_the_render_tool_is_left_alone_and_one_without_planning_
     assert got.ok is False and got.metadata["error_type"] == "revision_plan_unavailable"
 
 
+# ── what the session still says was asked for ────────────────────────────────────────────────
+def test_after_a_revision_the_model_is_shown_the_requirement_and_style_the_session_still_holds(tmp_path):
+    index, log = Index(tmp_path), []
+    film(tmp_path, scenes=1)
+    index.data["sessions"][SESSION].update(user_requirement="One shot. Daylight.", style="naturalistic, daylight")
+    tools(tmp_path, index, log)
+    before = json.dumps(index.data, sort_keys=True)
+
+    async def vimaxs(args, runtime=None):
+        payload = {"session_id": SESSION, "revised": [args.get("revision_target")]} if args.get("revision_target") else {"session_id": SESSION, "generated": []}
+        return Result(vr.PLAN, bool(args.get("ok", True)), json.dumps(payload) if args.get("ok", True) else "Revision target does not exist", payload)
+
+    registry = Registry(**{vr.RENDER: vimaxs, vr.PLAN: vimaxs})
+    vr.connect(registry, index, Result, tmp_path)
+    plan = registry._specs[vr.PLAN].handler
+    got = call(plan, session_id=SESSION, revision_target="idea2video/story.txt", revision_instruction="at night")
+    said = json.loads(got.content)
+    assert got.ok and said == got.metadata and said["revised"] == ["idea2video/story.txt"]
+    assert said["session_user_requirement"] == "One shot. Daylight." and said["session_style"] == "naturalistic, daylight"
+    assert said["before_rendering"] == vr.BEFORE_RENDERING
+    for word in ("vimax_narrative_planning", "session_id", "user_requirement", "style", "contradicts"):
+        assert word in vr.BEFORE_RENDERING, word
+    assert json.dumps(index.data, sort_keys=True) == before              # shown, and nothing written
+    # a plan that is not a revision, and a revision that failed, are ViMax's own answers
+    got = call(plan, session_id=SESSION)
+    assert "session_style" not in got.metadata and json.loads(got.content) == {"session_id": SESSION, "generated": []}
+    got = call(plan, session_id=SESSION, revision_target="idea2video/nothing.txt", ok=False)
+    assert got.ok is False and got.content == "Revision target does not exist" and "before_rendering" not in got.metadata
+
+
+@vimax
+def test_vimaxs_planning_stores_a_requirement_and_style_given_with_a_session(tmp_path):
+    """What BEFORE_RENDERING tells the model to do is ViMax's own: _resolve_session, which every planning
+    call goes through before anything else, stores a user_requirement and a style given with a session_id."""
+    sys.path.insert(0, SRC)
+    from agent_runtime.session_index import SessionIndex
+    from agent_runtime.vimax_adapters import ViMaxAdapters
+    index = SessionIndex(tmp_path)
+    sid = index.create(idea="a red paper boat", user_requirement="Daylight.", style="daylight")["session_id"]
+    adapters = ViMaxAdapters.__new__(ViMaxAdapters)
+    adapters.session_index = index
+    got = adapters._resolve_session(sid, idea="", script="", user_requirement="At night, one street lamp.", style="night")
+    assert got["session_id"] == sid and got["user_requirement"] == "At night, one street lamp." and got["style"] == "night"
+    assert index.get(sid)["idea"] == "a red paper boat"
+
+
 # ── a script's film ───────────────────────────────────────────────────────────────────────────
 def test_a_scripts_film_is_planned_again_from_the_script(tmp_path):
     index, log = Index(tmp_path), []
@@ -462,6 +508,7 @@ def test_vimaxs_own_marks_and_log_are_what_this_reads(tmp_path):
 @vimax
 def test_the_render_tool_vimaxs_loop_is_given_is_the_wrapped_one_and_a_disable_still_removes_it(tmp_path):
     loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC}, tmp_path, llm=object())
+    assert loop.tool_registry._specs[vr.PLAN].handler.__module__ == "vimax_revision"
     spec = loop.tool_registry._specs[vr.RENDER]
     assert spec.handler.__module__ == "vimax_revision" and vr.RENDER not in gone
     assert "force" in (spec.schema or {})                                # ViMax's own arguments, unchanged

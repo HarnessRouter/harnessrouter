@@ -56,6 +56,13 @@ OUT = "films"                           # vimax_products.OUT
 MODES = ("idea2video", "script2video")
 # The kinds ViMax's planning writes (its render refuses to start without them) and the kinds its render writes.
 PLANNED = ("script", "storyboard", "shot_descriptions", "camera_tree")
+BEFORE_RENDERING = (
+    "session_user_requirement and session_style are what this session was first planned with. They were not "
+    "changed by this revision, and everything that is written or drawn again is made with both of them as "
+    "well as with the revised file. If the change the person asked for contradicts either one, call "
+    "vimax_narrative_planning once more before rendering, with this session_id and the corrected "
+    "user_requirement and style in full (no idea, no revision_target): that stores them and makes nothing."
+)
 # The files of an idea's film that every scene is derived from (Idea2VideoPipeline: the story, the
 # characters taken from it, the script written from it).
 ABOVE_THE_SCENES = ("story.txt", "script.json", "characters.json")
@@ -297,5 +304,28 @@ def connect(registry, index, result_type, cwd) -> bool:
             payload["earlier_film"] = done["earlier_film"]
         return result_type(RENDER, True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
 
+    async def told(args, runtime=None):
+        """ViMax's planning, and after a revision what the session still says was asked for.
+
+        ViMax keeps the requirement and the style of the first plan in the session and gives both to
+        the model again for everything it writes or draws later; a revision changes one file and
+        neither of them. Measured 2026-12-09: the story revised to night, the script written again
+        from it, the film in daylight, since the requirement said "Daylight." Whether a change
+        contradicts them is the model's to judge, so it is shown both and told how ViMax takes new
+        ones (its planning tool stores a user_requirement and a style given with a session_id).
+        Nothing is changed here."""
+        result = await _call(plan, args, runtime)
+        args = args if isinstance(args, dict) else {}
+        if not getattr(result, "ok", False) or not str(args.get("revision_target") or "").strip():
+            return result
+        payload = dict(getattr(result, "metadata", None) or {})
+        session = index.get(str(payload.get("session_id") or args.get("session_id") or "")) or {}
+        payload["session_user_requirement"] = str(session.get("user_requirement") or "")
+        payload["session_style"] = str(session.get("style") or "")
+        payload["before_rendering"] = BEFORE_RENDERING
+        return result_type(PLAN, True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+
     registry._specs[RENDER] = dataclasses.replace(spec, handler=run)
+    if plan_spec is not None:
+        registry._specs[PLAN] = dataclasses.replace(plan_spec, handler=told)
     return True
