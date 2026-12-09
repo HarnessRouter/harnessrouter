@@ -1972,6 +1972,20 @@ async def _image_model_map_doc() -> dict:
         return {}
 
 
+# Which image model a turn gets when several are served: the newest first, then any other in name order. Plain name
+# order put gpt-image-1 first, and on an instance whose Azure connection claims it (an Azure entry names the operator's
+# deployment, which may not exist) every image turn went there and failed, while gpt-image-2 on the same instance's
+# OpenAI and Vercel connections, which works, was never tried (0.44.1's demo recording on a test instance holding all
+# three, 2026-12-08: "The API deployment for this resource does not exist").
+_IMAGE_PREFERENCE = ("gpt-image-2", "gpt-image-1", "gpt-image-1-mini")
+
+
+def _image_order(models) -> list[str]:
+    """The image models in the order a turn tries them: _IMAGE_PREFERENCE's first, then the rest by name."""
+    rank = {m: i for i, m in enumerate(_IMAGE_PREFERENCE)}
+    return sorted(models, key=lambda m: (rank.get(m, len(rank)), m))
+
+
 def _integration_image_models(integ: dict) -> dict[str, str]:
     """Canonical → provider-native id for one integration's IMAGE models.
 
@@ -2102,9 +2116,9 @@ async def _image_auth(sid: str, backend: str) -> dict | None:
     if not mm:
         return None
     by_name = {str(i.get("name") or ""): i for i in await _integrations_doc()}
-    # Deterministic: sorted, so which model serves a turn never depends on dict insertion order.
+    # Deterministic, newest first (_image_order), so which model serves a turn never depends on dict insertion order.
     # An operator who wants a specific one routes it in Integrations.
-    for canonical in sorted(mm):
+    for canonical in _image_order(mm):
         integ = by_name.get(mm[canonical])
         if not integ:
             continue
@@ -9842,14 +9856,17 @@ _TOKENROUTER_NO_CHANNEL = {
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
 # user can make. Canonical → provider id, same shape, resolved by _image_auth only.
+# The image models a connection serves, measured. OpenAI and Vercel serve gpt-image-2 and no longer serve gpt-image-1
+# or gpt-image-1-mini (2026-12-08, through a test instance's own connections: OpenAI answers 400 "The model
+# 'gpt-image-1' does not exist", Vercel 404 model_not_found for both, and gpt-image-2 answered 200 with a 1024x1024
+# image on each). A turn's image model is the first of these in sorted order (_image_auth), so a dead id left here
+# is the one every image turn asks for: the demo agent's "make a product image" failed this way on 0.44.0. Azure's
+# names are the operator's own deployment names (a stored image_models entry renames them), unmeasured here.
 _IMAGE_VENDOR_MODELS: dict[str, dict[str, str]] = {
-    "openai": {"gpt-image-1": "gpt-image-1", "gpt-image-1-mini": "gpt-image-1-mini"},
+    "openai": {"gpt-image-2": "gpt-image-2"},
     "azure":  {"gpt-image-1": "gpt-image-1"},
     "azure-foundry": {"gpt-image-1": "gpt-image-1"},
-    # Verified on the live gateway 2026-08-16: gpt-image-1-mini returned a 1,286,643 byte PNG at
-    # 1024x1024 through the ordinary /v1/images/generations path.
-    "vercel": {"gpt-image-1": "openai/gpt-image-1",
-               "gpt-image-1-mini": "openai/gpt-image-1-mini"},
+    "vercel": {"gpt-image-2": "openai/gpt-image-2"},
 }
 
 
@@ -23845,6 +23862,15 @@ _BASE_CATALOG: dict[str, dict] = {
         # The usual limit is not overstated either: withholding a tool withholds that tool, not the
         # capability — a model left with `bash` can still write a file with a shell command.
         "tool_enforcement": "hard",
+        # What the runtime ALSO declares on a turn beside an MCP server, where the allowlist cannot be sent (above):
+        # `ask_user` and its six `subagent_*` tools, none of which this product offers. Named, so the console says so
+        # wherever an MCP server is attached rather than implying the fourteen are all the model is given (the hosted
+        # service's security review, 2026-12-09). The six are read off the installed runtime's own tool cards
+        # (workswarm 0.2.10, `name=`).
+        "declared_with_mcp": [("ask_user", "Ask User"), ("subagent_spawn", "Subagent Spawn"),
+                              ("subagent_send_input", "Subagent Send Input"), ("subagent_wait", "Subagent Wait"),
+                              ("subagent_list", "Subagent List"), ("subagent_resume", "Subagent Resume"),
+                              ("subagent_close", "Subagent Close")],
     },
     "dcode": {
         "label": "Deep Agents Code", "backend": "dcode", "status": "ready",
@@ -29053,6 +29079,9 @@ async def list_bases(request: Request) -> dict:
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
                       for n, lbl in b["tools"]],
+            # Tools the base's runtime ALSO declares when the harness has an MCP server, which the harness cannot switch
+            # off (`declared_with_mcp`); empty for every base whose tool policy holds beside one.
+            "alsoDeclaredWithMcp": [{"name": n, "label": lbl} for n, lbl in b.get("declared_with_mcp", ())],
             # Skills bundled into the image, which every base can use. A base ALSO discovers
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"

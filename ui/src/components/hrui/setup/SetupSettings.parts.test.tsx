@@ -363,3 +363,37 @@ describe('Duplicate', () => {
     expect(el.querySelector('.lg-dup')?.getAttribute('title')).toBe('Duplicate with another agent harness');
   });
 });
+
+// JiuwenSwarm beside an MCP server: its runtime can't take the tool allowlist there, so it also gives the model
+// ask_user and its six subagent tools, which can't be switched off (the hosted service's security review, 2026-12-09).
+// The Tools tab says so wherever an MCP server is attached, and nowhere else.
+describe('tools a base also has beside an MCP server', () => {
+  const SEVEN = ['ask_user', 'subagent_spawn', 'subagent_send_input', 'subagent_wait', 'subagent_list', 'subagent_resume', 'subagent_close'];
+  const JW = { ...BASE, id: 'jiuwenswarm', label: 'JiuwenSwarm', backend: 'jiuwenswarm', alsoDeclaredWithMcp: SEVEN.map((name) => ({ name, label: name })) } as unknown as BaseInfo;
+  const jw = (mcpServers: unknown[]) => setup({ base: 'jiuwenswarm', mcpServers } as Partial<CustomHarness>);
+  async function jwSettings(h: CustomHarness) {
+    hx.useBases.mockReturnValue({ jiuwenswarm: JW });
+    hx.getCustom.mockResolvedValue(h);
+    await act(async () => { root.render(<SetupSettings r={rowOf(h, 'JiuwenSwarm', [], false, null, JW)} onSaved={() => {}} layer="caps" cap="tool" onLayer={() => {}} />); });
+    await flush();
+  }
+  const note = () => el.querySelector('[data-testid="also-with-mcp"]');
+  test('with an MCP server attached, the Tools tab names the seven and says they can’t be switched off', async () => {
+    await jwSettings(jw([{ id: 'mcp_1', name: 'docs', url: 'https://docs.example/mcp', enabled: true }]));
+    expect(note()?.textContent).toContain('With an MCP server attached, JiuwenSwarm also has 7 tools of its own that can’t be switched off here');
+    expect(note()?.querySelector('.mono')?.textContent).toBe(SEVEN.join(', '));
+    // only what the agent is actually told: never to ask a question (nothing tells it not to start subagents)
+    expect(note()?.textContent).toContain('It’s told never to ask you a question, and a task that stops to ask one ends with that reason.');
+    expect(note()?.textContent).not.toContain('not to use them');
+  });
+  test('with no MCP server, nothing is said', async () => {
+    await jwSettings(jw([]));
+    expect(note()).toBeNull();
+    // an empty list never renders a stray count before the tool list
+    expect(Array.from(el.querySelectorAll('.cap-list')).some((l) => l.previousSibling?.nodeType === 3 && l.previousSibling.textContent === '0')).toBe(false);
+  });
+  test('a base with no such tools says nothing, MCP server or not', async () => {
+    await settings(setup(), 'caps', 'tool');
+    expect(note()).toBeNull();
+  });
+});

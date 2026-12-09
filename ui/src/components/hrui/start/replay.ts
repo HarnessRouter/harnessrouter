@@ -48,11 +48,19 @@ async function importRecordings(): Promise<RecordedRun[]> {
 const recordings = () => (loaded ||= importRecordings().catch((e) => { loaded = null; throw e; }));
 
 /** The recorded first run of this demo, or null when it has none (it then runs live). Throws when the
- *  recordings could not be read: that is not "none". */
+ *  recordings could not be read: that is not "none".
+ *  A demo recorded more than once (its pair changed, and its first request was recorded again on the new one) plays
+ *  the run on its current pair (DEMOS), the newest of those; with none on its pair, its newest run, which a demo on
+ *  another pair then does not play (start/build.ts saves it only when the pair matches). Its older runs stay in the
+ *  recordings byte for byte, for the setups saved from them, which find theirs by the run they name (runOfMark). */
 export async function loadRecording(demo: number | null | undefined, runs?: RecordedRun[]): Promise<RecordedRun | null> {
   if (demo == null) return null;
   const all = runs ? runs.filter(usable) : await recordings();
-  return all.find((r) => r.demo === demo) || null;
+  const mine = all.filter((r) => r.demo === demo);
+  if (!mine.length) return null;
+  const d = DEMOS[demo];
+  const onPair = d ? mine.filter((r) => r.base === d.base && r.model === d.model) : [];
+  return (onPair.length ? onPair : mine).reduce((a, b) => (b.ranAt > a.ranAt ? b : a));
 }
 
 // ── which recording a setup was saved from ──────────────────────────────────────────────────────

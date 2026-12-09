@@ -18,7 +18,11 @@ import { keyMask, type KeysState, type WsKey } from './keys';
 import { HxStep, useFocusOnFold } from './Steps';
 
 /** The step's title, in every sheet. */
-export const KEY_TITLE = 'Create an API key';
+// Vivian, 12-04: people made the key and did not know where it goes, so the title says it, and the line under
+// it says what to look for (every prompt has the coding agent ask for the key in a prompt of its own:
+// prompts.ts KEY_STEP)
+export const KEY_TITLE = 'Create an API key and paste it into your coding agent';
+export const KEY_TIP = 'Your coding agent opens a secure prompt. Paste your API key there.';
 const SHOWN = 'Shown once. Paste it only into the secure prompt it opens.';
 /** The name a guide's key starts from: it has no setup yet, and the key goes into the app's backend. */
 export const KEY_BASE = 'app-backend';
@@ -127,6 +131,7 @@ export function KeyStep({ n, k, surface, base, state, onKey, entry }: {
     </div>
   ) : unread || (
     <>
+      <p className="kb-tip">{KEY_TIP}</p>
       <div className="keyrow">
         <label className="sr" htmlFor={`${id}-name`}>Key name</label>
         <input id={`${id}-name`} ref={(el) => { input.current = el; if (entry) entry.current = el; }}

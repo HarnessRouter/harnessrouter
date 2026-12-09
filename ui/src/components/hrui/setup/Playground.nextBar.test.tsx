@@ -107,8 +107,11 @@ test('the first test New harness handed over ends in the Next bar once its answe
   mockConv.msgs = done(FIRST.input);
   await open({ key: 'n0', first: FIRST });
   expect(bar()).not.toBeNull();
-  expect(bar()?.querySelector('.nx-setup b')?.textContent).toBe('Contract redlines');
-  expect(bar()?.querySelector('button')?.textContent).toBe('Connect your app');
+  // the setup stands at the card's right end as its agent (NextBar, ported from the hosted console, PR #421), and the
+  // card is the chooser of the ways to connect it: here the one way that exists, a coding agent or CLI
+  expect(bar()?.querySelector('.nx-t')?.textContent).toBe('Connect Contract redlines');
+  expect(bar()?.querySelector('.nx-setup b')?.textContent).toBe('Contract redlines agent');
+  expect(bar()?.querySelector('.nx-way b')?.textContent).toBe('Coding agent / CLI');
   expect(bar()?.textContent).not.toContain('Cloud');
 });
 

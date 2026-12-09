@@ -50,6 +50,9 @@ each Python package's beside it in site-packages.
     marked, Turndown, node-diff3, zeed-dom
                          MIT
     domino               BSD-2-Clause
+    three.js             MIT, "Copyright 2010-2024 Three.js Authors": its prebuilt module, unchanged
+                         (ui/public/vendor/three.module.min.js, r170), licence header kept; loaded by the
+                         Start page's agent figure
 
   Operating system
     The image is built on Debian. Its system packages, some under copyleft licenses such as the
