@@ -24,7 +24,7 @@ SLUGS = {"openrouter": "qwen/qwen4-35b-a3b", "vercel": "alibaba/qwen4-35b-a3b", 
 SHARED = "qwen/qwen4-35b-a3b"
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
              "google", "typesafe", "qoder")
-BASES = 25
+BASES = 28   # 25 on 2026-12-05, + zcode and jiuwenswarm (0.44.0), which take kimi's list, + vimax (its column, 2026-12-08)
 WIRE_BASES = ("qwen", "pi", "hermes")
 
 # The release list price as Alibaba's own page gave it, per 1M tokens. There is no price table in this tree (billing

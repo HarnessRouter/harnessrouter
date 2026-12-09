@@ -41,7 +41,7 @@ def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed
     assert "vimax" in A._STILL_QUALIFYING
     entry = A._MODEL_CATALOG["vimax"]
     models = entry["models"]
-    assert set(entry) == {"default", "models"} and entry["default"] == "gpt-5.4" == vb.DEFAULT_MODEL
+    assert set(entry) == {"default", "models"} and entry["default"] == "claude-sonnet-5.5" == A._CHAT_BASE_DEFAULT == vb.DEFAULT_MODEL
     assert len(models) == 68 == len(set(models)) and entry["default"] in models
     # the candidates were cline's list, and the order is cline's
     cline = A._MODEL_CATALOG["cline"]["models"]

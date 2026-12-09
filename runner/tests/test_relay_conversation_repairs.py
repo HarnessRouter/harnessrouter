@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from server import (_conversation_order_refused, _drop_empty_messages,  # noqa: E402
+                    _duplicate_call_id_refused,
                     _empty_message_refused, _image_in_tool_result_refused,
                     _repair_tool_call_ids, _tool_images_as_text, _trailing_system_as_user,
                     _IMAGE_PLACEHOLDER, _EMPTY_CALL_ID)
@@ -72,6 +73,34 @@ def test_duplicate_ids_in_one_message_are_told_apart_only_when_asked_and_in_call
                                                          "function": {"name": "a", "arguments": "{}"}}]},
                    {"role": "tool", "tool_call_id": "x", "content": "r"}])
     assert _repair_tool_call_ids(clean, dedupe=True) == clean
+
+
+def test_the_same_id_in_two_messages_is_renamed_in_the_later_one_and_its_answer_follows():
+    # the 0.44.0 family tour (2026-12-07): two identical read_file calls, turns apart, one id
+    call = lambda i: {"id": i, "type": "function", "function": {"name": "read_file", "arguments": '{"file_path": "t"}'}}
+    body = _body([
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "tool_calls": [call("call_9cd8")]},
+        {"role": "tool", "tool_call_id": "call_9cd8", "content": "first read"},
+        {"role": "user", "content": "two"},
+        {"role": "assistant", "tool_calls": [call("call_9cd8")]},
+        {"role": "tool", "tool_call_id": "call_9cd8", "content": "second read"}])
+    assert _repair_tool_call_ids(body) == body                 # only once a provider has said so
+    m = json.loads(_repair_tool_call_ids(body, dedupe=True))["messages"]
+    first, second = m[1]["tool_calls"][0]["id"], m[4]["tool_calls"][0]["id"]
+    assert first == "call_9cd8" and second not in ("call_9cd8", "")
+    assert m[2]["tool_call_id"] == first and m[5]["tool_call_id"] == second
+    assert [x["content"] for x in m if x["role"] == "tool"] == ["first read", "second read"]
+    # the same body renames alike on every request of the turn (a stable prefix for the cache)
+    assert _repair_tool_call_ids(body, dedupe=True) == _repair_tool_call_ids(body, dedupe=True)
+
+
+def test_both_wordings_of_the_duplicate_id_refusal_are_recognised_and_others_are_not():
+    assert _duplicate_call_id_refused(400, b'{"error":{"message":"Duplicate tool call id in assistant message"}}')
+    assert _duplicate_call_id_refused(400, b"Duplicate function_call_output for call_id 'call_9cd8'. Each function_call "
+                                           b"must have exactly one matching function_call_output")
+    assert not _duplicate_call_id_refused(400, b'{"error":{"message":"Invalid value for temperature"}}')
+    assert not _duplicate_call_id_refused(500, b"Duplicate tool call id")
 
 
 # ── what a CLIENT's own request shape can do to a stricter provider (VT Code, 2026-10-16) ──────

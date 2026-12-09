@@ -682,7 +682,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
               actions={foot}
               after={origin ? (t: number) => (t === importedTurnCount(conv.msgs) - 1
                 ? <BranchMark href={origin.sid && taskHref ? taskHref(origin.sid) : ''} title={origin.title} /> : null) : undefined} />
-            {next ? <NextBar id={r.h.id} name={r.h.name} /> : null}
+            {next ? <NextBar id={r.h.id} name={r.h.name} tower={r.tower} about={r.h.systemPrompt || ''} /> : null}
           </div>
         </AgentConversation>
       )}

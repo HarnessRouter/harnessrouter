@@ -29,7 +29,9 @@ instance serves. The system prompt says so.
 - **Model calls** go through the runner's model relay, like every other base. ViMax holds no
   provider key, and the usage a turn reports is the relay's count: ViMax reports none, and the
   planning pipelines inside its tools call the model too.
-- **The default model is `gpt-5.4`.** `gpt-6.1-sol` refused ViMax's request on the provider the
+- **The default model is `claude-sonnet-5.5`**, the default of the bases that speak chat completions. The
+  films and follow-up turns measured below were made on `gpt-5.4`, the default until 2026-12-09; on
+  `claude-sonnet-5.5` the support matrix's five scenarios are measured and a film is not. `gpt-6.1-sol` refused ViMax's request on the provider the
   live runs used (400, `'reasoning_effort' does not support 'none'`).
 - **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
   provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them

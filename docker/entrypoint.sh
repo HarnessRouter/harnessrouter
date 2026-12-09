@@ -362,9 +362,13 @@ backend_bin() {
     vibe) echo "$TOOLS/vibe-venv/bin/vibe" ;;
     docker-agent) echo "$TOOLS/bin/docker-agent" ;;
     fast-agent) echo "$TOOLS/fast-agent-venv/bin/fast-agent-acp" ;;
+    jiuwenswarm) echo "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ;;
     dcode) echo "$TOOLS/dcode-venv/bin/dcode" ;;
     nanobot) echo "$TOOLS/nanobot-venv/bin/nanobot" ;;
     zeroclaw) echo "$TOOLS/bin/zeroclaw" ;;
+    # zcode is the CLI out of the Linux desktop package, run by the image's node through a
+    # wrapper (install_zcode): the wrapper is what "installed" means here.
+    zcode)  echo "$TOOLS/bin/zcode" ;;
   esac
 }
 
@@ -454,7 +458,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime vimax "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime vimax zcode jiuwenswarm "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -616,6 +620,29 @@ iu_untar() {
 unpacked() { [ -f "$1/$2" ] && [ "$(realpath -e -- "$1/$2" 2>/dev/null)" = "$(realpath -e -- "$1")/$2" ]; }
 # unpack_dir <tmp>: a new directory <tmp>/x for iu_untar, with <tmp> (root's, from mktemp) passable.
 unpack_dir() { chmod 711 "$1" && mkdir "$1/x" && echo "$1/x"; }
+# iu_undeb <deb> <dir> [<tar argument>…]: unpack a .deb whose digest was checked into <dir>, as the
+# install uid. Same contract as iu_untar, and for the same reason: <dir> is a new, empty directory
+# root made in a directory of root's, and it is root's and sealed when this returns. A .deb is an ar
+# archive whose data member is a compressed tar, so this is two uid processes rather than one, each
+# written `iu` so scripts/check-install-pins.py sees it — dpkg-deb (the image's own, from essential
+# dpkg) turns the ar archive into a tar on stdout, and tar unpacks the paths asked for. NOTHING in
+# the package is executed: --fsys-tarfile reads the data member and never the maintainer scripts, and
+# the control member is not read at all. Root opens the .deb and hands the uid nothing else.
+iu_undeb() {
+  ud_deb="$1"; ud_dir="$2"; shift 2
+  if [ ! -d "$ud_dir" ] || [ -L "$ud_dir" ] || [ -n "$(ls -A "$ud_dir" 2>/dev/null)" ] \
+     || [ "$(stat -c %u "$(dirname "$ud_dir")")" != 0 ]; then
+    echo "iu_undeb: $ud_dir is not a new directory in one of root's"; return 1
+  fi
+  chown "$IU_UID:$IU_UID" "$ud_dir" || return 1
+  IU_HELD[$ud_dir]=1; IU_MINE[$ud_dir]=1
+  iu dpkg-deb --fsys-tarfile /dev/stdin < "$ud_deb" \
+    | iu tar -x --no-same-owner -C "$ud_dir" "$@"
+  ud_st=("${PIPESTATUS[@]}"); ud_rc=0
+  for ud_s in "${ud_st[@]}"; do [ "$ud_s" = 0 ] || ud_rc=1; done
+  iu_give "$ud_dir" || return 1
+  return "$ud_rc"
+}
 # install_as_uid <base> <command…>: <command>, whose iu steps run as <base>'s install uid, and nothing
 # of that uid left behind afterwards: no process, no directory it holds, no HOME.
 install_as_uid() {
@@ -1399,6 +1426,121 @@ install_zeroclaw() {
   rm -rf "$zc_tmp"
 }
 
+# Z Code (zai-org/ZCode, Apache-2.0) — installed out of the Linux DESKTOP package, because that is
+# the only artifact its vendor ships for Linux and the CLI is inside it.
+#
+# There is no GitHub release asset to take: v4.0.0 ships ZCode-4.0.0-mac-{arm64,x64}.{dmg,zip} and
+# -win-{arm64,x64}.exe and nothing else, and the product's real release channel is its own Electron
+# updater CDN, which was two versions ahead of that tag when this base was added (4.1.2) and three
+# when it was moved to 4.2.0 (released there 2026-12-07). npm is a dead end
+# too: zcode-cli@0.0.1 is a placeholder whose own --help says "This package name is reserved", and
+# the glm-cli its README claims to alias does not exist on the registry. @zcode/cli, the package the
+# repository builds, is "private": true and has never been published.
+#
+# cdn-zcode.z.ai/zcode/electron/releases/<version>/linux-{x64,arm64}/ carries .AppImage, .deb, .rpm
+# and .pkg.tar.zst per arch, each with a sha512 in the sibling latest.yml. The .deb is the one taken
+# here because dpkg-deb is already in this Debian image (essential dpkg), so unpacking it needs no
+# new tool and no apt step.
+#
+# WHAT IS INSTALLED IS NOT THE DESKTOP APP. Inside the package, opt/ZCode/resources/glm/ is the CLI
+# and what it looks for beside itself: zcode.cjs (the build output of the repository's private
+# apps/zcode-cli package, named as such by the .node-bundle-meta.json next to it) and its bundled
+# plugins — 137 MB of an 824 MB package (4.2.0, Installed-Size: 843496) that otherwise brings libgtk-3,
+# libnotify4, libnss3, libxss1, libxtst6, libatspi2.0 and libsecret-1. Only that subtree and the
+# provider catalogue below are unpacked, so none of the desktop stack is installed or needed.
+#
+# The package's resources/tools/{ripgrep,bfs,ugrep} are deliberately LEFT BEHIND. They are not tools
+# the model is offered: the CLI writes a shell snippet that redefines `find` and `grep` for its Bash
+# tool and falls back to the system ones with `command -v`, which this image has. MEASURED
+# 2026-12-04 on CLI 0.18.3, and again 2026-12-07 on 0.18.4 (without them): with Bash offered the
+# request carries no Glob and no Grep, and when Bash is withheld the CLI sends Glob and Grep in its place —
+# so the tool list does not depend on them, and three native binaries and a PATH entry on every
+# other base are not worth a faster find. The arch-matched package is still fetched: the bundle's
+# own plugin payloads are built per platform.
+#
+# IT IS NOT AN ELECTRON PROGRAM. Measured 2026-12-03 on 4.1.2 (CLI 0.18.3) and 2026-12-07 on 4.2.0
+# (CLI 0.18.4): the bundle contains no require("electron"), and `node zcode.cjs --version`, `--help`
+# and `doctor` all answer under the image's plain Node 22, as every turn of the runner's checks did.
+# (Its .node-bundle-meta.json says `"runtime": "electron-node"`, which is where the desktop app runs
+# the same file; nothing in it needs Electron.) Its own doctor reports `default artifact: node-bundle` and
+# `sea: no (optional)` — the node bundle is the vendor's own default way to run this, not a trick —
+# so the image's Node 22 runs it and `$TOOLS/bin/zcode` is a wrapper around that, the kilo
+# precedent, so the bundle's own path (and the helpers beside it) stay real.
+#
+# Pinned EXACTLY, like every other backend here. The digests below are OUR sha256 of the two .deb
+# files, computed 2026-12-07, the way kilo's and zeroclaw's are; each was also checked against the
+# sha512 the vendor publishes in latest.yml for the same bytes, and both matched. The app version
+# (4.2.0, the vendor's newest on the day) is what the URL and the stamp name; the CLI inside it
+# reports 0.18.4, which is what `doctor` prints and what the runner's code was checked against.
+ZCODE_PIN="${HR_ZCODE_VERSION:-4.2.0}"; ZCODE_PIN="${ZCODE_PIN#v}"
+ZCODE_CLI_PIN="0.18.4"
+ZCODE_SHA="$(pin_sha ZCODE 4.2.0 "$ZCODE_PIN" "$(by_arch \
+  789c58b5ab465ee3a088a27c49a0f0e9b1ee5bdf788610a2fb64547066d758da \
+  7396758096b1b78fcf74b6bff11ebd0e3945390d955cc038ce40034c640ad656)")"
+install_zcode() {
+  case "$HR_ARCH" in
+    amd64) zd_arch="x64" ;;
+    arm64) zd_arch="arm64" ;;
+    *) echo "unsupported architecture $HR_ARCH for zcode"; return 1 ;;
+  esac
+  zd_url="https://cdn-zcode.z.ai/zcode/electron/releases/${ZCODE_PIN}/linux-${zd_arch}/ZCode-${ZCODE_PIN}-linux-${zd_arch}.deb"
+  zd_tmp="$(mktemp -d)"
+  curl -fsSL "$zd_url" -o "$zd_tmp/zcode.deb" || { rm -rf "$zd_tmp"; return 1; }
+  check_sha "zcode $ZCODE_PIN" "$zd_tmp/zcode.deb" "$ZCODE_SHA" || { rm -rf "$zd_tmp"; return 1; }
+  # Unpacked BESIDE its destination on the tools volume, so the swap below is a rename and not a
+  # 125 MB copy across filesystems that a full disk or a kill could leave half done with the old
+  # install already gone. kilo's precedent, and for the same reason.
+  zd_stage="$(mktemp -d -p "$TOOLS" .zcode-stage.XXXXXX)" || { rm -rf "$zd_tmp"; return 1; }
+  # TWO subtrees, not one. glm/ is the CLI, and resources/config/provider/zcode-builtin.json is the
+  # provider catalogue it cannot start a turn without: measured 2026-12-04, a CLI with only glm/ in
+  # place dies with "\u65e0\u6cd5\u5b9a\u4f4d CLI ZCode Built-in Provider Config", and the two paths that error
+  # names are <bundle dir>/provider/zcode-builtin.json and <bundle dir>/../../config/provider/
+  # zcode-builtin.json. The first is used below, so the whole install is one directory.
+  iu_undeb "$zd_tmp/zcode.deb" "$zd_stage" ./opt/ZCode/resources/glm ./opt/ZCode/resources/config \
+    || { rm -rf "$zd_tmp" "$zd_stage"; return 1; }
+  rm -rf "$zd_tmp"
+  zd_glm="$zd_stage/opt/ZCode/resources/glm"
+  unpacked "$zd_stage" opt/ZCode/resources/glm/zcode.cjs \
+    || { echo "the package held no opt/ZCode/resources/glm/zcode.cjs"; rm -rf "$zd_stage"; return 1; }
+  unpacked "$zd_stage" opt/ZCode/resources/config/provider/zcode-builtin.json \
+    || { echo "the package held no opt/ZCode/resources/config/provider/zcode-builtin.json"; rm -rf "$zd_stage"; return 1; }
+  mkdir -p "$zd_glm/provider" \
+    && cp "$zd_stage/opt/ZCode/resources/config/provider/zcode-builtin.json" "$zd_glm/provider/zcode-builtin.json" \
+    || { rm -rf "$zd_stage"; return 1; }
+  # The package's own note on what this file is. Read, not trusted: it is the one place the vendor
+  # says which of its source trees produced the bundle, so a release that moves the CLI somewhere
+  # else fails HERE rather than on a live turn.
+  grep -q 'apps/zcode-cli' "$zd_glm/.node-bundle-meta.json" 2>/dev/null \
+    || { echo "glm/.node-bundle-meta.json does not name apps/zcode-cli as the bundle's source"; rm -rf "$zd_stage"; return 1; }
+  # A session uid must be able to read the bundle and run the helpers beside it; the package's own
+  # owners and modes are not trusted for that.
+  chmod -R a+rX "$zd_glm" || { rm -rf "$zd_stage"; return 1; }
+  rm -rf "$TOOLS/zcode" && mv "$zd_glm" "$TOOLS/zcode" || { rm -rf "$zd_stage"; return 1; }
+  rm -rf "$zd_stage"
+  chmod 755 "$TOOLS/zcode" || return 1
+  mkdir -p "$TOOLS/bin" \
+    && printf '#!/bin/sh\nexec node "%s/zcode/zcode.cjs" "$@"\n' "$TOOLS" > "$TOOLS/bin/zcode" \
+    && chmod 755 "$TOOLS/bin/zcode" || return 1
+  # The proof, the way every other installer here proves its own: the CLI answers, and it answers as
+  # the CLI and not as something else that happens to be at that path. doctor is the vendor's own
+  # "inspect runtime and packaging assumptions" command, so it is also the cheapest check that the
+  # node bundle is the artifact this install thinks it is.
+  zd_doctor="$(iu node "$TOOLS/zcode/zcode.cjs" doctor 2>&1)" || {
+    echo "zcode doctor did not run under the image's node:"; printf '%s\n' "$zd_doctor"; return 1; }
+  case "$zd_doctor" in
+    *"process: zcode-cli"*) : ;;
+    *) echo "zcode doctor did not report process: zcode-cli:"; printf '%s\n' "$zd_doctor"; return 1 ;;
+  esac
+  case "$zd_doctor" in
+    *"version: $ZCODE_CLI_PIN"*) : ;;
+    *) echo "zcode $ZCODE_PIN holds a CLI other than $ZCODE_CLI_PIN:"; printf '%s\n' "$zd_doctor"; return 1 ;;
+  esac
+  # doctor answers without the catalogue, so it is checked separately: this file is what a turn
+  # needs, and the failure without it is at the first prompt rather than here.
+  [ -s "$TOOLS/zcode/provider/zcode-builtin.json" ] \
+    || { echo "zcode installed without provider/zcode-builtin.json beside the bundle"; return 1; }
+}
+
 # omp (Oh My Pi, MIT) ships standalone prebuilt binaries on GitHub releases. Pinned EXACTLY, like
 # every other backend here: upstream releases almost daily (18.1.8 through 18.1.13 in five days),
 # and 18.1.13 is the release the runner's omp code was measured against (flags, the JSON event
@@ -1715,6 +1857,69 @@ for name in ("GENERIC_BASE_URL",):
 if not any(e.name == "fast-agent-acp" for e in md.distribution("fast-agent-mcp").entry_points):
     sys.exit("fast-agent-mcp %s has no fast-agent-acp, which the runner drives" % have)
 ' "$fa_ver" || { rm -rf "$TOOLS/fast-agent-venv"; return 1; }
+}
+
+# JiuwenSwarm (Apache-2.0, openJiuwen-ai/jiuwenswarm) from PyPI as `workswarm`, pinned to the
+# release the runner's code was measured against: the machine protocol's run/result shapes, the
+# session store's layout, the config template the builder starts from, and the tool list a turn
+# declares. Its own venv, for opensquilla's reason, and a large one: 262 distributions and 2.1 GB
+# installed (measured on amd64, 0.2.10), which is why this base is OPT-IN rather than in the default
+# HR_BACKENDS — it is more than twice the largest base of the default set, and an operator who does
+# not use it should not pay for it on every fresh volume. A base left out is not a failing row: what
+# installed is exported to the gateway as HR_BACKENDS_INSTALLED and the console does not offer the
+# rest.
+#
+# VERIFIED, not only pinned: installed from docker/locks/jiuwenswarm.lock.txt, whose workswarm entry
+# carries the sha256 of the wheel this work measured (ef7d829c…4ca46c, the one PyPI serves for
+# 0.2.10), and whose 261 other entries carry their own. One of them is built here rather than
+# unpacked: jieba 0.42.1 (MIT, which 0.2.10's JiuwenMemory dependency brings in) is published as an
+# sdist only, so it is named to install_locked_venv, which builds it from its hashed archive with
+# the hashed setuptools of build.lock.txt and no isolated build. `jiuwenswarm-init` is NOT used to
+# scaffold anything: it ignores JIUWENSWARM_DATA_DIR and writes into the real home directory
+# (measured — 368 files under ~/.jiuwenswarm while the variable pointed elsewhere), so the runner
+# copies the package's own config template itself.
+JIUWENSWARM_LOCKED="0.2.10"
+install_jiuwenswarm() {
+  jw_ver="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; jw_ver="${jw_ver#v}"
+  if [ "$jw_ver" = "$JIUWENSWARM_LOCKED" ]; then
+    install_locked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" jiuwenswarm.lock.txt jieba || return 1
+  else
+    install_unlocked_venv "jiuwenswarm" "${HR_JIUWENSWARM_BASE_PYTHON:-python3}" "$TOOLS/jiuwenswarm-venv" "workswarm==$jw_ver" || return 1
+  fi
+  # RUN WHAT WAS INSTALLED, and ask it the two things the runner needs, rather than a --version it
+  # does not have (`jiuwenswarm-process --version` is an unrecognised argument): the installed
+  # DISTRIBUTION's version, and the machine protocol's own capability answer, which is the surface
+  # the builder writes for. An installer that exits 0 without a working entry point is the same lie
+  # as a check with no input (jcode's 505-byte shim).
+  iu "$TOOLS/jiuwenswarm-venv/bin/python" -c '
+import sys, importlib.metadata as md
+want = sys.argv[1]
+have = md.version("workswarm")
+if have != want:
+    sys.exit("workswarm %s installed, wanted %s" % (have, want))
+import jiuwenswarm  # the package the entry points import
+from jiuwenswarm.common.utils import get_agent_skills_dir, get_config_file   # _write_skills and the config
+from jiuwenswarm.common.config import get_default_models                     # the env fallback the relay rides
+' "$jw_ver" || { rm -rf "$TOOLS/jiuwenswarm-venv"; return 1; }
+  # PARSE the answer, never grep it: the output is compact JSON, so a `"session_resume": true`
+  # substring (with the space a reader writes) can never match and the check would refuse every
+  # install for a reason about itself.
+  printf '%s' '{"schema_version":"0.1","type":"query","operation":"protocol.capabilities"}' \
+    | iu "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" --query-json - 2>/dev/null \
+    | python3 -c '
+import json, sys
+need = ("session_resume", "run_model", "run_skills", "run_mcp", "run_permissions", "empty_tools")
+line = next((l for l in sys.stdin if l.strip().startswith("{")), "")
+if not line:
+    sys.exit("protocol.capabilities answered nothing")
+answer = json.loads(line)
+if answer.get("status") != "completed":
+    sys.exit("protocol.capabilities failed: %s" % (answer.get("error") or {}).get("message", ""))
+features = (answer.get("data") or {}).get("features") or {}
+missing = [n for n in need if features.get(n) is not True]
+if missing:
+    sys.exit("does not report these features: %s" % ", ".join(missing))
+' || { rm -rf "$TOOLS/jiuwenswarm-venv"; return 1; }
 }
 
 # Docker Agent (Apache-2.0, docker/docker-agent) from its GitHub release: one static binary per
@@ -2104,10 +2309,24 @@ install_env_only() {
   local v
   for v in $(compgen -e); do install_env_ok "$v" || export -n "$v"; done
 }
+# Every download an install makes finishes or FAILS; none may hang. An installer's `curl -fsSL` had
+# no timeout at all, and a vendor CDN that stopped sending mid-file held the instance's start there
+# for good: MEASURED 2026-12-07 on 0.44.0-rc.1, two of three fresh instances sat 27 minutes on the
+# Z Code package (79.7 MB of 212 MB written, the connection open and silent, the server never
+# started, nothing in the log after "installing Z Code"). So every curl an install runs reads this
+# file (CURL_HOME, set in try_install's subshell, so the instance's own requests after the installs
+# are untouched): a connection that does not open in 30 s, or a transfer slower than 4 KiB/s for two
+# minutes, is abandoned and tried again, three more times, and then the install fails with curl's
+# own reason, which try_install prints. A slow mirror still finishes; a dead one costs minutes, not
+# the instance. pip and npm keep their own timeouts and retries.
+INSTALL_CURL_HOME="$(mktemp -d)"
+printf '%s\n' 'connect-timeout = 30' 'speed-limit = 4096' 'speed-time = 120' 'retry = 3' \
+  'retry-delay = 5' 'retry-all-errors' > "$INSTALL_CURL_HOME/.curlrc"
+chmod 755 "$INSTALL_CURL_HOME" && chmod 644 "$INSTALL_CURL_HOME/.curlrc"
 try_install() {
   label="$1"; shift
   log="$(mktemp)"
-  if ( install_env_only; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
+  if ( install_env_only; [ -z "${INSTALL_CURL_HOME:-}" ] || export CURL_HOME="$INSTALL_CURL_HOME"; "$@" ) >"$log" 2>&1; then rm -f "$log"; return 0; fi
   echo "[harnessrouter] WARN: could not install $label — it will not be available:"
   tail -n 12 "$log" | sed 's/^/[harnessrouter]   /'
   rm -f "$log"
@@ -2275,6 +2494,20 @@ install_backends() {
     # The driver is stdlib-only, so the agent's own interpreter runs it (dcode's arrangement).
     export HR_FAST_AGENT_PYTHON="$TOOLS/fast-agent-venv/bin/python"
   fi
+  JIUWENSWARM_PIN="${HR_JIUWENSWARM_VERSION:-$JIUWENSWARM_LOCKED}"; JIUWENSWARM_PIN="${JIUWENSWARM_PIN#v}"
+  if wanted jiuwenswarm && ! current jiuwenswarm "$(lock_ident "$JIUWENSWARM_PIN" "$JIUWENSWARM_LOCKED" jiuwenswarm.lock.txt)"; then
+    echo "[harnessrouter] installing JiuwenSwarm $JIUWENSWARM_PIN (Apache-2.0)…"
+    install_base jiuwenswarm "JiuwenSwarm" install_jiuwenswarm || true
+  fi
+  if [ -x "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ]; then
+    export HR_JIUWENSWARM_BIN="$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process"
+    # The config template the builder starts from, named rather than left to a glob of the venv's
+    # lib directory: a layout this script did not predict would otherwise silently write a partial
+    # config, which on this base takes `skill_tool` away and makes a declared skill unreachable.
+    for jw_tpl in "$TOOLS"/jiuwenswarm-venv/lib/python3.*/site-packages/jiuwenswarm/resources/config.yaml; do
+      [ -f "$jw_tpl" ] && export HR_JIUWENSWARM_CONFIG_TEMPLATE="$jw_tpl" && break
+    done
+  fi
   # dcode's identity carries the interpreter it was built on: the pinned CPython, or the operator's.
   DCODE_PIN="${HR_DCODE_VERSION:-$DCODE_LOCKED}"; DCODE_PIN="${DCODE_PIN#v}"
   if wanted dcode && ! current dcode "$(lock_ident "$DCODE_PIN" "$DCODE_LOCKED" dcode.lock.txt) python:${HR_DCODE_BASE_PYTHON:-$DCODE_PY_VERSION+$DCODE_PY_RELEASE}"; then
@@ -2296,6 +2529,13 @@ install_backends() {
     install_base zeroclaw "zeroclaw" install_zeroclaw || true
   fi
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
+  # The pin names the desktop package the CLI came out of (4.2.0); the CLI inside it is 0.18.4, and
+  # install_zcode fails unless doctor says so.
+  if wanted zcode && ! current zcode "$(ident "$ZCODE_PIN" "$ZCODE_SHA")"; then
+    echo "[harnessrouter] installing Z Code $ZCODE_PIN, CLI $ZCODE_CLI_PIN (Apache-2.0)…"
+    install_base zcode "Z Code" install_zcode || true
+  fi
+  [ -x "$(backend_bin zcode)" ] && export HR_ZCODE_BIN="$(backend_bin zcode)"
   # Both venv bases are reached by PATH from the runner, so the interpreter and the console script
   # are named explicitly — $TOOLS/bin is what PATH carries, and neither of these lives there.
   [ -x "$TOOLS/opensquilla-venv/bin/opensquilla" ] && export HR_OPENSQUILLA_BIN="$TOOLS/opensquilla-venv/bin/opensquilla"

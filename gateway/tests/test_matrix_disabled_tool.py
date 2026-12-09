@@ -44,6 +44,23 @@ def _bases_in_dimension() -> list:
     return re.search(r"const BASES = \(process\.env\.BASES \|\| '([^']+)'\)", SRC).group(1).split(",")
 
 
+def _plugin_dimension_bases() -> str:
+    """The plugin dimension keeps its own list, in Python. Returned as the literal's TEXT, because
+    the caller asks `"<id>" in it` and the ids are quoted there."""
+    src = (pathlib.Path(__file__).resolve().parents[2] / "scripts" / "support-matrix"
+           / "plugins" / "run-matrix.py").read_text()
+    # the literal's own brackets, matched: a comment inside it mentions `[[mcp.servers]]`, so
+    # cutting at the first "]" reads part of a comment as the whole list (it did, once)
+    start = src.index("BASES = [") + len("BASES = ")
+    depth, end = 0, start
+    for i, ch in enumerate(src[start:], start):
+        depth += (ch == "[") - (ch == "]")
+        if depth == 0:
+            end = i + 1
+            break
+    return src[start:end]
+
+
 # The driver's own exclusion: a System One model chooses among offered actions and runs no shell, so
 # the fixture's script has nothing to run on it. The realtime base is left out too: a realtime model
 # has no file tools, and its one shell tool (run_command) runs a command with no network, which this
@@ -72,6 +89,16 @@ def test_this_batchs_four_bases_are_there():
         assert b in _bases_in_dimension(), b
 
 
+def test_the_opt_in_bases_are_there_too():
+    """An opt-in base is not installed by default, so nothing else in this tree would notice it
+    missing from a dimension — and a base a dimension never runs is a column that silently reports
+    nothing about it. BOTH lists are checked: the two dimensions keep separate ones, and the test
+    above this file's plugin check was written because a batch landed in one and not the other."""
+    for b in ("roder", "zcode"):
+        assert b in _bases_in_dimension(), b
+        assert f'"{b}"' in _plugin_dimension_bases(), b
+
+
 def test_this_batchs_bases_are_there():
     # batch 4, the same check as above for the bases added with it
     for b in ("vibe", "docker-agent", "fast-agent", "dcode"):
@@ -85,18 +112,7 @@ def test_the_plugin_matrix_knows_this_batchs_bases_too():
     """The plugin dimension has its own base list, and a base missing from it is never measured
     there — the same silent gap the custom-harness list has. Found while running this batch's
     steps in order: the five bases were in the custom-harness dimension and not in this one."""
-    src = (pathlib.Path(__file__).resolve().parents[2] / "scripts" / "support-matrix"
-           / "plugins" / "run-matrix.py").read_text()
-    # the literal's own brackets, matched: a comment inside it mentions `[[mcp.servers]]`, so
-    # cutting at the first "]" reads part of a comment as the whole list (it did, once)
-    start = src.index("BASES = [") + len("BASES = ")
-    depth, end = 0, start
-    for i, ch in enumerate(src[start:], start):
-        depth += (ch == "[") - (ch == "]")
-        if depth == 0:
-            end = i + 1
-            break
-    bases = src[start:end]
+    bases = _plugin_dimension_bases()
     for b in ("vibe", "docker-agent", "fast-agent", "dcode"):
         assert f'"{b}"' in bases, (b, bases[-200:])
 
@@ -130,6 +146,12 @@ def test_the_tools_this_batchs_bases_run_the_fixture_WITH_are_never_withheld():
         # the only one the fixture never needs is `delete`, which is why NEEDED_ID deliberately
         # does not match it — it is this base's one spare for pickDisabled.
         "dcode": ("execute", "write_file", "ls", "edit_file", "glob", "grep"),
+        # zcode: claude's own names, which this pattern already matches (Bash runs the skill's
+        # script, Read/Write/Edit are the file tools, Skill loads the skill). Of its ten the spares
+        # are WebFetch and TodoWrite, both in PREFERRED, so pickDisabled takes one of those; Agent,
+        # TaskStop and TodoRead are left unmatched by either list on purpose, the way dcode's
+        # `delete` is.
+        "zcode": ("Bash", "Read", "Write", "Edit", "Skill"),
     }
     for base, ids in needs.items():
         published = _tool_ids(A._BASE_CATALOG[base])

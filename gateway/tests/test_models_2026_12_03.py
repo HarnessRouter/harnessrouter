@@ -30,7 +30,7 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
 SHARED = {"glm-5.4": "z-ai/glm-5.4", "minimax-m4": "minimax/minimax-m4"}
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
              "google", "typesafe", "qoder")
-BASES = {"glm-5.4": 25, "minimax-m4": 3}
+BASES = {"glm-5.4": 28, "minimax-m4": 3}   # glm-5.4: 25 on 2026-12-03, + zcode and jiuwenswarm (0.44.0), + vimax (its column, 2026-12-08)
 # A base each new id is measured on first, one per sibling's reach (the wire test drives these).
 WIRE_BASES = {"glm-5.4": ("hermes", "opencode", "pi"), "minimax-m4": ("hermes", "goose", "minimax")}
 

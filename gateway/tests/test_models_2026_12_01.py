@@ -57,7 +57,8 @@ def test_tokenrouter_holds_it_in_its_no_channel_set_as_it_holds_the_preview():
 
 
 def test_step_5_is_offered_exactly_where_the_preview_is_just_before_it():
-    assert _bases(NEW) == _bases(PREVIEW) and len(_bases(NEW)) == 25
+    # 25 on 2026-12-01, + zcode and jiuwenswarm (0.44.0), + vimax, whose own column passed both (2026-12-08)
+    assert _bases(NEW) == _bases(PREVIEW) and len(_bases(NEW)) == 28
     for b in _bases(NEW):
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(PREVIEW), b

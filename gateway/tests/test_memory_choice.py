@@ -281,3 +281,42 @@ def test_words_about_what_earlier_tasks_left_keep_an_agent_from_needing_no_memor
 ])
 def test_an_agent_that_only_works_on_what_it_is_given_still_needs_none(name, instructions):
     assert mc.choose(running=None, name=name, instructions=instructions).engine is None
+
+
+# ── a hint that names something to keep is never "memory would add nothing" ─────────────────────────────────────────
+
+_BAKERY_INSTRUCTIONS = (
+    "You handle bookkeeping requests from a small bakery. Each request contains receipts or invoices for the week. "
+    "Categorize each receipt into the bakery's expense categories, record the entries in the ledger, and return a "
+    "summary of the categorized totals. Extract the vendor, date, amount and category from each receipt.")
+
+
+def test_a_hint_that_names_what_to_keep_gets_memory_whatever_the_instructions_say():
+    # 0.44.0's release check, 2026-12-08: "remember my suppliers and their payment terms across tasks" got this hint and
+    # no memory in 2 of 4 builds, the instructions' "categorize", "extract" and "summary" outscoring it
+    hint = "the bakery owner's suppliers and their payment terms"
+    assert mc.scores(name="Bakery bookkeeping", hint=hint, instructions=_BAKERY_INSTRUCTIONS)[0] == mc.NONE
+    c = mc.choose(name="Bakery bookkeeping", hint=hint, instructions=_BAKERY_INSTRUCTIONS)
+    assert c.engine is not None and c.reason != mc.REASON[mc.NONE]
+    assert c.engine == mc.GRAPHITI   # what the hint itself scores: people and things, and how they relate
+
+
+@pytest.mark.parametrize("hint", ["", "  ", "none", "None.", "nothing", "n/a", "no memory needed", "-"])
+def test_a_hint_that_is_empty_or_says_none_leaves_a_works_on_what_it_is_given_agent_without_memory(hint):
+    c = mc.choose(name="Bakery bookkeeping", hint=hint, instructions=_BAKERY_INSTRUCTIONS)
+    assert c.engine is None and c.reason == mc.REASON[mc.NONE]
+
+
+@pytest.mark.parametrize("goal", ["Translate these PDFs into French", "Convert CSV files to JSON",
+                                  "Lint the Python file I paste", "Review the diff I give you"])
+def test_a_goal_that_clearly_works_on_what_it_is_given_is_no_hint_to_keep(goal):
+    # A build's hint is the person's goal when the goal names a nature clearly (app._setup_build_hint), and these name
+    # "works on what it is given": as hints they ask to keep nothing, so the agent gets no memory (the hosted service's
+    # read of the first version of the hint rule, 2026-12-08)
+    assert mc.named_clearly(goal) == mc.NONE
+    assert not mc.asks_to_keep(goal)
+    assert mc.choose(name="Agent", hint=goal, instructions="").engine is None
+
+
+def test_the_bakery_hint_still_asks_to_keep():
+    assert mc.asks_to_keep("the bakery owner's suppliers and their payment terms")

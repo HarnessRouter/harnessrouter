@@ -19,11 +19,13 @@ afterEach(() => { act(() => root.unmount()); el.remove(); document.body.innerHTM
 
 test.each([['realtime', 'Realtime Harness'], ['hermes', 'Hermes']])('no Call on the bar of a %s setup', (base, name) => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
-  act(() => { root.render(<AgentHead r={row(base, name)} tab="tasks" onTab={() => {}} onSetUpApp={() => {}} />); });
+  act(() => { root.render(<AgentHead r={row(base, name)} tab="tasks" onTab={() => {}} />); });
   expect(document.querySelector('[data-testid="voice-call-button"]')).toBeNull();
   const words = Array.from(document.querySelectorAll('.ag-right button')).map((b) => b.getAttribute('aria-label') || b.textContent);
   expect(words).not.toContain('Call');
-  expect(words).toContain('Connect your app');
+  // the bar's one action is Deploy to Cloud, the primary one; Connect your app is in Publish and the Agent stack
+  expect(words).not.toContain('Connect your app');
+  expect(document.querySelector('.ag-right .dc-b.primary')).not.toBeNull();
 });
 
 // While a task is open, the bar and the Agent stack name its latest turn's or call's model (the page hands it over from
@@ -38,9 +40,9 @@ const brickLabel = () => Array.from(document.querySelectorAll('.iso-wrap [data-t
 
 test('the bar names the open task’s model, else the setup’s own', () => {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
-  act(() => { root.render(<AgentHead r={row('realtime', 'Realtime Harness', 'gemini-3.8-live')} tab="tasks" onTab={() => {}} onSetUpApp={() => {}} taskModel="gpt-realtime-2.1" />); });
+  act(() => { root.render(<AgentHead r={row('realtime', 'Realtime Harness', 'gemini-3.8-live')} tab="tasks" onTab={() => {}} taskModel="gpt-realtime-2.1" />); });
   expect(document.querySelector('.ag-l2')!.textContent).toBe('Realtime Harness·gpt-realtime-2.1');
-  act(() => { root.render(<AgentHead r={row('realtime', 'Realtime Harness', 'gemini-3.8-live')} tab="tasks" onTab={() => {}} onSetUpApp={() => {}} taskModel="" />); });
+  act(() => { root.render(<AgentHead r={row('realtime', 'Realtime Harness', 'gemini-3.8-live')} tab="tasks" onTab={() => {}} taskModel="" />); });
   expect(document.querySelector('.ag-l2')!.textContent).toBe('Realtime Harness·gemini-3.8-live');
 });
 

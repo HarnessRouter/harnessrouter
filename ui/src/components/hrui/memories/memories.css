@@ -481,10 +481,9 @@
 
 /* ---- memories without friction (the memories spec, C) ---- */
 /* An agent's own memory, one line: on a new setup's save card and wherever its engine is changed (AgentMemory.tsx) */
-#hrui .am-line{margin:12px 2px 0;font-size:13.5px;line-height:1.55;color:var(--muted);text-wrap:pretty}
-#hrui .am-line .am-k{color:var(--faint)}
-#hrui .am-line b{color:var(--fg);font-weight:600}
-#hrui .am-line .am-menu{vertical-align:baseline;margin-left:4px}
+/* the agent's memory on the save card: a part like the skills (start/Assembly MemoryChip), the whole tile opens Change */
+#hrui .am-cardw{display:flex;min-width:0}
+#hrui .am-pop.end{left:auto;right:0}
 #hrui .am-pop{min-width:260px;max-width:min(320px,calc(100vw - 32px))}
 #hrui .am-pop .mm-mi:disabled{cursor:default}
 #hrui .am-pop .mm-mi:disabled:not(.on){opacity:.55}
@@ -615,3 +614,7 @@
 #hrui .mgv .sp-explore-bar .mgv-fold{flex:none;background:var(--bg);color:var(--muted)}
 /* with the fold chevron in its bar, the search gives up a little room before the depth wraps under it */
 #hrui .mgv .sp-explore-bar:has(>.mgv-fold) .sbar{min-width:112px;flex-basis:112px}
+/* the save card's memory tile names the memory it got: two of its group's columns, so a long engine name reads whole beside
+   the chevron, and two lines at most where even that is short (the hosted console's, 2026-12-08) */
+#hrui .bs-save .bs-board .bs-grid.bs-g3>.am-cardw,#hrui .bs-save .bs-board .bs-grid.bs-g3>.am-card{grid-column:span 2}
+#hrui .bs-save .bs-board .am-card .bs-x b{white-space:normal;overflow-wrap:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}

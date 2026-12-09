@@ -622,6 +622,118 @@ def _zeroclaw_session_present(cwd: str, cmd: list[str], session_id: str) -> bool
         return False
 
 
+def _jiuwenswarm_home(cwd: str) -> pathlib.Path:
+    """The CLI's data directory for this session (JIUWENSWARM_DATA_DIR).
+
+    Its default is `~/.jiuwenswarm`, one directory for every session on the box; named here so the
+    config, the session store and the per-run diagnostic logs are the session's own."""
+    return pathlib.Path(cwd) / ".harness" / "jiuwenswarm"
+
+
+def _jiuwenswarm_session_dir(cwd: str, session_id: str) -> pathlib.Path | None:
+    """The store's folder for one conversation, or None for an id that is not a plain token. The CLI's own
+    ids are (process_cli_<hex>_<hex>); one carrying a separator or naming "." or ".." would lead the lookup
+    out of the store, so it names no conversation at all (the session identifier's own rule, _ws)."""
+    if not session_id or _SID_SAFE.search(session_id) or session_id in (".", ".."):
+        return None
+    return _jiuwenswarm_home(cwd) / "agent" / "sessions" / session_id
+
+
+def _jiuwenswarm_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Is the conversation the caller named still in the store?
+
+    A direct path lookup, not a search through the store's bytes: the CLI keys a session by its id
+    and writes `metadata.json` beside its history, so the question has an exact answer (the goose
+    lesson — `_goose_has_session` once matched the session NAME inside an unrelated path and failed
+    a turn that could have continued)."""
+    d = _jiuwenswarm_session_dir(cwd, session_id)
+    return d is not None and (d / "metadata.json").is_file()
+
+
+
+# Everything the CLI keeps lives under $HOME/.zcode, and $HOME is already this session's
+# .harness/home (turn()), so the whole store is inside the checkpointed workspace and outside the
+# files a task hands back. MEASURED on CLI 0.18.3 (2026-12-04), because the variable that looks
+# like the hook for this is DEAD: with ZCODE_STORAGE_DIR pointing at a directory that held a valid
+# provider_config.json, the CLI never read it — it created $HOME/.zcode/cli/db, $HOME/.zcode/cli/log
+# and $HOME/.zcode/v2/runtime beside it and failed the turn with "Select a model before sending a
+# message". The storage root is $HOME/.zcode (or `storage.dir` in the user config below), and
+# nothing else moves it. ZCODE_BUILTIN_PROVIDER_CONFIG_FILE and ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
+# are dead on this path too (zcode_driver.py's docstring has that measurement).
+_ZCODE_HOME = pathlib.Path(".harness", "home")
+_ZCODE_STORE = _ZCODE_HOME / ".zcode"
+# The user config: MCP servers, and the switch for the CLI's own memory. Project config
+# (<cwd>/zcode.json, <cwd>/.zcode/config.json) is deliberately NOT used — it sits in the workspace,
+# where every file is a deliverable of the person's own task.
+_ZCODE_USER_CONFIG = _ZCODE_STORE / "cli" / "config.json"
+# Where the model comes from. There is no --model flag on this CLI: `config.defaultModelSelection`
+# in this file is what picks the model, and `providerConfigRules` is what carries the endpoint.
+_ZCODE_PROVIDER_CONFIG = _ZCODE_STORE / "v2" / "provider_config.json"
+_ZCODE_SESSION_DB = _ZCODE_STORE / "cli" / "db" / "db.sqlite"
+
+
+def _zcode_turn_model(cwd: str) -> str:
+    """The model id the provider config this turn wrote names, "" when there is none yet. That file
+    is the only place this CLI takes a model from (there is no --model flag); on a resumed
+    conversation it names the conversation's own model (_zcode_conversation_model), not the one the
+    turn asked for, which the relay puts on the wire instead (_build_zcode)."""
+    try:
+        with open(pathlib.Path(cwd) / _ZCODE_PROVIDER_CONFIG, encoding="utf-8") as fh:
+            sel = (json.load(fh).get("config") or {}).get("defaultModelSelection") or {}
+        return str(sel.get("modelId") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _zcode_store_read(cwd: str, session_id: str) -> tuple[bool, str]:
+    """(whether the store holds this conversation, the model id it was started on or "")."""
+    db = pathlib.Path(cwd) / _ZCODE_SESSION_DB
+    if not session_id or not db.is_file():
+        return False, ""
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            if con.execute("SELECT 1 FROM session WHERE id = ? AND time_deleted IS NULL",
+                           (session_id,)).fetchone() is None:
+                return False, ""
+            try:
+                row = con.execute("SELECT data FROM session_entry WHERE session_id = ? AND type = ?",
+                                  (session_id, "runtime/model_selection")).fetchone()
+            except sqlite3.Error:
+                row = None      # a schema with no such table says nothing about the model
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False, ""
+    try:
+        had = str(((json.loads(row[0]) or {}).get("modelSelection") or {}).get("modelId") or "") if row else ""
+    except (ValueError, AttributeError, TypeError):
+        had = ""
+    return True, had
+
+
+def _zcode_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Whether `--resume <session_id>` would continue this conversation: its row is in the store.
+    MEASURED: `--resume` on an id the store does not hold is a hard failure ("Error: Session not
+    found: sess_...", exit 1) with no model request at all - never a silent new conversation - so
+    _build_zcode passes --resume only on a hit, and _SESSION_PRESENT asks again after the builders'
+    scope has closed, so the "could not be restored" note is this store's answer and not an
+    inference from a command line the job never travels on (_driver_cmd puts it in the
+    environment).
+
+    A model switch does NOT make a conversation absent. A Z Code conversation is bound to the model
+    it started on (measured on 0.18.3: resumed with only the new model in the provider config, the
+    CLI refuses with "Select a model before sending a message" and asks nothing; with both listed,
+    it runs the OLD one), so the provider config keeps naming the conversation's own model and the
+    turn's relay route sends every request as the model the turn asked for (`model_as`): the
+    conversation is resumed whole, and the provider runs the new model on it."""
+    return _zcode_store_read(cwd, session_id)[0]
+
+
+def _zcode_conversation_model(cwd: str, session_id: str) -> str:
+    """The model a stored conversation is bound to, "" when the store does not say."""
+    return _zcode_store_read(cwd, session_id)[1]
+
 
 _SESSION_PRESENT = {
     "claude": _argv_session_present,
@@ -661,9 +773,19 @@ _SESSION_PRESENT = {
     # fast-agent: the driver asks the agent to load the session, and the session's own file in the
     # store is what says it is there (the same lookup _build_fast_agent makes for resume_known).
     "fast-agent": _fast_agent_session_present,
+    # jiuwenswarm keys a session by its id under <data>/agent/sessions/<id>/, so the probe is a
+    # path lookup rather than a search (its own `SESSION_NOT_FOUND` is the second line of defence).
+    "jiuwenswarm": _jiuwenswarm_session_present,
     # zeroclaw: the driver asks for `session/resume` on every turn that has an id and starts a new
     # session when the store says it is not there, so the store is asked here too.
     "zeroclaw": _zeroclaw_session_present,
+    # zcode: driver-backed, so there IS no id in argv — the job travels in HR_DRIVER_JOB
+    # (_driver_cmd), and _argv_session_present therefore said "not there" on every follow-up turn.
+    # Measured on the first live column (2026-12-05): the CLI had resumed correctly (one row in its
+    # session table, one conversation's worth of messages) while the product put "the earlier
+    # conversation could not be restored" at the top of every reply after the first. Its store is
+    # asked here, the same lookup _build_zcode makes.
+    "zcode": _zcode_session_present,
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.
     "realtime": realtime_backend.session_present,
@@ -698,11 +820,13 @@ def _git_exclude(ws: str, patterns: list[str], why: str) -> None:
 
     `/produced` is `git status --porcelain -uall` over the session directory, so anything a CLI
     writes into the directory the user collects is handed back as the task's deliverable. Every
-    backend but two keeps its machinery under `.harness/`, which _PRODUCED_EXCLUDE_PREFIX already
-    drops. nanobot cannot (its SkillsLoader reads `<workspace>/skills` and nothing else) and
+    backend but three keeps its machinery under `.harness/`, which _PRODUCED_EXCLUDE_PREFIX already
+    drops. nanobot cannot (its SkillsLoader reads `<workspace>/skills` and nothing else),
     opensquilla cannot (`ensure_agent_workspace` seeds SOUL.md, IDENTITY.md, USER.md and MEMORY.md
     into its workspace unconditionally — `seed_templates` has no caller that passes False and no
-    setting reads it).
+    setting reads it), and jiuwenswarm cannot (its machine entrypoint chdirs into `workspace.cwd`,
+    so its memory store and log handlers resolve their relative paths inside the directory the user
+    collects — measured: a turn asked to write nothing left fourteen of them).
 
     `.git/info/exclude` and NOT a .gitignore: it is per-repository, it is not a file in the
     agent's workspace (so the agent cannot read, edit or be confused by it, and it is not itself a
@@ -965,7 +1089,12 @@ _REBUILT_CACHES = (".harness/home/.omp/natives", ".harness/home/.codex/.tmp", ".
                    # openai-responses provider.rs). Each is made again when missing. NOT here: its
                    # threads (the conversation), memory/ and knowledge/ (what the agent saved), and
                    # threads/discovery-state (a thread's promoted tools).
-                   ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json")
+                   ".harness/roder/code-index", ".harness/roder/discovery", ".harness/roder/models-cache.json",
+                   # Z Code under $HOME/.zcode: its own JSONL log and the v2 runtime scratch it
+                   # writes at every start (both observed being created on a run whose turn then
+                   # failed, so neither is part of a conversation). NOT here: cli/db, the session
+                   # database --resume reads, and the rollouts beside it.
+                   ".harness/home/.zcode/cli/log", ".harness/home/.zcode/v2/runtime")
 
 # .git history travels in the tarball, so these must be git-ignored too (see _git_ensure).
 # Persist conversation transcripts ($HOME -> .harness/home: ~/.claude/projects, ~/.codex/sessions)
@@ -1058,6 +1187,15 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       # stores beside them MUST travel, so the exclusion is the file.
                       "./.harness/fast-agent/fastagent.config.yaml",
                       "./.harness/docker-agent/agent.yaml",
+                      # jiuwenswarm's config.yaml is rewritten from the package's own template at
+                      # the start of every turn and carries each MCP server's headers as written
+                      # (the standing of fast-agent's file above). The provider key is NOT in it —
+                      # the template's placeholders read the environment — and the SESSION STORE
+                      # beside it must travel, so the exclusion is the file.
+                      "./.harness/jiuwenswarm/config/config.yaml",
+                      # ...and the per-turn machine request, which carries the person's prompt: it
+                      # is read once, before the turn starts, and nothing reads it afterwards.
+                      "./.harness/jiuwenswarm/run.json",
                       # opensquilla stores provider keys in its profile .env and its onboarding
                       # writes api_key straight into config.toml. The driver passes the relay
                       # placeholder in the environment instead, but `opensquilla onboard` or
@@ -1082,6 +1220,16 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       # sessions.db in the same directory and MUST travel, so the exclusion is the
                       # file and not the directory (nanobot's shape).
                       "./.harness/home/.deepagents/.state/auth.json",
+                      # Z Code keeps everything under $HOME/.zcode. Two of those files are the
+                      # runner's, rewritten every turn: provider_config.json carries the turn's
+                      # relay placeholder as `access.apiKey` (the file IS where this CLI takes its
+                      # endpoint and key — it has no environment variable for either), and
+                      # cli/config.json carries each MCP server's env and headers as written, which
+                      # commonly hold a bearer token. The SESSION DATABASE and the conversation
+                      # rollouts live in the same tree and MUST travel for --resume, so the
+                      # exclusions are these two files and not the directory (nanobot's shape).
+                      "./.harness/home/.zcode/v2/provider_config.json",
+                      "./.harness/home/.zcode/cli/config.json",
                       # Dependency/scratch dirs (any depth): re-creatable by the agent, and they
                       # dominate checkpoint size — a node project checkpointed 200MB+ and paid
                       # that again on every hydrate. The agent reinstalls when it needs them.
@@ -1150,7 +1298,7 @@ OPENCODE_DEFAULT_MODEL = os.environ.get("OPENCODE_DEFAULT_MODEL", "gpt-6.1-sol")
 KILO_DEFAULT_MODEL = os.environ.get("KILO_DEFAULT_MODEL", "gpt-6.1-sol")
 QWEN_DEFAULT_MODEL = os.environ.get("QWEN_DEFAULT_MODEL", "qwen3.7-max")
 GEMINI_DEFAULT_MODEL = os.environ.get("GEMINI_DEFAULT_MODEL", "gemini-3.8-flash")
-CLINE_DEFAULT_MODEL = os.environ.get("CLINE_DEFAULT_MODEL", "gpt-5.4")
+CLINE_DEFAULT_MODEL = os.environ.get("CLINE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 DSH_DEFAULT_MODEL = os.environ.get("DSH_DEFAULT_MODEL", "deepseek-v4-pro")
 OMP_DEFAULT_MODEL = os.environ.get("OMP_DEFAULT_MODEL", "gpt-6.1-sol")
 GOOSE_DEFAULT_MODEL = os.environ.get("GOOSE_DEFAULT_MODEL", "gpt-6.1-sol")
@@ -1159,16 +1307,16 @@ KIMI_DEFAULT_MODEL = os.environ.get("KIMI_DEFAULT_MODEL", "kimi-k3")
 MINIMAX_DEFAULT_MODEL = os.environ.get("MINIMAX_DEFAULT_MODEL", "minimax-m3")
 GROK_DEFAULT_MODEL = os.environ.get("GROK_DEFAULT_MODEL", "grok-4.6")
 AIDER_DEFAULT_MODEL = os.environ.get("AIDER_DEFAULT_MODEL", "gpt-6.1-sol")
-OPENHANDS_DEFAULT_MODEL = os.environ.get("OPENHANDS_DEFAULT_MODEL", "gpt-5.4")
-CHEETAHCLAWS_DEFAULT_MODEL = os.environ.get("CHEETAHCLAWS_DEFAULT_MODEL", "gpt-5.4")
+OPENHANDS_DEFAULT_MODEL = os.environ.get("OPENHANDS_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+CHEETAHCLAWS_DEFAULT_MODEL = os.environ.get("CHEETAHCLAWS_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 AGENTZERO_DEFAULT_MODEL = os.environ.get("AGENTZERO_DEFAULT_MODEL", "gpt-6.1-sol")
 # MiMo Code is an opencode fork (its repo root package.json is still literally "opencode"), so it
 # shares opencode's default for the same reason: multi-family through one connection.
 MIMO_DEFAULT_MODEL = os.environ.get("MIMO_DEFAULT_MODEL", "gpt-6.1-sol")
-JCODE_DEFAULT_MODEL = os.environ.get("JCODE_DEFAULT_MODEL", "gpt-5.4")
-OPENSQUILLA_DEFAULT_MODEL = os.environ.get("OPENSQUILLA_DEFAULT_MODEL", "gpt-5.4")
-NANOBOT_DEFAULT_MODEL = os.environ.get("NANOBOT_DEFAULT_MODEL", "gpt-5.4")
-ZEROCLAW_DEFAULT_MODEL = os.environ.get("ZEROCLAW_DEFAULT_MODEL", "gpt-5.4")
+JCODE_DEFAULT_MODEL = os.environ.get("JCODE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+OPENSQUILLA_DEFAULT_MODEL = os.environ.get("OPENSQUILLA_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+NANOBOT_DEFAULT_MODEL = os.environ.get("NANOBOT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+ZEROCLAW_DEFAULT_MODEL = os.environ.get("ZEROCLAW_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 CODEX_REASONING_EFFORT = os.environ.get("CODEX_REASONING_EFFORT", "medium")
 # The window Codex plans compaction against. Its own catalog says 272k for every gpt-5.x; a larger
 # number here made it compact late and let a long thread overflow the real window first.
@@ -1218,7 +1366,10 @@ _PER_TURN_CONFIG = (".harness/opencode.json", ".harness/kilo.json", ".harness/mc
 _STATE_DIRS = (".harness/nanobot/", ".harness/opensquilla/", ".harness/goose/", ".harness/zeroclaw/",
                # Roder's store: its threads, SQLite stores (analytics, memory, the code index) and
                # discovery catalog change on every turn, as goose's do
-               ".harness/roder/")
+               ".harness/roder/",
+               # jiuwenswarm's data dir: its session store, its memory and its per-run diagnostic
+               # logs are rewritten every turn, as goose's and roder's are
+               ".harness/jiuwenswarm/")
 
 
 def _git_ensure(ws: str) -> None:
@@ -1879,6 +2030,13 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # (there is no home-directory convention to guess at).
         rootrels = [".harness/fast-agent/skills"]
         entryroot = ".harness/fast-agent/skills"
+    elif backend == "jiuwenswarm":
+        # <data>/agent/workspace/skills/<name>/SKILL.md — the ONE library its loader reads
+        # (`get_agent_skills_dir`), with the data dir under .harness/ so the bundle is not handed
+        # back as a produced file. A skill there is not loaded wholesale: `run.skills` names the
+        # ones this turn gets, which _jiuwenswarm_skills reads back from this directory.
+        rootrels = [".harness/jiuwenswarm/agent/workspace/skills"]
+        entryroot = ".harness/jiuwenswarm/agent/workspace/skills"
     elif backend == "dcode":
         # $HOME/.deepagents/agent/skills/<name>/SKILL.md — the user-level skills directory of its
         # default agent profile (get_user_skills_dir), with $HOME redirected to .harness/home. Not
@@ -1907,6 +2065,16 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # so the bundle is never a produced file.
         rootrels = [str(_ZEROCLAW_AGENT_WS / "skills")]
         entryroot = str(_ZEROCLAW_AGENT_WS / "skills")
+    elif backend == "zcode":
+        # $HOME/.zcode/skills/<name>/SKILL.md — one of the CLI's own default roots
+        # (resolveDefaultSkillRoots: $HOME/.zcode/skills and $HOME/.agents/skills, then
+        # <dir>/.zcode/skills and <dir>/.agents/skills from the workspace up to the git root), with
+        # $HOME already this session's .harness/home. Not a workspace root: those sit where every
+        # file is a deliverable of the person's own task (goose's lesson). MEASURED on 0.18.3: a
+        # skill written here was listed by `zcode skills list` as "user/zcode" and its name and body
+        # reached the model's request; on 0.18.4 (2026-12-07) its description reached it again.
+        rootrels = [str(_ZCODE_STORE / "skills")]
+        entryroot = str(_ZCODE_STORE / "skills")
     else:
         # dsh's driver copies these into dsh's own skill root each turn (dsh_driver._install_skills), where its
         # `skill` tool finds them; the AGENTS.md block below names them.
@@ -2442,7 +2610,21 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    # fast-agent has no instruction-file convention at all: the
                                    # file the runner writes is passed as the agent's instruction
                                    # with -i, which is aider's arrangement, so the name is ours.
-                                   "fast-agent", "roder")
+                                   "fast-agent", "roder",
+                                   # Z Code's own context-source list is literally ["AGENTS.md"],
+                                   # walked from the workspace up to the git root (with
+                                   # <ws>/.zcode/AGENTS.md and $HOME/.zcode/AGENTS.md beside it).
+                                   # MEASURED on 0.18.3 (and on 0.18.4, 2026-12-07) against a recording stand-in: a sentinel in
+                                   # this file was in the model's first request, and a RESUMED turn
+                                   # carried the CURRENT file as well as the first turn's copy in
+                                   # its replayed history — so it is not in the continued-instructions
+                                   # table below.
+                                   "zcode")
+        # jiuwenswarm reads its own name from the project root: PROJECT_MEMORY_FILES is
+        # ("JIUWENSWARM.md", ".jiuwen/JIUWENSWARM.md"), and CLAUDE.md appears only in a rail's
+        # DESCRIPTION, not in that tuple. Measured from a turn's own request bytes: a token written
+        # in this file was in the system prompt.
+        else "JIUWENSWARM.md" if backend == "jiuwenswarm"
         else "CLAUDE.md")
 
 
@@ -5480,6 +5662,16 @@ def _tool_images_as_text(body: bytes) -> bytes:
 _EMPTY_CALL_ID = re.compile(rb'"(?:tool_call_)?id"\s*:\s*""')
 
 
+def _duplicate_call_id_refused(code: int, data: bytes) -> bool:
+    """A provider's refusal of a history in which two tool calls share an id, in either wording
+    measured: chat completions' `Duplicate tool call id in assistant message` (Mistral, 2026-10-03)
+    and the Responses API's `Duplicate function_call_output for call_id '…'. Each function_call must
+    have exactly one matching function_call_output` (Meta behind Vercel, 2026-12-07)."""
+    return code in (400, 422) and (b"uplicate tool call id" in data
+                                   or b"uplicate function_call_output" in data
+                                   or b"exactly one matching function_call_output" in data)
+
+
 def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
     """A chat-completions body in which every tool call has an id of its own and every tool message
     names the call it answers.
@@ -5492,9 +5684,16 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
         string tool_call_id` (grok, two of fourteen families).
       a DUPLICATE id inside one assistant message (parallel calls a provider numbered alike):
         Mistral, `Duplicate tool call id in assistant message` (kilo, one of fourteen).
-    An empty id is never valid, so it is filled whenever one is present. Duplicates are renamed only
-    when `dedupe` is set (after a provider says so): tool messages are matched to calls in order, the
-    order every client writes them in."""
+      the SAME id in two assistant messages of one conversation: a route that derives a call's id
+        from the call itself gave two identical `read_file` calls, turns apart, one id, and Meta's
+        Responses endpoint behind Vercel refused the whole history: `Duplicate function_call_output
+        for call_id '…'. Each function_call must have exactly one matching function_call_output`
+        (jiuwenswarm, muse-spark-1.3, the 0.44.0 family tour, 2026-12-07).
+    An empty id is never valid, so it is filled whenever one is present. Duplicates — within a message
+    or across the conversation, where the first use keeps the id — are renamed only when `dedupe` is
+    set (after a provider says so): tool messages are matched to the calls of the assistant message
+    before them, in order, the order every client writes them in. The new ids depend only on the
+    message's place, so every later request of the turn renames them alike."""
     try:
         obj = json.loads(body)
         msgs = obj.get("messages")
@@ -5502,6 +5701,7 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
             return body
         changed = False
         owed: list[tuple[str, str]] = []     # (the id as the client wrote it, the id it has now), in call order
+        used: set[str] = set()               # every id an EARLIER assistant message's calls now carry
         for mi, m in enumerate(msgs):
             if not isinstance(m, dict):
                 continue
@@ -5512,12 +5712,13 @@ def _repair_tool_call_ids(body: bytes, dedupe: bool = False) -> bytes:
                         continue
                     old = c.get("id") if isinstance(c.get("id"), str) else ""
                     new = old
-                    if not old or (dedupe and old in seen):
+                    if not old or (dedupe and (old in seen or old in used)):
                         new = f"call_hr_{mi}_{ci}"
                         c["id"] = new
                         changed = True
                     seen.add(new)
                     owed.append((old, new))
+                used |= seen
             elif m.get("role") == "tool":
                 tid = m.get("tool_call_id") if isinstance(m.get("tool_call_id"), str) else ""
                 hit = next((i for i, (old, _) in enumerate(owed) if old == tid), None)
@@ -6635,6 +6836,19 @@ def _temperature_refused(data: bytes) -> bool:
     return bool(_TEMPERATURE_REFUSED_RE.search(data or b""))
 
 
+def _with_model(body: bytes, model: str) -> bytes:
+    """The JSON request with its top-level `model` set to `model` (a route's `model_as`); anything
+    that is not a JSON object naming a model is returned as it came."""
+    try:
+        doc = json.loads(body or b"")
+    except (ValueError, UnicodeDecodeError):
+        return body
+    if not isinstance(doc, dict) or "model" not in doc or doc.get("model") == model:
+        return body
+    doc["model"] = model
+    return json.dumps(doc).encode()
+
+
 def _drop_top_level_field(body: bytes, field: str) -> bytes:
     """The JSON request without one top-level field; anything else is returned as it came."""
     try:
@@ -7241,6 +7455,13 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if (flags.get("model_as") and body is not None
+                and (tail.split("?", 1)[0] == "/messages"
+                     or self.path.split("?", 1)[0].endswith("/chat/completions"))):
+            # Before every repair below, so each one (and every per-model flag keyed by the body's
+            # model) reads the model the provider will actually be asked for.
+            body = _with_model(body, str(flags["model_as"]))
+            headers["content-length"] = str(len(body))
         # Anthropic itself reads the key from x-api-key on EVERY path (/v1/messages/count_tokens too), and a
         # bearer there is an OAuth token it refuses; the claude CLI on a direct key rides this relay.
         anthropic_host = (urllib.parse.urlsplit(base).hostname or "").lower() == "api.anthropic.com"
@@ -7479,7 +7700,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     body = stringified
                     headers["content-length"] = str(len(body))
                     continue
-                if (attempt < 2 and e.code in (400, 422) and b"uplicate tool call id" in data
+                if (attempt < 2 and _duplicate_call_id_refused(e.code, data)
                         and body is not None and not flags.get("dedupe_tool_call_ids")):
                     unique = _repair_tool_call_ids(body, dedupe=True)
                     if unique != body:
@@ -8991,7 +9212,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         aux: bool = False, plain_stream: bool = False,
                         tool_index_fill: bool = False, turn_reasoning_only: bool = False,
                         split_finish_content: bool = False, chat_cache: bool = False,
-                        tool_call_deltas_no_empty: bool = False) -> tuple[str, str]:
+                        tool_call_deltas_no_empty: bool = False, model_as: str = "") -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9016,7 +9237,11 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     turn's thinking level is the main model's and stays off it, and what it serves is not the turn's
     (_turn_relay_flags passes it over). `tool_call_deltas_no_empty` drops an empty-string id or name
     from a streamed tool-call delta, for a client that lets a continuation delta's "" overwrite the
-    call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime)."""
+    call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime).
+    `model_as` sends every chat/completions and Messages request on this route as that model,
+    whatever the client named, for a client whose stored conversation is bound to the model it
+    started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
+    answer still names what served it, so the served-model check reads the truth (_with_model)."""
     with _HERMES_RELAY["lock"]:
         if _HERMES_RELAY["server"] is None:
             srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HermesRelayHandler)
@@ -9036,6 +9261,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "tool_index_fill": bool(tool_index_fill), "turn_reasoning_only": bool(turn_reasoning_only),
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
+                 **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
         # forwards, and the relay's own threads never see the turn's context variables.
@@ -14747,7 +14973,7 @@ _agentzero_to_claude.eof = _agentzero_eof   # type: ignore[attr-defined]
 #     against a tool the base really has.
 VIBE_PROVIDERS = {"anthropic", "openai", "azure", "openai-api", "tokenrouter"}
 VIBE_BIN = os.environ.get("HR_VIBE_BIN", "/data/agent-tools/vibe-venv/bin/vibe")
-VIBE_DEFAULT_MODEL = os.environ.get("VIBE_DEFAULT_MODEL", "gpt-5.4")
+VIBE_DEFAULT_MODEL = os.environ.get("VIBE_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 # The provider and profile names inside the config this builder writes. Both are ours: VIBE_HOME is
 # per session and lives under .harness/, so nothing here can collide with a user's own file.
 _VIBE_PROVIDER = "harness"
@@ -15092,9 +15318,17 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     # conversation.
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
-    # The prompt is handed over by file, not on the command line (_prompt_handover): --prompt-file runs
-    # in programmatic mode with the prompt read from the file, as -p does with its argument.
-    cmd = [VIBE_BIN, "--prompt-file", _prompt_handover(cwd, prompt),
+    # The prompt is handed over on stdin, not on the command line (_prompt_handover, stdin=True), and
+    # --prompt-file reads it through /dev/stdin: programmatic mode with the prompt read from the file, as
+    # -p does with its argument. NOT a path to a file of its own: vibe opens that path TWICE (its Python
+    # entry point, then the vibe-rs core it starts), and _prompt_watch removes a handed-over file at the
+    # close after the first read, so the second open could find nothing — "Cannot read the prompt file …
+    # No such file or directory", a turn that never started, measured three times by the release gate
+    # (0.41.17, 0.43.20, 0.44.0-rc.4 amd64). /dev/stdin is the turn's descriptor of the already removed
+    # file, and every open of it reads the prompt from its start (measured 2026-12-07: it read, and the
+    # run went on to its provider check). Nothing of the prompt is on disk while vibe runs.
+    _prompt_handover(cwd, prompt, stdin=True)
+    cmd = [VIBE_BIN, "--prompt-file", "/dev/stdin",
            # Without it a programmatic run ignores the project's AGENTS.md, which is where the
            # harness's whole workspace contract lives (measured; stderr says so).
            "--trust",
@@ -15151,7 +15385,7 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
 #     asks for it up front rather than paying the first failure on every gemini turn.
 DOCKER_AGENT_PROVIDERS = {"anthropic", "openai", "azure", "openai-api", "tokenrouter"}
 DOCKER_AGENT_BIN = os.environ.get("HR_DOCKER_AGENT_BIN", "/data/agent-tools/bin/docker-agent")
-DOCKER_AGENT_DEFAULT_MODEL = os.environ.get("DOCKER_AGENT_DEFAULT_MODEL", "gpt-5.4")
+DOCKER_AGENT_DEFAULT_MODEL = os.environ.get("DOCKER_AGENT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 _DA_PROVIDER = "harness"
 _DA_AGENT = "root"
 _DA_KEY_ENV = "HR_DOCKER_AGENT_RELAY_KEY"
@@ -15663,7 +15897,7 @@ FAST_AGENT_ACP_BIN = os.environ.get("HR_FAST_AGENT_ACP_BIN",
                                     "/data/agent-tools/fast-agent-venv/bin/fast-agent-acp")
 FAST_AGENT_PYTHON = os.environ.get("HR_FAST_AGENT_PYTHON", "/data/agent-tools/fast-agent-venv/bin/python")
 FAST_AGENT_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fast_agent_driver.py")
-FAST_AGENT_DEFAULT_MODEL = os.environ.get("FAST_AGENT_DEFAULT_MODEL", "gpt-5.4")
+FAST_AGENT_DEFAULT_MODEL = os.environ.get("FAST_AGENT_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
 # The agent's name inside the session store, which is also the key under
 # `continuation.agents` that carries the model. It is ours: `--name` sets it.
 _FA_AGENT = "harness"
@@ -16082,6 +16316,819 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 
 
 
+# ── Z Code (zai-org/ZCode, Apache-2.0; the CLI taken out of the Linux desktop package) ────────
+# Z Code ships as an Electron desktop app, and the agent inside it is one Node bundle the package
+# carries at resources/glm/zcode.cjs — the vendor's own "default artifact: node-bundle", which
+# install_zcode in docker/entrypoint.sh extracts from a digest-pinned .deb (there is no Linux
+# release asset and nothing usable on npm). `zcode -p <prompt> --output-format stream-json` is the
+# headless surface; runner/zcode_driver.py translates its event stream into claude's stream-json,
+# so this backend's normaliser is the passthrough, as zeroclaw's and nanobot's are.
+ZCODE_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
+ZCODE_BIN = os.environ.get("HR_ZCODE_BIN", "/data/agent-tools/bin/zcode")
+ZCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_driver.py")
+# claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured (the gateway's _MODEL_CATALOG note:
+# the newest Sol skipped a skill's script it was told to run). The gateway's catalog names the same
+# default; this is the one a bare turn falls back on.
+ZCODE_DEFAULT_MODEL = os.environ.get("ZCODE_DEFAULT_MODEL", "claude-sonnet-5.5")
+
+# The one provider this runner declares. The id is ours and appears in the model selection, the
+# request's `metadata` and the CLI's own session records.
+_ZCODE_PROVIDER_ID = "harnessrouter"
+# What the manual model rule declares about the model behind the relay. Measured against the strict
+# schema the bundle validates this file with (zod `.strict()`): these are the keys it accepts, and
+# one key it does not rejects the WHOLE file in silence. The numbers are conservative on purpose —
+# `maxOutputTokens.max` becomes the request's output cap, and 8192 is the one value every family on
+# every connection accepts; the image flags are off because no turn here has sent the CLI an image.
+_ZCODE_CONTEXT_WINDOW = 200_000
+_ZCODE_MAX_OUTPUT = 8192
+# Tools a turn is never offered, withheld with --disallowed-tools:
+#   * the nine session tools (ListSessions … RenameSession) are a cross-session surface — a turn
+#     could read, fork, rename or message ANOTHER of this CLI's conversations, and sessions are the
+#     product's to own, not the agent's;
+#   * ListModels would let the model enumerate and switch what serves the turn (rule 2);
+#   * AskUserQuestion has nobody to ask: a headless turn that asks waits for its own timeout (the
+#     platform's own question tool is how a turn asks, #476);
+#   * EnterPlanMode/ExitPlanMode switch the permission mode mid-turn, and plan mode refuses the
+#     edits the task was started for — the runner sets --mode yolo and that stays the mode.
+_ZCODE_NEVER = ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+                "ListSessions", "ReadSession", "CreateSession", "ForkSession", "SendToSession",
+                "WaitSessions", "InterruptSession", "RenameSession", "SendMessage", "ListModels")
+# The tools a zcode turn is offered, and the only ones. CAPTURED, not asked of the agent: a fake
+# Anthropic-Messages server recorded the request CLI 0.18.3 sends under this runner's config
+# (2026-12-04). It sent 23 tools; the thirteen in _ZCODE_NEVER are withheld, leaving these ten. CLI
+# 0.18.4 (Z Code 4.2.0, 2026-12-07) sends the same 23 on both wires once its bundled plugins are off
+# (_zcode_config), which they must be: on, they add 21 more.
+# Pinned equal to the gateway's _BASE_CATALOG["zcode"] tool ids by its tests.
+# Glob and Grep are NOT here, and that is measured rather than assumed: with Bash offered the CLI
+# sends neither, and when Bash is withheld both appear in its place (its own search fallback). So a
+# turn with the shell switched off keeps a way to search, and neither is a switch of its own.
+ALL_ZCODE_TOOLS = ("Read", "Write", "Edit", "Bash", "WebFetch", "TodoRead", "TodoWrite",
+                   "Skill", "Agent", "TaskStop")
+
+
+def _zcode_store(cwd: str) -> pathlib.Path:
+    return pathlib.Path(cwd) / _ZCODE_STORE
+
+
+def _zcode_write(path: pathlib.Path, body: str) -> None:
+    """0600 from the first byte, and never written through a link the session planted at the name.
+    Both files hold the turn's relay placeholder or an MCP server's headers; the session's own uid
+    is what the builders run as, so the CLI reads them and nothing else does."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(body)
+    os.chmod(path, 0o600)
+
+
+def _zcode_mcp(servers: list[dict] | None) -> dict:
+    """`mcp.servers` for the user config: a record keyed by name, each entry tagged with its
+    transport (`stdio` with command/args/env, or `http`/`sse` with url/headers). Each entry is
+    validated by a strict schema, so only the keys it names are sent.
+
+    MEASURED (2026-12-04): a stdio server declared here reached the model as
+    `mcp__<name>__<tool>` in the request's tool list."""
+    out: dict = {}
+    for i, sv in enumerate(servers or []):
+        if not isinstance(sv, dict):
+            continue
+        name = _mcp_name(sv.get("name") or sv.get("id") or f"server{i}")
+        url = (sv.get("url") or "").strip()
+        if sv.get("command"):
+            cmd = sv["command"]
+            argv = cmd if isinstance(cmd, list) else [str(cmd)]
+            entry: dict = {"type": "stdio", "command": str(argv[0]),
+                           "args": [str(a) for a in argv[1:]] + [str(a) for a in (sv.get("args") or [])]}
+            envv = sv.get("env")
+            if isinstance(envv, dict) and envv:
+                entry["env"] = {str(k): str(v) for k, v in envv.items()}
+        elif url:
+            kind = str(sv.get("transport") or sv.get("type") or "").lower()
+            entry = {"type": "sse" if kind == "sse" or url.rstrip("/").endswith("/sse") else "http",
+                     "url": url}
+            if _mcp_headers(sv):
+                entry["headers"] = _mcp_headers(sv)
+        else:
+            continue
+        out[name] = entry
+    return out
+
+
+def _zcode_config(cwd: str, mcp_servers: list[dict] | None, own_memory_off: bool) -> pathlib.Path:
+    """Write $HOME/.zcode/cli/config.json and return it. Rewritten every turn.
+
+    MCP server headers and env can carry a bearer token, so the file is in CHECKPOINT_EXCLUDE; the
+    session database beside it MUST travel, which is why the exclusion is this file and not the
+    directory (nanobot's shape).
+
+    `features.memory`/`memory.use`: with the platform's memories server attached, the CLI's own
+    memory store is switched off here, so an agent cannot keep things in a second place only this
+    base can read (#615's lesson on Hermes). A turn without platform memory is left as it is — and
+    on this base that already means off: the CLI extracts memories only under --memory-bench ("With
+    --prompt, enable automatic Memory extraction", its own help), which the runner never passes."""
+    path = pathlib.Path(cwd) / _ZCODE_USER_CONFIG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # `plugins.enabled: false`: the CLI's BUNDLED plugins stay off. MEASURED on CLI 0.18.4 (Z Code
+    # 4.2.0, 2026-12-07, a recording stand-in): with them on, a turn's request carried 21 tools nobody
+    # configured — mcp__node_repl__js, a JavaScript REPL that runs code with the shell switched off
+    # (so `tool_enforcement: hard` would have been a lie), and the documents, pdf, presentations and
+    # spreadsheets viewers, which show into a desktop window a headless turn does not have — plus
+    # three bundled skills (skill-creator, plugin-creator, zcode-guide) beside the person's own. With
+    # this switch the request carries exactly ALL_ZCODE_TOOLS and only the person's skills, and the
+    # turn's own MCP servers (mcp.servers) are unaffected. A person adds capabilities through the
+    # product's plugins and skills, which every base shares.
+    doc: dict = {"mcp": {"servers": _zcode_mcp(mcp_servers)}, "plugins": {"enabled": False}}
+    if own_memory_off:
+        doc["features"] = {"memory": False}
+        doc["memory"] = {"use": False}
+    _zcode_write(path, json.dumps(doc, indent=1))
+    return path
+
+
+def _zcode_provider_config(cwd: str, auth: Auth, model: str, anthropic: bool) -> pathlib.Path:
+    """Write $HOME/.zcode/v2/provider_config.json — the turn's endpoint AND its model — and return
+    it.
+
+    THE SHAPE IS NOT A DETAIL. The bundle validates this file with a strict schema and, when it
+    fails, discards it IN SILENCE: measured on 0.18.3 (and the same line on 0.18.4, which appends
+    " (traceId: …)"), an unsupported schemaVersion, one
+    unrecognised key, and a file that is not JSON at all all produce the same single line, "Error:
+    Select a model before sending a message", with nothing under --verbose, nothing with
+    ZCODE_DEBUG=1 and nothing in the CLI's own JSONL log, while the file is read and rejected six
+    times per run. So a turn that fails this way cannot say why, which is why the driver checks the
+    file itself (zcode_driver._preflight) and why this writer is pinned by
+    runner/tests/test_zcode_provider_config.py.
+
+    One personal provider, one manual model rule and a default selection naming both. `api.type`
+    picks the wire: `anthropic-messages` posts <baseUrl>/v1/messages with the key in both
+    `authorization` and `x-api-key`, so an Anthropic connection gets the relay's ORIGIN; everything
+    else is `openai-chat-completions`, which posts <baseUrl>/chat/completions with a Bearer and
+    `stream_options`, so it gets the relay's /v1 base. Both measured against a recording stand-in
+    (2026-12-04)."""
+    path = pathlib.Path(cwd) / _ZCODE_PROVIDER_CONFIG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "schemaVersion": 1,
+        "config": {
+            "providerOrder": [_ZCODE_PROVIDER_ID],
+            "providerConfigRules": {"providerRules": [{
+                "providerId": _ZCODE_PROVIDER_ID,
+                "providerName": "HarnessRouter",
+                "config": {
+                    "group": "standard-personal",
+                    "access": {"type": "api-key", "apiKey": auth.api_key or ""},
+                    "api": {"type": "anthropic-messages" if anthropic else "openai-chat-completions",
+                            "baseUrl": auth.base_url or ""},
+                    "personalModelIds": [model],
+                    "modelOrder": [model],
+                },
+            }]},
+            # `manualProviderModelRules` and the built-in `modelRules` describe the same
+            # conceptual object with INCOMPATIBLE strict schemas (measured: copying the vendor's
+            # own built-in rule here is rejected), so this is written to the manual one's schema
+            # and nothing is carried over from theirs.
+            "modelConfigRules": {"providerModelRules": [], "manualProviderModelRules": [{
+                "modelId": model,
+                "providerId": _ZCODE_PROVIDER_ID,
+                "config": {
+                    "enabled": True,
+                    "properties": {
+                        "contextWindow": _ZCODE_CONTEXT_WINDOW,
+                        "supportsJsonSchemaOutput": False,
+                        "supportsNativeWebSearch": False,
+                        "supportsMidConversationSystem": False,
+                        "inputFormat": {"supportsImage": False, "supportsVideo": False,
+                                        "supportsPdf": False},
+                    },
+                    "optionSpecs": {
+                        "reasoningLevel": {"values": ["disabled", "enabled"], "map": "{}"},
+                        "maxOutputTokens": {"max": _ZCODE_MAX_OUTPUT},
+                    },
+                },
+            }]},
+            "defaultModelSelection": {"providerId": _ZCODE_PROVIDER_ID, "modelId": model,
+                                      "options": {"reasoningLevel": "enabled"}},
+        },
+    }
+    _zcode_write(path, json.dumps(doc, indent=1))
+    return path
+
+
+def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
+                 resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
+                 tools_disabled: list[str] | None = None,
+                 own_memory_off: bool = False) -> list[str]:
+    pr = provider or "openai-api"
+    if pr not in ZCODE_PROVIDERS:
+        raise HTTPException(400, f"unknown zcode provider '{pr}' (one of {sorted(ZCODE_PROVIDERS)})")
+    if not auth.base_url:
+        raise HTTPException(400, f"zcode provider '{pr}' needs a base_url (none configured)")
+    anthropic = _anthropic_native(pr, auth)
+    resume = resume_session_id or ""
+    present, owned = _zcode_store_read(cwd, resume) if resume else (False, "")
+    if not present:
+        resume = ""                         # an id its store does not hold is exit 1, not a new conversation
+    # The provider config names the model the CONVERSATION is bound to, and the relay route sends
+    # every request as the model THIS TURN asked for (`model_as`). A Z Code conversation cannot be
+    # resumed under another model id (_zcode_session_present has the measurement), so this is how a
+    # mid-conversation switch keeps the whole thread AND runs on the new model: the CLI replays its
+    # history under the name it knows, and the provider is asked for the turn's model, which its
+    # answer names (the served-model check reads that, not the config). A new conversation is
+    # simply started on the turn's model.
+    conv_model = (owned or model) if resume else model
+    # EVERY turn rides the loopback relay, a keyless one too. The real key would otherwise sit in a
+    # file under the agent's own workspace, which its shell can read (#615); the relay's taps are
+    # the only place this base's served model and token split come from (its own result line
+    # carries usage, but a base's own numbers are not what this product reports, rule 2); and the
+    # relay is what carries a switched model to the provider, which a keyless connection needs as
+    # much as a keyed one.
+    relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key or "", stream_usage=True,
+                                                model_as=model)
+    auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
+                                   "api_key": relay_tok})
+    # And the placeholder rides the turn's ENVIRONMENT as well as the file. _relay_served_model and
+    # _relay_usage find the turn's route by scanning the env values for the bearer, so a token that
+    # lives ONLY in a config file leaves the turn with no served model and no token split - measured
+    # on the first live column (2026-12-05, vercel x gpt-5.4): four turns, every one `unlabelled`,
+    # input and cache_read 0, rule 2 unanswerable. This CLI reads no key from the environment (all
+    # three of its config-file variables are dead), so this variable is for the taps and nothing
+    # else; the HR_ prefix keeps it out of the environment a stdio MCP server starts from.
+    env["HR_ZCODE_RELAY_TOKEN"] = relay_tok
+    _zcode_config(cwd, mcp_servers, own_memory_off)
+    _zcode_provider_config(cwd, auth, conv_model, anthropic)
+    home = str(pathlib.Path(cwd) / _ZCODE_HOME)
+    env["HOME"] = home                      # turn() points it here already; named so the job stands alone
+    job = {"zcode": ZCODE_BIN, "home": home, "cwd": cwd, "model": model, "prompt": prompt,
+           "resume_session_id": resume,
+           "tools_disabled": sorted({str(x).split(" (")[0].strip() for x in (tools_disabled or []) if x}
+                                    | set(_ZCODE_NEVER))}
+    return _driver_cmd(sys.executable, ZCODE_DRIVER, job, env)
+
+
+# ── jiuwenswarm (openJiuwen-ai/jiuwenswarm, PyPI `workswarm`) ──────────────────────────────────
+# A general agent platform whose CODE work mode is a coding agent over a workspace (its other
+# surfaces — web, TUI, desktop, chat channels — are not driven here). The turn runs through its own
+# machine protocol: `jiuwenswarm-process --run-json <file>`, one JSON request in, versioned JSONL
+# out, exactly one terminal `result`. Its own docs call that path non-interactive and say it starts
+# no Gateway, AgentServer or resident service, and `protocol.capabilities` reports the features this
+# builder relies on (session_resume, run_model, run_skills, run_mcp, empty_tools, cancel).
+#
+# MEASURED on workswarm 0.2.8 (2026-11-18, macOS arm64 venv) against the Vercel AI Gateway through a
+# recording proxy, and RE-MEASURED on 0.2.10 (2026-12-07, the image's Python 3.12 on amd64, the
+# installed lock) against a recording stand-in through this builder and the relay. Each bullet is a
+# measurement, not a reading of the docs; where 0.2.10 differs it says so:
+#
+#   * THE MODEL IS OURS, THROUGH THE ENVIRONMENT ALONE. With no `models:` block in config.yaml the
+#     model entry is built from API_BASE / API_KEY / MODEL_NAME / MODEL_PROVIDER (its
+#     `get_default_models` env fallback), so the relay's token is never written to disk — and the
+#     environment is exactly where _relay_served_model and _relay_usage look for the route. Two
+#     turns in one session on two different models were each served the model they asked for.
+#   * CONTINUITY is `run.session_id`, and the store is <data>/agent/sessions/<id>/ with a
+#     metadata.json. A second PROCESS continued the conversation and answered a question only the
+#     conversation carried. An unknown id fails `SESSION_NOT_FOUND` before any model call, which is
+#     this backend's resume probe.
+#   * A FAILURE READS AS A FAILURE. `status: "failed"`, exit code 1 or 2, and
+#     `error: {code, message, retryable, details}` carrying the provider's own sentence (a 401 came
+#     back as code RUNTIME_ERROR with the gateway's text). Nothing is narrated as assistant prose,
+#     so there is no error prefix to strip here — unlike claude's `API Error:` and goose's
+#     `Ran into this error:`. An unknown request field is refused `INVALID_INPUT` with a JSON
+#     pointer, so this builder emits exactly the schema's fields and nothing else.
+#   * TOOL WITHHOLDING IS HARD, and `agent.tools` is an EXACT allowlist: `[]` produced zero tool
+#     calls, no file and an answer saying it had no tools, while the same turn with the tool present
+#     wrote the file (the sensitivity proof). A nine-name list was declared on the wire as exactly
+#     those nine. A custom agent definition does NOT declare the `subagent_*` family, which is why
+#     those six are not offered.
+#   * ITS MCP TOOLS ARRIVE AS `mcp_<server>_<tool>` and are reached through `tool_search` +
+#     `tool_call` when progressive tool exposure is on (the shipped config's default), so those two
+#     are part of the MCP path on this base and not merely conveniences.
+#   * IT WRITES ITS OWN MACHINERY INTO THE WORKSPACE. `channels/process_cli/machine_entry.py`
+#     chdirs into `workspace.cwd`, and the memory store and log handlers then resolve relative
+#     paths there: a turn asked to write NOTHING left daily_memory/, logs/ (nine files) and
+#     memory.db{,-shm,-wal} in the directory the user collects. Pointing the PROCESS cwd elsewhere
+#     does not help — measured, the private cwd stayed empty and the machinery followed
+#     workspace.cwd — so _git_exclude hides them from the produced list, which is nanobot's and
+#     opensquilla's arrangement for the same problem.
+#   * A HAND-WRITTEN PARTIAL config.yaml SILENTLY CHANGES THE AGENT. With a minimal file (one
+#     `mcp:` block) the wire carried 29 tools with no `skill_tool` at all, so a declared skill could
+#     not be reached; with the package's own scaffolded config it carried the stable 21 and the
+#     skill ran. So the config this builder writes STARTS FROM THE PACKAGE'S OWN TEMPLATE and
+#     patches it, rather than being composed from scratch.
+#   * `jiuwenswarm-init` IGNORES JIUWENSWARM_DATA_DIR and scaffolds into the real home directory
+#     (measured: 368 files under ~/.jiuwenswarm while the env var pointed elsewhere), so it is not
+#     used here; the template is copied by this builder instead.
+#   * Its request shape needs NO relay repair: roles system,user,user, no empty content, and only
+#     messages/model/stream/stream_options/tool_choice/tools at the top level.
+#   * `result.usage` is ACCUMULATED across the turn's model calls (97521 = 31184 + 32457 + 33880 on
+#     a three-call turn), so unlike jcode's `done.usage` it can be read as the turn's own total.
+# `anthropic` runs its Anthropic dialect (`client_provider: Anthropic`, /v1/messages with the key in x-api-key), every
+# other one its OpenAI-compatible client (/chat/completions). Both through the relay (_build_jiuwenswarm).
+JIUWENSWARM_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter", "anthropic"}
+JIUWENSWARM_BIN = os.environ.get("HR_JIUWENSWARM_BIN",
+                                 "/data/agent-tools/jiuwenswarm-venv/bin/jiuwenswarm-process")
+# claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured: the newest Sol read a skill's
+# script and answered for it instead of running it (0 of 4 here; the gateway's _MODEL_CATALOG note).
+JIUWENSWARM_DEFAULT_MODEL = os.environ.get("JIUWENSWARM_DEFAULT_MODEL", "claude-sonnet-5.5")
+# Where the CLI's own data directory goes: under .harness/, so its config, its sessions and its
+# diagnostic logs travel in the checkpoint and stay out of the produced-files list.
+_JW_STATE = ".harness/jiuwenswarm"
+# The agent definition's name. It is ours (`agent.name`, 3-50 chars of [A-Za-z0-9_-]).
+_JW_AGENT = "hr-harness"
+# `agent.instructions` is REQUIRED by its schema, and the harness's own instructions already reach
+# the model through JIUWENSWARM.md, which its project-memory rail reads from the workspace root —
+# BOTH were present in one measured request (31,526 characters of system prompt), so putting the
+# contract in both places would send it twice. This line is what goes in the required field.
+# The second sentence is for the one door the allowlist cannot close (an MCP turn, see
+# _JW_TOOL_DOORS): nobody can answer `ask_user` in a machine run, and a call to it fails the turn.
+_JW_INSTRUCTIONS = ("You are a coding agent working in this workspace. Your instructions are the "
+                    "project's JIUWENSWARM.md, which is already in your context; follow it. Nobody "
+                    "can answer a question during this run: never ask the user, make the reasonable "
+                    "choice yourself, carry the task through, and say what you chose.")
+# What a person can switch off here, in the CLI's OWN tool names, read off a turn's own request
+# body (never from the docs, the host's permission registry — which lists 52 names, a different set
+# — or the model's narration of its own tools).
+# `ask_user` is deliberately NOT among them: the tool exists, but nobody is attached to a one-shot
+# machine run to answer it, so it is never allowed rather than offered and then failing. NEVER
+# ALLOWED MEANS THE ALLOWLIST IS ALWAYS SENT, not only when a tool is switched off. MEASURED on
+# 0.2.10 (2026-12-07): a run with no `agent.tools` declares 21 tools on the wire — these fourteen,
+# `ask_user` and the six `subagent_*` — although the runtime's own `_set_user_interaction_enabled`
+# means to hide `ask_user` from a client that cannot answer it, and a call to it raises a permission
+# prompt (`chat.ask_user_question`) that the machine path auto-denies (`interaction.auto_denied`),
+# after which the run fails `RUNTIME_FAILED: Runtime operation failed.` So a turn without an MCP
+# server always carries the allowlist below; a turn WITH one cannot (_JW_TOOL_DOORS), and there the
+# instruction above asks the model not to, and the normaliser names the failure if it does.
+#
+# _JW_TOOL_DOORS: THE POLICY HAS TWO DOORS, AND A PER-RUN `deny` IS NOT ONE OF THEM.
+# Four single-variable A/Bs on 0.2.8 (2026-11-18; both crashes re-measured, still there, on
+# 0.2.10), each run with the custom-harness dimension's own fixture — a skill whose script must run, one tool withheld, one MCP server declared:
+#   * `permissions.tools: {<tool>: "deny"}` refuses the named tool AND COSTS THE SHELL. Any run
+#     permissions at all put the permission rail in the path, and `--run-json` has no duplex control
+#     channel, so the CLI sends `supports_user_interaction: false` and the first call the rail would
+#     ASK about comes back `用户拒绝` ("the user refused"). The skill's `python3 …/stamp.py` was
+#     refused on every attempt and stamp.txt was never written; naming the other thirteen tools
+#     "allow" in the same block changed nothing (the rail's `resolve_interrupt` short-cuts `deny`
+#     only). Switching off ONE tool in the console would have taken bash with it, so this door,
+#     which an earlier measurement of the refusal alone had made look right, is shut.
+#   * `agent.tools` IS an exact hard allowlist (a nine-name list was declared on the wire as exactly
+#     those nine, `[]` produced no tool call at all) and it works alongside `max_turns` — but not
+#     alongside an MCP server: `runtime/tool_allowlist.py`'s `limited_list` filters
+#     `[card for card in original_list() if card.name in allowed]` while `ability_manager.list()`
+#     also holds `McpServerConfig`, whose field is `server_name`, so the turn dies with
+#     `'McpServerConfig' object has no attribute 'name'` before the first model call.
+#   * `modes.code.tools` in the config withholds AT REGISTRATION and does work with a server
+#     declared: with `web_fetch_webpage` dropped, the runtime's own resource registry no longer held
+#     `fetch_webpage` and the turn ran the skill, its script and the MCP call. It reaches exactly
+#     ONE of the ids offered here — removing `user_todos` left todo_create/get/list/modify
+#     registered and removing `skill_toolkit` left `skill_tool` registered (both read off the
+#     registry, not inferred from the name), because those are the deep agent's own tools and not
+#     the optional toolkit's.
+# So: no server declared -> `agent.tools`; a server declared -> the config door where it reaches,
+# and otherwise the turn is REFUSED with its reason, rather than reporting a tool as off while it is
+# callable (UHP 4.3) or quietly dropping the person's server.
+#
+# _JW_MAX_TURNS_AND_MCP: the per-run `max_turns` is mutually exclusive with an MCP server too, and
+# this one is not about tools at all. `max_turns` (or a host tool) is what makes the CLI call
+# `configure_process_cli_run`, whose first line is
+# `existing_names = {card.name for card in manager.list()}` (interface_deep.py:11790 on 0.2.8,
+# :14466 on 0.2.10, unchanged; re-measured 2026-12-07, the turn still dies the same way) — the same
+# `.name` over the same list, so a turn that declared a server and a turn budget died the same way.
+# That was EVERY MCP turn this runner sent, because the budget is always set; the five-scenario
+# column never saw it because not one of those five declares a server. With a server the budget is
+# left off and the turn is bounded by `timeout_seconds` alone.
+ALL_JIUWENSWARM_TOOLS = ("bash", "read_file", "write_file", "edit_file", "glob", "grep",
+                         "fetch_webpage", "skill_tool", "tool_search", "tool_call",
+                         "todo_create", "todo_list", "todo_get", "todo_modify")
+# Its machinery, written into workspace.cwd by the runtime itself (see the header). Hidden from the
+# produced-files list through git's own door, never deleted: the next turn's memory and logs are in
+# there and the session keeps them.
+_JW_MACHINERY = ("daily_memory/", "logs/", "memory.db", "memory.db-shm", "memory.db-wal")
+# The config door (_JW_TOOL_DOORS): which of the ids above an OPTIONAL toolkit of `modes.code.tools`
+# is the sole source of. Read off the runtime's own tool registry with each toolkit dropped in turn,
+# which is why it has one entry and not three: `user_todos` and `skill_toolkit` name themselves
+# after tools the deep agent registers anyway, and dropping them withheld nothing.
+_JW_TOOLKITS = {"web_fetch_webpage": frozenset({"fetch_webpage"})}
+
+
+def _jiuwenswarm_template() -> pathlib.Path | None:
+    """The package's own `resources/config.yaml`, which is what a scaffolded workspace gets.
+
+    Found beside the pinned binary rather than by importing the package (the builder must not pay
+    for a 2.1 GB environment's import to write a file), and overridable for a layout this glob does not predict."""
+    named = os.environ.get("HR_JIUWENSWARM_CONFIG_TEMPLATE", "")
+    if named:
+        p = pathlib.Path(named)
+        return p if p.is_file() else None
+    venv = pathlib.Path(JIUWENSWARM_BIN).parent.parent
+    for hit in sorted(venv.glob("lib/python3.*/site-packages/jiuwenswarm/resources/config.yaml")):
+        return hit
+    return None
+
+
+def _jiuwenswarm_config(cwd: str, mcp_servers: list[dict] | None,
+                        withheld_toolkits: list[str] | None = None,
+                        ) -> tuple[pathlib.Path, list[str]]:
+    """Write this turn's config.yaml from the PACKAGE'S OWN TEMPLATE, and name the servers in it.
+
+    Starting from the template matters: a partial config of our own changed which rails the runtime
+    mounted and took `skill_tool` away entirely (measured), so a declared skill became unreachable
+    while every test passed. The template is parsed and re-dumped rather than edited as text, so the
+    result is a structure this function can be tested against (the fast-agent lesson: a `transport:
+    "http"` assertion was true at any indentation, and the indentation was wrong).
+
+    The model is NOT written here. The template's `${API_BASE}` / `${API_KEY}` / `${MODEL_NAME}` /
+    `${MODEL_PROVIDER}` placeholders are resolved from the environment when the CLI reads the file,
+    so the relay's token stays in the turn's environment and never lands on disk."""
+    home = _jiuwenswarm_home(cwd)
+    cfg_dir = home / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    path = cfg_dir / "config.yaml"
+    template = _jiuwenswarm_template()
+    if template is None:
+        raise HTTPException(503, "jiuwenswarm's own config template was not found beside its "
+                                 "binary (set HR_JIUWENSWARM_CONFIG_TEMPLATE)")
+    try:
+        loaded = yaml.safe_load(template.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, yaml.YAMLError) as error:
+        # A TEMPLATE THAT CANNOT BE READ STOPS THE TURN, and does not fall back to a config of our
+        # own: measured, a partial config takes `skill_tool` away entirely, so the fallback would be
+        # a turn whose declared skill is silently unreachable. A step that cannot run is not a pass.
+        raise HTTPException(503, f"jiuwenswarm's config template could not be read: {error}") from error
+    if not isinstance(loaded, dict):
+        raise HTTPException(503, "jiuwenswarm's config template is not a mapping")
+    base: dict = loaded
+    # THE ANSWER'S LANGUAGE. The package's template ships `preferred_language: zh`, and its code
+    # rail turns that into an instruction to reply in that language — so this base answered in
+    # Chinese whatever language the task was written in, while every other base here answers in the
+    # task's. Found by driving the console by hand: the scripted judges read tokens and files, and a
+    # token is the same string in any language. The console, this harness's system prompt and
+    # JIUWENSWARM.md are English, so that is the default; an operator who wants the upstream
+    # behaviour sets HR_JIUWENSWARM_LANGUAGE=zh. The runtime takes `zh` or `en` and nothing else
+    # (`resolve_language`, SUPPORTED_LANGUAGES), so an unknown value is left to its own default
+    # rather than written through.
+    want = os.environ.get("HR_JIUWENSWARM_LANGUAGE", "en").strip().lower()
+    if want in ("en", "zh"):
+        base["preferred_language"] = want
+    # NO NEXT-MESSAGE SUGGESTION. 0.2.10 ends every turn with one more model call — the whole
+    # context again (a 33,652-character system prompt and the full tool list, measured on a
+    # recording stand-in) asking for "one natural user message" to offer as a composer chip — and
+    # its default is ON (DEFAULT_PROMPT_SUGGESTION_ENABLED). Nothing in this product shows that chip,
+    # so it would be a second full-price request on every turn for nothing, and its tokens land in
+    # the turn's usage. Off, and the topic cards with it (already off by default).
+    rec = base.get("recommendation")
+    base["recommendation"] = {**(rec if isinstance(rec, dict) else {}),
+                              "prompt_enabled": False, "topic_enabled": False}
+    names: list[str] = []
+    servers: list[dict] = []
+    for server in (mcp_servers or []):
+        name = str(server.get("name") or "").strip()
+        url = str(server.get("url") or "").strip()
+        command = str(server.get("command") or "").strip()
+        if not name or not (url or command):
+            continue
+        # Its loader takes stdio, sse, http and streamable-http (`build_mcp_server_config`), and the
+        # transport decides which half of that entry it reads: `command`/`args`/`env` for stdio,
+        # `url`/`headers` otherwise. An entry whose transport it does not know is DROPPED (that
+        # function returns None), which would be a declared server that is silently absent — so a
+        # plugin's stdio server is written as stdio and nothing is forced to the url shape.
+        if not url:
+            entry = {"name": name, "transport": "stdio", "command": command,
+                     "args": [str(a) for a in (server.get("args") or [])],
+                     "enabled": True, "timeout_s": 60}
+            if isinstance(server.get("env"), dict):
+                entry["env"] = {str(k): str(v) for k, v in server["env"].items()}
+        else:
+            # Its own client reads `headers` into the auth headers the remote server sees (its
+            # source says so in as many words: resolved headers MUST populate auth_headers "or the
+            # remote MCP gets no Authorization and silently returns 0 tools"). An SSE server keeps
+            # its own transport, which this runtime has a client for, rather than being relabelled.
+            declared = str(server.get("transport") or "").strip().lower()
+            entry = {"name": name,
+                     "transport": "sse" if declared == "sse" else "streamable-http",
+                     "url": url, "enabled": True, "timeout_s": 60}
+            headers = _mcp_headers(server)
+            if headers:
+                entry["headers"] = headers
+        servers.append(entry)
+        names.append(name)
+    if servers:
+        mcp = base.get("mcp")
+        base["mcp"] = {**mcp, "servers": servers} if isinstance(mcp, dict) else {"servers": servers}
+    for toolkit in (withheld_toolkits or []):
+        # The config door (_JW_TOOL_DOORS): a toolkit named here is never built, so the tools it is
+        # the sole source of are not in the runtime's registry and cannot be declared or called.
+        # Parsed and re-dumped like everything else, so a test can assert the structure rather than
+        # a line of text.
+        mode = ((base.get("modes") or {}).get("code")
+                if isinstance(base.get("modes"), dict) else None)
+        if isinstance(mode, dict) and isinstance(mode.get("tools"), list):
+            mode["tools"] = [t for t in mode["tools"] if str(t) != toolkit]
+    path.write_text(yaml.safe_dump(base, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path, names
+
+
+def _jiuwenswarm_run_doc(cwd: str, prompt: str, model: str, resume: str, skills: list[str],
+                         servers: list[str], allowed: list[str] | None) -> pathlib.Path:
+    # `allowed` is the hard ALLOWLIST this turn declares, or None for "everything the runtime has"
+    # (see _JW_TOOL_DOORS; an MCP turn's policy travels in the config instead).
+    """This turn's machine request, as a file.
+
+    A FILE and not stdin: the runner starts every turn with stdin at /dev/null (a CLI that inherits
+    a terminal's stdin can sit there reading it forever — measured on two other bases), and
+    `--run-json` takes either. A file and not an argument, too: a prompt on a command line is
+    readable from every process on the box (scripts/prompt-argv-canary.py exists for that), and this
+    one carries the person's own words."""
+    doc: dict = {"schema_version": "0.1", "type": "run", "input": prompt,
+                 # Single-agent code mode: the only mode a non-interactive run supports (its own
+                 # help says Plan and Team are interactive-only).
+                 "mode": "agent.code.normal",
+                 "model": model,
+                 "agent": {"name": _JW_AGENT, "instructions": _JW_INSTRUCTIONS},
+                 # The workspace the person collects IS the agent's working directory, so a
+                 # deliverable written by a relative path lands where /produced can see it.
+                 "workspace": {"cwd": str(pathlib.Path(cwd).resolve()),
+                               "project_dir": str(pathlib.Path(cwd).resolve())},
+                 "timeout_seconds": float(MAX_TURN_SECONDS)}
+    if resume:
+        doc["session_id"] = resume
+    if skills:
+        doc["agent"]["skills"] = skills
+    if allowed is not None:
+        # The tool policy as the runtime's own hard allowlist: a withheld tool is never declared to
+        # the model, so there is nothing to refuse later (_JW_TOOL_DOORS).
+        doc["agent"]["tools"] = allowed
+    if servers:
+        # DECLARED IS NOT ENABLED on this base either: config.yaml declares a server and `run.mcp`
+        # is what turns it on for the turn.
+        doc["mcp"] = servers
+    path = _jiuwenswarm_home(cwd) / "run.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _jiuwenswarm_skills(cwd: str) -> list[str]:
+    """The skill names staged for this turn, which `run.skills` has to name one by one.
+
+    Its loader reads ONE library, <data>/agent/workspace/skills/<name>/SKILL.md
+    (`get_agent_skills_dir`), and a skill in it is selected per run rather than loaded wholesale."""
+    root = _jiuwenswarm_home(cwd) / "agent" / "workspace" / "skills"
+    try:
+        return sorted(e.name for e in os.scandir(root)
+                      if e.is_dir() and os.path.isfile(os.path.join(e.path, "SKILL.md")))
+    except OSError:
+        return []
+
+
+def _jiuwenswarm_usage(obj: dict) -> dict:
+    """Its `result.usage`, in this product's field names.
+
+    The numbers are the TURN's: measured on a three-call turn, `input_tokens` was the sum of the
+    three requests' own, not the last one's (jcode's `done.usage` is the counter-example that makes
+    this worth stating). `cache_tokens` was 0 on every turn measured here — the gateway served no
+    cached prompt — so whether it is a SUBSET of `input_tokens` or a sibling of it is UNVERIFIED,
+    and it is reported as a cache read without being netted out. The relay's own tap is the honest
+    source for both numbers and is what the record prefers."""
+    usage = obj.get("usage")
+    if not isinstance(usage, dict):
+        return {}
+    out: dict = {}
+    for ours, theirs in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"),
+                         ("cache_read_input_tokens", "cache_tokens")):
+        value = usage.get(theirs)
+        if isinstance(value, (int, float)) and value:
+            out[ours] = int(value)
+    return out
+
+
+def _jiuwenswarm_calls(state: dict) -> list[dict]:
+    """Close any tool call this turn opened and never saw a result for."""
+    opened = state.pop("_jw_open", None) or {}
+    return [{"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": call_id, "is_error": True,
+         "content": "no result was reported for this tool call"}]}}
+            for call_id in opened]
+
+
+def _jiuwenswarm_denied_reason(payload: dict) -> str:
+    """The sentence for a prompt the machine path auto-denied (0.2.10's `chat.ask_user_question`).
+
+    Its question names the tool in backticks (measured: "工具 `ask_user` 需要授权才能执行", "tool
+    `ask_user` needs authorisation to run"); the runtime words it in Chinese whatever the session's
+    language, so the reason is written here in the product's words and only the tool name is read."""
+    questions = payload.get("questions") if isinstance(payload.get("questions"), list) else []
+    text = " ".join(str((q or {}).get("question") or "") for q in questions if isinstance(q, dict))
+    match = re.search(r"`([A-Za-z0-9_.:-]+)`", text)
+    tool = match.group(1) if match else ""
+    if tool == "ask_user" or not tool:
+        return ("the agent stopped to ask a question mid-turn, which a one-shot run cannot answer; "
+                "ask again with the detail it needed")
+    return (f"the agent's call to {tool} needed an approval, which a one-shot run cannot give")
+
+
+def _jiuwenswarm_to_claude(obj: dict, state: dict) -> list[dict]:
+    """Map ONE machine-protocol line to zero or more canonical claude stream-json events.
+
+    The terminal `result` is authoritative for the answer: `chat.final` carries
+    `final_mode: "patch_segment"`, which says it is a segment of the reply rather than the reply,
+    and `result.output` held the whole answer on every measured turn (the vtcode and docker-agent
+    lesson — "the last assistant message" is not always the answer, and a delta is not a message)."""
+    kind = obj.get("type")
+    if kind == "event":
+        event = obj.get("event_type") or ""
+        payload = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+        if event == "run.started":
+            state["_jw_session"] = obj.get("session_id") or ""
+            return [{"type": "system", "subtype": "init",
+                     "session_id": obj.get("session_id"), "model": state.get("model")}]
+        if event == "chat.delta":
+            text = payload.get("text") or payload.get("content") or ""
+            return ([{"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}]
+                    if text else [])
+        if event == "chat.tool_call":
+            call = payload.get("tool_call") if isinstance(payload.get("tool_call"), dict) else {}
+            call_id = str(call.get("tool_call_id") or "tool")
+            name = str(call.get("name") or "tool")
+            raw = call.get("arguments")
+            try:
+                args = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or {})
+            except ValueError:
+                args = {"arguments": raw}
+            use = {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": call_id, "name": name,
+                 "input": args if isinstance(args, dict) else {"arguments": args}}]}}
+            state.setdefault("_jw_open", {})[call_id] = name
+            # No call is held back for a tool policy here: a withheld tool is never declared to the
+            # model (_JW_TOOL_DOORS), so every call that reaches this line is one the harness has.
+            return [use]
+        if event == "chat.tool_result":
+            call_id = str(payload.get("tool_call_id") or "tool")
+            name = (state.get("_jw_open") or {}).pop(call_id, None) or str(payload.get("tool_name") or "")
+            text = payload.get("result")
+            body = "" if text is None else str(text)
+            return [{"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": call_id,
+                 "is_error": payload.get("success") is False,
+                 "content": body[:8000]}]}}]
+        if event == "chat.error":
+            # Kept as THIS turn's reason, but not terminal on its own: the `result` line that
+            # follows carries the same sentence in `error.message` and the status that decides.
+            state["_jw_error"] = str(payload.get("error") or "")[:1000]
+            return []
+        if event in ("interaction.requested", "host_tool.requested"):
+            # The agent asked the caller a question (or for a host tool this product does not
+            # provide) in a run that has nobody to answer it. Reported in words rather than as the
+            # protocol's own complaint — the dcode `ask_user` lesson — and `ask_user` is withheld
+            # from the offer for exactly this reason, so reaching here means the model found another
+            # door and the turn cannot continue.
+            state["_jw_blocked"] = ("the agent asked for input mid-turn, which a one-shot run "
+                                    "cannot answer")
+            return []
+        if event == "chat.ask_user_question":
+            # 0.2.10: a prompt the machine path cannot show, which it then auto-denies
+            # (`interaction.auto_denied`). Two different things arrive this way, and NEITHER is
+            # terminal on its own: a call to `ask_user` (whose run then ends `RUNTIME_FAILED:
+            # Runtime operation failed.`, no reason at all), and the permission rail asking to run
+            # a tool one of its `ask` rules matched — where the denial goes back to the model as the
+            # tool's result and the run can still finish. So the sentence is kept as the REASON for
+            # a run that then fails, and a run that completes stays completed.
+            state["_jw_denied"] = _jiuwenswarm_denied_reason(payload)
+            return []
+        return []
+        return []
+    if kind == "result":
+        status = obj.get("status")
+        usage = _jiuwenswarm_usage(obj)
+        error = obj.get("error") if isinstance(obj.get("error"), dict) else {}
+        output = obj.get("output")
+        if isinstance(output, str) and output.strip():
+            state["final"] = output
+        if status == "completed" and not state.get("_jw_blocked"):
+            if not (isinstance(output, str) and output.strip()):
+                # Success with no answer at all is NOT a pass: two other bases presented exactly
+                # this as a completed turn with an empty result before it was caught.
+                return _jiuwenswarm_calls(state) + [
+                    {"type": "result", "subtype": "error", "is_error": True,
+                     "result": "the run reported success and produced no answer", "usage": usage}]
+            return _jiuwenswarm_calls(state) + [
+                {"type": "result", "subtype": "success", "is_error": False,
+                 "result": state.get("final", ""), "usage": usage}]
+        code = str(error.get("code") or "")
+        if code == "SESSION_NOT_FOUND":
+            # The conversation is gone: the turn says so in the product's own words, and the run
+            # loop starts a new session rather than reporting a silent amnesia.
+            return _jiuwenswarm_calls(state) + [
+                {"type": "system", "subtype": "resume_lost",
+                 "reason": "the conversation named in this turn is not in jiuwenswarm's store"},
+                {"type": "result", "subtype": "error", "is_error": True,
+                 "result": "the conversation could not be continued", "usage": usage}]
+        # `error.message` is the provider's or the runtime's own sentence; the driver adds no frame
+        # of its own, because the gateway already prefixes one.
+        message = str(error.get("message") or "")
+        if state.get("_jw_denied") and (not message or code == "RUNTIME_FAILED"):
+            # The runtime's own sentence for this end is "Runtime operation failed.", which names
+            # nothing; what the run was refused is the reason.
+            message = state["_jw_denied"]
+        reason = (state.get("_jw_blocked") or message
+                  or state.get("_jw_error") or f"the run ended {status or 'without a status'}")
+        subtype = "error_max_turns" if code == "TURN_LIMIT_EXCEEDED" else "error"
+        return _jiuwenswarm_calls(state) + [
+            {"type": "result", "subtype": subtype, "is_error": True,
+             "result": reason[:1000], "usage": usage}]
+    return []
+
+
+def _jiuwenswarm_eof(state: dict, rc: int) -> list[dict]:
+    """The stream ended with no terminal `result`: killed, cancelled, or dead before the emitter.
+
+    An EMPTY result on failure, so the run loop's own stderr tail is the reason: this CLI writes a
+    short line there naming its per-run diagnostic log, which is a better reason than anything that
+    could be invented here."""
+    held = _jiuwenswarm_calls(state)
+    if rc == 0 and state.get("final"):
+        return held + [{"type": "result", "subtype": "success", "is_error": False,
+                        "result": state.get("final", ""), "usage": {}}]
+    return held + [{"type": "result", "subtype": "error", "is_error": True,
+                    "result": state.get("_jw_error", ""), "usage": {}}]
+
+
+_jiuwenswarm_to_claude.eof = _jiuwenswarm_eof   # type: ignore[attr-defined]
+
+
+def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
+                       resume_session_id: str | None = None,
+                       mcp_servers: list[dict] | None = None,
+                       tools_disabled: list[str] | None = None,
+                       max_turns: int | None = None) -> list[str]:
+    pr = provider or "openai-api"
+    if pr not in JIUWENSWARM_PROVIDERS:
+        raise HTTPException(400, f"unknown jiuwenswarm provider '{pr}' "
+                                 f"(one of {sorted(JIUWENSWARM_PROVIDERS)})")
+    if not auth.base_url:
+        raise HTTPException(400, f"jiuwenswarm provider '{pr}' needs a base_url (none configured)")
+    # An Anthropic connection drives its Anthropic dialect: the Anthropic SDK appends /v1/messages itself, so it is
+    # given the relay's ORIGIN (_relay_origin), as hermes and zcode are, and sends the relay's token as x-api-key, which
+    # the relay reads. Every other provider drives its OpenAI-compatible client at the relay's /v1 base.
+    anthropic = _anthropic_native(pr, auth)
+    if auth.api_key:
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True)
+        auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
+                                       "api_key": relay_tok})
+    # Its machinery follows workspace.cwd, which is the session directory (see the header). Hidden
+    # from the deliverables list, and left in place: the next turn reads its own memory and logs.
+    _git_exclude(cwd, list(_JW_MACHINERY),
+                 "jiuwenswarm's own memory store and logs, never the task's output")
+    # Only this base's own tools are named in the policy: an id matching nothing is dropped on the
+    # way through and disables nothing while the console reports it as off.
+    denied = [t for t in ALL_JIUWENSWARM_TOOLS if t in {str(x) for x in (tools_disabled or ())}]
+    # Which servers this turn has at all, by the same test the config writer applies (a url OR a
+    # stdio command): the run document names them one by one, because DECLARED IS NOT ENABLED here.
+    servers = [str(s.get("name") or "") for s in (mcp_servers or [])
+               if s.get("name") and (s.get("url") or s.get("command"))]
+    # Which door this turn's policy goes through, and whether it can go through one at all
+    # (_JW_TOOL_DOORS).
+    allowed: list[str] | None = None
+    toolkits: list[str] = []
+    if not servers:
+        # ALWAYS, not only when something is switched off: without it the runtime also declares
+        # `ask_user` and the `subagent_*` family, neither of which this product offers (see
+        # ALL_JIUWENSWARM_TOOLS), and a call to `ask_user` fails a machine run.
+        allowed = [t for t in ALL_JIUWENSWARM_TOOLS if t not in set(denied)]
+    elif denied:
+        covered: set[str] = set()
+        for toolkit, ids in _JW_TOOLKITS.items():
+            if ids <= set(denied):
+                toolkits.append(toolkit)
+                covered |= ids
+        unreachable = [t for t in denied if t not in covered]
+        if unreachable:
+            raise HTTPException(400, (
+                "jiuwenswarm cannot switch off " + ", ".join(unreachable) + " on a turn that also "
+                "declares an MCP server: on workswarm 0.2.10 the runtime's tool allowlist walks the "
+                "same ability list its MCP server configs live in and dies on them, and only "
+                "fetch_webpage can be withheld in the config instead. Switch the tool back on for "
+                "this harness, or take the MCP server off it."))
+    # The run document names exactly the servers the config actually wrote, so the two can never
+    # disagree about what this turn has.
+    _, servers = _jiuwenswarm_config(cwd, mcp_servers, toolkits)
+    env["JIUWENSWARM_DATA_DIR"] = str(_jiuwenswarm_home(cwd))
+    # Its model client's own four variables, read by the config template's placeholders; MODEL_PROVIDER picks the client.
+    env["API_BASE"] = (auth.base_url or "").rstrip("/")
+    env["API_KEY"] = auth.api_key or ""
+    env["MODEL_NAME"] = model
+    env["MODEL_PROVIDER"] = "Anthropic" if anthropic else "OpenAI"
+    known = bool(resume_session_id) and _jiuwenswarm_session_present(cwd, [], resume_session_id)
+    doc = _jiuwenswarm_run_doc(cwd, prompt, model, resume_session_id if known else "",
+                               _jiuwenswarm_skills(cwd), servers, allowed)
+    if max_turns and not servers:
+        # Its own per-run ceiling, so a model that will not stop ends at the turn's budget rather
+        # than at the wall clock. NOT sent on a turn that declares an MCP server, where it is what
+        # kills the turn before the first model call (_JW_MAX_TURNS_AND_MCP).
+        try:
+            request = json.loads(doc.read_text(encoding="utf-8"))
+            request["max_turns"] = int(max_turns)
+            doc.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
+    return [JIUWENSWARM_BIN, "--run-json", str(doc)]
+
 BACKENDS = {
     "claude": {"providers": sorted(CLAUDE_PROVIDERS), "default_model": CLAUDE_DEFAULT_MODEL,
                "normalize": _claude_passthrough},
@@ -16216,6 +17263,16 @@ BACKENDS = {
     # The zeroclaw driver emits claude's stream-json itself (see zeroclaw_driver.py).
     "zeroclaw": {"providers": sorted(ZEROCLAW_PROVIDERS), "default_model": ZEROCLAW_DEFAULT_MODEL,
                  "normalize": _claude_passthrough},
+    # Z Code's own event stream is translated by runner/zcode_driver.py, which emits claude's
+    # stream-json: the passthrough, as zeroclaw's is.
+    "zcode": {"providers": sorted(ZCODE_PROVIDERS), "default_model": ZCODE_DEFAULT_MODEL,
+              "normalize": _claude_passthrough},
+    # jiuwenswarm's machine protocol is its own versioned schema (event/result, one terminal line),
+    # mapped to claude's stream-json by _jiuwenswarm_to_claude; its eof covers a run killed before
+    # that terminal line.
+    "jiuwenswarm": {"providers": sorted(JIUWENSWARM_PROVIDERS),
+                    "default_model": JIUWENSWARM_DEFAULT_MODEL,
+                    "normalize": _jiuwenswarm_to_claude},
 }
 
 
@@ -19344,6 +20401,15 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                  # the harness's own variables and the platform's HR_ ones a turn carries
                                  caller_keys=[*_caller_env(req.env),
                                               *(k for k in (req.env or {}) if isinstance(k, str) and k.startswith("HR_"))])
+        elif backend == "jiuwenswarm":
+            model = model or JIUWENSWARM_DEFAULT_MODEL
+            # Skills are already in the one library its loader reads, under the data dir, so
+            # nothing is named on the command line; the run document names which of them this turn
+            # gets (pi's and omp's arrangement, with the per-run selection this base adds).
+            cmd = _build_jiuwenswarm(req.provider, auth, model, req.prompt, cwd, env,
+                                     resume_session_id=req.resume_session_id,
+                                     mcp_servers=req.mcp_servers,
+                                     tools_disabled=req.tools_disabled, max_turns=req.max_turns)
         elif backend == "zeroclaw":
             model = model or ZEROCLAW_DEFAULT_MODEL
             cmd = _build_zeroclaw(req.provider, auth, model, req.prompt, cwd, env,
@@ -19351,6 +20417,14 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                   tools_disabled=req.tools_disabled, max_turns=req.max_turns,
                                   caller_keys=[*_caller_env(req.env),
                                                *(k for k in (req.env or {}) if isinstance(k, str) and k.startswith("HR_"))])
+        elif backend == "zcode":
+            model = model or ZCODE_DEFAULT_MODEL
+            # Skills are already on disk at $HOME/.zcode/skills (_write_skills), one of the CLI's own
+            # default roots, so nothing names them here; AGENTS.md in the workspace is read on every
+            # turn, resumed turns included, so no changed-instructions note is needed either.
+            cmd = _build_zcode(req.provider, auth, model, req.prompt, cwd, env,
+                               resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
+                               tools_disabled=req.tools_disabled, own_memory_off=platform_memory)
         else:
             claude_servers = list(req.mcp_servers or [])
             claude_tools_off = list(req.tools_disabled or [])

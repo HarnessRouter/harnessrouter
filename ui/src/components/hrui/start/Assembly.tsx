@@ -17,9 +17,11 @@ import { pluginName } from '../setup/setupParts';
 import { slabIcon } from './art';
 import type { Composed, Part } from './compose';
 import { Markup } from '../Markup';
-import { MemoryLine } from '../memories/AgentMemory';
+import { EngineMenu, lineOf, useAgentMemory } from '../memories/AgentMemory';
+import type { AgentMemoryRead, MemoryChoice } from '@/lib/memories';
 
 const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+const CHEV = <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>;
 const STAGGER_MS = 70;
 
 /** Where one attach stands: being saved, saved, or refused. */
@@ -115,14 +117,50 @@ export function assemblyOfRow(r: SetupRow, labels: Record<string, string> = {}):
 
 type Look = 'on' | 'now' | 'wait' | 'lock';
 
-function Chip({ fam, lab, name, tip, look, delay, note, still }: { fam: string; lab?: string; name: string; tip: string; look: Look; delay?: number; note?: string; still?: boolean }) {
+function Chip({ fam, lab, name, tip, look, delay, note, still, cls, press }: {
+  fam: string; lab?: string; name: string; tip: string; look: Look; delay?: number; note?: string; still?: boolean; cls?: string;
+  /** the whole tile is the button that opens a menu (the memory's Change), with the menu's arrow */
+  press?: { onClick: () => void; open: boolean; label: string; disabled?: boolean };
+}) {
   const on = look === 'on', pop = on && !still;
   const html = partIcon(on ? 'built' : 'empty', fam) + (on ? '<span class="bs-ok">' + CHECK_SVG + '</span>' : '');
-  return (
-    <div className={`bs-t ${look}${pop ? ' pop' : ''}`} style={pop && delay ? { animationDelay: `${delay}ms` } : undefined} title={tip}>
+  const className = `bs-t ${look}${pop ? ' pop' : ''}${cls ? ` ${cls}` : ''}`;
+  const style = pop && delay ? { animationDelay: `${delay}ms` } : undefined;
+  const body = (
+    <>
       <Markup className="bs-c" html={html} />
       <span className="bs-x">{note || lab ? <small>{note || lab}</small> : null}<b>{name}</b></span>
-    </div>
+      {press ? <span className="bs-go">{CHEV}</span> : null}
+    </>
+  );
+  if (press) {
+    return (
+      <button type="button" className={className} style={style} title={tip} aria-haspopup="menu" aria-expanded={press.open}
+        aria-label={press.label} disabled={press.disabled} onClick={press.onClick}>{body}</button>
+    );
+  }
+  return <div className={className} style={style} title={tip}>{body}</div>;
+}
+
+/** The agent's memory, a part like its skills: memory's own yellow brick, "Memory" over the engine's name, inside the
+ *  board. The service's reason is the tile's tooltip, never a sentence on the card. Saved (`hid`), the tile opens
+ *  Change: the four engines and None. Before the harness exists it is what the build proposes, with nothing to change
+ *  yet. A service before 0.40 says nothing of an agent's memory, and then there is no tile. */
+function MemoryChip({ hid, proposed, still, delay }: { hid?: string; proposed?: AgentMemoryRead | null; still: boolean; delay: number }) {
+  const { read, busy, set } = useAgentMemory(hid);
+  const r = hid ? read : proposed || undefined;
+  if (!r) return null;
+  const { engine, why } = lineOf(r);
+  const look: Look = r.memory ? 'on' : 'wait';
+  const tip = why ? `Memory: ${engine}. ${why}` : `Memory: ${engine}`;
+  if (!hid) return <Chip still={still} fam="memory" lab="Memory" name={engine} tip={tip} look={look} delay={delay} cls="am-card" />;
+  const pick = (c: MemoryChoice) => void set(c, c === 'none' ? 'Memory off. Each task starts from nothing.' : 'Memory changed.');
+  return (
+    <EngineMenu current={r.memory ? r.memory.engine : ''} busy={busy} onPick={pick} cls="am-cardw"
+      trigger={({ open, toggle }) => (
+        <Chip still={still} fam="memory" lab="Memory" name={engine} tip={tip} look={look} delay={delay} cls="am-card"
+          press={{ onClick: toggle, open, label: `Memory: ${engine}. Change`, disabled: busy }} />
+      )} />
   );
 }
 
@@ -173,6 +211,9 @@ export function Assembly({ s }: { s: AssemblyState }) {
     g3.push(<Chip still={still} key={`p-${p.id}`} fam="plugin" lab="Plugin" name={p.name} tip={`Plugin: ${p.name}`} look={look}
       note={st === 'off' ? 'Not added' : undefined} delay={st === 'on' ? (i + 1) * STAGGER_MS : 0} />);
   });
+  // the agent's memory: the setup's own once it is saved (Change is offered then), else what the build proposes
+  if (s.hid && s.done) g3.push(<MemoryChip key="memory" hid={s.hid} still={still} delay={late} />);
+  else if (cfg.memory) g3.push(<MemoryChip key="memory" proposed={cfg.memory} still={still} delay={late} />);
   cfg.connectionsNeeded.forEach((p) => {
     g3.push(<Chip still={still} key={`n-${p.id}`} fam="plugin" name={p.name} tip={`${p.name} is not connected yet`} look={s.done ? 'lock' : 'wait'}
       note={s.done ? 'Not connected' : 'Plugin'} />);
@@ -192,8 +233,6 @@ export function Assembly({ s }: { s: AssemblyState }) {
         <div className="bs-grid">{included}</div>
         {g3.length ? <div className="bs-grid bs-g3">{g3}</div> : null}
       </div>
-      {/* the agent's memory: the setup's own once it is saved (Change is offered then), else what the build proposes */}
-      {s.hid && s.done ? <MemoryLine hid={s.hid} /> : cfg.memory ? <MemoryLine proposed={cfg.memory} /> : null}
     </section></div>
   );
 }

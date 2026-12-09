@@ -6,6 +6,514 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.44.0: Z Code and JiuwenSwarm, the release matrix (2026-12-07)
+
+Both bases were measured on the release's own candidates, not on the builds their pull requests were written
+against: rc.1 to rc.6 of this release, on instances seeded with the test instance's connections and holding
+one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory
+(see "The matrix's own fault" below). Rows recorded on an earlier candidate stand where nothing that changed
+since could touch them; every row a later fix could touch was measured again on the fixed build.
+
+### Columns
+
+| Provider | Z Code | JiuwenSwarm |
+|---|---|---|
+| Vercel AI Gateway | 77 pairs, 384 of 385 | 77 pairs, 384 of 385 |
+| OpenRouter | 79 pairs, 388 of 395 | 79 pairs, 394 of 395 |
+| TokenRouter | 52 pairs, 260 of 260; qwen3.8-max served as another model (a finding, now off TokenRouter) | 52 pairs, 260 of 260; the same finding |
+| HarnessRouter API | 58 pairs, 287 of 290 | 58 pairs, 288 of 290 |
+| OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Google AI Studio | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Azure OpenAI | 9 pairs, 45 of 45 | 9 pairs, 45 of 45 |
+| Anthropic | 12 pairs, 60 of 60 | 12 pairs, 60 of 60, through its own Anthropic client (wired in this release) |
+| LLMTR | not run: no LLMTR connection on the test instance | not run, the same |
+
+Every row that failed was re-run alone. What failed twice the same way is not offered (below); what passed on its
+re-run is kept and its first try is in the notes of its row. Not one row failed because of the harness: each
+failure was read down to the request the CLI sent (Z Code's own rollout, JiuwenSwarm's own record of each model
+call), and in every one the whole conversation was there.
+
+### The other steps (docs/harness-verification.md)
+
+| Step | Z Code | JiuwenSwarm |
+|---|---|---|
+| 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass | pass |
+| 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | 5 of 5 | 5 of 5 |
+| 4. Family tour (one conversation, 14 families) | 14 of 14 | 14 of 14 |
+| 6. A pass through the console (Playwright, the test instance at four widths) | pass | pass |
+| Fresh volume: root boundary, secret-canary gate | holds; clean | holds; clean |
+
+### What the matrix found and what was done
+
+Product faults, each fixed in this release and each pinned by a test:
+
+1. **An install could hang the instance for good.** No installer's curl had a timeout; two of three fresh
+   instances sat 27 minutes on Z Code's package with the vendor's connection open and silent, the server never
+   starting. Every install's curl now gives up on a stalled or unreachable transfer and tries again.
+2. **The newest Sol skipped the person's skill script.** On the custom-harness step gpt-6.2-sol read the script
+   and answered with the line it would print without running it (Z Code 2 of 4, JiuwenSwarm 0 of 4) where
+   claude-sonnet-5.5 ran it 4 of 4: both bases default to claude-sonnet-5.5 (never gpt-5.4).
+3. **A tool call id reused across a conversation ended it for a strict provider.** The relay renamed duplicates
+   only inside one message and only on Mistral's wording; it now does so across the conversation and on the
+   Responses API's ("Duplicate function_call_output …").
+4. **JiuwenSwarm's instruction file was handed back as the person's file** on every turn. The gateway hides it,
+   and a test holds the hidden names to the runner's own list.
+5. **vibe could not read its own prompt** when the runner removed the file between its two opens (three release
+   gates). It reads the turn's descriptor through /dev/stdin.
+6. **TokenRouter serves qwen3.8-max-vl when asked for qwen3.8-max**: off TokenRouter for every base.
+
+The matrix's own fault: its setups were made with the platform's default memory, so a recycle question could
+be answered from memory rather than from the restored conversation (seen once: the previous pair's word, read
+from AGENTS.md's recalled memory). The runner now makes its setups with no memory; every recycle row recorded
+before it was measured again.
+
+Not offered, each failing the same way twice (a model the route serves that will not do what the turn asks):
+
+| Base | Model | Where | What it did |
+|---|---|---|---|
+| Z Code | grok-4.5 | every route | a cached follow-up answered with nothing (Vercel, HarnessRouter API) |
+| Z Code | muse-spark-1.1 | every route | a recall answered with a word nowhere in the request (OpenRouter, HarnessRouter API) |
+| Z Code | llama-3.3-70b | every route | a recall answered "DONE" (HarnessRouter API, OpenRouter) |
+| Z Code | claude-fable-5 | OpenRouter | declined the first turn (content_filter) |
+| Z Code | grok-4.20 | OpenRouter | two different instructions missed in two runs |
+| JiuwenSwarm | llama-3.3-70b | every route | wrote its tool call into the answer as text |
+| JiuwenSwarm | nemotron-3.5-lightning | every route | a recall answered with a later turn's word |
+
+Also measured on the HarnessRouter API for the seven older chat bases this release un-greys gpt-6.2-sol on
+(kimi, qwen, cline, cheetahclaws, vibe, docker-agent, fast-agent): 35 of 35 scenario runs, every turn served by
+that connection (the test instance's model map pointed there for the run and restored after). cline's turns
+carry no served model on any provider, as its recorded rows never have: not this release's.
+
+Off TokenRouter, by decision: hunyuan-4, hunyuan-4-flash and hunyuan-4-preview. TokenRouter's route to Tencent
+refused every turn on billing (sweep 1 and all six rows here), so they could never be measured there; OpenRouter
+and Vercel serve all three and ran them on both bases, so TokenRouter stops offering them for every base and their
+TokenRouter rows are gone from the results.
+
+Not measurable here, and why: Azure has no gpt-6.2-sol deployment.
+
+The Anthropic column (2026-12-08). Every Claude model both bases offer, on an instance holding only the Anthropic
+connection: 60 of 60 each, every turn served by Anthropic. It waited on the test key's workspace, whose configured rate
+limit was 1 input token per minute (Anthropic's own 429 says so; a lone small call passes after the workspace is idle,
+so a probe could answer while every real turn was refused) until the limit was raised. JiuwenSwarm could not run on
+Anthropic at all before this release: the runner gave it only its OpenAI-compatible client, so an instance whose only
+connection is Anthropic offered it 0 of 78 models. Its runtime has an Anthropic client of its own (`client_provider:
+Anthropic`, `/v1/messages`), which an Anthropic connection now drives, at the relay's origin as hermes and Z Code are;
+with it the same instance offers 12 of 78, and all twelve passed.
+
+The ten chat bases' new default (0.44.0-rc.10, 2026-12-08). openhands, cheetahclaws, cline, jcode, opensquilla,
+nanobot, zeroclaw, vibe, docker-agent and fast-agent defaulted to gpt-5.4, and GPT 5.4 is never a default; they now
+default to claude-sonnet-5.5, as the two new bases do. All ten ran it through the five scenarios on the test
+instance, every turn served by its Vercel connection: 50 of 50. Seven had no Vercel row for it and have one now; vibe,
+docker-agent and fast-agent already passed it on five connections. Two things to know about the change. Through
+Vercel these bases read no prompt cache on Claude models (cheetahclaws, cline, nanobot, opensquilla and zeroclaw here,
+as on every Claude row of the column), so each call pays full input price. And OpenAI and Azure do not serve
+claude-sonnet-5.5: a harness on one of these bases with no model of its own, on an instance that connects only those,
+needs a model set (the release notes say so).
+
+## The jiuwenswarm backend: JiuwenSwarm (workswarm 0.2.10; first measured on 0.2.8), its columns and its dimensions
+
+**Superseded by the 0.44.0 columns.** Every column, count and table in this section below the
+0.2.10 part was measured on workswarm 0.2.8, on a build of 2026-11-18. The release that ships this
+base pins 0.2.10 and re-measures each column on its own build; those runs replace this base's rows
+in [support-matrix.md](support-matrix.md) and `support-matrix-results.json`. What follows the 0.2.10
+part stays as the record of what 0.2.8 measured and of why the runner is shaped as it is.
+
+### workswarm 0.2.10 (2026-12-07): what the bump changed
+
+Measured through this branch's own builder, the runner's relay and the real CLI from the installed
+lock (the image's Python 3.12, amd64), against a recording stand-in for the provider: every request
+the CLI sent was kept, so a tool list or a call count below is read off the wire, not off the docs.
+
+- **The lock.** 262 distributions and 2.1 GB installed (0.2.8: 244 and 1.9 GB); openjiuwen 0.1.20 to
+  0.1.22, and new beside it JiuwenMemory, openjiuwen-computeruse, -e2a, -agent-gateway,
+  -runtime-foundation and -security. One of them, jieba 0.42.1 (MIT, through JiuwenMemory), is
+  published as an sdist only, so the installer builds it from its hashed archive with the hashed
+  setuptools of `build.lock.txt` (`install_locked_venv … jieba`).
+- **Unchanged, and checked:** the machine protocol (schema 0.1, revision 1, a superset of the
+  features the runner needs), the session store (`agent/sessions/<id>/metadata.json`), the skills
+  root, `JIUWENSWARM.md` reaching the system prompt, the template's `${API_BASE}`/`${MODEL_NAME}`
+  placeholders (no key on disk), and a resumed turn carrying the earlier messages.
+- **Both MCP crashes are still there.** `agent.tools` beside a declared server, and `max_turns`
+  beside one, each end the run with `'McpServerConfig' object has no attribute 'name'` before the
+  first model call (`tool_allowlist.py`'s `limited_list`, `interface_deep.py:14466`). Both guards
+  stay.
+- **Fixed here: the allowlist is sent on every turn that can carry it.** A run with no `agent.tools`
+  declares 21 tools: this base's fourteen, `ask_user` and the six `subagent_*`. The runtime means to
+  hide `ask_user` from a client that cannot answer it, and does not. So the runner now sends the
+  fourteen-name allowlist on every turn without an MCP server, not only when a tool is switched off,
+  and the wire holds exactly those fourteen.
+- **Fixed here: no second model call per turn.** 0.2.10 ends every turn with a next-message
+  suggestion: the whole context again (a 33,652-character system prompt and every tool) to fill a
+  composer chip this product never shows, on by default. A one-reply turn made two requests. The
+  config the runner writes sets `recommendation.prompt_enabled: false` (and `topic_enabled`), and the
+  same turn makes one.
+- **Fixed here: an `ask_user` call says what happened.** On an MCP turn, where the allowlist cannot
+  go, a call to `ask_user` raises a permission prompt the machine path auto-denies
+  (`chat.ask_user_question`, then `interaction.auto_denied`), and the run ends `RUNTIME_FAILED:
+  Runtime operation failed.`. The turn now fails with "the agent stopped to ask a question mid-turn,
+  which a one-shot run cannot answer". A prompt for another tool's approval, after which the run can
+  still finish, is kept only as the reason for a run that then fails. The agent's instruction also
+  tells it never to ask.
+
+| stand-in turn on 0.2.10 | what the wire and the record showed |
+|---|---|
+| nothing switched off, no server | 14 tools, no `ask_user`, no `subagent_*`; one request; the answer |
+| the same session resumed | the earlier user and assistant messages in the request; one request |
+| `fetch_webpage` off, a skill, a turn budget | 13 tools; the skill named in the request; its script run through `bash` wrote `stamp.txt` |
+| a stdio server, `fetch_webpage` off, a budget asked | `fetch_webpage` withheld in the config; the budget left off; the server's tool reached through `tool_search` and `tool_call` and run |
+| a stdio server, `bash` off | refused before the run, naming `bash` and the reason |
+| a stdio server, `ask_user` called | failed with the sentence above, not "Runtime operation failed" |
+
+Two captures of 0.2.10 streams are fixtures beside the 0.2.8 one
+(`runner/tests/fixtures/batch5/jiuwenswarm-0.2.10-*.ndjson`), replayed through the normaliser.
+
+**Not fixable from here, and worth an upstream issue each:** the two `.name` walks over an ability list
+that holds `McpServerConfig`; `ask_user` declared on a non-interactive machine run; and the user
+message's timestamp, which the machine path always renders in `Asia/Shanghai` (`user_turn.py`
+`_resolve_timezone` takes a zone only from request metadata, and `--run-json` has no field for it),
+so the model reads the right instant under a zone the person may not be in. The repository's
+`docs/assets/images/logo.svg` also names a mask it does not define, which is why the console's mark is
+the browser extension's `icon-128.png` instead.
+
+**Where the six-step order stands** (the order itself is in
+[harness-verification.md](harness-verification.md)): step 1 the Vercel column, 58 pairs / 290 of 290;
+step 2 the custom-harness dimension, a pass after the two faults it found were fixed; step 3 the
+plugin matrix, 5 of 5 columns after two more; step 4 the family tour, 13 of 13 families in one
+conversation; step 5 a second column, 13 pairs / 65 of 65, on a bring-your-own endpoint rather than
+Google, whose key this machine cannot use; step 6, the hand pass through the console, which found
+the answer language and checked the tool switch from the person's side. The environments column passes; the browser column is not
+run here and the reason is the rig. Four product faults came out of steps 2 and 3, and a fifth —
+a scripted custom connection's model rows being ignored — out of bringing step 5 up; each one is
+written up below where it was found.
+
+Added 2026-11-18. Everything below was measured against the published PyPI wheel — against the
+Vercel AI Gateway through a recording proxy, then through the runner's own builder and relay, and
+then as **step 1 of the six-step order in [harness-verification.md](harness-verification.md): the
+support matrix on the first provider**, against a locally built image of this branch.
+
+**The column: 58 pairs, 290 of 290 scenario runs passed** (Vercel, `EXPECT_CONNECTION=vercel`,
+2026-11-18, one worker, about 85 minutes). Every rule had a non-empty input, which is what makes the
+verdict mean anything:
+
+| | |
+|---|---|
+| pairs / scenario runs | 58 / 290, all passed |
+| rule 1, ran where you said | `connections = ['vercel']` on every row; `foreign` empty on all 58 |
+| rule 2, ran what you asked | `substituted` empty, `unlabelled` **0 turns**, and the `served` list is **2 entries on every one of the 58 rows** — the pair's own model and the switch partner, which is what proves the chip's move reached the provider rather than being echoed back |
+| rule 3, cards are the stored files | the artifact row passed on all 58 |
+| recycle | passed on all 58: the sandbox was let go and the follow-up still recalled the first message |
+| tokens | 5,574,252 input with 2,429,085 cache reads (44%) |
+
+**The strongest single line of that column**: across all 290 turns the only files ANY turn handed
+back were `JIUWENSWARM.md` (the instruction file the product itself writes) and
+`hello-jiuwenswarm.txt` (the artifact scenario's deliverable). The machinery described below —
+`daily_memory/`, `logs/`, `memory.db{,-shm,-wal}` — never appeared once, so the `.git/info/exclude`
+door holds through the product's own collection path and not merely in a rig.
+
+**One row was retested once**, which the table records: `hunyuan-4-preview`'s FIRST try answered
+without the scenario's token and said instead that "当前模型是 `tencent/hy4-preview`, so I cannot
+print a model identifier that disagrees with it" — the turn completed, the served model was
+`tencent/hy4-preview` (the same model under the provider's own name, per `samemodel.py`), and the
+model simply refused to echo a string that looked like a claim about its identity. The retest passed
+all five. **Not reproduced, so the cause is unmeasured** — and not simply a property of the prompt
+either: the same model's first turn passed on 36 other base x provider rows already in
+`support-matrix-results.json`. What is specific to this base is the size and content of its own
+system prompt (~31k tokens, and its own `context.usage` names the configured model), which is the
+suspect a second occurrence should start from.
+
+**Three more facts the column produced, none of them failures:** `gemini-3.1-pro-preview` and
+`nemotron-3-super` read no prompt cache at all on this channel (every other id did); the slowest
+scenario in the column was 77 s (`gemini-4-argon`'s artifact turn), well inside the budget; and the
+console menu showed 58 of the 60 ids the catalog offers, the other two not being served to this
+account.
+
+**Step 2, the custom-harness dimension: a pass, after the two faults it found were fixed.** The
+dimension builds one harness carrying a skill whose script must run, one inherited tool switched off
+and one public MCP server, then asks for the build stamp. Its first turn failed with
+`'McpServerConfig' object has no attribute 'name'`, and the tool policy was only half the reason.
+Six runs of the same fixture against workswarm 0.2.8, one variable at a time (every "completed" row
+below also wrote `stamp.txt` carrying the harness's env nonce, which is the proof the skill's script
+ran rather than being read):
+
+| the document sent (same config, same server, same skill) | outcome |
+|---|---|
+| `max_turns` + `mcp` | failed before the first model call: `AttributeError` at `interface_deep.py:11790`, `existing_names = {card.name for card in manager.list()}` |
+| `max_turns`, no `mcp` | completed |
+| `agent.tools` allowlist + `mcp` | failed the same way one frame over, in `tool_allowlist.py`'s `limited_list` |
+| `agent.tools` allowlist + `max_turns`, no `mcp` | completed, and the withheld tool was absent from the runtime's own resource registry |
+| `permissions.tools: {fetch_webpage: deny}`, with or without `mcp`, with or without a budget | completed with NO script: the skill's `python3 …/stamp.py` came back `用户拒绝` and `stamp.txt` was never written. Naming the other thirteen tools `allow` in the same block changed nothing |
+| config `modes.code.tools` minus `web_fetch_webpage` + `mcp`, no budget | completed; skill, script and MCP call all ran, and `fetch_webpage` was absent from the registry |
+
+**The second fault is the one worth stating plainly: the runner always sent `max_turns`, so every
+turn that declared an MCP server was dead on arrival** — and the 58-pair column could not see it,
+because not one of its five scenarios declares a server. The fifth row corrects what this file said
+before it: the deny door does refuse the named tool, which is all the first measurement looked at,
+and it also costs the shell, because any run permission puts the permission rail in the path of a
+`--run-json` run that cannot answer it (the CLI sends `supports_user_interaction: false`).
+
+So the policy now travels through `agent.tools` when no server is declared, through the config when
+one is, and a tool the config cannot reach is REFUSED with its reason rather than reported as off
+while it is callable. **The row, on the fixed build (two consecutive runs, 23 s and 19 s):** skill
+stored, tool policy stored and server stored; the answer carried the bundle's token; `stamp.txt`
+carried the env nonce; the withheld `fetch_webpage` was uncalled — and, read off the live turn's own
+diagnostic log rather than from the absence of a call, **not in the runtime's resource registry at
+all**, while the same log from a column session (no tool switched off) has it. The MCP half is the
+dispatcher chain this base's catalog warns about: `tool_search`, then `tool_call
+{mcp_deepwiki_read_wiki_structure}`, then the server's own tool. The turn's produced files were
+`stamp.txt` and `JIUWENSWARM.md` and nothing else, so the machinery door holds here too.
+
+**Step 3, the plugin matrix: 5 of 5 columns, after two more faults in the same writer.** The
+package is an Agent Plugins 1.0.0 unit and the harness carries nothing else, so what each column
+measures is the plugin path. Two of the five could not have worked before this batch, because the
+config writer kept only servers that had a `url` and wrote every one of them as `streamable-http`:
+
+* **a plugin's server is a COMMAND**, and an entry without a url was skipped entirely — a declared
+  server that is simply absent. The runtime takes stdio (`build_mcp_server_config` reads
+  `command`/`args`/`env` when the transport says so, and returns None for a transport it cannot
+  read, which is how an entry gets dropped);
+* **an SSE server was relabelled.** Measured as a one-variable A/B against the public probe's `/sse`
+  end, same config and same prompt: with `transport: sse` the turn called the server's tool and
+  answered `PROBE-SSE-…`; with `transport: streamable-http` the model ran `tool_search` twice, found
+  nothing, and said "No suitable tool is available in this session" — **no error anywhere, just zero
+  tools**, which is the shape this file keeps calling declared-is-not-enabled.
+
+| column | what it proves | result |
+|---|---|---|
+| skills | the package's Skill is loaded | pass, `PLUGIN_SKILL_OK`, 11 s |
+| mcp | its stdio server is spawned and its tool called | pass, `PLUGIN_MCP_OK`, 15 s |
+| rows | a list of free-form objects arrives whole through that tool | pass, `PLUGIN_ROWS_OK first=1 second=2`, 15 s |
+| sse | an SSE server is reached | pass, `PROBE-SSE-ef8e44614954`, 15 s |
+| http | a streamable-HTTP server is reached | pass, `PROBE-HTTP-ef8e44614954`, 15 s |
+
+The `rows` column is worth one line of its own: this is the argument shape that arrived as `[{}, {}]`
+on two other bases, and here both rows arrived with both fields.
+
+**Step 4, the family tour: 13 of 13 families in one conversation.** One session, one deliverable
+(`tour.pptx`), the composer's model moved family after family, each turn asking for one more change
+to the same deck and for a footer naming that family. Every turn completed, produced the deck again
+and was served by the family it asked for: `openai/gpt-5.4-mini`, `anthropic/claude-sonnet-5`,
+`google/gemini-3.5-flash`, `spacexai/grok-4.5`, `meta/muse-spark-1.1`, `deepseek/deepseek-v4-flash`,
+`moonshotai/kimi-k3`, `alibaba/qwen3.8-flash`, `zai/glm-5.3-flash`, `mistral/mistral-medium-3.5`,
+`stepfun/step-3.7-flash`, `tencent/hy4-preview`, `nvidia/nemotron-3-super-120b-a12b`. 15 s to 64 s a
+turn, every turn with at least one tool call, and the produced list stayed `tour.pptx` alone
+(`JIUWENSWARM.md` on the first turn) — the machinery never appeared here either. **Thirteen and not
+fourteen**: this connection serves no llama id for this base, so that family has no row to run
+rather than a failing one, and `nemotron-3-super` stands in for the nemotron family the way the
+column has it. `hunyuan-4-preview` passed first try here, writing the footer string it was asked
+for, which is a fact beside the column's one retest rather than an explanation of it.
+
+**The environments column: 1 of 1, 3 of 3 tasks, nothing installed.** The environment carries
+`tabulate` (pip), `qrcode` (npm) and `jq` (apt) and mounts at `/env/matrix-packages`. Each task
+answered from the environment's own copy — the module's path under the mount, `require.resolve`'s
+path, jq's version — with `installs=0` in the trace on all three and 15 s each.
+
+**Step 5, the second column: 13 pairs, 65 of 65, on a BRING-YOUR-OWN endpoint — and it is a second
+CONNECTION, not a second vendor.** The order asks for a fresh connection of a second provider, and
+the provider meant here was Google. That column cannot be run on this machine: the Google key is
+refused by Google itself — 401 `ACCESS_TOKEN_TYPE_UNSUPPORTED` on
+`generativelanguage.googleapis.com`'s native endpoint and 401 "API key not valid" on its
+OpenAI-compatible one, both measured directly with curl, so the refusal is the key's and not this
+product's. (`check.sh` reports that key as "set", which is presence, not validity.) The honest
+substitute is a different connection TYPE on an instance of its own: a `custom` endpoint in the
+OpenAI format, declaring thirteen canonical -> wire rows of its own, which reaches the runner through
+`openai-api` rather than the `tokenrouter` path the first column used, and whose model ids are the
+operator's rows rather than a vendor table. The write-up says so rather than calling it Google.
+
+| | |
+|---|---|
+| pairs / scenario runs | 13 / 65, all passed (one pair retested once) |
+| rule 1, ran where you said | `connections = ['byok']` on every row, `foreign` empty on all 13 |
+| rule 2, ran what you asked | `substituted` empty, `unlabelled` **0 turns**, and every row's `served` list is the pair's own model plus its switch partner, in the operator's own wire spelling (`anthropic/claude-sonnet-5`, `nvidia/nemotron-3-super-120b-a12b`) |
+| rule 3, cards are the stored files | the artifact row passed on all 13 |
+| tokens | 941,797 input with 877,890 cache reads (48%) |
+
+**The retest, recorded in the table:** `gpt-5.4-mini`'s artifact turn completed, the trace shows it
+created and read a file, and then the model answered "I'm unable to comply with that request" with
+no file handed back. The retest passed all five in 32 s. Not reproduced, so the cause is unmeasured;
+what is worth noting is that this is the second model-side refusal in this base's runs (hunyuan's, in
+the first column), both on turns whose prompt asks for an exact string.
+
+**This column is also what the custom-connection fix was measured on.** Before it, the same
+connection offered all 60 ids of the base's catalog as available instead of the 13 it declared, and
+sent the canonical id on the wire instead of the operator's; both halves are in the commit that
+fixed it, and the `served` column above is the evidence the rows now reach the provider.
+
+**Step 6, one pass through the console by hand** (2026-11-19, the local rig in a browser). What the
+five scripted steps cannot judge, because each of them reads a token, a file or a tool name:
+
+* **every answer came back in Chinese, whatever language the task was written in.** The package's
+  own template ships `preferred_language: zh` and its code rail turns that into an instruction to
+  reply in that language; this runner starts from that template, so an English task got a Chinese
+  reply ("缺少 fetch_webpage 工具。"). No judge here could see it: a token is the same string in
+  either language, and the family tour's deck is a file. The runner now writes `en` by default — the
+  console, this base's system prompt and JIUWENSWARM.md are English — with `HR_JIUWENSWARM_LANGUAGE`
+  for an operator who wants the upstream behaviour. Measured after the change, in the same
+  conversation: the English task answered "I created hello-browser.txt containing exactly HELLO."
+  and a Chinese follow-up ("用中文回答：…") still answered in Chinese, because the rail is an
+  instruction and the person's own words win.
+* **the tool policy, end to end, as a person does it.** The Capabilities panel lists this base's 14
+  tools with On switches and the human labels the catalog carries ("Used Fetch webpage" is how the
+  trace names a call). Switching `fetch_webpage` off and running the same task twice: with it on,
+  the trace shows the call and the answer is the page's own title ("Example Domain", 16.4 s); with
+  it off and SAVED, there is no tool row at all and the agent answers "缺少 fetch_webpage 工具"
+  (9.8 s), which is the hard allowlist from the person's side. Worth knowing for the next base: a
+  tool toggle is a DRAFT until Save — the server holds no `disabledTools` until then, which reads
+  like a policy that did not take if the panel's own "Unsaved changes" mark is missed.
+* **what else the console gets right on this base**, checked rather than assumed: the picker offers
+  it by its label, the model menu lists the 58 ids this connection serves with gpt-5.4 marked
+  default, the harness card falls back to the generic brick illustration rather than a broken image
+  (no logo is shipped for this base on purpose), the instruction file reads `JIUWENSWARM.md`, and a
+  produced file arrives as a card with a diff ("Created hello-browser.txt +1 −0") and a download.
+* **one thing that is not this base's**: on an instance that installs one base only, the
+  harness-BUILDER flow ("What should it do for your users?") answers "Connect a model key first.
+  Your setup is built with one of your models." The instance has a key; what it lacks is the
+  `hermes` base the builder runs on (`setup_builder.BASE`). The message blames the key for a
+  missing base — left alone here, since it belongs to that flow and not to this batch.
+
+Every column and dimension above was run BEFORE the language default changed, and they stand: each
+one is judged on a token, a produced file or a tool name, and none of those is language-bound (the
+scenario answers were Chinese at the time and passed; the fix only makes the prose match the console).
+
+**The browser column is NOT RUN here, and the reason is the rig, not the base.** That column needs
+`BROWSER_USE_API_KEY` in the instance's environment; this machine has no such key, and the operator's
+own browser (`HR_BROWSER_CDP_URL`) takes the vendor's place with "no vendor session, no live view, no
+charge", while the column's own pass rule requires the stop row the vendor's meter writes
+(`unit: browser.usd`). A run on that path would therefore record a refusal about this rig. What the
+column would have asked of THIS base — whether its MCP client will talk to a server on a loopback
+address, the class that left nanobot with no browser at all — is already answered twice above: the
+custom-harness turn's own config carried the gateway's broker at `http://127.0.0.1:<port>/…` and the
+server's tool was called through it, and the captured fixture in the runner's tests is a turn that
+answered from a loopback server. What is unmeasured is the browser plane itself on this base.
+
+The 58-pair column above does not need re-running for any fix in this batch: no scenario in it
+declares an MCP server or switches a tool off, so none of them can touch a recorded row.
+
+**What it is.** A general agent platform whose code work mode is a coding agent over a workspace;
+its other surfaces (web, TUI, desktop, chat channels) are not driven here. The turn runs through its
+own machine protocol — `jiuwenswarm-process --run-json <file>`, one JSON request in, versioned JSONL
+out, one terminal `result` — which starts no Gateway, AgentServer or resident service.
+`protocol.capabilities` reports session_resume, run_model, run_skills, run_mcp, run_permissions,
+empty_tools and cancel, all true.
+
+**The model is ours, through the environment alone.** With no `models:` block in config.yaml the
+model entry is built from `API_BASE` / `API_KEY` / `MODEL_NAME` / `MODEL_PROVIDER`, so the relay's
+token is never written to disk — and the environment is where `_relay_served_model` and
+`_relay_usage` find the route. Measured ids: **claude-haiku-5.5 and gemini-3-flash**, each asked for
+and each served as itself, including across a mid-session switch (its session pins nothing, unlike
+jcode's and vibe's). Every other id in its catalog is offered so the matrix can measure it here and
+has not been measured on this base.
+
+**Continuity.** `run.session_id`, with the store at `<data>/agent/sessions/<id>/`. A second PROCESS
+continued the conversation and answered a question only the conversation carried; an unknown id
+fails `SESSION_NOT_FOUND` before any model call, which is the resume probe.
+
+**A failure reads as a failure.** `status: "failed"`, exit code 1 or 2, and
+`error: {code, message, retryable, details}` carrying the provider's own sentence — a 401 came back
+as `RUNTIME_ERROR` with the gateway's own text. Nothing is narrated as assistant prose, so there is
+no error prefix to strip here. Its stderr is one short line naming a per-run diagnostic log under
+`<data>/agent/process_cli_logs/`, which is kept for the failures that carry no reason of their own.
+
+**It writes its own machinery into the workspace.** Its machine entrypoint chdirs into
+`workspace.cwd`, so the memory store's `memory.db` and the log handlers' `logs/` resolve inside the
+directory the user collects: a turn asked to write NOTHING left `daily_memory/`, `logs/` (nine files)
+and `memory.db{,-shm,-wal}` there. Pointing the process cwd elsewhere does not help — measured, the
+private cwd stayed empty and the machinery followed `workspace.cwd`. `.git/info/exclude` hides them
+from the produced-files list (nanobot's and opensquilla's arrangement), and both halves were
+measured through `git status --porcelain -uall`, which is what `/produced` runs: write-nothing → no
+task file, write-one-file → exactly that file.
+
+**The tool policy, and the upstream defect that decided which door it uses.** `agent.tools` is a
+real, exact, hard allowlist: `[]` produced zero tool calls, no file and an answer saying it had no
+tools, while the same turn with the tool present wrote the file. It cannot be used here, because on
+0.2.8 it is mutually exclusive with an MCP server:
+
+```
+runtime/tool_allowlist.py:43  limited_list
+  return [card for card in original_list() if card.name in allowed]
+AttributeError: 'McpServerConfig' object has no attribute 'name'
+```
+
+`ability_manager.list()` returns tool cards AND `McpServerConfig` objects, whose field is
+`server_name`, so every turn declaring both dies before its first model call. Measured as a
+single-variable A/B: same config, same server, with the agent object the turn failed; without it the
+turn called the server and answered. **Worth filing upstream.**
+
+`permissions.tools: {<tool>: "deny"}` was chosen next and is ALSO wrong, which step 2 found and this
+paragraph used to get wrong (see "Step 2" below): the named tool is indeed refused
+(`[PERMISSION_DENIED] run policy`), but any run permission at all puts the permission rail in the
+path of a run that cannot answer it, and the first call it would ASK about — bash, every time — comes
+back `用户拒绝`. So the door in the shipped build is the `agent.tools` allowlist for a turn with no
+MCP server, and `modes.code.tools` in the config (the only door that reaches `fetch_webpage` while a
+server is declared) otherwise; any other tool switched off beside a server is refused with its
+reason.
+
+**21 tools declared, 14 offered.** Read off a turn's own request body, not from the host permission
+registry (`permission.get` lists 52 names, a different set) and not from the model's narration.
+`ask_user` is declared and not offered — a one-shot run has nobody to answer it. The `subagent_*`
+family is not offered because a custom agent definition, which is how the runner drives this base,
+does not declare those six at all. `tool_search` and `tool_call` ARE offered and are the whole of the
+MCP path: with progressive tool exposure on (the shipped config's default) an MCP server's tools are
+not declared, and the model reaches them through those two, as `mcp_<server>_<tool>`.
+
+**A partial config of our own breaks the skill path silently.** With a hand-written config.yaml
+holding one `mcp:` block the wire carried 29 tools and no `skill_tool` at all, so a declared skill
+could not be reached; with the package's own scaffolded config it carried the stable 21 and the
+skill ran. The builder therefore starts from the package's own `resources/config.yaml` and patches
+it. `jiuwenswarm-init` is not used for that: it IGNORES `JIUWENSWARM_DATA_DIR` and scaffolded 368
+files into the real home directory while the variable pointed elsewhere.
+
+**Skills and MCP, in one turn.** `skill_tool` → `tool_search` → `bash` → `tool_call` →
+`mcp_deepwiki_read_wiki_structure`, with `stamp.txt` carrying the harness's env nonce (so the
+script really ran) and the answer carrying the bundle-only token.
+
+**The loopback-MCP class does not apply.** Its `StreamableHttpClient` dials a loopback host: a
+one-tool MCP server on 127.0.0.1 was initialized and its tool answered on a real turn, on the same
+transport the public probe uses. So this base is not in `_BRIDGE_LOOPBACK_BACKENDS`. Not yet
+confirmed against the product's own `plugs` server, which is what the browser column injects.
+
+**Cost facts, not failures.** Its own system prompt and tool schemas are ~31k input tokens before
+the task's own words (a one-sentence prompt measured 30,929), and a three-call turn reached 97k.
+`result.usage` is ACCUMULATED across the turn's model calls (97,521 = 31,184 + 32,457 + 33,880), so
+unlike jcode's `done.usage` it can be read as the turn's own total. The relay's prompt cache is read
+on this base (24k cache-read tokens on a 48k-input turn).
+
+**Install.** 244 distributions and **1.9 GB** installed in the image (linux/arm64, measured on a
+fresh volume: about four minutes), 1.6 GB on macOS arm64 — more than twice the largest
+base of the default set, so this base is **opt-in**: add `jiuwenswarm` to `HR_BACKENDS`. The lock
+(`docker/locks/jiuwenswarm.lock.txt`) carries the sha256 of the wheel this work measured and of
+every dependency; the installer then runs what it installed, compares the distribution's version and
+requires the five capabilities above, because `jiuwenswarm-process --version` is not a recognised
+argument.
+
+**A direct Anthropic connection drives its Anthropic client** (since 0.44.0). The runtime has an Anthropic
+dialect (`client_provider: Anthropic`, `/v1/messages`); the row was left out until a turn had run on it, and the
+0.44.0 Anthropic column ran all twelve Claude models on it (above).
+
+## durable-harness reviewed, not supported (2026-11-18)
+
+[vercel-labs/durable-harness](https://github.com/vercel-labs/durable-harness) was reviewed at
+`durable-harness@0.0.2` (commit badd648) on the same day and is **not a base here**, for a reason
+that is a property of the product rather than a version of it: it is a durability and orchestration
+layer around the agent CLIs this product already runs — its own description names Claude Code,
+Codex, OpenCode, Pi and fx, and four of those are in `HR_BACKENDS` already. It ships no turn surface
+of its own: its one published bin takes `vercel-json` and `sandbox prepare` and nothing else, a turn
+is started by calling a TypeScript API from inside a Next.js/Node app, and for its two
+Claude-family harnesses that turn runs only in a Vercel Sandbox (`sandbox_required` otherwise).
+The model is fixed on the agent at module scope, `StartOptions` and `SendOptions` carry none, and
+Codex's `model`, `base_url` and `env_key` are reserved keys that throw if an app sets them — so the
+matrix's switch scenario has no API to drive. There is no skill loader, no instruction-file
+convention (Claude runs with `settingSources: []` on purpose) and no per-invocation MCP
+configuration. Apache-2.0, alive (320 stars, pushed 2026-11-11), and explicitly experimental on
+`0.0.x`.
+
+What would reopen it: a one-shot turn subcommand on its own published bin —
+`durable-harness run --session <id> --model <gateway-id>` writing NDJSON to stdout, on a `virtual()`
+workspace under `WORKFLOW_TARGET_WORLD=local`. Even then it would be a durability VARIANT of the
+claude, codex, opencode and pi rows rather than a new base, which is a maintainer's call.
+
+Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
+that would reopen each, is in [harness-candidates.md](harness-candidates.md).
+
 ## Models added 2026-12-05
 
 **What was read.** On 2026-12-05: Alibaba's own model page, and the aggregators' own lists. Those are OpenRouter's and Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-03: `qwen4-35b-a3b`, the first open-weight Qwen 4, which Alibaba released on 2026-12-04. Every list that carries it lists tools for it. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_05.py`.
@@ -5834,3 +6342,109 @@ then stopped; the write_file fault was fixed before the last run.
   follow-up on a finished film, which is not measured yet.
 - **A model can decline a turn that is not about video.** ViMax's own instructions make the model a
   video assistant. grok-4.6 declined to repeat a word on those grounds, twice.
+
+## Z Code qualification (opt-in, 2026-12-04; moved to 4.2.0 and the model switch fixed 2026-12-07)
+
+Z Code (`zai-org/ZCode`) is installed from Z Ai's own Linux desktop package: the CLI inside it
+reports itself as 0.18.4 (0.18.3 when this base was added) and `doctor` calls that Node bundle the "default artifact", so running it
+headless is the vendor's own path and not a workaround. There is no Linux release asset and nothing
+usable on npm — the install, and its reason, are in `docker/entrypoint.sh` (`install_zcode`) and in
+the self-hosting guide. It is **opt-in**: `HR_BACKENDS` must name it.
+
+What is measured, and what is not:
+
+| What | How | Result |
+|---|---|---|
+| The install on Linux | The image built here, one backend installed, the install stamp waited on | 137 MB at `/data/agent-tools/zcode`; `doctor` reports version 0.18.3, process `zcode-cli`, node v22.23.5; the container logs `backends available: zcode` |
+| How the model is routed | The real 0.18.3 bundle against a recording Anthropic Messages stand-in and a recording chat/completions stand-in | There is no `--model` flag and no environment variable on this path. `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE`, `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` and `ZCODE_STORAGE_DIR` all look like the hook and all three are dead. What the CLI reads is `$HOME/.zcode/v2/provider_config.json`, which the runner writes per turn |
+| Both wires through the loopback relay | One turn each, headers recorded | `anthropic-messages` posts `<base>/v1/messages` with the key in **both** `authorization` and `x-api-key`; `openai-chat-completions` posts `<base>/chat/completions` with a Bearer, `stream_options` and `max_completion_tokens`. The connection's real key never reaches the agent (#615): the config carries the relay's placeholder |
+| A malformed provider config | An unsupported `schemaVersion`, one unrecognised key, and a file that is not JSON | All three produce the same single line, "Error: Select a model before sending a message", with nothing under `--verbose`, nothing with `ZCODE_DEBUG=1` and nothing in the CLI's own JSONL log, while the file is read and rejected six times per run. The driver pre-checks the file so a turn that cannot run says which file and why |
+| The tool list | `--disallowed-tools` against the recording stand-in, every switch on and off | 23 tools offered, thirteen withheld on every turn, leaving the ten the console switches. Glob and Grep are tools only while Bash is withheld. The same flag also removes an MCP tool by its `mcp__<server>__<tool>` name |
+| MCP | A one-tool stdio server, and the same server over http and sse | All three reach the model through `$HOME/.zcode/cli/config.json`. No loopback refusal: a server on 127.0.0.1 is trusted (`trustedMcpServerCount 1`) |
+| Skills and AGENTS.md | One turn each | A skill at `$HOME/.zcode/skills` reaches the model; `AGENTS.md` is read on every turn, resumed turns included, so this base needs no continued-instructions note |
+| Continuity | Two processes, the provider's view of each request | `--resume <sessionId>` replays the history (three messages where the first turn sent one). `--resume` on an unknown id exits 1 without asking the model anything, so the runner drops an id its session database does not hold |
+| A live provider column, gpt-5.4 over Vercel | All five matrix scenarios through the console, on a locally built image of this branch | **4 of 5 pass**, switch n/a at that point (one model offered): first 9.2 s, follow-up 7.7 s, artifact 10.7 s (the file written, its card matching the record), recall after a sandbox recycle 7.8 s. Rule 1 `connection=vercel`, no foreign turn; rule 2 `served=openai/gpt-5.4`, no substitution, 0 unlabelled; 6 933 input and 48 640 cached tokens over four turns |
+| The same column with three models (gpt-5.4, claude-sonnet-5.5, claude-sonnet-5), so scenario 3 can run | The same rig, after defect 3 below was fixed and BEFORE the switch was ("A Z Code conversation owns its model"), on a fresh data volume (so the install ran again too) | **4 of 5 pass on each of the three**: first, follow-up, switch and artifact all pass, the switch in both directions (`served=openai/gpt-5.4+anthropic/claude-sonnet-5.5` and the reverse on each Sonnet pair), rule 1 `connection=vercel` with no foreign turn on any of the three. **Scenario 5 fails on all three, for the reason scenario 3 exists**: the recall after a sandbox recycle answered `DONE`, the artifact turn's answer, because the switch severed the conversation the first message belongs to. The same scenario PASSED in the single-model run above, where no switch happened — so on this base scenarios 3 and 5 cannot both pass in one pair, and that is the base's limit, not a defect of the product |
+| Custom-harness (a skill, a withheld tool, an MCP server, all on a harness built by hand) | `scripts/support-matrix/custom-harness.mjs`, the same locally built image | **PASS**: the skill reached the model and its script ran (12 s, `Skill` and `Bash` in the record, `stamp.txt` written); `WebFetch` was withheld and never attempted; the deepwiki MCP server was called (`mcp__deepwiki__read_wiki_structure`, 10 s) |
+| Plugins, all five columns | `scripts/support-matrix/plugins/run-matrix.py` | **PASS on all five**: skills 7.4 s, MCP 6.7 s, rows 6.8 s (`first=1 second=2`), SSE 7.2 s and HTTP 7.2 s, every one `served=gpt-5.4`. A self-hosted instance mints no Bearer API key, so the run reached the instance through a proxy that forwarded the console's sign-in; nothing in the tree changed for it |
+| The family tour, three models in one conversation | `scripts/support-matrix/family-tour.mjs` | **2 of 3**: the deck was created on gpt-5.4 (24.4 s) and edited on gpt-5.4 (12.2 s, 1 tool call) and on claude-sonnet-5.5 (21.2 s, 6 tool calls), each `served` the model asked for. `claude-sonnet-5` did not settle in 600 s — 33 tool calls, no file written, stopped. One model looping on a pptx edit is not a wiring result: the conversation carried all three, and the two that settled each came back on their own model |
+| A second provider | — | **not run, and why**: the only other live key here is Google's, and Google serves none of the three models this base offers. Adding a Gemini id to reach it is not a one-line change — `test_each_is_offered_where_its_sibling_reaches_and_nowhere_else` requires the whole gemini-4 family to come with it — and that is a measurement this base has not earned |
+| A hand pass through the console | The browser, against the same container | **PASS**: the harness picker lists Z Code with its mark; the model menu offers exactly the three, `gpt-5.4` marked default; Capabilities shows the ten tool switches and Instructions names `AGENTS.md`; a turn asked by hand ran Bash and wrote `hand-pass.txt` containing `CONSOLE` (8.0 s, footer `Z Code · gpt-5.4`), and a follow-up on the same model answered `CONSOLE` from the earlier turn **with no resume note** — defect 2 below, confirmed fixed by hand. One thing this pass could NOT cover: the "New harness" brief-expansion step wants a model key on the instance itself, which a self-hosted instance with only a connection does not have, so the harness it builds stops at "Connect a model key first". That gate is the same for every base |
+
+### Three product defects this base's own column found
+
+Each was invisible to every test in the tree, and each is now pinned by one:
+
+1. **A base can be wired right and still offer nothing.** The gateway declared Z Code completely —
+   catalog, wiring rows, tools, both custom formats — and the console's model menu showed 0 of the
+   79 models `/v1/models` served, because `Playground.tsx` builds that menu from
+   `oobModels(oobById(base))`: the server fills the models in, but only for a base the UI's own
+   table already carries. A base added to the gateway and not to `ui/src/lib/harness.ts` is a base
+   nobody can start a turn on. The console menu, not `/v1/models`, is what proves a base reachable.
+2. **"The earlier conversation could not be restored" on every reply after the first**, while the
+   CLI had resumed correctly all along (one row in its session table, one conversation's worth of
+   messages). `_SESSION_PRESENT` held `_argv_session_present`, which answers `session_id in cmd` —
+   and a driver-backed base carries its job in `HR_DRIVER_JOB`, never in argv. Any base of that
+   shape can get this wrong; the two already there ask their store, and so does this one now.
+3. **No served model and no token split on any turn** (`unlabelled 4`, input and cache_read 0), so
+   matrix rule 2 was unanswerable. `_relay_served_model` and `_relay_usage` find a turn's route by
+   scanning the turn's ENVIRONMENT for the placeholder bearer, and this base's placeholder lived
+   only in its provider config file. The same defect OpenHands had, recorded beside its own fix.
+
+### A Z Code conversation owns its model, and a switch keeps it anyway
+
+Scenario 3 then failed with "Error: Select a model before sending a message" — this CLI's one
+unexplained line — and the turn asked the model nothing. Measured three ways on 0.18.3 against a
+recording stand-in:
+
+  * resumed with only the NEW model in the provider config → that error, and no request;
+  * resumed with the OLD model listed beside the new one → the turn RAN, and the request carried the
+    **old** model. `defaultModelSelection` picks the model of a new session and nothing more;
+  * the same new model with no `--resume` → the turn ran on it.
+
+Writing the session's own record (`session_entry` `runtime/model_selection`) to the new id does not
+move it either. The first answer to that was a new conversation with a note at the top of the reply,
+and the three-model column above shows what it cost: a question about the turns before a switch
+could not be answered, so scenarios 3 and 5 could not both pass. That is a fresh session on a model
+switch, which the product does not do on any base, so it was replaced (2026-12-07).
+
+The runner now keeps the CLI's own model and moves the provider's. The provider config names the
+model the conversation is bound to (read from its store, `runtime/model_selection`), so `--resume`
+always continues it whole, and the turn's relay route carries `model_as`, the model the turn asked
+for: every chat/completions and Messages request on that route is sent as that model. The provider
+answers as the model it ran, so rule 2 reads the truth off the answer and not off the config. Every
+Z Code turn rides the relay, a keyless one too, because the relay is what carries the switch. Proved
+on CLI 0.18.4 through the runner's own builder, relay and driver against a recording stand-in, one
+conversation (`sess_9e3b…`, chat/completions wire): turn 1 on `gpt-6.2-sol` sent 9 messages; turn
+2, switched to `claude-sonnet-5.5`, resumed the same session and sent 11 messages with
+`claude-sonnet-5.5` on the wire and served; turn 3, back on `gpt-6.2-sol`, resumed it again and sent
+13; turn 4 called `Write` and the file was on disk. The same on the Messages wire (`sess_4a6b…`):
+`claude-sonnet-5-5`, then `claude-opus-5-5` on the same session (1, then 3, then 5 messages), then
+back. No turn was told its conversation was lost.
+
+### Moved to Z Code 4.2.0 (CLI 0.18.4), 2026-12-07
+
+The vendor's CDN published 4.2.0 on 2026-12-07; the base moved to it the same day. Both `.deb`
+files were checked against the sha512 in their `latest.yml`, and the bundle is in the same place with
+the same source (`apps/zcode-cli/packages/cli/dist/zcode.cjs`). Re-measured through the runner's own
+code against a recording stand-in, on both wires:
+
+| What | Result on 0.18.4 |
+|---|---|
+| The provider config, its strict schema, and a malformed one | Accepted as written; a malformed one gives the same single line, now ending in ` (traceId: …)`, which the driver takes off the reason |
+| The tool list | The same 23 as 0.18.3 (ten offered, thirteen withheld), Glob and Grep only while Bash is withheld, and `--disallowed-tools` removes an `mcp__<server>__<tool>` too — **once the CLI's bundled plugins are off**. With them on (the default in 4.2.0), a turn was offered 21 more tools nobody configured: `mcp__node_repl__js`, a JavaScript REPL that runs code with the shell switched off, and the documents, pdf, presentations and spreadsheets viewers, which show into a desktop window a headless turn does not have; and three bundled skills sat beside the person's own. The runner writes `plugins.enabled: false` on every turn |
+| MCP, skills and `AGENTS.md` | A stdio, an SSE and a streamable-HTTP server each listed and each called (`ECHO:hi`); the person's skill and the `AGENTS.md` sentinel in the first request |
+| Continuity and the session store | `--resume` replays the history; an unknown id is `Error: Session not found` and exit 1; `session` (with `time_deleted`) and `session_entry` (`runtime/model_selection`) as before |
+| A subagent | The `Agent` tool now launches subagents in the background by default; the headless turn waited for the subagent and answered with its result, in the same turn |
+| What the CLI contacts besides the model | One `GET https://zcode.z.ai/api/v1/client/configs?app_version=…&platform=…` per run (no body, no key, no prompt, no workspace content; captured with a local resolver and listener). The answer can carry the vendor's own built-in provider list, which a runner turn never selects. With no network at all every turn ran normally |
+| A provider that refuses | The relay's words lead the turn's reason ("The model provider refused the request (status=401: …)") |
+
+Because the switch keeps the conversation, the catalog offers the chat/completions list every base
+of this shape offers, and the base is no longer in `_STILL_QUALIFYING`, which is for a base offering
+only the ids it has run. Its default is `claude-sonnet-5.5`, never GPT 5.4 (2026-12-05), and chosen
+by measurement: on 0.44.0-rc.2 the custom-harness skill, whose script must really run, ran 4 of 4 on
+Sonnet and 2 of 4 on `gpt-6.2-sol`, which read the script and answered with the line it would print
+(JiuwenSwarm: 4 of 4 and 0 of 4). The passthrough channels that refuse the Sol line with function
+tools grey it for this base, as they do for the other chat bases (measured 2026-12-07; the
+HarnessRouter API served `gpt-6.2-sol` and refused `gpt-6.1-sol`). Each provider column measures the list; a model a column cannot run goes to
+`_NOT_OFFERED` with its reason.

@@ -20,14 +20,20 @@ APP_PY = Path(__file__).resolve().parents[1] / "app.py"
 DEFAULTS = {
     "codex": "gpt-6.1-sol", "claude": "claude-sonnet-5.5", "hermes": "gpt-6.1-sol", "dsh": "deepseek-v4-pro",
     "opencode": "gpt-6.1-sol", "aider": "gpt-6.1-sol", "kimi": "kimi-k3", "minimax": "minimax-m3",
-    "grok": "grok-4.6", "openhands": "gpt-5.4", "cheetahclaws": "gpt-5.4", "agentzero": "gpt-6.1-sol",
-    "qwen": "qwen3.7-max", "cline": "gpt-5.4", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
+    "grok": "grok-4.6", "openhands": "claude-sonnet-5.5", "cheetahclaws": "claude-sonnet-5.5", "agentzero": "gpt-6.1-sol",
+    "qwen": "qwen3.7-max", "cline": "claude-sonnet-5.5", "pi": "gpt-6.1-sol", "gemini": "gemini-3.8-flash",
     "omp": "gpt-6.1-sol", "goose": "gpt-6.1-sol", "kilo": "gpt-6.1-sol", "mimo": "gpt-6.1-sol",
-    "jcode": "gpt-5.4", "opensquilla": "gpt-5.4", "nanobot": "gpt-5.4", "zeroclaw": "gpt-5.4",
-    "vibe": "gpt-5.4", "docker-agent": "gpt-5.4", "fast-agent": "gpt-5.4", "dcode": "gpt-6.1-sol",
+    "jcode": "claude-sonnet-5.5", "opensquilla": "claude-sonnet-5.5", "nanobot": "claude-sonnet-5.5", "zeroclaw": "claude-sonnet-5.5",
+    "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
+    # jiuwenswarm arrived after the 6.2 line, and its default is the newest Sol (never gpt-5.4):
+    # gpt-6.2-sol takes function tools on its chat route through a translating aggregator and the
+    # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
+    "jiuwenswarm": "claude-sonnet-5.5",
     "realtime": "gpt-realtime-2.1",
-    "vimax": "gpt-5.4",
+    "vimax": "claude-sonnet-5.5",
+    # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
+    "zcode": "claude-sonnet-5.5",
 }
 
 
@@ -69,8 +75,10 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
         if base in gw._STILL_QUALIFYING:
-            # offers only what it has run so far (roder: gpt-6.1-sol alone); the line is not offered
-            assert not ({ASTRA, SOL} & set(models)), base
+            # offers only what it has run so far (roder: gpt-6.1-sol alone); the line is not offered, but for the
+            # one its own column ran: vimax passed all five scenarios on gpt-6.2-sol (2026-12-08, Vercel)
+            ran = {SOL} if base == "vimax" else set()
+            assert {ASTRA, SOL} & set(models) == ran, base
             continue
         for m, pred in PRED.items():
             assert (m in models) == (pred in models), (base, m)
@@ -109,17 +117,27 @@ def test_vision_follows_the_predecessor():
     assert ASTRA not in gw._VISION_CAPABLE and "gpt-6-astra" not in gw._VISION_CAPABLE
 
 
+
 def test_a_connection_that_refuses_6_1_sol_for_a_base_refuses_6_2_sol_too():
     pairs = [k for k, refused in gw._CHANNEL_REFUSES.items() if "gpt-6.1-sol" in refused]
     assert len(pairs) >= 20
     for k, refused in gw._CHANNEL_REFUSES.items():
-        assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
+        if k[0] == "harnessrouter":
+            # 6.2's own measurement (2026-12-07): this one channel serves gpt-6.2-sol with function
+            # tools on chat completions and still refuses gpt-6.1-sol, so it is the one exception.
+            assert SOL not in refused, k
+        else:
+            assert ("gpt-6.1-sol" in refused) == (SOL in refused), k
         assert ("gpt-6-astra" in refused) == (ASTRA in refused), k
     assert gw._channel_refuses("tokenrouter", "vibe", SOL) and gw._channel_refuses("openai", "kimi", SOL)
     assert not gw._channel_refuses("openrouter", "kimi", SOL)              # the aggregator translates
     assert not gw._channel_refuses("openai", "openhands", SOL)             # litellm's Responses path
+    assert not gw._channel_refuses("harnessrouter", "kimi", SOL)            # measured served, 2026-12-07
+    assert gw._channel_refuses("harnessrouter", "kimi", "gpt-6.1-sol")     # and 6.1 still refused there
 
 
 def test_no_default_changed():
     assert {b: c["default"] for b, c in gw._MODEL_CATALOG.items()} == DEFAULTS
+    # the 6.2 line moved no default when it landed; zcode and jiuwenswarm (0.44.0) start on
+    # claude-sonnet-5.5, measured: gpt-6.2-sol skipped a skill's script it was told to run there
     assert not any(c["default"] in (ASTRA, SOL) for c in gw._MODEL_CATALOG.values())
