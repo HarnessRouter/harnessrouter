@@ -7,8 +7,8 @@ both had sound in some shots, and nothing the caller could say chose either. Wha
   entry is used when the caller says which it wants: an unmeasured one is skipped, never asked and hoped for;
   the provider is told only the state it does not give by itself, in the field measured for it (the relay's
   metadata.sound for Kling, Vercel's generateAudio for Seedance);
-  the estimate is for the clip that was asked for: Kling with sound is its own rate, Seedance without sound has none
-  because its charge could not be read;
+  the estimate is for the clip that was asked for: Kling with sound is its own rate, Seedance without sound costs what it costs with
+  (the two were charged the same);
   a chain that advances holds the next candidate to the same answer.
 """
 from __future__ import annotations
@@ -156,7 +156,9 @@ def test_the_estimate_is_for_the_clip_that_was_asked_for():
     assert media_plane.estimated_usd(KLING, {**FRAME, "audio": True}) == 0.84, "5 s at the measured 0.168 a second"
     assert media_plane.estimated_usd(SEEDANCE, dict(TEXT)) == media_plane.estimated_usd(SEEDANCE, {**TEXT, "audio": True})
     assert media_plane.estimated_usd(SEEDANCE, dict(TEXT)) == pytest.approx(0.410032)
-    assert media_plane.estimated_usd(SEEDANCE, {**TEXT, "audio": False}) is None, "its charge could not be read"
+    # Vercel charged the two measured clips the same, with sound and without (0.415481 each, read by generation id)
+    assert media_plane.estimated_usd(SEEDANCE, {**TEXT, "audio": False}) == pytest.approx(0.410032), "the same rate"
+    assert _cand("text_to_video", "bytedance/seedance-2.5")["sound"]["other_usd_per_second"] == SEEDANCE["usd_per_second"]
     assert media_plane.estimated_usd(KLING, {"audio": True}) is None, "no length, no price"
 
 
@@ -207,7 +209,7 @@ def _tool(monkeypatch, name: str, args: dict):
 
 
 @pytest.mark.parametrize("audio,from_text,from_frame", [
-    (None, 0.51254, 0.56), (True, 0.51254, 0.84), (False, None, 0.56)])
+    (None, 0.51254, 0.56), (True, 0.51254, 0.84), (False, 0.51254, 0.56)])
 def test_list_capabilities_answers_for_the_sound_it_was_asked_about(monkeypatch, audio, from_text, from_frame):
     args = {"seconds": 5, **({} if audio is None else {"audio": audio})}
     doc, _seen = _tool(monkeypatch, "list_capabilities", args)
