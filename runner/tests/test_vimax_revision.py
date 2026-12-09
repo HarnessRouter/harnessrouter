@@ -122,10 +122,11 @@ def tools(cwd, index, log, render_ok=True, plan_ok=True):
     """Stand-ins for ViMax's two tools that behave as its pipelines do: a file that is there is kept,
     one that is missing is written, and the render refuses to start without the plan's files."""
     wd = index.working_dir(SESSION)
+    known = vr.units(wd)                    # a scene whose folder was moved whole is planned again under its name
 
     def write_missing(names, take):
         made = []
-        for unit in vr.units(wd):
+        for unit in known:
             for rel in names:
                 if not (unit / rel).exists():
                     (unit / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -138,11 +139,14 @@ def tools(cwd, index, log, render_ok=True, plan_ok=True):
         if not plan_ok:
             return Result(vr.PLAN, False, "Narrative planning failed: the model timed out")
         made = write_missing(["storyboard.json", "camera_tree.json", "shots/0/shot_description.json"], "take 2")
+        if (wd / "idea2video" / "story.txt").is_file() and not (wd / "idea2video" / "script.json").exists():
+            (wd / "idea2video" / "script.json").write_text("take 2", encoding="utf-8")
+            made.append("idea2video/script.json")
         return Result(vr.PLAN, True, json.dumps({"generated": made}), {"generated": made})
 
     async def render(args, runtime=None):
         log.append(("render", dict(args)))
-        missing = [u.name for u in vr.units(wd) if not (u / "shots" / "0" / "shot_description.json").exists()
+        missing = [u.name for u in known if not (u / "shots" / "0" / "shot_description.json").exists()
                    or not (u / "camera_tree.json").exists()]
         if missing:
             return Result(vr.RENDER, False, "Dependency missing: " + ", ".join(missing), {"error_type": "dependency_missing"})
@@ -277,7 +281,7 @@ def test_a_revised_scene_is_rendered_again_and_the_rest_of_the_film_is_kept(tmp_
     assert said == got.metadata and said["render_completed"] is True
     assert said["made_again"] == ["shot_descriptions", "camera_tree", "frames", "clips", "final_video"]
     assert said["revised_units"] == ["idea2video/scene_1"] and said["earlier_film"] == f"films/{SESSION}/earlier-1/final_video.mp4"
-    assert "portraits" in said["kept_from_before"]
+    assert "portraits" in said["kept_from_before"] and "made_again" in said["kept_from_before"]
     # the marks are cleared, so the next render is ViMax's own again
     assert not any(index.get(SESSION)["stale"].values())
     log.clear()
@@ -323,6 +327,38 @@ def test_a_revision_above_the_scenes_reaches_every_scene(tmp_path):
         assert text(wd / "idea2video" / scene / "storyboard.json") == "take 2"
         assert text(wd / vr.KEPT / "1" / "idea2video" / scene / "storyboard.json") == "take 1"
     assert text(wd / "idea2video" / "script.json") == "take 1"          # the revised file itself is ViMax's to have written
+    # every scene's folder went whole: nothing of the old scenes is left where ViMax's check would count it
+    assert not (wd / "idea2video" / "scene_0" / "shots" / "0" / "new_camera_0.png").exists()
+    assert (wd / vr.KEPT / "1" / "idea2video" / "scene_0" / "shots" / "0" / "new_camera_0.png").is_file()
+
+
+def test_a_revised_story_has_the_script_made_again_or_the_change_never_reaches_the_film(tmp_path):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=2)
+    (wd / "idea2video" / "scene_1" / "characters.json").write_text("take 1", encoding="utf-8")
+    (wd / "idea2video" / "story.txt").write_text("the same, at night", encoding="utf-8")
+    # ViMax's own marks for a revised story: the storyboard and what follows, and not the script
+    index.revise("idea2video/story.txt", ["storyboard", *STORYBOARD])
+    got = call(tools(tmp_path, index, log), session_id=SESSION, force=True)
+    assert got.ok and [name for name, _ in log] == ["plan", "render"]
+    assert got.metadata["made_again"] == ["script", "storyboard", "shot_descriptions", "camera_tree", "frames", "clips", "final_video"]
+    assert text(wd / "idea2video" / "script.json") == "take 2" and text(wd / vr.KEPT / "1" / "idea2video" / "script.json") == "take 1"
+    assert text(wd / "idea2video" / "story.txt") == "the same, at night"
+    for rel in ("characters.json", "character_portraits/0_Boat/front.png"):
+        assert text(wd / "idea2video" / rel) == "take 1", rel
+    assert (wd / vr.KEPT / "1" / "idea2video" / "scene_1" / "characters.json").is_file()      # the folder, whole
+    assert text(wd / "idea2video" / "scene_1" / "storyboard.json") == "take 2"
+    assert text(wd / "idea2video" / vr.FILM) == "film take 2"
+    assert text(tmp_path / "films" / SESSION / "earlier-1" / vr.FILM) == "film take 1"
+
+
+def test_a_revised_script_is_not_made_again_from_the_story(tmp_path):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=1)
+    (wd / "idea2video" / "script.json").write_text("revised", encoding="utf-8")
+    index.revise("idea2video/script.json", ["storyboard", *STORYBOARD])
+    got = call(tools(tmp_path, index, log), session_id=SESSION)
+    assert got.ok and "script" not in got.metadata["made_again"] and text(wd / "idea2video" / "script.json") == "revised"
 
 
 # ── what goes wrong ───────────────────────────────────────────────────────────────────────────
@@ -405,7 +441,9 @@ def test_vimaxs_own_marks_and_log_are_what_this_reads(tmp_path):
     # every kind ViMax's table can mark is one this module has files for, or one above the units
     marked = {k for t in ("a/storyboard.json", "a/shots/0/shot_description.json", "a/camera_tree.json", "script.json",
                           "story.txt", "characters.json", "anything") for k in _stale_keys_for_revision(t)}
-    assert marked == set(vr.PLANNED) | set(vr.RENDERED)
+    # "script" is this module's own addition for a revised story: ViMax's table never marks it
+    assert marked == (set(vr.PLANNED) | set(vr.RENDERED)) - {"script"}
+    assert "script" not in _stale_keys_for_revision("idea2video/story.txt")
     index = SessionIndex(tmp_path)
     session = index.create(idea="a red paper boat")
     sid = session["session_id"]

@@ -41,7 +41,9 @@ instance serves. The system prompt says so.
   (`runner/vimax_revision.py`): the stale files are moved aside, the plan is completed for the same
   session, and the render makes again what is missing. Which parts are made again follows from
   which file was revised, by ViMax's own table; a revision inside one scene reaches that scene and
-  the joined film, and the story, the script, the characters and their portraits are kept. The film
+  the joined film, and the story, the script, the characters and their portraits are kept. One
+  addition to that table: a revised story has the script written again from it, since ViMax's
+  table leaves the script as it was and the film then comes out without the change. The film
   from before the change stays with the person as `films/<session>/earlier-<n>/final_video.mp4`.
   A change is paid for like a render: the same estimate at the end of the turn, the same ceilings.
   Not offered: another take of the same plan with nothing revised (`force` alone renders nothing and

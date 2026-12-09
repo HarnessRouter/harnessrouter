@@ -24,7 +24,13 @@ This module is put around ViMax's render tool (`connect`) and does what the mark
   the film that was superseded is copied to `films/<session>/earlier-<n>/`, so the person has both.
 
 What decides WHAT is made again is ViMax's own table (which revision makes which kinds stale) and the
-file the model chose to revise. Nothing here chooses. `force` on its own, with nothing stale, renders
+file the model chose to revise. Nothing here chooses, with one addition to the table: a revised STORY
+makes the script stale too. ViMax's table leaves the script as it was, and the storyboard is written
+from the script, so the film came out again without the change (measured 2026-12-09: the story
+revised to night, the new film in daylight). The pipeline writes the script from the story
+(write_script_based_on_story), which is the dependency followed here. And when the story, the script
+or the characters were revised, every scene's folder is moved whole: the script decides how many
+scenes there are. `force` on its own, with nothing stale, renders
 nothing and is answered with the reason: a render that changes nothing in the plan would be paid for
 to get another take of the same thing, and a revision of the shot's description says what the take
 should change (our call, 2026-12-09).
@@ -49,7 +55,10 @@ FILM = "final_video.mp4"
 OUT = "films"                           # vimax_products.OUT
 MODES = ("idea2video", "script2video")
 # The kinds ViMax's planning writes (its render refuses to start without them) and the kinds its render writes.
-PLANNED = ("storyboard", "shot_descriptions", "camera_tree")
+PLANNED = ("script", "storyboard", "shot_descriptions", "camera_tree")
+# The files of an idea's film that every scene is derived from (Idea2VideoPipeline: the story, the
+# characters taken from it, the script written from it).
+ABOVE_THE_SCENES = ("story.txt", "script.json", "characters.json")
 RENDERED = ("frames", "clips", "final_video")
 NOTHING_CHANGED = ("Nothing in this film's plan was changed since it was rendered, so there is nothing to render "
                    "again and nothing was paid for. To change the film, revise the part of its plan that should "
@@ -166,6 +175,19 @@ def supersede(cwd: pathlib.Path, working_dir: pathlib.Path, stale: list[str], ta
     moved: dict[str, int] = {}
     earlier = ""
     picked: list[tuple[str, pathlib.Path]] = [(kind, p) for unit in reached for kind in stale for p in files_of(unit, kind)]
+    idea = working_dir / "idea2video"
+    if "storyboard" in stale and any(pathlib.PurePosixPath(t).name in ABOVE_THE_SCENES for t in targets):
+        # The script is what the scenes are cut from. A revised story leaves ViMax's script as it was
+        # (its table marks the storyboard stale and not the script, and the storyboard is written
+        # from the script), so the script is made again from the story. And a script made again, or
+        # revised, can have another number of scenes: every scene's folder goes whole, since a folder
+        # left from a scene that is no longer in the script stops ViMax's render at its check.
+        if any(pathlib.PurePosixPath(t).name == "story.txt" for t in targets) and (idea / "script.json").is_file():
+            picked.append(("script", idea / "script.json"))
+        scenes = [u for u in reached if u.parent == idea]
+        picked = [(kind, p) for kind, p in picked if not any(s in p.parents for s in scenes)]
+        # a scene's folder is one move that takes every stale kind it holds
+        picked += [("+".join(k for k in stale if files_of(s, k)) or "storyboard", s) for s in scenes]
     if "final_video" in stale:
         # the film joined from the units: an idea's film is above its scenes, a script's is its unit's own
         picked += [("final_video", working_dir / mode / FILM) for mode in MODES
@@ -186,7 +208,8 @@ def supersede(cwd: pathlib.Path, working_dir: pathlib.Path, stale: list[str], ta
             shutil.move(str(path), str(dst))
         except OSError:
             continue
-        moved[kind] = moved.get(kind, 0) + 1
+        for k in kind.split("+"):
+            moved[k] = moved.get(k, 0) + 1
     return {"kept_in": kept.relative_to(cwd).as_posix() if moved else "", "moved": moved, "earlier_film": earlier,
             "units": [u.relative_to(working_dir).as_posix() for u in reached]}
 
@@ -269,7 +292,7 @@ def connect(registry, index, result_type, cwd) -> bool:
         payload = dict(getattr(result, "metadata", None) or {})
         payload["made_again"] = [k for k in (*PLANNED, *RENDERED) if k in done["moved"]]
         payload["revised_units"] = done["units"]
-        payload["kept_from_before"] = "everything else in the session's folder: the story, the script, the characters and their portraits"
+        payload["kept_from_before"] = "everything of the film that made_again does not name; the characters' portraits are never made again"
         if done["earlier_film"]:
             payload["earlier_film"] = done["earlier_film"]
         return result_type(RENDER, True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
