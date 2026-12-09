@@ -1724,3 +1724,19 @@ def test_a_git_import_of_a_tag_or_of_a_repository_with_no_commit(store, tmp_path
     local_git.steps.clear()
     assert local_git("henv_gunborn", "file://" + str(unborn))["written"] == 0
     assert not any("checkout" in c for c in local_git.steps)
+
+
+def test_a_symlinked_parent_directory_cannot_carry_a_write_out_of_the_source(store, tmp_path):
+    # The temporary name is opened O_EXCL, which protects the final name only; the PARENT is confined by _safe_rel, which
+    # resolves every component (a planted `link -> /elsewhere` directory included) and refuses a path that leaves the
+    # source, before write_file makes its temporary file (the security review of #867, 2026-12-09).
+    env_id = "henv_symparent"
+    E.write_file(env_id, "seed.txt", b"seed")
+    src = E.source_dir(env_id)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    os.symlink(outside, src / "link")
+    with pytest.raises(HTTPException) as e:
+        E.write_file(env_id, "link/x.txt", b"escape")
+    assert e.value.status_code == 400 and "escapes" in str(e.value.detail)
+    assert list(outside.iterdir()) == []
