@@ -212,12 +212,15 @@ for an idea is 3 to 5 shots.
 ## Known limits
 
 - **A cut is visible between shots.** ViMax draws a first frame for each shot on its own, and
-  each clip starts from its own first frame. In the measured film a boat changes shape and place
-  at the cut.
-- **The measured films have no sound.** They were asked for as silent films, and rendered before
-  the driver said anything about sound. A film with `VIMAX_SOUND` on has not been rendered:
-  single clips with sound were (see [Video models](video-models.md)), a film joined from them
-  was not.
+  each clip starts from its own first frame, so the video model does not know how the clip before
+  it ended. In one measured film a boat changes shape and place at the cut. In another the picture
+  matches and the motion does not: the water is rippled to the end of the first shot and calm from
+  the start of the second. This is how ViMax makes a film, and the driver does not change it.
+- **A change to a film reaches what the model revises and what the session holds, nothing else.**
+  ViMax's revision rewrites the one file it is pointed at. A film whose storyboard was revised to
+  night has a story and a script that still say daylight (measured 2026-12-09), and a later change
+  that has the script written again starts from those. See
+  "Changing a finished film" under [Connections](#connections) for what the driver adds.
 - ViMax draws three portraits for everything it takes for a character, objects included: 9 of
   the 15 pictures of the measured film.
 - A render is one tool call of ViMax's loop, and the two measured films' turns took 531 and 328
@@ -243,14 +246,14 @@ The driver's own tests import ViMax, so they run with the base's venv:
 
 ```sh
 /data/agent-tools/vimax-venv/bin/python -m pytest runner/tests/test_vimax_driver.py \
-  runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py
+  runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py   runner/tests/test_vimax_revision.py
 ```
 
 The relay and route tests import the runner and run on Linux only. `test_vimax_tools.py` runs
 its MCP client against a real local HTTP server, in both forms a server answers in (JSON and
 SSE). None of these needs a provider credential or pays for anything.
 
-Measured on a self-hosted instance (2026-12-02, 2026-12-03 and 2026-12-06):
+Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 
 - Text turns: the instructions reach ViMax's prompt, usage is reported, and a second turn
   remembers the first.
@@ -265,27 +268,53 @@ Measured on a self-hosted instance (2026-12-02, 2026-12-03 and 2026-12-06):
   a clip and a picture each open beside the conversation and play or show there, and each
   downloads. The instance's stores held 15 records of a render and none of an upload: the frame
   ViMax saved again was passed on as the media server's own.
+- A film with sound (2026-12-06, `VIMAX_SOUND=1` among the setup's own environment variables):
+  both clips were asked for with `audio: true` and came with a sound track, from `kling-v3`
+  started from a first frame, and the joined film kept it (10.04 seconds of picture, 10.11 of
+  AAC sound). ViMax wrote the sound into each clip's prompt itself. Listened to: water and light
+  rain in both shots, no jump in the sound at the cut.
+- A finished film changed in a later turn of the same chat (2026-12-09), four runs of the same
+  four messages on a film of one shot: the film, a question about it, "the same shot at night",
+  and the shot list as a text file.
+  - Before the driver's part: the model revised the storyboard and rendered; ViMax answered
+    completed in 18 seconds, asked for no picture and no clip, and every film kept its digest.
+  - With the stale files moved aside: 2 pictures and 1 clip made again, the portraits kept, an
+    estimate of 0.64 USD against 0.98 for the first film, the new film and the one before it both
+    handed back. The model had revised the story, the script was not written again, and the film
+    was still in daylight.
+  - With the script written again from a revised story: the same, and still daylight, since the
+    session's requirement said "Daylight."
+  - With the session's requirement and style shown after a revision: the model revised the
+    storyboard, stored a corrected requirement with one more call to the planning tool (which
+    made nothing), and rendered. The film is the same shot at night under one street lamp, and
+    the shot list written in the next turn is the night's.
+  - Not seen together in one run: a revised story, the script written again from it, and a
+    corrected requirement.
+- The support matrix's five scenarios on one provider, 72 models run and 68 passing
+  (docs/support-matrix-notes.md).
 - Before that film, five console turns stopped part way, and each cause is fixed here or in the
   media server's catalogue: the rows ViMax's redirected output swallowed, the account's count,
   the size of the pictures in one model request, and image models that were sent one input
   picture where three were asked for.
 - The UHP conformance suite, class `full`, with the fixture memory provider: 110 pass, 0 fail,
   1 skip. The skip is ME-11, which needs a memory provider that declares `holds`. The 110
-  include a change to the suite's P-02 and P-05 that is proposed separately; on the released
-  suite P-02 fails on this base, because a ViMax harness holds the media server's entry from the
-  moment it is made.
+  were run with a change to the suite's P-02 and P-05 that has since landed on main; on the
+  suite before it P-02 fails on this base, because a ViMax harness holds the media server's entry
+  from the moment it is made. The suite has not been run again on main since.
 
 ## What is not measured yet
 
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
-- A live provider column of the support matrix, the family tour and the benchmark dimension.
+- A second provider column of the support matrix, the family tour and the benchmark dimension.
+- A change to a film of more than one scene, a change to its characters, and a render after a
+  revision that failed part way and was asked for again. Covered by tests with stand-ins for
+  ViMax's pipelines, not run on them.
 - `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
   fewer clips than the cap.
 - A film of more than two shots, and what its pictures and model calls cost.
-- A film with sound (`VIMAX_SOUND`): that every clip comes with a sound track and that the
-  joined film keeps them. Covered by tests as far as what is asked of the media server.
-- Which video model served the measured films' clips. The trace does not record it.
+- Which video model served the clips of the films measured before 2026-12-06. Since then the
+  trace records it with each request.
 - A film on an instance whose one provider's image-to-video model takes its first frame as a
   link and which has no public address ([Video models](video-models.md)): by the catalogue such
   an instance draws every picture and has no model for a clip. Not run.
