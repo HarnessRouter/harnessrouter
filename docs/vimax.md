@@ -34,6 +34,19 @@ instance serves. The system prompt says so.
 - **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
   provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them
   runs the conversation and the planning; the pictures and clips are the media server's choice.
+- **Changing a finished film.** The person asks for a change; the model revises the part of the
+  film's plan that should change (ViMax's planning tool, with a revision target) and renders.
+  ViMax marks what the revision makes stale and its own render does not look at the marks: it
+  answers "completed" with the film that was there. The driver does what the marks say
+  (`runner/vimax_revision.py`): the stale files are moved aside, the plan is completed for the same
+  session, and the render makes again what is missing. Which parts are made again follows from
+  which file was revised, by ViMax's own table; a revision inside one scene reaches that scene and
+  the joined film, and the story, the script, the characters and their portraits are kept. The film
+  from before the change stays with the person as `films/<session>/earlier-<n>/final_video.mp4`.
+  A change is paid for like a render: the same estimate at the end of the turn, the same ceilings.
+  Not offered: another take of the same plan with nothing revised (`force` alone renders nothing and
+  says so), and new portraits after a change to the characters (ViMax marks nothing for them). The
+  files moved aside stay in the session's folder (`.superseded/`) and are not removed.
 - **`write_file`** is the base's addition for text files (ViMax writes JSON only). It does not write
   under `.working_dir/`, `.vimax/` or `.harness/`: a file there is not shown to the person.
 - **Pictures and clips** go through the gateway's media server. The driver replaces ViMax's two generator
