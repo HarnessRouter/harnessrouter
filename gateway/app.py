@@ -11009,8 +11009,8 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # tools on a common connection, and gpt-5.5 does not. Measured on this base 2026-12-09, on Vercel and
 # on TokenRouter: a skill loaded, a skill's script run and a command run, each a function tool over
 # chat/completions. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default anywhere
-# (Richard, 2026-12-05). The films and the follow-up turns measured so far were made on gpt-5.4; on
-# gpt-5.5 a film is not measured. Its first
+# (Richard, 2026-12-05). One film and its follow-up turns are measured on gpt-5.5 (2026-12-09), the
+# earlier ones on gpt-5.4. Its first
 # default, gpt-6.1-sol, was never measured and failed its first live turn
 # (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
 # "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',

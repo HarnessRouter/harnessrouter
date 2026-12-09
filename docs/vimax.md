@@ -31,9 +31,9 @@ instance serves. The system prompt says so.
   planning pipelines inside its tools call the model too.
 - **The default model is `gpt-5.5`**, ViMax's own default and the model its prompts were written
   on (our call: the other bases that speak chat completions default to `claude-sonnet-5.5`). Any
-  of the models below can be chosen instead. The films and follow-up turns measured below were
-  made on `gpt-5.4`, the default until 2026-12-09; on `gpt-5.5` the support matrix's five
-  scenarios, skills and `run_command` are measured, on two providers, and a film is not.
+  of the models below can be chosen instead. Measured on `gpt-5.5`: the support matrix's five
+  scenarios, skills and `run_command` on two providers, and one film with its follow-up turns.
+  The other films and follow-up turns below were made on `gpt-5.4`, the default until 2026-12-09.
   `gpt-6.1-sol` refused ViMax's request on the provider the first live runs used (400,
   `'reasoning_effort' does not support 'none'`).
 - **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
@@ -313,8 +313,11 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     storyboard, stored a corrected requirement with one more call to the planning tool (which
     made nothing), and rendered. The film is the same shot at night under one street lamp, and
     the shot list written in the next turn is the night's.
-  - Not seen together in one run: a revised story, the script written again from it, and a
-    corrected requirement.
+  - The same four messages on `gpt-5.5` (the fifth run): the model revised the story, stored a
+    corrected requirement, and rendered with `force`, in that order. The script was written again
+    from the story, 2 pictures and 1 clip were made again, the portraits were kept, and the film
+    is the same shot at night under one street lamp. The estimates were 1.01 USD for the first
+    film and 0.63 for the change. It called no skill and no command in any of the four turns.
 - The support matrix's five scenarios on one provider, 72 models run and 68 passing
   (docs/support-matrix-notes.md).
 - Before that film, five console turns stopped part way, and each cause is fixed here or in the
@@ -341,8 +344,8 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 ## What is not measured yet
 
 - An environment on a live instance: its packages reached by a command. Covered by tests.
-- A film planned and rendered on `gpt-5.5`. Asked for a plan without being told which of ViMax's
-  two workflows to use, it asked the person which one, and the turn ended there.
+- A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
+  `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
