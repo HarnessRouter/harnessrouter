@@ -6334,8 +6334,11 @@ then stopped; the write_file fault was fixed before the last run.
 
 - **No prompt cache reads on Claude.** All twelve Claude models read nothing from cache across
   their five turns (28,000 to 41,000 input tokens a pair, every call at full price). Every GPT and
-  Grok model and most of the others read from cache. Not looked into yet: whether ViMax's request
-  carries a cache marker for a Claude model.
+  Grok model and most of the others read from cache. The cause, found 2026-12-09: ViMax drives
+  every model through OpenAI chat and sets no cache breakpoint, and its route did not ask the
+  relay for the two it sets for the other chat bases (vibe, docker-agent, fast-agent). It asks
+  now (`vimax_backend.RELAY_FLAGS`). The twelve rows were measured before that and are not
+  measured again yet.
 - **A later turn does not see the earlier tool calls.** ViMax's saved conversation holds the
   person's messages and its answers as text, not the calls in between. A model asked later about a
   file it wrote sees its own "DONE" and no call. It did not fail a scenario here; it matters for a

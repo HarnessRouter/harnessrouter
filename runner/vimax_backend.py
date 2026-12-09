@@ -53,6 +53,14 @@ _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let
 # checkpoint. What of a film is for the person is copied out to `films/` by the driver
 # (vimax_products.py), and that is what a turn hands back.
 OWN_FILES = [".working_dir/", ".vimax/"]
+# What the turn's relay route is asked to do (server._hermes_relay_route).
+#   stream_usage: the planning pipelines inside ViMax's tools call the model through a client of their own, and a
+#     streamed call of theirs would otherwise carry no usage to count.
+#   chat_cache: ViMax drives every model through OpenAI chat and sets no cache breakpoint, so a Claude model read
+#     nothing from cache on any of its twelve rows of the support matrix and each call of a turn paid for its whole
+#     prompt. The relay sets the two breakpoints it sets for the other chat bases, for a Claude id only and only
+#     where the upstream was measured to read them back.
+RELAY_FLAGS = {"stream_usage": True, "chat_cache": True}
 _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "VIMAX_VIDEO_API_KEY",
             "VIMAX_EMBEDDING_API_KEY", "VIMAX_RERANKER_API_KEY")
 

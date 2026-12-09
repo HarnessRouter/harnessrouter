@@ -356,6 +356,13 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 
 ## What is not measured yet
 
+- Prompt-cache reads on a Claude model. ViMax sets no cache breakpoint of its own, and on the
+  support matrix's twelve Claude rows nothing was read from cache. The base's route now asks the
+  relay for the breakpoints it sets for the other chat bases, on the two upstreams measured to
+  read them back. Covered by a test; a live turn has not been read since.
+- Whether a command can read the runner's internal key file. A command sees the file's path among
+  its variables. By the code the file and its folder are root's alone and a command runs as the
+  session's own user.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the

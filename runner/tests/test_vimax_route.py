@@ -70,7 +70,7 @@ def test_the_placeholder_reaches_the_provider_with_the_key_and_the_usage_is_the_
         env: dict = {}
         auth = rs.Auth(api_key=KEY, base_url=f"http://127.0.0.1:{srv.server_address[1]}/v1")
         cmd = vb.build("openai-api", auth, "asked-model", "a film", str(tmp_path), env,
-                       relay=lambda base, key: rs._hermes_relay_route(base, key, stream_usage=True),
+                       relay=lambda base, key: rs._hermes_relay_route(base, key, **vb.RELAY_FLAGS),
                        driver_cmd=rs._driver_cmd)
         assert cmd == [vb.PYTHON, vb.DRIVER]
         assert KEY not in json.dumps(env)
@@ -88,6 +88,54 @@ def test_the_placeholder_reaches_the_provider_with_the_key_and_the_usage_is_the_
     usage = rs._relay_usage(env)
     assert usage.get("input_tokens") == 11 and usage.get("output_tokens") == 4
     assert rs._relay_served_model(env) == "served-model"
+
+
+def test_a_claude_model_is_sent_the_cache_breakpoints_and_no_other_model_is(tmp_path, monkeypatch):
+    """ViMax's client sets no cache breakpoint. The route asks the relay for them (RELAY_FLAGS), and the runner hands
+    the turn that route: a Claude request leaves with one on its system message and one on its last message, and
+    another model's leaves as ViMax wrote it."""
+    import inspect
+    assert vb.RELAY_FLAGS == {"stream_usage": True, "chat_cache": True}
+    assert "_hermes_relay_route(base, key, **vimax_backend.RELAY_FLAGS)" in inspect.getsource(rs)
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers.get("content-length") or 0))))
+            raw = json.dumps({"model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+                              "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(rs, "_CHAT_CACHE_HOSTS", frozenset({"127.0.0.1"}))      # the test upstream reads them back
+    messages = [{"role": "system", "content": "You make films."}, {"role": "user", "content": "a film"}]
+    try:
+        for model in ("claude-sonnet-5.5", "gpt-5.5"):
+            env: dict = {}
+            auth = rs.Auth(api_key=KEY, base_url=f"http://127.0.0.1:{srv.server_address[1]}/v1")
+            vb.build("openai-api", auth, model, "a film", str(tmp_path), env,
+                     relay=lambda base, key: rs._hermes_relay_route(base, key, **vb.RELAY_FLAGS), driver_cmd=rs._driver_cmd)
+            req = urllib.request.Request(env["VIMAX_LLM_BASE_URL"] + "/chat/completions", method="POST",
+                                         data=json.dumps({"model": model, "messages": messages}).encode(),
+                                         headers={"authorization": f"Bearer {env['VIMAX_LLM_API_KEY']}", "content-type": "application/json"})
+            urllib.request.urlopen(req, timeout=20).read()
+    finally:
+        srv.shutdown()
+    claude, other = seen
+
+    def marks(body):
+        return [m["role"] for m in body["messages"] if isinstance(m["content"], list)
+                and any(isinstance(p, dict) and p.get("cache_control") for p in m["content"])]
+    assert marks(claude) == ["system", "user"]
+    assert marks(other) == [] and [m["role"] for m in other["messages"]] == ["system", "user"]
 
 
 def test_a_turn_that_takes_a_question_is_told_so_and_ends_at_the_question(tmp_path):

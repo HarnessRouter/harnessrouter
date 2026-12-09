@@ -20347,11 +20347,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             # the environment's section when the turn has an environment and run_command, the one tool
             # that reaches it (_realtime_doc: this base's shell is the Realtime base's, vimax_skills.py).
             # The turn's environment is in `env` already (apply_env above), which a command inherits.
-            # stream_usage: the planning pipelines inside ViMax's tools call the model through a client
-            # of their own, and a streamed call of theirs would otherwise carry no usage to count.
             _git_exclude(cwd, vimax_backend.OWN_FILES, "ViMax's own working tree and state, never the task's output")
             cmd = vimax_backend.build(req.provider, auth, model, req.prompt, cwd, env,
-                                      relay=lambda base, key: _hermes_relay_route(base, key, stream_usage=True),
+                                      relay=lambda base, key: _hermes_relay_route(base, key, **vimax_backend.RELAY_FLAGS),
                                       driver_cmd=_driver_cmd,
                                       resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                       tools_disabled=req.tools_disabled,
