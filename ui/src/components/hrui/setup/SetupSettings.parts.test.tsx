@@ -382,6 +382,9 @@ describe('tools a base also has beside an MCP server', () => {
     await jwSettings(jw([{ id: 'mcp_1', name: 'docs', url: 'https://docs.example/mcp', enabled: true }]));
     expect(note()?.textContent).toContain('With an MCP server attached, JiuwenSwarm also has 7 tools of its own that can’t be switched off here');
     expect(note()?.querySelector('.mono')?.textContent).toBe(SEVEN.join(', '));
+    // only what the agent is actually told: never to ask a question (nothing tells it not to start subagents)
+    expect(note()?.textContent).toContain('It’s told never to ask you a question, and a task that stops to ask one ends with that reason.');
+    expect(note()?.textContent).not.toContain('not to use them');
   });
   test('with no MCP server, nothing is said', async () => {
     await jwSettings(jw([]));

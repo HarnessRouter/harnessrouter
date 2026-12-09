@@ -556,7 +556,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             <p className="set-help" data-testid="also-with-mcp">
               With an MCP server attached, {srv?.label || 'this agent'} also has {alsoWithMcp.length} tools of its own that
               can’t be switched off here: <span className="mono">{alsoWithMcp.map((x) => x.name).join(', ')}</span>. It’s
-              told not to use them, and a task that stops to ask you a question ends with that reason.
+              told never to ask you a question, and a task that stops to ask one ends with that reason.
             </p>
           ) : null}
           <div className="cap-list">
