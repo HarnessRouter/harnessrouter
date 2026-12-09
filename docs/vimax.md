@@ -325,10 +325,12 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   the size of the pictures in one model request, and image models that were sent one input
   picture where three were asked for.
 - The UHP conformance suite, class `full`, with the fixture memory provider: 110 pass, 0 fail,
-  1 skip. The skip is ME-11, which needs a memory provider that declares `holds`. The 110
-  were run with a change to the suite's P-02 and P-05 that has since landed on main; on the
-  suite before it P-02 fails on this base, because a ViMax harness holds the media server's entry
-  from the moment it is made. The suite has not been run again on main since.
+  1 skip, run twice. The skip is ME-11, which needs a memory provider that declares `holds`.
+  - 2026-12-03, on `gpt-5.4`, with another base installed beside this one: the base then refused
+    an environment, and the suite read EN-07's on the other base.
+  - 2026-12-09, on `gpt-5.5`, with this base alone and the suite as main has it: EN-07 is this
+    base's own answer. The agent read the file at the environment's mount and its write there
+    was refused.
 
 - Skills and `run_command` (2026-12-09), on `gpt-5.5`, on two providers one after the other, the
   same three turns on each:
@@ -341,9 +343,19 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     inside the command and succeeded from the container outside it; no name was the driver's key,
     its job or the instance's key, and none had a credential's shape.
 
+- An environment (2026-12-09), on `gpt-5.5`: built on the instance with one script and one declared
+  pip package, and named by a harness on this base.
+  - The instructions carried its section: asked for the project's command, the answer was the
+    environment's entry line.
+  - A command ran the project's script on the environment's package (the line only that prints),
+    with `PROJECT_ROOT` at the mount. Its write into the environment failed, and it could not
+    reach the network.
+  - The same command on a harness without the environment found neither the script nor the mount.
+  - Asked in one command to run the script and to write into the project, the model declined the
+    whole command: its instructions say the project is read-only.
+
 ## What is not measured yet
 
-- An environment on a live instance: its packages reached by a command. Covered by tests.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
