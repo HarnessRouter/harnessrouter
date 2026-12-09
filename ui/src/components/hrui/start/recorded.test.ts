@@ -50,6 +50,33 @@ describe('a recorded first run', () => {
     }
     expect(n).toBe(DEMOS.length);
   });
+  test('a demo recorded again plays the run on its current pair; its older run stays, for the setups saved from it', async () => {
+    const pair = { base: DEMOS[0].base, model: DEMOS[0].model };
+    const old = { ...RUN, ranAt: 100, base: 'hermes', model: 'gpt-5.4' };
+    const now = { ...RUN, ranAt: 200, ...pair };
+    const later = { ...RUN, ranAt: 300, ...pair };
+    // the run on the demo's pair, whatever order the runs are kept in, and the newest of those
+    expect(await loadRecording(0, [old, now])).toBe(now);
+    expect(await loadRecording(0, [now, old])).toBe(now);
+    expect(await loadRecording(0, [old, now, later])).toBe(later);
+    // a newer run on another pair is not the one it plays
+    expect(await loadRecording(0, [now, { ...old, ranAt: 999 }])).toBe(now);
+    // with none on its pair, its newest run (which start/build.ts then does not save, as the pair differs)
+    expect(await loadRecording(0, [old, { ...old, ranAt: 150 }])).toMatchObject({ ranAt: 150 });
+    // a setup saved from the older run still finds it by the run it names
+    expect(runOfMark(recordedMark(old), [old, now])).toBe(old);
+  });
+  test('Product images plays its run on Hermes and gpt-6.1-sol, and setups saved from its gpt-5.4 run keep theirs', async () => {
+    expect({ base: DEMOS[0].base, model: DEMOS[0].model }).toEqual({ base: 'hermes', model: 'gpt-6.1-sol' });
+    const r = await loadRecording(0);
+    expect(r).toMatchObject({ demo: 0, base: 'hermes', model: 'gpt-6.1-sol', status: 'completed' });
+    expect(r?.files.length).toBeGreaterThan(0);
+    // the run it was first recorded as, 2026-10-18, kept byte for byte: the setups saved from it name it
+    const { RECORDED } = await import('./recorded');
+    const first = runOfMark('demo:0@1792378362430', RECORDED);
+    expect(first).toMatchObject({ demo: 0, base: 'hermes', model: 'gpt-5.4', durMs: 105166 });
+    expect(first).not.toBe(r);
+  });
   test('the harness: what the recording ran on, its own skills saved under fresh ids, its request, without the hosted image tools', () => {
     const c = templateOf(0, RUN, 'Hermes');
     expect(c).toMatchObject({ name: 'Product images', instructions: DEMOS[0].instr, exampleTask: RUN.request, base: 'hermes', baseName: 'Hermes', model: 'gpt-5.4' });

@@ -99,14 +99,17 @@ describe('KeyStep', () => {
   it('opens at the name row with the next free name and Create, even when the workspace has a key', async () => {
     await show([OLD, { id: 'k.p', name: 'photo-edit', tail: 'aaaa' }]);
     expect(el.querySelector('.hx-t b')?.textContent).toBe(KEY_TITLE);
-    expect(KEY_TITLE).toBe('Create an API key');
+    // the title says where the key goes, and the line under it what to look for there (ported from the hosted
+    // console, PR #421; every prompt asks for the key in a secure prompt of its own: prompts.ts KEY_STEP)
+    expect(KEY_TITLE).toBe('Create an API key and paste it into your coding agent');
+    expect(el.querySelector('.kb-tip')?.textContent).toBe('Your coding agent opens a secure prompt. Paste your API key there.');
     expect(input()?.value).toBe('photo-edit-2');
     expect(input()?.placeholder).toBe('Key name, e.g. production');
     expect(button('Create')).not.toBeNull();
     expect(el.querySelector('li')?.className).toBe('hx-s next');
     expect(el.querySelector('.hx-d .keyrow input')).not.toBeNull();
-    // no lead or warning paragraph, and nothing of a key made before
-    expect(el.querySelector('p, .keywarn, h4')).toBeNull();
+    // one line on where the key goes, and no other lead or warning; nothing of a key made before
+    expect(el.querySelector('p:not(.kb-tip), .keywarn, h4')).toBeNull();
     expect(text()).not.toMatch(/demo-key|ab12|aaaa|can.t be shown again|reuse/i);
   });
 

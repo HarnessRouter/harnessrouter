@@ -4,7 +4,8 @@
 // the Agent stack column beside the work, its 56 px head on the same line as every other column's.
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { isoSvg, LAYERS, PARTS, SUBS, withMemories, type Drops } from '../tower';
+import { isoSvg, PARTS, SUBS, withMemories, type Drops } from '../tower';
+import { Fig3D, figKind } from '../start/Fig3D';
 import { useHarnessMemories } from './harnessMemories';
 import { partIcon } from '../bricks';
 import { tabKeys } from '../tabKeys';
@@ -32,7 +33,6 @@ const TAB_SVG = { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', str
 export const TASKS_IC = <svg {...TAB_SVG}><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></svg>;
 export const SETTINGS_IC = <svg {...TAB_SVG}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 // the bar's action as an icon, on a phone: Connect your app (a plug)
-const PLUG_IC = <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" /></svg>;
 export const PUBLISH_IC = <svg {...TAB_SVG}><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" /><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" /><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" /><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" /></svg>;
 /** The design's BACK_IC: a chevron pointing left (the bar's back, a task's back on a phone). */
 export const BACK_IC = <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>;
@@ -60,8 +60,8 @@ export function HealthPill({ r }: { r: SetupRow }) {
 // (audit, 10-21): the bar that draws next puts it back on the selected tab.
 let refocusTab = false;
 
-export function AgentHead({ r, tab, onTab, onSetUpApp, dirty, taskModel }: {
-  r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void; onSetUpApp: () => void;
+export function AgentHead({ r, tab, onTab, dirty, taskModel }: {
+  r: SetupRow; tab: SetupTab; onTab: (t: SetupTab) => void;
   dirty?: boolean;
   /** the open task's model, its latest turn's or call's ('' with no task open, or none run yet: the setup's own) */
   taskModel?: string;
@@ -76,10 +76,6 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, dirty, taskModel }: {
   const model = taskModel || r.h.defaultModel || '';
   const tb = (k: SetupTab, icon: React.ReactNode, label: React.ReactNode) => (
     <button type="button" role="tab" aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} className={tab === k ? 'on' : ''} onClick={() => onTab(k)}>{icon}{label}</button>
-  );
-  const act = (label: string, icon: React.ReactNode, onClick?: () => void, primary = false, testId?: string) => (
-    <button type="button" className={`btn small ag-act${primary ? ' primary' : ''}`} aria-label={label} title={label}
-      data-testid={testId} onClick={onClick}>{icon}<span className="ag-act-l">{label}</span></button>
   );
   return (
     <header className="ag-bar ag-rt">
@@ -96,11 +92,11 @@ export function AgentHead({ r, tab, onTab, onSetUpApp, dirty, taskModel }: {
         </div>
       </div>
       <div className="ag-right">
-        {/* the setup's actions: where it runs (Deploy to Cloud), and connecting your app to it (Connect
-            your app, the primary one). They sit before the tabs, so the tabs keep the bar's right end. On a
-            phone each folds to its icon (its words stay its name and tooltip), so the setup's name keeps the row */}
-        <DeployCloud id={r.h.id} name={r.h.name} />
-        {act('Connect your app', PLUG_IC, onSetUpApp, true)}
+        {/* the setup's action: Deploy to Cloud, the primary one (Richard, 2026-12-08: "remove Connect your app, make
+            Deploy to Cloud primary"). Connecting your app stays one click away, in Publish › Your app and in the
+            Agent stack. It sits before the tabs, so the tabs keep the bar's right end. On a phone it folds to its icon
+            (its words stay its name and tooltip), so the setup's name keeps the row */}
+        <DeployCloud id={r.h.id} name={r.h.name} primary />
       </div>
       <div ref={tabsRef} className="tabs inline ag-tabs" role="tablist" onKeyDown={(e) => tabKeys(e, SETUP_TABS, tab, (k) => { refocusTab = true; onTab(k); })}>
         {tb('tasks', TASKS_IC, 'Tasks')}
@@ -191,7 +187,14 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
   const harnessDefault = model ? '' : oobDefaultModel(oobById(r.h.base));
   const tower = live ? liveTower(set, live) : set;
   const st = tower.st;
-  const built = LAYERS.filter((L) => st[L.key] === 'built' || st[L.key] === 'run').length;
+  // the stack, or the same setup standing as its agent (Vivian, 12-04; PROTOTYPE, start/Fig3D; ported from the hosted
+  // console, PR #421): a switch at the drawing's top right, since a press on the stack itself already opens the brick
+  // pressed. Large here, its base carries the whole logo
+  const [asAgent, setAsAgent] = useState(false);
+  const [flat, setFlat] = useState(false);
+  // where a browser cannot draw the agent (no WebGL), there is one view, the brick, and no tabs to choose between
+  const agent = asAgent && !flat;
+  const agentName = /\bagent$/i.test(r.h.name.trim()) ? r.h.name : `${r.h.name} agent`;
   const running = runningNames(tower, !!live);
   // the parts HarnessRouter runs for it
   const subsOn = SUBS.filter(([k]) => st[k] === 'built' || st[k] === 'run').length;
@@ -209,19 +212,38 @@ export function StackPanel({ r, live, off, onToggle, focus, now, drops, taskMode
     <div className="zr" data-zone={z}><button type="button" className="zr-b" data-tw={tw}><span className="zr-k">{kick}</span><span className={`zr-v${cls ? ` ${cls}` : ''}`}>{val}</span></button></div>
   );
   return (
-    <aside className="agent-side" aria-label="Agent stack" data-focus={focus}>
-      <div className="ins-h stack-h"><span>Agent stack</span><span className="stack-n">{built} of {LAYERS.length} layers</span>
-        <button type="button" className="icon-btn side-tog" aria-expanded={!off} aria-label={`${off ? 'Show' : 'Hide'} agent stack`} title={`${off ? 'Show' : 'Hide'} agent stack`} onClick={onToggle}>
+    <aside className="agent-side" aria-label="Agent brick" data-focus={focus}>
+      {/* open, the column needs no name over its own drawing (Vivian, 12-04); folded to a rail, the name is all there
+          is to say what the rail is, so it stays there */}
+      <div className="ins-h stack-h">{off ? <span>Agent brick</span> : null}
+        <button type="button" className="icon-btn side-tog" aria-expanded={!off} aria-label={`${off ? 'Show' : 'Hide'} agent brick`} title={`${off ? 'Show' : 'Hide'} agent brick`} onClick={onToggle}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={off ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'} /></svg>
         </button>
       </div>
       {/* the status floats over the top of the illustration's room, so one line or two never moves it */}
       <div className="stack-art">
+        {/* two small tabs at the drawing's own top right, beside what they change (Vivian, 12-04): the brick, or the
+            same harness standing as its agent */}
+        {r.h.id && !flat ? (
+          <div className="stack-as" role="tablist" aria-label="Show as" onKeyDown={(e) => tabKeys(e, ['stack', 'agent'] as const, asAgent ? 'agent' : 'stack', (k) => setAsAgent(k === 'agent'))}>
+            <button type="button" role="tab" aria-selected={!asAgent} tabIndex={asAgent ? -1 : 0} onClick={() => setAsAgent(false)}>Brick</button>
+            <button type="button" role="tab" aria-selected={asAgent} tabIndex={asAgent ? 0 : -1} onClick={() => setAsAgent(true)}>Agent</button>
+          </div>
+        ) : null}
         <div className="now">
           {now ? <><span className="dot run" /><span>{now}</span></> : running.length ? <><span className="dot run" /><span><b>Running now</b> · {running.join(', ')}</span></>
             : <><span className="dot" /><span>Idle{r.lastAny ? ` · last task ${ago(r.lastAny)}` : ''}</span></>}
         </div>
-        <Markup as="div" className="iso-wrap" html={isoSvg(tower, 24, true, false, drops || null)} />
+        {/* the brick keeps its place under the agent, unseen, so the column is the same height either way and nothing
+            under it moves when the two are switched (Vivian, 12-04); the agent is laid over it, whole at once */}
+        <div className="stack-box">
+          <Markup as="div" className={`iso-wrap${agent ? ' under' : ''}`} html={isoSvg(tower, 24, true, false, drops || null)} />
+          {agent ? (
+            <div className="stack-fig">
+              <Fig3D tower={tower} kind={figKind(`${r.h.name} ${r.h.systemPrompt || ''}`)} label={agentName} wordmark built onFail={() => setFlat(true)} />
+            </div>
+          ) : null}
+        </div>
       </div>
       {/* the optional parts, as a person added them in Settings (setupParts.ts, scope 'added'): how
           many are on, never a built-in skill or tool; a part with none added says none yet */}

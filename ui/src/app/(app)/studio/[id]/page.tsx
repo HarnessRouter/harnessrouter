@@ -1,6 +1,6 @@
 'use client';
 // One setup (docs/uxuidesign/console-91, view `agent`: agentView, agentHead, tasksBody, newPane,
-// taskPane, setSide, sideTog). One bar on top (back, name, Deploy to Cloud and Connect your app, then
+// taskPane, setSide, sideTog). One bar on top (back, name, Deploy to Cloud, then
 // Tasks · Settings · Publish at its right end); the rest of the window is work, every column starting with
 // a 56 px bar on one hairline.
 // Tasks: the task list, the open task (or New task), the Agent stack. Settings: the layers, the open
@@ -273,7 +273,7 @@ export default function SetupPage() {
   }
   const sheets = app ? <SetUpApp r={row} onClose={() => { setApp(false); reload(); }} /> : null;
   const shownModel = tab === 'tasks' ? taskModel : '';
-  const head = <AgentHead r={row} tab={tab} onTab={onTab} onSetUpApp={onSetUpApp} dirty={dirty} taskModel={shownModel} />;
+  const head = <AgentHead r={row} tab={tab} onTab={onTab} dirty={dirty} taskModel={shownModel} />;
   const stack = (focus?: LayerKey) => (
     <StackPanel r={bstack.r || row} live={tab === 'tasks' ? working : null} off={sideOff} onToggle={toggleSide} focus={focus}
       now={bstack.now} drops={bstack.drops} taskModel={shownModel} />

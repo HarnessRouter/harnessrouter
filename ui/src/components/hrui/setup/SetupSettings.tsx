@@ -341,6 +341,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   // before Save).
   const draftRec = { ...rec, disabledTools: c.tools, mcpServers: [...(rec.mcpServers || []).filter(isServiceEntry), ...c.mcp] };
   const toolList = setupTools(draftRec, srv, 'all');
+  const alsoWithMcp = srv?.alsoDeclaredWithMcp || [];
   const toolsOn = countOn(toolList);
   const skillList = setupSkills(rec, srv, 'all');
   const words = c.agentsMd.trim().split(/\s+/).filter(Boolean).length;
@@ -548,6 +549,16 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               </div>
             ) : capEmpty('skill', 'No skills on this harness yet.')
         ) : (
+          <>
+          {/* beside an MCP server some bases' runtimes give the model tools of their own that can't be switched off
+              (srv.alsoDeclaredWithMcp): said here, so the list below is never read as everything the model has */}
+          {alsoWithMcp.length > 0 && draftRec.mcpServers.some((m) => m.name || m.url) ? (
+            <p className="set-help" data-testid="also-with-mcp">
+              With an MCP server attached, {srv?.label || 'this agent'} also has {alsoWithMcp.length} tools of its own that
+              can’t be switched off here: <span className="mono">{alsoWithMcp.map((x) => x.name).join(', ')}</span>. It’s
+              told never to ask you a question, and a task that stops to ask one ends with that reason.
+            </p>
+          ) : null}
           <div className="cap-list">
             {toolList.map((x) => {
               const on = x.on;
@@ -574,6 +585,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               );
             })}
           </div>
+          </>
         )}
         {capQ.trim() && !capHits && capT !== 'plugin' ? <p className="set-help cap-none">Nothing matches.</p> : null}
       </div>

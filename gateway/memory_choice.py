@@ -265,13 +265,33 @@ class Choice:
     fits: str               # the nature that fits best: none, an engine, or '' when nothing was said
 
 
+# A memory hint is who the agent should remember and what about them, written by the builder from the person's goal, or
+# by a developer on the API, and empty when the job needs no memory (setup_builder.py). So a hint that names something to
+# keep says the agent keeps something, whatever the words of its instructions: "Bookkeeping for a small bakery: ...
+# remember my suppliers and their payment terms across tasks" got the hint "the bakery owner's suppliers and their
+# payment terms" and no memory in 2 of 4 builds (0.44.0's release check, 2026-12-08), because the instructions the builder
+# wrote said "categorize", "extract" and "summary" and the builder is told to keep memory out of them. A hint that says
+# none ("none", "no memory needed") is not one.
+_HINT_SAYS_NONE = re.compile(r"^\W*(?:none|nothing|n/?a|no one|nobody|-+)\W*$")
+
+
+def asks_to_keep(hint: str) -> bool:
+    """Whether a memory hint names something to keep (rather than being empty or saying none). A build's hint is the
+    person's own goal when the goal names a nature clearly (app._setup_build_hint), and that nature can be "works on
+    what it is given" ("Translate these PDFs into French"): such a hint asks to keep nothing."""
+    h = (hint or "").strip().lower()
+    return (bool(h) and not _HINT_SAYS_NONE.match(h) and not _NO_KEEPING.search(h)
+            and _clear(_score_text(h)) != NONE)
+
+
 def choose(*, running=None, failing=None, **agent) -> Choice:
     """The engine for this agent among the ones `running` here (connected, answering and writing; None means all of
     them), its scope, and why. When the one that fits best isn't running, the next best that is keeps it, and
     the reason says so. With none running there is no memory, and the reason says how to start them. `failing`
     ({engine: why}) names the engines that answer but whose writes are failing, so the reason says that instead."""
     fits, sc = scores(**agent)
-    if fits == NONE and keeps_anything(*(str(agent.get(k) or "") for k in ("name", "description", "hint", "instructions"))):
+    if fits == NONE and (asks_to_keep(str(agent.get("hint") or ""))
+                         or keeps_anything(*(str(agent.get(k) or "") for k in ("name", "description", "hint", "instructions")))):
         # it works with what earlier tasks left: never "memory would add nothing". The nature that fits next keeps it,
         # or, when nothing else was said, the one an agent that says nothing gets (as for_memory does)
         fits = _best({**sc, NONE: 0.0})
