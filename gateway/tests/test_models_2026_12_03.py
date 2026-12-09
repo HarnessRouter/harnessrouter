@@ -87,7 +87,7 @@ def test_no_aggregator_holds_either_in_its_no_channel_set_and_llmtr_names_only_w
         for gone in (gw._TOKENROUTER_NO_CHANNEL, gw._VERCEL_NO_CHANNEL, gw._OPENROUTER_NO_CHANNEL):
             assert m not in gone, m
     assert "minimax-m4" not in gw._VENDOR_MODELS["llmtr"] and "minimax-m3" in gw._VENDOR_MODELS["llmtr"]
-    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview"}
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", "muse-ember-1.1"}   # 1.1 since 2026-12-09
 
 
 def test_glm_5_4_is_offered_exactly_where_glm_5_3_is_just_before_it():
