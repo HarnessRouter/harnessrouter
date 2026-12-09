@@ -31,7 +31,7 @@ DEFAULTS = {
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
     "jiuwenswarm": "claude-sonnet-5.5",
     "realtime": "gpt-realtime-2.1",
-    "vimax": "claude-sonnet-5.5",
+    "vimax": "gpt-5.5",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
     "zcode": "claude-sonnet-5.5",
 }

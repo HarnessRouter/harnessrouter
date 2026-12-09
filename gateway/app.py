@@ -11003,10 +11003,14 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
 # the region the column ran in, so not measured). Its stills and clips come from the media server
 # (runner/vimax_media.py).
-# claude-sonnet-5.5, _CHAT_BASE_DEFAULT: the default of the bases that speak chat/completions to their
-# model, and one of the 68. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default
-# anywhere (Richard, 2026-12-05). The films and the follow-up turns measured so far were made on
-# gpt-5.4; on claude-sonnet-5.5 the five scenarios are measured and a film is not. Its first
+# gpt-5.5: ViMax's own default (its agent_runtime/config.py DEFAULT_LLM_MODEL, 1.2.0), the model its
+# prompts were written on, and one of the 68. Not _CHAT_BASE_DEFAULT (claude-sonnet-5.5), which the
+# other bases that speak chat/completions default to: those refused the newest GPT with function
+# tools on a common connection, and gpt-5.5 does not. Measured on this base 2026-12-09, on Vercel and
+# on TokenRouter: a skill loaded, a skill's script run and a command run, each a function tool over
+# chat/completions. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default anywhere
+# (Richard, 2026-12-05). The films and the follow-up turns measured so far were made on gpt-5.4; on
+# gpt-5.5 a film is not measured. Its first
 # default, gpt-6.1-sol, was never measured and failed its first live turn
 # (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
 # "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
@@ -11014,7 +11018,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
 # gpt-5.6 pattern, and logs only the last refusal: the first one was not seen). On Vercel it passed
 # the column.
-_MODEL_CATALOG["vimax"] = {"default": "claude-sonnet-5.5", "models": [   # _CHAT_BASE_DEFAULT (a literal, as the table's)
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
     "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2",
     "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",

@@ -146,7 +146,7 @@ DEFAULTS = {
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",  # the Realtime base (voice calls), its own speech model
-    "vimax": "claude-sonnet-5.5",  # ViMax, still qualifying: the chat bases' default, one of the 68 its column passed
+    "vimax": "gpt-5.5",  # ViMax, still qualifying: ViMax's own default, one of the 68 its column passed
     "zcode": "claude-sonnet-5.5",   # Z Code, opt-in: measured, never gpt-5.4 (Richard 2026-12-05)
     "jiuwenswarm": "claude-sonnet-5.5",    # 0.44.0: measured, never gpt-5.4
 }

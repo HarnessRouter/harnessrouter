@@ -27,7 +27,7 @@ DEFAULTS = {
     "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5", "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol",
     "roder": "gpt-6.1-sol", "systemone": "jev-latest", "qoder": "ultimate",
     "realtime": "gpt-realtime-2.1",
-    "vimax": "claude-sonnet-5.5",
+    "vimax": "gpt-5.5",
     # zcode and jiuwenswarm (0.44.0): claude-sonnet-5.5, measured (never gpt-5.4)
     "zcode": "claude-sonnet-5.5",
     "jiuwenswarm": "claude-sonnet-5.5",

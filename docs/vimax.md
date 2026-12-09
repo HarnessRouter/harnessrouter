@@ -29,10 +29,13 @@ instance serves. The system prompt says so.
 - **Model calls** go through the runner's model relay, like every other base. ViMax holds no
   provider key, and the usage a turn reports is the relay's count: ViMax reports none, and the
   planning pipelines inside its tools call the model too.
-- **The default model is `claude-sonnet-5.5`**, the default of the bases that speak chat completions. The
-  films and follow-up turns measured below were made on `gpt-5.4`, the default until 2026-12-09; on
-  `claude-sonnet-5.5` the support matrix's five scenarios are measured and a film is not. `gpt-6.1-sol` refused ViMax's request on the provider the
-  live runs used (400, `'reasoning_effort' does not support 'none'`).
+- **The default model is `gpt-5.5`**, ViMax's own default and the model its prompts were written
+  on (our call: the other bases that speak chat completions default to `claude-sonnet-5.5`). Any
+  of the models below can be chosen instead. The films and follow-up turns measured below were
+  made on `gpt-5.4`, the default until 2026-12-09; on `gpt-5.5` the support matrix's five
+  scenarios, skills and `run_command` are measured, on two providers, and a film is not.
+  `gpt-6.1-sol` refused ViMax's request on the provider the first live runs used (400,
+  `'reasoning_effort' does not support 'none'`).
 - **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
   provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them
   runs the conversation and the planning; the pictures and clips are the media server's choice.
@@ -324,11 +327,22 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   suite before it P-02 fails on this base, because a ViMax harness holds the media server's entry
   from the moment it is made. The suite has not been run again on main since.
 
+- Skills and `run_command` (2026-12-09), on `gpt-5.5`, on two providers one after the other, the
+  same three turns on each:
+  - The instance could run commands: the runner's network filter installed in the container.
+  - A skill that is only instructions: the answer held a word only the skill's body holds, and
+    the turn recorded one `load_skill` call.
+  - A skill with a script: the answer held the line only the script prints (a digest), and the
+    turn recorded `load_skill` and `run_command`.
+  - A command that tried the network and listed the names of its variables: the request failed
+    inside the command and succeeded from the container outside it; no name was the driver's key,
+    its job or the instance's key, and none had a credential's shape.
+
 ## What is not measured yet
 
-- Skills, `run_command` and an environment on a live instance. Covered by tests: the two modules'
-  own, and this base's with ViMax's loop and a stand-in for running the command. Not run: a command
-  in a real sandbox on this base, a skill's script, an environment's packages reached by a command.
+- An environment on a live instance: its packages reached by a command. Covered by tests.
+- A film planned and rendered on `gpt-5.5`. Asked for a plan without being told which of ViMax's
+  two workflows to use, it asked the person which one, and the turn ended there.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
