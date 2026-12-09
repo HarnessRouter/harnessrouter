@@ -514,6 +514,38 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
 
+## Models changed 2026-12-09
+
+**What was read.** On 2026-12-09: Meta's and Ant's own pricing pages, Tencent's notice, and the aggregators' own lists. Those are OpenRouter's `/api/v1/models` and Vercel's `/v1/models` (both read at 18:47Z), and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-05: `muse-ember-1.1`, which Meta released on 2026-12-08. One comes back, `ling-3.2-flash`, and one goes, `hunyuan-4-preview`.
+
+| Model | Change | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| muse-ember-1.1 | added | 2026-12-08 | free until 11:59pm Pacific 2026-12-15 (150 RPM / 3M TPM while free), then $0.07 / $0.35, $0.002, one rate at any context length, Standard mode only | [Meta: pricing and rate limits](https://dev.meta.ai/docs/pricing-rate-limits) | Vercel (`meta/muse-ember-1.1`) |
+| ling-3.2-flash | back | 2026-11-05 | $0.30 / $0.90, $0.06 for its OpenRouter listing; CNY 2 / 6, 0.40 on Ant's own API | [Ant Ling pricing](https://developer.ant-ling.com/en/docs/models/price/) | OpenRouter (`inclusionai/ling-3.2-flash`) |
+| hunyuan-4-preview | removed | | | [Tencent's notice](https://www.tencentcloud.com/document/product/1300/81489) | none |
+
+**muse-ember-1.1.** Meta's page gives a 1,048,576-token context, tool calling, structured output, image and document input, and six reasoning levels. Vercel lists it with tools, at $0 while it is free. OpenRouter lists only `meta/muse-ember-1.1:free`, a free variant, and no paid id, so the model is held in `_OPENROUTER_NO_CHANNEL`. TokenRouter's list names `meta/muse-ember` (1.0) and not 1.1, so it is held in `_TOKENROUTER_NO_CHANNEL` too, as muse-ember-1.0 is. It is offered on the 26 bases that offer `muse-ember-1.0`, just before it, and comes before it in the model order.
+
+**ling-3.2-flash.** OpenRouter delisted it on 2026-12-02, and it came out of the catalog then. OpenRouter has listed it again since 2026-12-07 (read again 2026-12-09): one endpoint, DeepInfra, with tools, at the price Ant's own page gives for that listing. OpenRouter is still its only route, so it stays in Vercel's and TokenRouter's no-channel sets. It is offered again on hermes and goose, beside `ling-3.0-flash`.
+
+**hunyuan-4-preview.** Tencent discontinued `hy4-preview` on 2026-12-07 and names `hunyuan-4` (`hy4`) as its replacement. OpenRouter no longer lists `tencent/hy4-preview`. Vercel still does, but the vendor no longer serves it. It is removed from the catalog, every base, the model order and the console's lists. `hunyuan-4` and `hunyuan-4-flash` stay.
+
+No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.** `gemini-nano-banana-3`, an image model. OpenRouter's `:free`, `:tee` and `:batch` variants of models already listed.
+
+**Live turns, measured 2026-12-09** on the test instance, running this change as 0.44.2-rc.1, with each model measured alone. Each turn had to run the shell tool and repeat what it printed. A pass means the turn completed with the right output, recorded the asked model, carried no `requested_model` or `model_fallback`, and was served as the model itself:
+
+| Model | Connection: base | Result | Shell tool the base used | Served as |
+|---|---|---|---|---|
+| muse-ember-1.1 | Vercel: hermes | pass | `terminal` | `meta/muse-ember-1.1` |
+| muse-ember-1.1 | Vercel: pi | pass | `bash` | `meta/muse-ember-1.1` |
+| ling-3.2-flash | OpenRouter: hermes | pass | `terminal` | `inclusionai/ling-3.2-flash` |
+| ling-3.2-flash | OpenRouter: goose | pass | `shell` | `inclusionai/ling-3.2-flash` |
+| hunyuan-4 (the replacement, a control) | OpenRouter: hermes | pass | `terminal` | `tencent/hy4` |
+
+OpenRouter and TokenRouter carry no muse-ember-1.1 and Vercel and TokenRouter no ling-3.2-flash, so those rows do not exist.
+
 ## Models added 2026-12-05
 
 **What was read.** On 2026-12-05: Alibaba's own model page, and the aggregators' own lists. Those are OpenRouter's and Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-03: `qwen4-35b-a3b`, the first open-weight Qwen 4, which Alibaba released on 2026-12-04. Every list that carries it lists tools for it. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_05.py`.
@@ -641,7 +673,7 @@ A provider not named in the last column does not carry the model: the gateway ho
 - gemini-4-neon, -hydrogen, -carbon: the 26 bases that reach gemini-4-argon, the Gemini CLI included (its pinned ids carry them), and Google AI Studio's own table.
 - gpt-6.1-terra: Responses-only, on the 8 bases that offer gpt-6-astra (codex, hermes, pi, dsh, opencode, omp, kilo, mimo). OpenAI's model page says tool calling needs the Responses API.
 - muse-ember-1.0: the 24 bases that offer Muse Spark and Wonder (cheetahclaws offers only Glimmer of that family).
-- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it.
+- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it. **Back 2026-12-09:** OpenRouter lists it again (see "Models changed 2026-12-09").
 - mimo-v2.6-pro, mimo-v2.6-flash, seed-2.1-turbo, seed-2.0-lite, seed-2.0-mini: no sibling in the catalog, so the 25 bases that offer every cross-vendor family (those with step-3.7-flash), the mimo base among them.
 - every other one: the 25 bases of its sibling (grok-4.6, mistral-medium-3.5, kimi-k3, qwen3.8-27b, qwen3.8-flash, glm-5.3-flash, hunyuan-4-preview, step-3.7-flash).
 
