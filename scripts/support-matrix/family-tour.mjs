@@ -27,7 +27,7 @@ import { chromium } from 'playwright';
 //
 // `samemodel.py` is the gateway's own rule and is called rather than copied: an aggregator adds or
 // drops a vendor prefix, a provider appends a dated suffix, and a vendor table renames outright
-// (hunyuan-4-preview is served as tencent/hy4-preview). Reimplementing any of that here would be a
+// (hunyuan-3 is served as tencent/hy3). Reimplementing any of that here would be a
 // second rule to keep in step with the first.
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 // samemodel.py needs 3.10+ (it annotates with `X | None`), and a mac's `python3` is still 3.9, which
@@ -66,7 +66,7 @@ const TURN_CAP_S = Number(process.env.TURN_CAP_S || 600);
 // One model per family the catalog offers, cheapest member first where there is a choice.
 const DEFAULT_FAMILIES = ['gpt-5.4-mini', 'claude-sonnet-5', 'gemini-3.5-flash', 'grok-4.5', 'muse-spark-1.1', 'llama-3.3-70b',
   'deepseek-v4-flash', 'kimi-k3', 'qwen3.8-flash', 'glm-5.3-flash', 'mistral-medium-3.5', 'step-3.7-flash',
-  'hunyuan-4-preview', 'nemotron-3.5-lightning'];
+  'hunyuan-4-flash', 'nemotron-3.5-lightning'];   // hunyuan-4-preview until Tencent ended it (2026-12-07)
 const FAMILIES = (process.env.FAMILIES || DEFAULT_FAMILIES.join(',')).split(',').map((s) => s.trim()).filter(Boolean);
 const FIRST = 'Build a one-page PowerPoint file named tour.pptx: a title "Hello, World." and one line of code print("Hello, world!") under it. Reply with one line saying what you made.';
 const EDITS = [
