@@ -255,6 +255,12 @@ def check(src: str = "") -> str:
             ("ToolRegistry._aliases", isinstance(getattr(loop.tool_registry, "_aliases", None), dict)),
             ("ToolRegistry.resolve_name", callable(getattr(loop.tool_registry, "resolve_name", None))),
             ("the vimax_render_video tool", "vimax_render_video" in getattr(loop.tool_registry, "_specs", {})),
+            # what vimax_revision.py reads and writes to render a revised film again
+            ("the vimax_narrative_planning tool", "vimax_narrative_planning" in getattr(loop.tool_registry, "_specs", {})),
+            ("SessionIndex.logs_dir", hasattr(loop.session_index, "logs_dir")),
+            ("SessionIndex.mark_stale", callable(getattr(loop.session_index, "mark_stale", None))),
+            ("SessionIndex.load and save", callable(getattr(loop.session_index, "load", None))
+             and callable(getattr(loop.session_index, "save", None))),
             ("its prompts", (pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts" / "agent.md").is_file()),
         ) if not there]
     if missing:
@@ -305,6 +311,10 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
     # Added before the harness's disabled tools are taken out, so a disable reaches these as it does ViMax's own.
     from agent_runtime import models, tools
     registry = loop.tool_registry
+    # A render after a revision makes again what the revision made stale (vimax_revision.py): ViMax
+    # marks it and its own render does not look.
+    import vimax_revision
+    vimax_revision.connect(registry, loop.session_index, models.ToolResult, cwd)
     registry.register(vimax_tools.write_spec(tools.ToolSpec, tools.ToolArgumentSchema, models.ToolResult, cwd))
     _added, unavailable = vimax_tools.connect_mcp(registry, job.get("mcp_servers"), tools.ToolSpec, models.ToolResult,
                                                   *([post] if post else []))
