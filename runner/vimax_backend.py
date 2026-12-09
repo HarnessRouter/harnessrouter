@@ -58,8 +58,11 @@ _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "V
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None,
-          input_requests=False):
+          input_requests=False, shell=None):
     """One ViMax turn's command line, its job in the environment (driver_cmd).
+
+    `shell` is the runner's word on whether a command may run on this turn (server.py _shell_policy,
+    with the names of the setup's secret variables to withhold); without it the driver offers none.
 
     `relay(base_url, api_key) -> (relay base, placeholder)` registers the turn's route. The harness's
     instructions travel in the job: ViMax builds its own system prompt, and the driver adds them to it
@@ -96,7 +99,16 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            "input_requests": bool(input_requests),
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
            "timeout_seconds": timeout_seconds, "agent_doc": agent_doc or "",
-           "skills": [{"name": str(s.get("name") or "")} for s in (skills or []) if isinstance(s, dict)]}
+           # what the runner wrote into the workspace for this turn (server.py _write_skills): each
+           # skill's name, description, SKILL.md path, and optional Settings title, as the Realtime
+           # base's job carries them (the driver reads them with the same module, vimax_skills.py)
+           "skills": [{"name": str(s.get("name") or ""), "desc": str(s.get("desc") or ""),
+                       "entry": str(s.get("entry") or ""),
+                       **({"title": t} if (t := str(s.get("title") or "").strip()) else {})}
+                      for s in (skills or []) if isinstance(s, dict)]}
+    if shell is not None:
+        job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
+                        "withhold": [str(n) for n in shell.get("withhold") or [] if n]}
     return driver_cmd(PYTHON, DRIVER, job, env)
 
 

@@ -208,8 +208,27 @@ for an idea is 3 to 5 shots.
     server's estimates for them. An estimate is the catalogue's, not a bill.
     A request the media server answered with an error is counted as asked and named as such, so the
     count is the number of rows the trace shows.
-- **Skills are not used.** ViMax reads none, and a turn names the skills it ran without.
-- **Environments are not mounted.** The base says so (`environment_unsupported`).
+- **Skills.** ViMax reads none itself, so the base takes them as the Realtime base does, with the
+  same two modules (`runner/vimax_skills.py` around `realtime_skills.py` and `realtime_shell.py`):
+  each skill's name and description are listed in the instructions, `load_skill` returns one
+  skill's instructions, and `read_skill_resource` one of its reference files. A plugin's skills
+  arrive the same way.
+- **`run_command`** (Shell in the console) runs one shell command in the task's workspace. It is
+  the Realtime base's tool, with its bounds: the command runs in the task's sandbox as the session,
+  with no network, with none of the turn's credentials in its environment, for at most 300
+  seconds and what is left of the turn, 30 a minute and 200 a turn. It is offered only where the
+  instance runs tasks in a sandbox and can keep a command off the network; elsewhere the turn says
+  why it has none. ViMax's own `run_shell` has none of these bounds and stays withheld (our call).
+  - A skill that carries scripts runs them with `run_command`, from the skill's folder in the
+    workspace. On a turn without `run_command` such a skill is not offered, and the turn names it
+    with the reason (`system/skills_unavailable`). A skill that is only instructions is offered
+    everywhere.
+  - No network means a command works on the files in the workspace: a film can be cut, subtitled
+    or converted with the image's `ffmpeg`, and nothing can be fetched or sent.
+- **Environments.** A setup's environment is taken, for `run_command`: its interpreter and packages
+  are what a command finds, and the instructions carry the environment's section. It adds no
+  network and no credential. Nothing else of ViMax reads it; the pipelines run in the base's own
+  venv.
 
 ## Known limits
 
@@ -248,7 +267,8 @@ The driver's own tests import ViMax, so they run with the base's venv:
 
 ```sh
 /data/agent-tools/vimax-venv/bin/python -m pytest runner/tests/test_vimax_driver.py \
-  runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py   runner/tests/test_vimax_revision.py
+  runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py \
+  runner/tests/test_vimax_revision.py runner/tests/test_vimax_skills.py
 ```
 
 The relay and route tests import the runner and run on Linux only. `test_vimax_tools.py` runs
@@ -306,6 +326,9 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 
 ## What is not measured yet
 
+- Skills, `run_command` and an environment on a live instance. Covered by tests: the two modules'
+  own, and this base's with ViMax's loop and a stand-in for running the command. Not run: a command
+  in a real sandbox on this base, a skill's script, an environment's packages reached by a command.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.

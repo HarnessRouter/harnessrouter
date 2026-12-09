@@ -318,7 +318,7 @@ def test_vimaxs_account_of_its_progress_reaches_the_film_and_nothing_else_of_it_
             yield {"type": "token", "delta": "done"}
 
     monkeypatch.setattr(drv, "film_for", lambda *a, **k: FilmStub())
-    monkeypatch.setattr(drv, "runtime_for", lambda job, cwd, llm=None, film=None, post=None: (
+    monkeypatch.setattr(drv, "runtime_for", lambda job, cwd, llm=None, film=None, post=None, left=None: (
         Loop(), [], {"mcp_unavailable": [], "asked": None}))
     events, result = turn(tmp_path, Script("ok"), media=MEDIA)
     assert seen == [("video_clips_start", {"shot_count": 4}), ("video_clip_exists", {}), ("", {})]

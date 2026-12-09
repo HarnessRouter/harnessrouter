@@ -3,7 +3,7 @@
   every vendor wired to it lands on a provider the runner's builder takes
   the tools the console can switch off are ViMax's own names, the shell is not among them, and the
       three pipeline tools are
-  it is opt-in and still qualifying, Auto never picks it, and it mounts no environment layer
+  it is opt-in and still qualifying, Auto never picks it, and it takes an environment for run_command
   it offers the models its one measured column passed, each once, its default among them, and none of
       the ones that column left out
   it is a chat-completions base: a custom connection in another format is not offered it
@@ -34,7 +34,9 @@ def test_the_catalog_entry():
     assert "run_shell" not in ids                         # withheld on every turn, so there is no switch for it
     assert len(ids) == len(set(ids))
     assert entry["tool_enforcement"] == "hard"
-    assert entry["environments"] is False and A._backend_takes_environments("vimax") is False
+    # run_command is the driver's (the Realtime base's shell); an environment is taken for it, as on that base
+    assert "run_command" in ids and "environments" not in entry and A._backend_takes_environments("vimax") is True
+    assert A._base_takes_skills("vimax") is True
 
 
 def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed():

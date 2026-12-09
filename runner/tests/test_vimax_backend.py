@@ -70,7 +70,8 @@ def test_the_job_carries_an_mcp_servers_address_and_never_its_credential():
     job = seen["job"]
     assert job["mcp_servers"] == [WEATHER]
     assert "secret-token" not in json.dumps(job)
-    assert job["tools_disabled"] == ["memory_write"] and job["skills"] == [{"name": "pdf"}]
+    # a skill travels as the Realtime base's job carries one; the driver reads its entry only from inside the workspace
+    assert job["tools_disabled"] == ["memory_write"] and job["skills"] == [{"name": "pdf", "desc": "", "entry": "/x"}]
     assert job["input_requests"] is False and build(input_requests=True)[2]["job"]["input_requests"] is True
     # a server that runs as a command has no address; one that is off, and a server's own disabled tools, are said
     local = build(mcp_servers=[{"name": "local", "command": "node", "args": ["x.js"], "enabled": False,

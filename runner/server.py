@@ -20343,7 +20343,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         elif backend == "vimax":
             model = model or vimax_backend.DEFAULT_MODEL
             # The owner's instructions travel in the job: ViMax builds its own system prompt and the
-            # driver adds them to it, so nothing on this box reads a workspace file for them.
+            # driver adds them to it, so nothing on this box reads a workspace file for them. They carry
+            # the environment's section when the turn has an environment and run_command, the one tool
+            # that reaches it (_realtime_doc: this base's shell is the Realtime base's, vimax_skills.py).
+            # The turn's environment is in `env` already (apply_env above), which a command inherits.
             # stream_usage: the planning pipelines inside ViMax's tools call the model through a client
             # of their own, and a streamed call of theirs would otherwise carry no usage to count.
             _git_exclude(cwd, vimax_backend.OWN_FILES, "ViMax's own working tree and state, never the task's output")
@@ -20352,8 +20355,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       driver_cmd=_driver_cmd,
                                       resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                       tools_disabled=req.tools_disabled,
-                                      timeout_seconds=_turn_cap(req.timeout_seconds), agent_doc=agent_doc,
+                                      timeout_seconds=_turn_cap(req.timeout_seconds),
+                                      agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
                                       skills=installed_skills,
+                                      shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                       # ask_user, built into the driver: no stdio server for this base
                                       input_requests=bool(req.input_requests))
         elif backend == "jcode":

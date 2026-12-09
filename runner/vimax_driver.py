@@ -48,8 +48,11 @@ takes a question, and `write_file`. A server the turn runs without is named in
 the question is written into the conversation as ViMax's answer, and the turn is `incomplete` with the
 reason `input_required`. The answer is the next turn's message.
 
-SKILLS ARE NOT USED. ViMax reads none. A harness that carries one is told so in
-`system/skills_unavailable`, and the turn runs without it.
+SKILLS AND `run_command` ARE THE REALTIME BASE'S (vimax_skills.py). ViMax reads no skills and its
+own shell tool is withheld, so a harness's skills are a list in the instructions and a `load_skill`
+tool, and a command runs through `run_command`: in the task's sandbox, off the network, with no
+credential, on the runner's word that the turn has a sandbox (the job's `shell`). A skill or a tool
+the turn runs without is named with the reason (`system/skills_unavailable`, and a notice).
 
 A TURN ENDS ITSELF BEFORE THE RUNNER'S CAP, and a SIGTERM ends it the same way: the history is saved
 with a line that says the turn was stopped, and the result is out before the runner kills the
@@ -288,14 +291,16 @@ def film_for(job: dict, cwd: pathlib.Path, sid: str, emit, send=None):
                             trace=emit)
 
 
-def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
+def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None, left=None):
     """ViMax's loop for this turn -> (loop, tools withheld, what was added). `llm` is injectable for
     tests, in place of ViMax's client and the address it reads from the environment. `film` is the
     turn's media server (film_for); without one a render is refused. `post` stands in for the wire to
     the harness's MCP servers in a test.
 
     What was added: {"mcp_unavailable": the servers the turn runs without, "asked": the list an accepted
-    question lands in, or None on a turn that takes none}."""
+    question lands in, or None on a turn that takes none, "skills_unavailable" and "tools_unavailable":
+    the skills and tools the turn runs without, each with its reason}. `left()` answers the seconds the
+    turn still has, for a command's time."""
     import vimax_tools
     agent_runtime, prompts, adapters = load_vimax(str(job.get("src") or ""))
     if film is None:
@@ -307,7 +312,6 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
     # ViMax reads its two prompt files from the workspace first and its own package second. The
     # workspace is the task's, where its tools write: the package's are the ones this base runs on.
     loop.prompt_builder.prompt_dir = pathlib.Path(prompts.__file__).resolve().parents[1] / "prompts"
-    loop.prompt_builder = Instructions(loop.prompt_builder, str(job.get("agent_doc") or ""), prompts.PromptPart)
     # Added before the harness's disabled tools are taken out, so a disable reaches these as it does ViMax's own.
     from agent_runtime import models, tools
     registry = loop.tool_registry
@@ -322,13 +326,19 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None):
     if job.get("input_requests"):
         spec, asked = vimax_tools.ask_spec(tools.ToolSpec, models.ToolResult)
         registry.register(spec)
+    # The harness's skills and run_command, after every other tool is in: a name already taken stays that tool's.
+    import vimax_skills
+    extras = vimax_skills.connect(registry, job, cwd, tools.ToolSpec, models.ToolResult, left=left)
+    loop.prompt_builder = Instructions(loop.prompt_builder, extras["instructions"], prompts.PromptPart)
     off = [str(t) for t in job.get("tools_disabled") or []]
     if asked is not None and vimax_tools.ASK_SHOWN in off:      # a disable names it as the trace does
         off.append(vimax_tools.ASK)
     gone = withhold(registry, [*ALWAYS_WITHHELD, *off])
     if vimax_tools.ASK in gone:
         asked = None
-    return loop, gone, {"mcp_unavailable": unavailable, "asked": asked}
+    return loop, gone, {"mcp_unavailable": unavailable, "asked": asked,
+                        "skills_unavailable": extras["skills_unavailable"],
+                        "tools_unavailable": extras["tools_unavailable"]}
 
 
 # ── one turn ──────────────────────────────────────────────────────────────────────────────────
@@ -354,15 +364,23 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
     text = str(job.get("prompt") or "")
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": model})
 
-    skills = [s for s in job.get("skills") or [] if isinstance(s, dict) and s.get("name")]
-    if skills:
-        emit({"type": "system", "subtype": "skills_unavailable",
-              "skills": [{"name": str(s["name"]), "reason": "this base does not read skills"} for s in skills]})
+    started = _STARTED if started is None else started
+    cap = _cap(job)
+    margin = min(STOP_MARGIN_S, cap / 4) if cap else STOP_MARGIN_S
+
+    def time_left() -> float | None:
+        """What is left of the turn before it ends itself, less a second to say how a command went."""
+        return (started + cap - margin - time.monotonic() - 1.0) if cap else None
 
     film = film_for(job, cwd, sid, emit, send)
-    loop, _gone, added = runtime_for(job, cwd, llm, film, post)
+    loop, _gone, added = runtime_for(job, cwd, llm, film, post, time_left)
     if added["mcp_unavailable"]:
         emit({"type": "system", "subtype": "mcp_unavailable", "servers": added["mcp_unavailable"]})
+    for gone in added.get("tools_unavailable") or []:
+        emit({"type": "system", "subtype": "notice", "tools_unavailable": [gone],
+              "text": f"the {gone['name']} tool was not offered on this reply: {gone['reason']}."})
+    if added.get("skills_unavailable"):
+        emit({"type": "system", "subtype": "skills_unavailable", "skills": added["skills_unavailable"]})
     asked = added["asked"]
     history, left_out = load_history(cwd, sid)
     if left_out:
@@ -371,9 +389,6 @@ async def _run(job: dict, emit, llm=None, started: float | None = None, send=Non
                       "be read and were left out."})
     loop.history = history
 
-    started = _STARTED if started is None else started
-    cap = _cap(job)
-    margin = min(STOP_MARGIN_S, cap / 4) if cap else STOP_MARGIN_S
     stop = asyncio.Event()
     stopped: list[str] = []
     aio = asyncio.get_running_loop()

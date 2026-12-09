@@ -23844,6 +23844,10 @@ _BASE_CATALOG: dict[str, dict] = {
         # disable carries. Its shell tool and its novel-planning tool are not listed: both are withheld
         # on every turn (the novel tool's embedding model and reranker have no route here). The two
         # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
+        # run_command is the driver's, and the Realtime base's (runner/realtime_shell.py through
+        # runner/vimax_skills.py): one command in the task's sandbox, off the network, with no
+        # credential, offered only where the turn has such a sandbox. ViMax's own run_shell has none
+        # of those bounds, which is why it stays withheld.
         "tools": [("vimax_narrative_planning", "Plan a Story"),
                   ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
                   # write_file is the driver's (runner/vimax_tools.py): ViMax itself writes JSON only
@@ -23851,7 +23855,12 @@ _BASE_CATALOG: dict[str, dict] = {
                   ("list_files", "List Files"), ("glob_files", "Glob"),
                   ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),
                   ("memory_write", "Memory Write"), ("todo_read", "Todo Read"), ("todo_write", "Todo Write"),
-                  ("sleep", "Wait")],
+                  ("sleep", "Wait"), ("run_command", "Shell")],
+        # Skills are taken as the Realtime base takes them, for a model that is handed no skill folder:
+        # their names and descriptions ride in the instructions and `load_skill` returns one's
+        # instructions (runner/realtime_skills.py). A skill that carries scripts runs them with
+        # run_command; where a turn has none, the driver does not offer it and names it on the turn
+        # (system/skills_unavailable).
         # "hard": a tool that is off is taken out of ViMax's registry before the turn, so it is left out
         # of the tool list the model is sent and a call to it by name is answered "Unknown tool" and
         # runs nothing (pinned by runner/tests/test_vimax_driver.py).
@@ -23860,10 +23869,10 @@ _BASE_CATALOG: dict[str, dict] = {
         # driver (runner/vimax_tools.py ask_spec), since the stdio server the claude base is given
         # cannot be started here.
         "input_requests": True,
-        # No environment layer: a layer is files and binaries mounted for a shell, and this base's
-        # shell is withheld. A turn that names one is refused (_backend_takes_environments) rather
-        # than run without it.
-        "environments": False,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. The runner applies the layer to the driver's environment,
+        # which a command inherits (runner/environments.py apply_env), and the instructions carry the
+        # environment's section. The layer adds no network and no credential.
         # Its stills and clips are made by the media server this gateway hosts (runner/vimax_media.py),
         # and without it a render is refused. So a harness made on this base has the media server
         # attached when it is made (_base_media_attach): nowhere else attaches it to a harness that
