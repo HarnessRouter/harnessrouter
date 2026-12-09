@@ -10039,16 +10039,15 @@ _VENDOR_MODELS["azure-foundry"]["gpt-realtime-2.1"] = "gpt-realtime-2.1"
 _VENDOR_MODELS["qoder"] = {m: m for m in (
     # as GET /api/v1/cloud/models listed them for a Global-region tenant on 2026-10-09; the display
     # name is Qoder's and the id reaches the Agent verbatim. A tenant-private id (the dog-fooding
-    # mode) is not offered.
+    # mode) is not offered. `performance` (Performance) and `qmodel` (Qwen3.7-Plus) left: Qoder's list no longer names
+    # them and refuses a turn on either ("must reference an available model"), as the hosted service found 2026-11-03.
     "auto",            # Auto
     "ultimate",        # Ultimate
-    "performance",     # Performance
     "efficient",       # Efficient
     "smodel",          # Sonus
     "qmodel_38max",    # Qwen3.8-Max
     "qfmodel",         # Qwen3.8-Flash
     "qmodel_latest",   # Qwen3.7-Max
-    "qmodel",          # Qwen3.7-Plus
     "kmodel_latest",   # Kimi-K3
     "kmodel",          # Kimi-K2.8-Preview
     "gmodel",          # GLM-5.3
