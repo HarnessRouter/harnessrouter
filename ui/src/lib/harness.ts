@@ -452,6 +452,9 @@ export interface BaseInfo {
    *  none to offer. The control is drawn from this list and never from one kept here. */
   models: { id: string; available: boolean; default: boolean; reasoning?: string[] }[];
   tools: BaseTool[];
+  /** Tools the base's runtime also gives the model when the harness has an MCP server, which can't be switched off
+   *  (JiuwenSwarm: ask_user and its subagent tools). Empty or absent for every other base. */
+  alsoDeclaredWithMcp?: { name: string; label: string }[];
   /** Skills bundled into the image, which any harness can use. `defaultEnabled` is what a NEW
    *  harness starts with; a harness that stored its own answer overrides it. */
   builtinSkills: BuiltinSkill[];

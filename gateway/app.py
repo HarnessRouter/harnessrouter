@@ -23862,6 +23862,15 @@ _BASE_CATALOG: dict[str, dict] = {
         # The usual limit is not overstated either: withholding a tool withholds that tool, not the
         # capability — a model left with `bash` can still write a file with a shell command.
         "tool_enforcement": "hard",
+        # What the runtime ALSO declares on a turn beside an MCP server, where the allowlist cannot be sent (above):
+        # `ask_user` and its six `subagent_*` tools, none of which this product offers. Named, so the console says so
+        # wherever an MCP server is attached rather than implying the fourteen are all the model is given (the hosted
+        # service's security review, 2026-12-09). The six are read off the installed runtime's own tool cards
+        # (workswarm 0.2.10, `name=`).
+        "declared_with_mcp": [("ask_user", "Ask User"), ("subagent_spawn", "Subagent Spawn"),
+                              ("subagent_send_input", "Subagent Send Input"), ("subagent_wait", "Subagent Wait"),
+                              ("subagent_list", "Subagent List"), ("subagent_resume", "Subagent Resume"),
+                              ("subagent_close", "Subagent Close")],
     },
     "dcode": {
         "label": "Deep Agents Code", "backend": "dcode", "status": "ready",
@@ -29070,6 +29079,9 @@ async def list_bases(request: Request) -> dict:
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
                       for n, lbl in b["tools"]],
+            # Tools the base's runtime ALSO declares when the harness has an MCP server, which the harness cannot switch
+            # off (`declared_with_mcp`); empty for every base whose tool policy holds beside one.
+            "alsoDeclaredWithMcp": [{"name": n, "label": lbl} for n, lbl in b.get("declared_with_mcp", ())],
             # Skills bundled into the image, which every base can use. A base ALSO discovers
             # skills of its own at run time that nothing outside a turn can enumerate, so
             # `builtinSkillsEnumerable` stays False: the console must say "and it brings its own"
