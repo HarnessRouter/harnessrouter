@@ -6,6 +6,21 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.44.3: pypdf 7.3.1 in the bases that read PDFs, nanobot included (2026-12-09)
+
+openhands, opensquilla and systemone (#868) and nanobot read the PDFs an agent is handed or a page downloads with
+pypdf, and every pypdf before 7.3.1 has open memory-exhaustion advisories on crafted PDFs; the three pypdf published on
+2026-12-08 (GHSA-q6rc-4jr6-xr5p, /ToUnicode CMaps on `extract_text`'s path; GHSA-qhwx-25gm-r8w7; GHSA-cqgj-xrgp-fjxw)
+are fixed only in 7.3.1. nanobot-ai 0.3.5 declares `pypdf<6`, so nanobot takes 7.3.1 through `nanobot.overrides`.
+
+Measured on the test instance (0.44.3-rc.2): each of the four bases' installed environment reports pypdf 7.3.1, and
+two real nanobot turns on claude-sonnet-5.5 were handed a one-page PDF and asked for its sentence. Each called
+`read_file` on it and answered the sentence exactly, served by the model asked for (2 of 2).
+
+Not changed: JiuwenSwarm's environment holds `pypdf2==3.0.1` (through skillnet-ai). GHSA-4vvm-4w3v-6mr8, an infinite
+loop on a malformed PDF, has no fixed PyPDF2 version, the package being abandoned; the worst case is a JiuwenSwarm task
+that hangs until its turn's timeout.
+
 ## 0.44.0: Z Code and JiuwenSwarm, the release matrix (2026-12-07)
 
 Both bases were measured on the release's own candidates, not on the builds their pull requests were written
