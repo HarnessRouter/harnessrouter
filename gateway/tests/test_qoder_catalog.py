@@ -92,7 +92,15 @@ def test_only_the_ids_that_deliver_their_file_are_offered():
     # qmodel_latest built a deck and never delivered it (the hosted column, 2026-10-14)
     models = gw._MODEL_CATALOG["qoder"]["models"]
     assert not {"qfmodel", "efficient", "kmodel", "qmodel_latest"} & set(models)
-    assert len(models) == 12 and "ultimate" in models
+    assert len(models) == 10 and "ultimate" in models
+
+
+def test_ids_qoder_no_longer_lists_are_neither_routed_nor_offered():
+    # Qoder's list dropped `performance` and `qmodel` and refuses a turn on either ("must reference an available
+    # model"; the hosted service, 2026-11-03): a self-hosted person who picked one got a refused turn
+    for gone in ("performance", "qmodel"):
+        assert gone not in gw._VENDOR_MODELS["qoder"]
+        assert gone not in gw._MODEL_CATALOG["qoder"]["models"]
 
 
 def test_the_connection_is_owner_trust_only(monkeypatch):

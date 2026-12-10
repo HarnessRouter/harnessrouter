@@ -268,7 +268,11 @@ class Mem0(mp.Provider):
             # each text part is one message, under the role it carries (mem0 takes user, assistant, system)
             msgs = [{"role": p.get("role") if p.get("role") in ("user", "assistant", "system") else "user", "content": p["text"]}
                     for p in e.get("content") or [] if p.get("text")]
-            meta = self._meta({"type": "fact", "attributes": _drawn_attrs(e)}, {"kind": "provider", "id": "mem0"})
+            record = {"type": "fact", "attributes": _drawn_attrs(e)}
+            vf = ((e.get("time") or {}).get("valid_from"))
+            if isinstance(vf, str) and vf:
+                record["time"] = {"valid_from": vf}
+            meta = self._meta(record, {"kind": "provider", "id": "mem0"})
             meta[_RESERVED + "observed_by"] = f"{writer.get('kind')}:{writer.get('id')}"
             # custom_instructions: the Platform's own guidance for what its extraction keeps, per add (mem0's client sends
             # it in the same /v3/memories/add/ body, AddMemoryOptions at the pinned commit)
@@ -658,7 +662,11 @@ class Mem0Server(Mem0):
         for e in episodes:
             msgs = [{"role": p.get("role") if p.get("role") in ("user", "assistant", "system") else "user", "content": p["text"]}
                     for p in e.get("content") or [] if p.get("text")]
-            meta = self._meta({"type": "fact", "attributes": _drawn_attrs(e)}, {"kind": "provider", "id": "mem0"})
+            record = {"type": "fact", "attributes": _drawn_attrs(e)}
+            vf = ((e.get("time") or {}).get("valid_from"))
+            if isinstance(vf, str) and vf:
+                record["time"] = {"valid_from": vf}
+            meta = self._meta(record, {"kind": "provider", "id": "mem0"})
             meta[_RESERVED + "observed_by"] = f"{writer.get('kind')}:{writer.get('id')}"
             # prompt: the server's per-add guidance for its extraction (MemoryCreate.prompt, which Memory.add places as the
             # extraction's custom instructions at the pinned commit, 753496cf)
