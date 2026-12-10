@@ -365,23 +365,40 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 - A plan on `gpt-5.5` through TokenRouter (2026-12-10), the workflow named: taken to the storyboard
   in one turn, nothing rendered, no question asked.
 
+- A film of two scenes and three shots (2026-12-10), on `gpt-5.5`, asked for as exactly that, with
+  `HR_VIMAX_MAX_CLIPS=3`. The film came out, 15 seconds, over two turns and not one:
+  - ViMax's planning wrote three shots for each scene. The render began on that plan and started
+    three clips.
+  - The model then read the plan, saw six shots where three were asked for, rewrote the plan's
+    files itself with `run_command`, and rendered again with `force`. That render needed a clip
+    more than the turn's limit allowed, so the turn ended without a film. Its answer said so, named
+    the limit and the missing file, and said the render can go on in a later turn.
+  - The next turn that rendered finished the film and kept the first scene as it was.
+  - No request was refused for its size.
+  - The media server's estimates: 2.19 USD for the first turn, 1.92 USD for the one that finished.
+- A change to one shot of three (2026-12-10), in that same film: the last shot's leaf replaced by a
+  bottle. The first scene's film was kept byte for byte, the second scene was rendered and the
+  whole film joined; the bottle is in the last shot. The second scene had not finished before the
+  change, so this run does not show how much of a finished scene a change to one shot makes again.
+
 ## What is not measured yet
 
+- What a change to one shot makes again in a scene that was already finished.
+- A plan a model has rewritten with `run_command`, outside ViMax's own revision: it rendered here,
+  and ViMax's stale marks know nothing of such an edit.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
-- A change to a film of more than one scene, a change to its characters, and a render after a
-  revision that failed part way and was asked for again. Covered by tests with stand-ins for
-  ViMax's pipelines, not run on them.
+- A change to one of a film's characters, and a render after a revision that failed part way and
+  was asked for again. Covered by tests with stand-ins for ViMax's pipelines, not run on them.
 - `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
   fewer clips than the cap.
-- A film of more than two shots, and what its pictures and model calls cost.
+- A film of more than three shots, and what a film's model calls cost.
 - Which video model served the clips of the films measured before 2026-12-06. Since then the
   trace records it with each request.
 - A film on an instance whose one provider's image-to-video model takes its first frame as a
   link and which has no public address ([Video models](video-models.md)): by the catalogue such
   an instance draws every picture and has no model for a clip. Not run.
-- A film of more than one scene, a transition video, and a turn stopped by its step budget part
-  way through a render.
+- A turn stopped by its step budget part way through a render.
