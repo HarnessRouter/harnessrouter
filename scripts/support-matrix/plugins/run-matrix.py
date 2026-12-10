@@ -78,7 +78,8 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # (measured on 0.0.20), so only its SSE column is bridged to stdio by the runner
          # (_BRIDGED_TRANSPORTS). One thing the judge has to be told about this base: its MCP tools
          # arrive as mcp_<server>_<tool> and are reached through `toolbox`, so a turn record shows
-         # a `toolbox` row before each of them.
+         # a `toolbox` row before each of them. All five columns passed on 2026-12-10, the SSE one
+         # through that bridge, each with its own probe token in the answer.
          "fx"]
 NO_STDIO: set[str] = set()
 # The public probe the remote columns call: its SSE end answers PROBE-SSE-<id>, its streamable-HTTP

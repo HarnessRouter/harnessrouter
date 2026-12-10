@@ -155,7 +155,8 @@ const results = {};
 // spares to withhold. pickDisabled lands on `web_fetch` for it (simulated over the catalog's own
 // order: the PREFERRED `web_?fetch` arm wins before any of those three), and that is a REAL
 // withhold on this base — measured on 0.0.20, a deny on web_fetch leaves it declared and refuses
-// the call at the gate. One thing to read the column's timings with: withholding anything moves an
+// the call at the gate. The run of 2026-12-10 landed there, as the simulation said, and the turn
+// never reached for it. One thing to read the column's timings with: withholding anything moves an
 // fx turn into its `auto` permission mode, where every shell call pays a separate safety-review
 // model request, so this dimension's row is the only one on this base that exercises that path.
 const NEEDED_ID = /^(bash|shell|exec|exec_session|execute|run_command|run_terminal_command|terminal|code_execution_tool|python.*|node.*|run_typescript|exec_command|write_stdin|read|read_file|file_read|write|write_file|file_write|edit|edit_file|file_edit(or)?|text_editor|str_replace.*|create_file|view|search_replace|apply_patch|glob|grep|list_dir|list_directory|directory_tree|read_multiple_files|read_text_file|write_text_file|ls|toolbox|glob_files|grep_files|skills?_?tool|skill|task|search_tool|search_tools|search_tool_functions|tool_search|tool_call|use_tool|mcp.*)$/i;
