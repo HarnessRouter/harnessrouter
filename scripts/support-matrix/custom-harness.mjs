@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import crypto from 'node:crypto';
 
 const BASE = process.env.BASE;
-const BASES = (process.env.BASES || 'codex,claude-code,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,cheetahclaws,agentzero,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,roder,zcode,jiuwenswarm').split(',');   // every built-in chat harness (systemone runs decision models only; realtime has no shell, files or skills for the fixture to use)
+const BASES = (process.env.BASES || 'codex,claude-code,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,cheetahclaws,agentzero,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,roder,zcode,jiuwenswarm,fx').split(',');   // every built-in chat harness (systemone runs decision models only; realtime has no shell, files or skills for the fixture to use)
 const RESULTS = process.env.RESULTS || 'results-custom.json';
 // A harness's other kind of tool is an MCP server. A self-contained instance hosts only the
 // database and media servers, one needing a database and the other costing real money per call, so
@@ -144,7 +144,21 @@ const results = {};
 // alternative would be reporting a tool as off while it is callable — and the row then measures that
 // refusal instead of the base. `fetch_webpage` is what pickDisabled lands on today (no PREFERRED
 // name matches and it is the first id outside NEEDED_ID); keep it that way for this base.
-const NEEDED_ID = /^(bash|shell|exec|exec_session|execute|run_command|run_terminal_command|terminal|code_execution_tool|python.*|node.*|run_typescript|exec_command|write_stdin|read|read_file|file_read|write|write_file|file_write|edit|edit_file|file_edit(or)?|text_editor|str_replace.*|create_file|view|search_replace|apply_patch|glob|grep|list_dir|list_directory|directory_tree|read_multiple_files|read_text_file|write_text_file|ls|skills?_?tool|skill|task|search_tool|search_tools|search_tool_functions|tool_search|tool_call|use_tool|mcp.*)$/i;
+// fx needs three names of its own in NEEDED_ID, and one of them is the whole of two paths at once:
+// `toolbox` is how that runtime reaches BOTH a skill's instructions and an MCP server's tools (it
+// declares a skill by name and description only and defers the body behind it), so withholding it
+// would break the fixture's skill half and its MCP half together, for this dimension's own reason
+// rather than the base's — vibe's run_typescript lesson in a fourth spelling. `glob_files` and
+// `grep_files` are its search pair, which the bare `glob|grep` below does not match.
+// `read_tool_result`, `subagent` and `ask_user_question` are deliberately left unmatched, as
+// dcode's `delete` is: they are the tools of fx's eleven the fixture never needs, so this base has
+// spares to withhold. pickDisabled lands on `web_fetch` for it (simulated over the catalog's own
+// order: the PREFERRED `web_?fetch` arm wins before any of those three), and that is a REAL
+// withhold on this base — measured on 0.0.20, a deny on web_fetch leaves it declared and refuses
+// the call at the gate. One thing to read the column's timings with: withholding anything moves an
+// fx turn into its `auto` permission mode, where every shell call pays a separate safety-review
+// model request, so this dimension's row is the only one on this base that exercises that path.
+const NEEDED_ID = /^(bash|shell|exec|exec_session|execute|run_command|run_terminal_command|terminal|code_execution_tool|python.*|node.*|run_typescript|exec_command|write_stdin|read|read_file|file_read|write|write_file|file_write|edit|edit_file|file_edit(or)?|text_editor|str_replace.*|create_file|view|search_replace|apply_patch|glob|grep|list_dir|list_directory|directory_tree|read_multiple_files|read_text_file|write_text_file|ls|toolbox|glob_files|grep_files|skills?_?tool|skill|task|search_tool|search_tools|search_tool_functions|tool_search|tool_call|use_tool|mcp.*)$/i;
 // dcode's seven are deepagents' own names, and six of them are already in this pattern (ls,
 // write_file, edit_file, glob, grep, execute). The seventh, `delete`, is deliberately NOT added:
 // it is the one tool of its set the fixture never needs, so leaving it unmatched is what gives

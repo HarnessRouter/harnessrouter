@@ -72,7 +72,14 @@ BASES = ["claude-code", "codex", "hermes", "goose", "gemini", "qwen", "opencode"
          # server to the url shape. Its MCP path is also the one the judge has to be told about:
          # with progressive tool exposure on, the server's tools are reached through `tool_search`
          # and `tool_call`, so the tool NAMES in a turn record are the dispatchers'.
-         "jiuwenswarm"]
+         "jiuwenswarm",
+         # 2026-12-09. fx's own MCP loader takes stdio and streamable HTTP natively, loopback
+         # plain-http included, and answers a `type: "sse"` entry with `status: "not_supported"`
+         # (measured on 0.0.20), so only its SSE column is bridged to stdio by the runner
+         # (_BRIDGED_TRANSPORTS). One thing the judge has to be told about this base: its MCP tools
+         # arrive as mcp_<server>_<tool> and are reached through `toolbox`, so a turn record shows
+         # a `toolbox` row before each of them.
+         "fx"]
 NO_STDIO: set[str] = set()
 # The public probe the remote columns call: its SSE end answers PROBE-SSE-<id>, its streamable-HTTP
 # end PROBE-HTTP-<id>. Both are the same fixed server, so a wrong answer is the base, not the probe.

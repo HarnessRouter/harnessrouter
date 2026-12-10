@@ -26,7 +26,7 @@ NEW, SIB = "muse-ember-1.1", "muse-ember-1.0"
 # OpenRouter lists only meta/muse-ember-1.1:free (no paid id); TokenRouter's list names meta/muse-ember (1.0) only.
 SLUGS = {"vercel": "meta/muse-ember-1.1"}
 SHARED = "meta/muse-ember-1.1"
-BASES = 26   # muse-ember-1.0's: the bases that offer Muse Spark and Wonder, zcode and jiuwenswarm among them
+BASES = 27   # muse-ember-1.0's: the bases that offer Muse Spark and Wonder, zcode, jiuwenswarm and fx among them
 
 BACK, BACK_SIB = "ling-3.2-flash", "ling-3.0-flash"
 BACK_SLUGS = {"openrouter": "inclusionai/ling-3.2-flash"}   # its only route, as before 2026-12-02
@@ -149,7 +149,7 @@ def test_hunyuan_4_preview_is_gone_everywhere():
 
 def test_its_replacement_stays_where_it_was():
     for m, slug in (("hunyuan-4", "tencent/hy4"), ("hunyuan-4-flash", "tencent/hy4-flash")):
-        assert len(_bases(m)) == 27, m
+        assert len(_bases(m)) == 28, m   # + fx (2026-12-09), which takes kimi's list
         assert gw._vendor_models("openrouter")[m] == gw._vendor_models("vercel")[m] == slug, m
         assert m in gw._TOKENROUTER_NO_CHANNEL, m
     o = list(gw._MODEL_ORDER)

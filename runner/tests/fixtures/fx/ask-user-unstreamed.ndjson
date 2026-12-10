@@ -1,0 +1,2 @@
+{"type":"turn_start","session_id":"pVJ4KIEVLCUO","model":"probe-model","provider":"hrrelay"}
+{"type":"result","output":"FX-PROBE-OK","final_output":"FX-PROBE-OK","exit_code":0,"model":"probe-model","resolved_provider":null,"session_id":"pVJ4KIEVLCUO","steps":0,"tool_calls":[{"name":"ask_user_question","status":"success","question":"Which one?"}],"usage":{"input_tokens":2001,"output_tokens":21,"cache_read_tokens":10},"notices":[]}
