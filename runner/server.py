@@ -17606,7 +17606,20 @@ def _fx_eof(state: dict, rc: int) -> list[dict]:
         if said:
             final = said
     ok = not why
-    return [*_fx_unstreamed_calls(state, result), *_fx_notices(result),
+    # The answer is emitted as the assistant's own text block, BEFORE the notices, and not left to
+    # the terminal result alone. fx streams no text at all — `final_output` arrives only in that
+    # result object — and the gateway takes a result's text only when nothing has been said in the
+    # turn yet (_blocks_from_canonical: `if not self.any_text`). Its own `_Note:` paragraph counts
+    # as something said, so ONE notice ahead of the answer swallowed the whole answer and the
+    # person read the note alone: measured on 9 of 9 pairs of a custom OpenAI connection, where fx
+    # warns that the server answered with a renamed model id ("requested model \"gpt-6-sol\", but
+    # the server answered with \"openai/gpt-6-sol\"") and the reply carried that sentence and
+    # nothing else, while fx alone on the same request answered `M1-gpt-6-sol` beside the warning.
+    # The result still carries the same string: a turn whose text is already said takes this branch
+    # of the gateway's guard instead, so nothing is doubled.
+    said = [{"type": "assistant", "message": {"content": [{"type": "text", "text": final}]}}] \
+        if ok and final.strip() else []
+    return [*_fx_unstreamed_calls(state, result), *said, *_fx_notices(result),
             {"type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
              "result": final if ok else (why or final), "usage": _fx_usage(result)}]
 

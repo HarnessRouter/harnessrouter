@@ -95,3 +95,51 @@ def test_the_base_is_ready_with_a_default_a_connection_can_serve():
     catalog = A._MODEL_CATALOG["fx"]
     assert catalog["default"] == A._CHAT_BASE_DEFAULT, "a chat-completions base's own default"
     assert catalog["default"] in catalog["models"], "a default nothing can serve is not one"
+
+
+# ── the seam a note broke ─────────────────────────────────────────────────────────────────────
+# A result's own text reaches the reply only when nothing has been said in the turn yet
+# (_RespTranslator: `if not self.any_text`), and a `_Note:` paragraph the translator itself wrote
+# counts as something said. fx carries its answer in that result and nowhere else, so one notice
+# ahead of it emptied the reply: 9 of 9 pairs of a custom OpenAI connection answered only
+# `_Note: requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"_`. The
+# runner now says the answer as the assistant's own text block first (runner: _fx_eof, with the
+# capture), and this is that fixed stream read at the seam, so a reader sees both and in order.
+
+def _reply_text(events: list[dict]) -> str:
+    tr = A._RespTranslator("resp_fx", "gpt-6-sol", None, False, 0.0)
+    for ev in events:
+        tr.feed(ev)
+    tr.complete("completed")
+    return "".join(c.get("text") or "" for item in tr.output
+                   for c in (item.get("content") or []) if c.get("type") == "output_text")
+
+
+def test_an_answer_and_a_note_both_reach_the_reply():
+    said = _reply_text([
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "M1-gpt-6-sol"}]}},
+        {"type": "system", "subtype": "notice",
+         "text": 'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"'},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "M1-gpt-6-sol",
+         "usage": {"input_tokens": 1000, "output_tokens": 10}},
+    ])
+    assert said.startswith("M1-gpt-6-sol")
+    assert 'answered with "openai/gpt-6-sol"' in said
+    # The result repeats the answer and must not double it.
+    assert said.count("M1-gpt-6-sol") == 1
+
+
+def test_a_note_alone_is_what_the_old_order_produced():
+    """The same stream WITHOUT the assistant block: the note, and no answer at all.
+
+    Kept as the shape to recognise rather than as a thing to want: a base that leaves its answer to
+    the result alone loses it to any note the translator writes first. Measured through the product
+    on 2026-12-10, before the runner put the answer where every other base puts it."""
+    said = _reply_text([
+        {"type": "system", "subtype": "notice",
+         "text": 'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"'},
+        {"type": "result", "subtype": "success", "is_error": False, "result": "M1-gpt-6-sol",
+         "usage": {"input_tokens": 1000, "output_tokens": 10}},
+    ])
+    assert "M1-gpt-6-sol" not in said
+    assert said.strip().startswith("_Note:")

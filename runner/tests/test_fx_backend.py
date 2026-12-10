@@ -525,3 +525,39 @@ def test_a_mode_that_asks_a_person_is_not_reported_as_the_harnesss_switch():
     tail = _result(events)
     assert tail["is_error"] is True
     assert "NonInteractivePermissionRequired" in tail["result"]
+
+
+def test_a_note_does_not_take_the_answers_place():
+    """The answer and fx's own warning beside it, in that order, from a capture of both.
+
+    fx streams no text: `final_output` arrives only in the terminal result. The gateway takes a
+    result's text ONLY when nothing has been said in the turn yet, and its own `_Note:` paragraph
+    counts as something said — so a turn that emitted the notice first reached the person as the
+    note ALONE, with the answer dropped. Measured on the product: 9 of 9 pairs of a custom OpenAI
+    connection failed that way, every one of them answering `_Note: requested model "gpt-6-sol",
+    but the server answered with "openai/gpt-6-sol"_` and not a word of the model's reply, while fx
+    on the same request said `M1-gpt-6-sol` beside the same warning. The fixture is that shape,
+    captured from the recording stand-in with its answer renamed (no provider call), and the order
+    is the assertion: the answer is a text block of its own, ahead of the note."""
+    events = _replay("a-note-beside-the-answer.json", terminal=True)
+    texts = [b["text"] for e in events if e.get("type") == "assistant"
+             for b in ((e.get("message") or {}).get("content") or []) if b.get("type") == "text"]
+    assert texts == ["M1-gpt-6-sol"]
+    assert _notices(events) == [
+        'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"']
+    # The answer comes BEFORE the note, and the result still carries the same string: a reader that
+    # takes the result's text when nothing was said is handed the identical answer either way.
+    kinds = [(e.get("type"), e.get("subtype") or "") for e in events]
+    assert kinds.index(("assistant", "")) < kinds.index(("system", "notice")) < kinds.index(("result", "success"))
+    assert _result(events)["result"] == "M1-gpt-6-sol"
+
+
+def test_a_failed_turn_says_nothing_in_the_answers_place():
+    """The other half of the same branch: a turn with no answer says only why it failed.
+
+    The assistant text block exists for an answer; a refusal has none, and emitting an empty one
+    would put a blank message ahead of the reason the gateway renders."""
+    events = _replay("auth-failure-401.json", terminal=True)
+    assert [e for e in events if e.get("type") == "assistant"] == []
+    tail = _result(events)
+    assert tail["is_error"] is True and "HTTP 401" in tail["result"]
