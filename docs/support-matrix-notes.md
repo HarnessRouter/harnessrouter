@@ -6,6 +6,62 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
+
+Dependabot listed 59 open alerts, all npm: 41 on packages inside four bases' locks (none on a base's CLI itself)
+and 18 in the console's lock. No base changes version (Cline 3.0.60, Pi 1.5.0 with pi-mcp-adapter 3.1.0, MiniMax Code 0.5.4). Each
+lock moves the flagged packages through `overrides` in docker/locks/npm/<base>/package.json, to a fixed release of
+the same major line at least a week old (the newest such release, unless noted below), and nothing else in any lock
+moved. 27 alerts close:
+
+| Lock | Moved |
+|---|---|
+| cline | cross-spawn 7.0.6 → 7.1.2, ws 8.22.2 → 8.23.1, node-forge 1.4.3 → 1.4.4, @opentelemetry/core 2.6.1 → 2.12.0, @ai-sdk/provider-utils 5.0.0 → 5.0.1 |
+| pi | cross-spawn 7.0.6 → 7.1.2, minimatch 11.0.3 → 11.0.10, ws 8.22.2 → 8.23.1 |
+| pi-mcp-adapter | cross-spawn 7.0.6 → 7.1.2 |
+| minimax | ws 8.22.2 → 8.23.1 |
+| console | next 15.5.28 → 15.5.29 (with @next/env and @next/swc-*); dev only: cross-spawn 7.0.6 → 7.1.2, uuid 8.3.2 → 11.1.1 under jest-junit, minimatch 10.2.6 → 11.0.10 under typescript-eslint (8.66.0 → 8.74.0; on minimatch 11 since 8.73.0) |
+
+- @opentelemetry/core: the six copies the 0.214.0 OTLP exporters pin at 2.6.1 now use the 2.12.0 the tree already
+  held (the fix is 2.8.0).
+- @ai-sdk/provider-utils 5.0.1 only under @ai-sdk/otel 1.0.2, Langfuse's copy of the AI SDK, where `ai` 7.0.2 and
+  `@ai-sdk/gateway` 4.0.2 pin 5.0.0; 5.0.1 has the same dependencies. The other copies (3.0.45, 4.0.65, 5.0.76) are
+  outside the advisory.
+- cross-spawn's three advisories, and the behaviour changes in 7.1.x, are Windows only.
+- uuid: ui/package.json has asked for uuid ^11.1.1 under jest-junit since #627, but the lock still held 8.3.2
+  (`npm ls` called it invalid). It now resolves to the 11.1.1 already in the tree.
+
+The locks were regenerated with `scripts/lock-npm.sh <base> --keep --before 2026-12-03`. `--keep` is new: it starts
+from the committed lock, so npm resolves only what an override moves. A cutoff alone can't do it: npm refuses an
+override published after the cutoff, and regenerated from nothing as of 2026-11-30, the earliest cutoff
+cross-spawn 7.1.2 allows, pi-mcp-adapter's lock moved ten more packages. The console's lock was moved by npm from
+its own lock, with the same cutoff.
+
+What the CLIs run: pi-mcp-adapter imports cross-spawn from its own tree, and MiniMax loads the Lark SDK, which
+uses ws, from its tree, so those moves reach what runs. Cline's CLI is a compiled binary (`@cline/cli-<platform>`,
+built with Bun) and Pi's is a self-contained bundle (`dist/bundle`). Each carries its own copies of these packages,
+which change only with a release of the CLI. For those two bases the overrides move the trees npm installs beside
+the CLI. A volume that holds any of the four bases installs it again from its new lock.
+
+Checked: `npm ci --ignore-scripts` and `npm ls` on each lock pair (Node 22, npm 10.9); each CLI starts, and the moved
+packages and the ones that depend on them import. On the console, with Node 20 as CI runs it: the licence check,
+`npm ci`, the type check, jest (189 suites, 2,009 tests), `next build` and the third-party licence list.
+gateway/tests/test_npm_locks.py has a new test that every override is in its lock (it fails on main's locks with
+these package.json files).
+
+Not moved, 32 alerts:
+
+| Alerts | Package, lock | Why |
+|---|---|---|
+| 4 (2 critical) | simple-git 3.36.0 and @simple-git/argv-parser 1.1.1, cline | Fixed only in simple-git 4.0.1 and argv-parser 2.0.1. @cline/core 0.0.81 pins simple-git 3.36.0 and imports its default export, which 4.0 removed, and Cline's binary carries its own 3.36.0. This needs a Cline release on simple-git 4. |
+| 19 | undici 5.29.0 (16), @fastify/busboy 2.1.1 (2), zod 3.25.76 (1), cline | All under dify-ai-provider 1.1.1, the Dify provider: its @ai-sdk/provider-utils 3.0.45 declares undici ^5.29.0 (so does 3.0.48, the newest 3.x), it declares zod ^3.25.76 itself, and busboy is undici 5's. The fixes are undici 6.29.1, busboy 3.2.2 and zod 4.6.6, majors none of them accept, and 1.1.1 is the newest dify-ai-provider 1.x. |
+| 3 | css-what 6.2.2, console | Fixed in 8.1.0, which is ESM only. zeed-dom 0.15.1 declares ^6.1.0, @tiptap/html 2.27.3 (the newest 2.x) declares zeed-dom ^0.15.1, and the newest zeed-dom is on css-what 7. This needs Tiptap 3. |
+| 5 | sharp, console | Not installed. ui/vendor/no-sharp is the console's empty stand-in named sharp, version 0.0.0 (it serves images unoptimized), and Dependabot reads it as sharp 0.0.0. There is nothing to move; the alerts can be dismissed as not used. |
+| 1 | glob 7.2.3, console (dev) | Fixed only in 14.0.6, and jest 29 declares ^7.1.3. Tests only, not in the image. This needs jest 30. |
+
+ws 8.23.2 (2026-12-09) fixes two more advisories, GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, that Dependabot
+doesn't list yet. It is a day old, so it waits for the next round.
+
 ## 0.44.3: pypdf 7.3.1 in the bases that read PDFs, nanobot included (2026-12-09)
 
 openhands, opensquilla and systemone (#868) and nanobot read the PDFs an agent is handed or a page downloads with

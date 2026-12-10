@@ -61,6 +61,66 @@ def test_lock_matches_its_package_json(name):
     assert lk["packages"][""]["dependencies"] == json.load(open(os.path.join(LOCKS, name, "package.json")))["dependencies"]
 
 
+def _split_key(key: str) -> tuple[str, str]:
+    """An overrides key, `name` or `name@version`, as (name, version or "")."""
+    at = key.find("@", 1)
+    return (key, "") if at < 0 else (key[:at], key[at + 1:])
+
+
+def _resolve(packages: dict, at: str, dep: str):
+    """The lock key Node's lookup finds for `dep` required from the package at key `at`."""
+    base = at
+    while True:
+        key = f"{base}/node_modules/{dep}" if base else f"node_modules/{dep}"
+        if key in packages:
+            return key
+        if not base:
+            return None
+        cut = base.rfind("/node_modules/")
+        base = base[:cut] if cut >= 0 else ""
+
+
+@pytest.mark.parametrize("name", sorted(SPECS))
+def test_each_lock_holds_its_overrides(name):
+    """package.json's overrides move a package inside a base's tree (an advisory's fix, without the base
+    changing version). One added and not re-locked would change nothing a volume installs, so each must
+    be in the lock: an override at the top on every copy of its package, one under a package@version on
+    each copy that package's own tree requires. Each names an exact version, as every pin here does."""
+    overrides = json.load(open(os.path.join(LOCKS, name, "package.json"))).get("overrides", {})
+    packages = lock(name)["packages"]
+    named = lambda pkg: [k for k, e in packages.items() if k and (e.get("name") or k.rsplit("node_modules/", 1)[1]) == pkg]
+    for key, value in overrides.items():
+        if isinstance(value, str):
+            assert re.fullmatch(r"\d+\.\d+\.\d+", value), (key, value)
+            copies = named(key)
+            assert copies, f"{name}: the override names {key}, which is not in the lock"
+            for k in copies:
+                assert packages[k]["version"] == value, f"{name}: {k} is {packages[k]['version']}, the override says {value}"
+            continue
+        parent, version = _split_key(key)
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{name}: scope {key} by an exact version"
+        for dep, want in value.items():
+            assert re.fullmatch(r"\d+\.\d+\.\d+", want), (key, dep, want)
+            found = 0
+            for top in (k for k in named(parent) if packages[k]["version"] == version):
+                seen, todo = set(), [top]
+                while todo:
+                    at = todo.pop()
+                    if at in seen:
+                        continue
+                    seen.add(at)
+                    entry = packages[at]
+                    for d in {**entry.get("dependencies", {}), **entry.get("optionalDependencies", {})}:
+                        k = _resolve(packages, at, d)
+                        if k is None:
+                            continue
+                        if d == dep:
+                            found += 1
+                            assert packages[k]["version"] == want, f"{name}: {at} gets {dep} {packages[k]['version']}, the override says {want}"
+                        todo.append(k)
+            assert found, f"{name}: nothing under {key} requires {dep}"
+
+
 @pytest.mark.parametrize("name", sorted(SPECS))
 def test_every_package_is_fetched_by_url_and_digest(name):
     """No link, path or git dependency: `npm ci` installs those without an integrity check."""
