@@ -2,5 +2,14 @@
   "private": true,
   "dependencies": {
     "cline": "3.0.60"
+  },
+  "overrides": {
+    "@ai-sdk/otel@1.0.2": {
+      "@ai-sdk/provider-utils": "5.0.1"
+    },
+    "@opentelemetry/core": "2.12.0",
+    "cross-spawn": "7.1.2",
+    "node-forge": "1.4.4",
+    "ws": "8.23.1"
   }
 }
