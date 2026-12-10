@@ -6337,8 +6337,9 @@ then stopped; the write_file fault was fixed before the last run.
   Grok model and most of the others read from cache. The cause, found 2026-12-09: ViMax drives
   every model through OpenAI chat and sets no cache breakpoint, and its route did not ask the
   relay for the two it sets for the other chat bases (vibe, docker-agent, fast-agent). It asks
-  now (`vimax_backend.RELAY_FLAGS`). The twelve rows were measured before that and are not
-  measured again yet.
+  now (`vimax_backend.RELAY_FLAGS`). Read on 2026-12-10 on `claude-sonnet-5.5` through Vercel:
+  two turns of two calls each read 7,152 and 14,519 tokens from cache. The twelve rows themselves
+  were measured before the change and are not run again.
 - **A later turn does not see the earlier tool calls.** ViMax's saved conversation holds the
   person's messages and its answers as text, not the calls in between. A model asked later about a
   file it wrote sees its own "DONE" and no call. It did not fail a scenario here; it matters for a

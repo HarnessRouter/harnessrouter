@@ -354,15 +354,19 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   - Asked in one command to run the script and to write into the project, the model declined the
     whole command: its instructions say the project is read-only.
 
+- Prompt-cache reads on a Claude model (2026-12-10), `claude-sonnet-5.5` through Vercel AI Gateway.
+  ViMax sets no cache breakpoint of its own, and on the support matrix's twelve Claude rows nothing
+  was read from cache. The base's route now asks the relay for the breakpoints it sets for the
+  other chat bases. The same short skill question twice: the first turn read 7,152 of its 14,525
+  input tokens from cache, the second 14,519 of 14,525.
+- The runner's internal key file (2026-12-10). A command sees the file's path among its variables
+  and cannot read it: the folder is root's alone (mode 700) and so is the file (600), a command
+  runs as the session's own user, and `test -r` from a command in a turn answered no.
+- A plan on `gpt-5.5` through TokenRouter (2026-12-10), the workflow named: taken to the storyboard
+  in one turn, nothing rendered, no question asked.
+
 ## What is not measured yet
 
-- Prompt-cache reads on a Claude model. ViMax sets no cache breakpoint of its own, and on the
-  support matrix's twelve Claude rows nothing was read from cache. The base's route now asks the
-  relay for the breakpoints it sets for the other chat bases, on the two upstreams measured to
-  read them back. Covered by a test; a live turn has not been read since.
-- Whether a command can read the runner's internal key file. A command sees the file's path among
-  its variables. By the code the file and its folder are root's alone and a command runs as the
-  session's own user.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
