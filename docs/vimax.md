@@ -380,10 +380,25 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   bottle. The first scene's film was kept byte for byte, the second scene was rendered and the
   whole film joined; the bottle is in the last shot. The second scene had not finished before the
   change, so this run does not show how much of a finished scene a change to one shot makes again.
+- A change to one shot of two in a finished scene (2026-12-11), on `gpt-5.5`: a film of one scene
+  and two shots, then the last shot's leaf replaced by a bottle. The model revised that one shot's
+  description and rendered without `force`.
+  - Both shots of the scene were made again, not the one: 6 pictures and 2 clips, an estimate of
+    1.36 USD against 1.69 for the first film. The portraits, the story, the script, the storyboard
+    and the first shot's description were kept. This is what "a revision inside one scene reaches
+    that scene" comes to: the scene is the smallest part made again.
+  - The bottle is in the last shot. The first shot, drawn again from the same description, does
+    not look as it did: the street of the first film became a model of a kerb on a white ground,
+    in both shots.
+  - The earlier film was kept and handed back beside the new one. The model's answer said the
+    frames, the clips and the film were made again and did not say that the first shot was one of
+    them.
+- The console's settings for a harness on this base (2026-12-11), looked at by hand: the added
+  skill is listed under Skills with the three the base comes with, `run_command` is among the 17
+  tools, and Environment offers an environment built before, takes it, and goes back to none.
 
 ## What is not measured yet
 
-- What a change to one shot makes again in a scene that was already finished.
 - A plan a model has rewritten with `run_command`, outside ViMax's own revision: it rendered here,
   and ViMax's stale marks know nothing of such an edit.
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
