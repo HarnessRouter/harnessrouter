@@ -77,7 +77,7 @@ def test_muse_ember_1_1_is_named_by_vercels_id_and_no_other_provider_carries_it(
 def test_openrouter_and_tokenrouter_hold_muse_ember_1_1_and_vercel_does_not():
     assert NEW in gw._OPENROUTER_NO_CHANNEL and NEW in gw._TOKENROUTER_NO_CHANNEL
     assert NEW not in gw._VERCEL_NO_CHANNEL
-    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", NEW}
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", NEW, "hunyuan-3"}   # hunyuan-3 since 2026-12-11
     assert SIB in gw._TOKENROUTER_NO_CHANNEL   # 1.0 is held there the same way
     assert not any(":free" in v for v in gw._vendor_models("openrouter").values())
 

@@ -186,7 +186,7 @@ def test_an_aggregator_that_does_not_list_one_holds_it_in_its_no_channel_set():
         assert (m in gw._TOKENROUTER_NO_CHANNEL) == ("tokenrouter" not in slugs), m
         assert (m in gw._VERCEL_NO_CHANNEL) == ("vercel" not in slugs), m
         assert (m in gw._OPENROUTER_NO_CHANNEL) == ("openrouter" not in slugs), m
-    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", "muse-ember-1.1"}   # 1.1 since 2026-12-09
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", "muse-ember-1.1", "hunyuan-3"}   # 1.1 since 2026-12-09, hy3 2026-12-11
 
 
 def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
