@@ -30,6 +30,7 @@ with EACCES; that is the enforcement, not an instruction.
 from __future__ import annotations
 
 import asyncio
+import base64
 import errno
 import grp
 import hashlib
@@ -80,6 +81,10 @@ SOURCE_MAX_ENTRIES = int(os.environ.get("HR_ENV_SOURCE_MAX_ENTRIES", "100000")) 
 # to ARCHIVE_MAX_BYTES and ARCHIVE_MAX_MEMBERS as an archive is.
 GIT_MAX_BYTES = int(os.environ.get("HR_ENV_GIT_MAX_BYTES", str(2 * 1024 ** 3)))
 GIT_TIMEOUT = 600                                                        # the whole git import, seconds
+# A skill is instructions, not a data set: the per-file cap the image's built-in catalogue uses,
+# and a total one so a repository cannot balloon a harness prop through a fetched folder.
+SKILL_FETCH_FILE_MAX = int(os.environ.get("HR_SKILL_FETCH_FILE_MAX", str(2 * 1024 * 1024)))
+SKILL_FETCH_TOTAL_MAX = int(os.environ.get("HR_SKILL_FETCH_TOTAL_MAX", str(16 * 1024 * 1024)))
 # Dependency and cache directories never copied from the source into a build: the build installs
 # its own, from the manifests, in the image's own toolchain (a venv copied from a laptop is the
 # thing SPI-001 says not to trust).
@@ -1000,6 +1005,60 @@ def import_git(env_id: str, url: str, ref: str = "", *, replace: bool = False, p
     return {"imported": "git", "url": url, "ref": ref, "written": written, "skipped": skipped, **source_stat(env_id)}
 
 
+def fetch_git_skill(url: str, ref: str = "", *, path: str = "", pin: str = "") -> dict:
+    """One skill folder from a public repository at `ref`, as {commit, files}: SKILL.md at the root
+    of `path` (the repository root when it is empty) and the files beside it, text where it decodes
+    and base64 otherwise. The clone is the environment import's (_fetch_repo), with its cap, its pin
+    and its no-link checkout, and lives only in a temporary directory. The commit the ref resolved
+    to is returned, so a harness keeps what it was built from rather than a moving ref."""
+    if not str(url).startswith(("https://", "http://")):
+        raise HTTPException(400, "skill source url must be https:// or http://")
+    env = {**_tool_env(), "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+    with tempfile.TemporaryDirectory(prefix="hr-skill-git-") as tmp:
+        repo = os.path.join(tmp, "repo")
+        cmd = (["git"] + _git_pin_args(url, pin)
+               + ["clone", "--depth", "1", "--no-checkout", "--no-tags", "--template=", "--quiet",
+                  "--config", "core.hooksPath=/dev/null", "--config", "transfer.unpackLimit=1",
+                  "--config", "fetch.unpackLimit=1"]
+               + (["--branch", ref] if ref else []) + [url, repo])
+        _fetch_repo(cmd, env=env)
+        try:
+            head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  env=env, timeout=GIT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "git clone did not finish in 10 minutes")
+        if head.returncode != 0:
+            raise HTTPException(400, "git clone failed: the commit could not be read")
+        commit = head.stdout.strip()
+        root = _safe_rel(pathlib.Path(repo), path) if path else pathlib.Path(repo)
+        shutil.rmtree(os.path.join(repo, ".git"), ignore_errors=True)
+        if not root.is_dir():
+            raise HTTPException(400, f"the source has no folder '{path}'")
+        files: list[dict] = []
+        total = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames
+                                 if d != ".git" and not os.path.islink(os.path.join(dirpath, d)))
+            for fn in sorted(filenames):
+                p = os.path.join(dirpath, fn)
+                if os.path.islink(p) or not stat.S_ISREG(os.lstat(p).st_mode):
+                    continue
+                raw = pathlib.Path(p).read_bytes()
+                rel = pathlib.Path(p).relative_to(root).as_posix()
+                if len(raw) > SKILL_FETCH_FILE_MAX:
+                    raise HTTPException(413, f"{rel} exceeds {SKILL_FETCH_FILE_MAX} bytes")
+                total += len(raw)
+                if total > SKILL_FETCH_TOTAL_MAX:
+                    raise HTTPException(413, f"the skill is more than {SKILL_FETCH_TOTAL_MAX} bytes")
+                try:
+                    files.append({"path": rel, "content": raw.decode()})
+                except UnicodeDecodeError:
+                    files.append({"path": rel, "content_b64": base64.b64encode(raw).decode()})
+        if not any(f["path"] == "SKILL.md" for f in files):
+            raise HTTPException(400, "the source has no SKILL.md at its root")
+        return {"commit": commit, "files": files}
+
+
 # ── runtimes ────────────────────────────────────────────────────────────────────────────────────
 def runtimes() -> dict:
     """What a build can be made with, on this box: the Python minors present as python3.N binaries,
@@ -1758,6 +1817,14 @@ def r_mkdir(env_id: str, path: str) -> dict:
 @router.delete("/environments/{env_id}/source")
 def r_delete(env_id: str, path: str) -> dict:
     return delete_path(env_id, path)
+
+
+@router.post("/skills/fetch")
+async def r_skill_fetch(request: Request, url: str = "", ref: str = "", path: str = "") -> dict:
+    if not url:
+        raise HTTPException(400, "skill source url is required")
+    return await asyncio.to_thread(fetch_git_skill, url, ref, path=path,
+                                   pin=str(request.query_params.get("git_pin") or ""))
 
 
 @router.post("/environments/{env_id}/import")

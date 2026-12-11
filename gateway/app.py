@@ -6664,6 +6664,16 @@ def _key_scope(p: dict) -> str:
     return ws
 
 
+async def _require_instance_wide(request: Request) -> dict:
+    """The caller of a route that serves the whole instance rather than one workspace, such as its
+    Deploy to Cloud destinations: anyone signed in, except a key held to one workspace, which would
+    otherwise read, add (as the default) or delete the operator's destinations (GHSA-wg53-345p-g3x8)."""
+    p = await _principal(request)
+    if _key_scope(p):
+        raise uhp_error(403, "forbidden", "A key held to one workspace cannot use the instance's Deploy to Cloud destinations.")
+    return p
+
+
 def _scope_keeps(p: dict, item_ws) -> bool:
     """THE workspace rule, in one place: whether this caller may touch something stamped with
     `item_ws`. A key held to a workspace (_key_scope) reaches what is stamped with that workspace
@@ -7257,6 +7267,11 @@ _SECRET_SENTINEL = "__secret__"
 
 async def _require_integrations_admin(request: Request) -> dict:
     p = await _principal(request)
+    # The instance's model connections serve every workspace, so a key held to one workspace never
+    # reads or changes them, in any identity mode (GHSA-wg53-345p-g3x8). Self-hosted, the check
+    # below returned every caller, and a workspace's key could repoint every workspace's provider.
+    if _key_scope(p):
+        raise uhp_error(403, "forbidden", "A key held to one workspace cannot read or change the instance's connections.")
     # Self-hosted (identity off) is single-tenant: the one operator IS the administrator, and
     # bringing your own key is the whole point of running it yourself. Requiring an allow-list
     # there would lock the owner out of their own box.
@@ -14150,7 +14165,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         prompt = _history_prompt(history, prompt, max_turns=_IMPORT_MAX_MESSAGES, clip=_IMPORT_MAX_CHARS,
                                  max_bytes=_IMPORT_MAX_CHARS + 20 * _IMPORT_MAX_MESSAGES)
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
-    await _resolve_uploads(files_in, org)
+    await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
                 for f in files_in if f.get("content_b64") and f.get("filename")]
     if body.instructions:
@@ -15468,7 +15483,11 @@ async def upload_file(request: Request, purpose: str = Form("user_data"), file: 
     # #198); _resolve_uploads reads the org back and refuses a mismatch.
     await _blob_put(f"uploads/{fid}.meta", json.dumps(
         {"filename": file.filename, "media_type": file.content_type or "application/octet-stream",
-         "org": str(principal.get("org") or "")}).encode(),
+         "org": str(principal.get("org") or ""),
+         # and its workspace, which a key held to one workspace is held to (_scope_keeps): every
+         # workspace of a self-hosted instance shares one organization, so the organization alone
+         # kept no workspace's uploads from another's (GHSA-v5g2-v776-6jgm)
+         "workspace": str(principal.get("workspace") or "")}).encode(),
         kb=RESP_BLOB_KB)
     return {"id": fid, "object": "file", "bytes": nbytes, "created_at": int(time.time()),
             "filename": file.filename, "purpose": purpose}
@@ -15500,7 +15519,8 @@ async def delete_file(file_id: str, request: Request) -> dict:
     principal = await _principal(request)
     org = str(principal.get("org") or "")
     meta = await _upload_meta(file_id)
-    if meta is None or meta.get("deleted_at") or (meta.get("org") and str(meta["org"]) != org):
+    if (meta is None or meta.get("deleted_at") or (meta.get("org") and str(meta["org"]) != org)
+            or not _scope_keeps(principal, meta.get("workspace"))):
         raise uhp_error(404, "file_not_found", f"No file with id {file_id}.", "file_id")
     meta["deleted_at"] = _now_ms()
     if not await _blob_put(f"uploads/{file_id}.meta", json.dumps(meta).encode(), kb=RESP_BLOB_KB):
@@ -15508,7 +15528,7 @@ async def delete_file(file_id: str, request: Request) -> dict:
     return {"id": file_id, "object": "file", "deleted": True}
 
 
-async def _resolve_uploads(files_in: list[dict], org: str) -> None:
+async def _resolve_uploads(files_in: list[dict], org: str, p: dict | None = None) -> None:
     """Inline the uploads a task references by file_id, for THIS org only.
 
     Files §5: a file_id from another principal answers 404, never the bytes. The owner is read
@@ -15529,7 +15549,9 @@ async def _resolve_uploads(files_in: list[dict], org: str) -> None:
                 meta = {}
         owner = str(meta.get("org") or "")
         gone = bool(meta.get("deleted_at"))
-        data = None if (gone or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
+        # A key held to one workspace reaches only that workspace's uploads (GHSA-v5g2-v776-6jgm).
+        other_ws = p is not None and not _scope_keeps(p, meta.get("workspace"))
+        data = None if (gone or other_ws or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
         if data is None:
             raise uhp_error(404, "file_not_found", f"No file with id {fid}.", "input")
         f["content_b64"] = base64.b64encode(data).decode()
@@ -18704,7 +18726,16 @@ async def _media_spend(sid: str) -> float:
 
 
 # ── the media store ───────────────────────────────────────────────────────────────────────────
+_MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MEDIA_EXT = re.compile(r"[A-Za-z0-9]{1,8}")
+
+
 def _media_blob(sid: str, med: str, ext: str) -> str:
+    """The key of one session's media file. A media id is a name we minted (med_ and hex), never a
+    path: a scene once carried "../<another session>/<id>" as an element's mediaId, and an export
+    read the other session's video through this key (GHSA-8672-mm27-qr34)."""
+    if not _MEDIA_ID.fullmatch(str(med or "")) or not _MEDIA_EXT.fullmatch(str(ext or "")):
+        raise uhp_error(404, "media_not_found", "No media with that id.", "media_id")
     return f"media/{sid}/{med}.{ext}"
 
 
@@ -18737,6 +18768,8 @@ async def _media_store(sid: str, kind: str, data: bytes, meta: dict) -> dict:
 
 async def _media_meta(sid: str, med: str) -> dict | None:
     """The record beside the bytes, found without knowing the extension."""
+    if not _MEDIA_ID.fullmatch(str(med or "")):
+        return None
     listing = await _blob_list_all(f"media/{sid}/{med}.", kb=BLOB_KB)
     for it in listing:
         fid = str(it.get("file_id") or "")
@@ -21118,6 +21151,16 @@ async def put_media_scene(hid: str, eid: str, sid: str, body: SceneWrite,
         before = {e.get("id") for e in cur.get("elements") or [] if media_plane.is_media(e)}
         after = {e.get("id") for e in incoming.get("elements") or [] if media_plane.is_media(e)}
         if before != after:
+            raise uhp_error(422, "media_elements_are_the_agents",
+                            "Media elements are placed and removed by the agent.")
+        # The same elements must point at the same media: keeping an element's id while changing
+        # its mediaId pointed an export at another session's file (GHSA-8672-mm27-qr34).
+        def _media_ref(e: dict) -> tuple:
+            m = media_plane.media_of(e)
+            return (str(m.get("mediaId") or ""), str(m.get("posterMediaId") or ""))
+        was = {e.get("id"): _media_ref(e) for e in cur.get("elements") or [] if media_plane.is_media(e)}
+        if any(was.get(e.get("id")) != _media_ref(e)
+               for e in incoming.get("elements") or [] if media_plane.is_media(e)):
             raise uhp_error(422, "media_elements_are_the_agents",
                             "Media elements are placed and removed by the agent.")
         incoming["meta"] = {**(incoming.get("meta") or {}), "rev": rev}
@@ -24151,7 +24194,15 @@ _SKILLS_SCHEMA = {
               "properties": {"name": {"type": "string"},
                              "files": {"type": "array", "items": _FILE_SCHEMA},
                              "content": {"type": "string", "description": "SKILL.md alone, instead of files"},
-                             "enabled": {"type": "boolean", "default": True}}}}
+                             "enabled": {"type": "boolean", "default": True},
+                             "source": {"type": "object", "description": "A public git source, instead of files: "
+                                        "fetched when the skill is saved without files or content, then stored as "
+                                        "those files with the commit the ref resolved to kept as provenance.",
+                                        "required": ["url"],
+                                        "properties": {"url": {"type": "string", "description": "an https:// or http:// repository url, without credentials"},
+                                                       "ref": {"type": "string", "description": "the branch or tag to fetch; the default branch when absent"},
+                                                       "path": {"type": "string", "description": "the skill's folder in the repository; its root when absent"},
+                                                       "commit": {"type": "string", "description": "the commit a fetch resolved the ref to, kept as provenance"}}}}}}
 _PLUGINS_SCHEMA = {
     "description": "Installed Agent Plugins packages. A new package is {files: [...]} with plugin.json at its root "
                    "(it must name \"$schema\": \"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\"), tools "
@@ -24733,6 +24784,53 @@ async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None 
     return sealed
 
 
+def _skill_source_clean(source, name: str) -> dict:
+    """A skill's source as the harness stores it: {url, ref?, path?, commit?}. Public repositories
+    only for now: http(s), never an address that carries a credential (a token in the URL would be
+    returned by every read). The ref and path are what the fetch uses; commit is provenance the
+    fetch writes back, and one a caller sends back is kept as it was."""
+    if not isinstance(source, dict):
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source must be an object with a url.", "skills")
+    url = str(source.get("url") or "").strip()
+    if not url:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source has no url.", "skills")
+    if not url.startswith(("https://", "http://")):
+        raise uhp_error(400, "invalid_skill_source",
+                        f"skill '{name}': source url must be https:// or http://, for a public repository.", "skills")
+    if "@" in url.split("://", 1)[1].split("/", 1)[0]:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source url cannot carry a credential.", "skills")
+    out = {"url": url}
+    for key in ("ref", "path", "commit"):
+        val = source.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source {key} must be text.", "skills")
+        if val.strip():
+            out[key] = val.strip()
+    return out
+
+
+async def _skill_source_fetch(source: dict, name: str) -> dict:
+    """{commit, files} for one skill's source, fetched by the runner (the process that reaches the
+    network) after this side classifies the git address (_git_url_refused) and pins the clone to it.
+    Configuration-time only: a turn materializes the files this stored, and never fetches."""
+    refused, pin = await _git_url_refused(source["url"])
+    if refused:
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': that source cannot be used: {refused}.", "skills")
+    r = await _env_runner("POST", "/skills/fetch", "skills", timeout=660.0,
+                          params={"url": source["url"], "ref": source.get("ref", ""),
+                                  "path": source.get("path", ""), "git_pin": pin})
+    if r.status_code != 200:
+        try:
+            msg = str((r.json() or {}).get("detail") or "the source could not be read")
+        except (ValueError, AttributeError):
+            msg = "the source could not be read"
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': {msg}", "skills")
+    body = r.json() or {}
+    return {"commit": str(body.get("commit") or ""), "files": body.get("files") or []}
+
+
 async def _skills_prepare(skills: list | None) -> list:
     """Validate + normalize harness skills at config time (HRP-008).
 
@@ -24740,7 +24838,12 @@ async def _skills_prepare(skills: list | None) -> list:
     (_write_skills skips nameless/payload-less entries). Reject them loudly here.
     Large inline bundles are offloaded to the skills/{id}.json blob — the exact
     key _harness_plugins resolves — so the vertex prop carries only
-    {name, enabled, blob} and the bundle actually reaches the runner."""
+    {name, enabled, blob} and the bundle actually reaches the runner.
+
+    A skill may name a `source` ({url, ref?, path?}) instead of carrying files. It is fetched here,
+    at configuration time, and stored as the files an upload stores, keeping the commit the ref
+    resolved to as provenance. A save of that stored entry carries its files and fetches nothing;
+    a source-only save is how it is checked for updates."""
     out: list = []
     for i, sk in enumerate(skills or []):
         if not isinstance(sk, dict):
@@ -24752,8 +24855,18 @@ async def _skills_prepare(skills: list | None) -> list:
             out.append(sk)            # suppress-marker for an inherited built-in: no payload needed
             continue
         files, content, blob = sk.get("files"), sk.get("content"), sk.get("blob")
-        if not (files or content or blob):
-            raise HTTPException(400, f"skill '{name}': no files, content or blob payload")
+        source = sk.get("source")
+        if source is not None:
+            source = _skill_source_clean(source, str(name))
+            sk = {**sk, "source": source}
+        if not (files or content or blob or source):
+            raise HTTPException(400, f"skill '{name}': no files, content, blob or source payload")
+        if source and not (files or content or blob):
+            got = await _skill_source_fetch(source, str(name))
+            files = got["files"]
+            if got["commit"]:
+                source = {**source, "commit": got["commit"]}
+            sk = {**sk, "files": files, "source": source}
         if files:
             if not isinstance(files, list):
                 raise HTTPException(400, f"skill '{name}': files must be a list of {{path, content}}")
@@ -28662,13 +28775,16 @@ def _cloud_fingerprint(body: dict) -> str:
     return hashlib.sha256(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 
 
-async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict) -> dict:
+async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: dict | None = None) -> dict:
     """Upload one harness. Returns the per-row result the dialog renders; never raises for a
     single harness, so a batch finishes every row."""
     if not _HID_RE.match(hid):
         return {"id": hid, "ok": False, "action": "skip", "error": "built-in"}
     v = await _vertex_get(hid)
-    if not v or str(v.get("org") or "") != org or str(v.get("deleted") or "") in ("1", "true"):
+    # Another workspace's harness is not found for a key held to one workspace, as on every route
+    # that takes a harness id: the batch route took ids and uploaded them unchecked.
+    if (not v or str(v.get("org") or "") != org or str(v.get("deleted") or "") in ("1", "true")
+            or (p is not None and not _scope_keeps(p, v.get("workspace")))):
         return {"id": hid, "ok": False, "action": "skip", "error": "not found"}
     refused = await _cloud_base_refused(target.get("base_url") or "")
     if refused:          # a destination stored before the address was checked
@@ -28762,7 +28878,7 @@ def _cloud_status(hid: str, records: dict, fp: str | None, target: dict) -> dict
 
 @app.get("/v1/cloud-upload/targets")
 async def cloud_targets_get(request: Request) -> dict:
-    await _principal(request)
+    await _require_instance_wide(request)
     doc = await _cloud_targets()
     # Self-heal a label: a target stored while the hosted side could not name its workspace keeps
     # empty fields, and the hosted side has since learned to answer (names are stamped on keys at
@@ -28800,7 +28916,7 @@ async def cloud_targets_get(request: Request) -> dict:
 @app.post("/v1/cloud-upload/targets")
 async def cloud_targets_add(body: CloudTargetBody, request: Request) -> dict:
     """Add (or refresh) a stored destination: the key is verified before anything is written."""
-    await _principal(request)
+    await _require_instance_wide(request)
     key = (body.api_key or "").strip()
     base = (body.base_url or "").strip().rstrip("/") or _CLOUD_UPLOAD_DEFAULT_BASE
     if not key:
@@ -28873,7 +28989,7 @@ def _cloud_open_url(target: dict | None, remote_id: str) -> str:
 @app.post("/v1/cloud-upload/targets/test")
 async def cloud_targets_test(body: CloudTargetBody, request: Request) -> dict:
     """Where would this key land. Nothing is stored."""
-    await _principal(request)
+    await _require_instance_wide(request)
     key = (body.api_key or "").strip()
     base = (body.base_url or "").strip().rstrip("/") or _CLOUD_UPLOAD_DEFAULT_BASE
     if not key:
@@ -28887,7 +29003,7 @@ async def cloud_targets_test(body: CloudTargetBody, request: Request) -> dict:
 async def cloud_targets_remove(request: Request, id: str = "") -> dict:
     """Remove one stored destination (?id=), or every one of them (no id). Upload records stay:
     they are history, and re-adding the same workspace's key finds them again."""
-    await _principal(request)
+    await _require_instance_wide(request)
     doc = await _cloud_targets()
     if id:
         doc["targets"].pop(id, None)
@@ -28944,7 +29060,7 @@ async def cloud_upload_batch(body: CloudUploadBody, request: Request) -> dict:
     p = await _principal(request)
     target = await _cloud_pick_target(body.target)
     records = await _cloud_records()
-    results = [await _cloud_upload_one(p.get("org", ""), str(h), target, records) for h in body.ids[:200]]
+    results = [await _cloud_upload_one(p.get("org", ""), str(h), target, records, p) for h in body.ids[:200]]
     await BACKING.secrets.put(GLOBAL_TENANT, _CLOUD_UPLOAD_RECORDS_KEY, json.dumps(records))
     await _cloud_remember_last(target)
     if any(x.get("refused") for x in results):
@@ -28962,7 +29078,7 @@ async def cloud_upload_one(hid: str, request: Request, body: CloudUploadOneBody 
     await _harness_in_reach(p, hid)
     target = await _cloud_pick_target((body.target if body else None))
     records = await _cloud_records()
-    res = await _cloud_upload_one(p.get("org", ""), hid, target, records)
+    res = await _cloud_upload_one(p.get("org", ""), hid, target, records, p)
     await BACKING.secrets.put(GLOBAL_TENANT, _CLOUD_UPLOAD_RECORDS_KEY, json.dumps(records))
     await _cloud_remember_last(target)
     if res.get("refused"):
@@ -28999,7 +29115,7 @@ async def cloud_upload_status(hid: str, request: Request) -> dict:
 @app.get("/v1/cloud-upload/status")
 async def cloud_upload_status_all(request: Request) -> dict:
     """For the list: which harnesses have been uploaded, and whether each changed since."""
-    p = await _principal(request)
+    p = await _require_instance_wide(request)
     records = await _cloud_records()
     out = {}
     for hid, per in records.get("harnesses", {}).items():
