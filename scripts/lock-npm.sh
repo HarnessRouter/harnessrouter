@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# lock-npm.sh <name> [--before <date>]: regenerate docker/locks/npm/<name>/package-lock.json from the
-# package.json beside it (#623, step 2, the npm half). docker/entrypoint.sh installs each npm base with
-# `npm ci --ignore-scripts` from that pair, so the lock is the whole tree: every package by version,
-# by the URL it is fetched from and by the sha512 npm checks it against.
+# lock-npm.sh <name> [--before <date>] [--keep]: regenerate docker/locks/npm/<name>/package-lock.json
+# from the package.json beside it (#623, step 2, the npm half). docker/entrypoint.sh installs each npm
+# base with `npm ci --ignore-scripts` from that pair, so the lock is the whole tree: every package by
+# version, by the URL it is fetched from and by the sha512 npm checks it against.
 #
 # Run it with the npm the image runs (`docker run --rm --entrypoint npm <image> -v`; 10.x today), for
 # example inside the image with the checkout mounted. --before passes npm's own release cutoff, so a
 # lock can be regenerated as of the day its pin was measured.
+#
+# --keep starts from the committed lock instead of from nothing: npm keeps every locked version that
+# package.json still allows and resolves only what no longer fits, such as a package an override moves.
+# That is how an advisory's fixed release goes into a lock without the rest of the tree moving to what
+# is newest today (a --before cutoff can't do it: npm refuses an override published after the cutoff).
+# With --before as well, what npm resolves anew is as of that day.
 #
 # npm 10 reads a `libc` field in a lockfile entry and skips a package built for another C library,
 # but it does not write that field. Without it, `npm ci` on the image's glibc installs every musl
@@ -19,11 +25,13 @@
 # declares, stops the script.
 set -euo pipefail
 
-name="${1:?usage: lock-npm.sh <name> [--before <date>]}"; shift
+name="${1:?usage: lock-npm.sh <name> [--before <date>] [--keep]}"; shift
 before=()
+keep=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --before) before=(--before "$2"); shift 2 ;;
+    --keep) keep=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -38,6 +46,10 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # change the lock's digest on every run, and with it every volume's stamp, for an identical tree.
 work="$tmp/$name"; mkdir "$work"
 cp "$dir/package.json" "$work/"
+if [ -n "$keep" ]; then
+  [ -f "$dir/package-lock.json" ] || { echo "--keep: no $dir/package-lock.json" >&2; exit 1; }
+  cp "$dir/package-lock.json" "$work/"
+fi
 ( cd "$work" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund ${before[@]+"${before[@]}"} >/dev/null )
 
 # name@version of every platform package (one that declares os or cpu), for the libc lookup.

@@ -6,6 +6,77 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
+
+Dependabot listed 59 open alerts, all npm: 41 on packages inside four bases' locks (none on a base's CLI itself)
+and 18 in the console's lock. No base changes version (Cline 3.0.60, Pi 1.5.0 with pi-mcp-adapter 3.1.0, MiniMax Code 0.5.4). Each
+lock moves the flagged packages through `overrides` in docker/locks/npm/<base>/package.json, to a fixed release of
+the same major line at least a week old (the newest such release, unless noted below), and nothing else in any lock
+moved. 27 alerts close:
+
+| Lock | Moved |
+|---|---|
+| cline | cross-spawn 7.0.6 → 7.1.2, ws 8.22.2 → 8.23.1, node-forge 1.4.3 → 1.4.4, @opentelemetry/core 2.6.1 → 2.12.0, @ai-sdk/provider-utils 5.0.0 → 5.0.1 |
+| pi | cross-spawn 7.0.6 → 7.1.2, minimatch 11.0.3 → 11.0.10, ws 8.22.2 → 8.23.1 |
+| pi-mcp-adapter | cross-spawn 7.0.6 → 7.1.2 |
+| minimax | ws 8.22.2 → 8.23.1 |
+| console | next 15.5.28 → 15.5.29 (with @next/env and @next/swc-*); dev only: cross-spawn 7.0.6 → 7.1.2, uuid 8.3.2 → 11.1.1 under jest-junit, minimatch 10.2.6 → 11.0.10 under typescript-eslint (8.66.0 → 8.74.0; on minimatch 11 since 8.73.0) |
+
+- @opentelemetry/core: the six copies the 0.214.0 OTLP exporters pin at 2.6.1 now use the 2.12.0 the tree already
+  held (the fix is 2.8.0).
+- @ai-sdk/provider-utils 5.0.1 only under @ai-sdk/otel 1.0.2, Langfuse's copy of the AI SDK, where `ai` 7.0.2 and
+  `@ai-sdk/gateway` 4.0.2 pin 5.0.0; 5.0.1 has the same dependencies. The other copies (3.0.45, 4.0.65, 5.0.76) are
+  outside the advisory.
+- cross-spawn's three advisories, and the behaviour changes in 7.1.x, are Windows only.
+- uuid: ui/package.json has asked for uuid ^11.1.1 under jest-junit since #627, but the lock still held 8.3.2
+  (`npm ls` called it invalid). It now resolves to the 11.1.1 already in the tree.
+
+The locks were regenerated with `scripts/lock-npm.sh <base> --keep --before 2026-12-03`. `--keep` is new: it starts
+from the committed lock, so npm resolves only what an override moves. A cutoff alone can't do it: npm refuses an
+override published after the cutoff, and regenerated from nothing as of 2026-11-30, the earliest cutoff
+cross-spawn 7.1.2 allows, pi-mcp-adapter's lock moved ten more packages. The console's lock was moved by npm from
+its own lock, with the same cutoff.
+
+What the CLIs run: pi-mcp-adapter imports cross-spawn from its own tree, and MiniMax loads the Lark SDK, which
+uses ws, from its tree, so those moves reach what runs. Cline's CLI is a compiled binary (`@cline/cli-<platform>`,
+built with Bun) and Pi's is a self-contained bundle (`dist/bundle`). Each carries its own copies of these packages,
+which change only with a release of the CLI. For those two bases the overrides move the trees npm installs beside
+the CLI. A volume that holds any of the four bases installs it again from its new lock.
+
+Checked: `npm ci --ignore-scripts` and `npm ls` on each lock pair (Node 22, npm 10.9); each CLI starts, and the moved
+packages and the ones that depend on them import. On the console, with Node 20 as CI runs it: the licence check,
+`npm ci`, the type check, jest (189 suites, 2,009 tests), `next build` and the third-party licence list.
+gateway/tests/test_npm_locks.py has a new test that every override is in its lock (it fails on main's locks with
+these package.json files).
+
+Not moved, 32 alerts:
+
+| Alerts | Package, lock | Why |
+|---|---|---|
+| 4 (2 critical) | simple-git 3.36.0 and @simple-git/argv-parser 1.1.1, cline | Fixed only in simple-git 4.0.1 and argv-parser 2.0.1. @cline/core 0.0.81 pins simple-git 3.36.0 and imports its default export, which 4.0 removed, and Cline's binary carries its own 3.36.0. This needs a Cline release on simple-git 4. |
+| 19 | undici 5.29.0 (16), @fastify/busboy 2.1.1 (2), zod 3.25.76 (1), cline | All under dify-ai-provider 1.1.1, the Dify provider: its @ai-sdk/provider-utils 3.0.45 declares undici ^5.29.0 (so does 3.0.48, the newest 3.x), it declares zod ^3.25.76 itself, and busboy is undici 5's. The fixes are undici 6.29.1, busboy 3.2.2 and zod 4.6.6, majors none of them accept, and 1.1.1 is the newest dify-ai-provider 1.x. |
+| 3 | css-what 6.2.2, console | Fixed in 8.1.0, which is ESM only. zeed-dom 0.15.1 declares ^6.1.0, @tiptap/html 2.27.3 (the newest 2.x) declares zeed-dom ^0.15.1, and the newest zeed-dom is on css-what 7. This needs Tiptap 3. |
+| 5 | sharp, console | Not installed. ui/vendor/no-sharp is the console's empty stand-in named sharp, version 0.0.0 (it serves images unoptimized), and Dependabot reads it as sharp 0.0.0. There is nothing to move; the alerts can be dismissed as not used. |
+| 1 | glob 7.2.3, console (dev) | Fixed only in 14.0.6, and jest 29 declares ^7.1.3. Tests only, not in the image. This needs jest 30. |
+
+ws 8.23.2 (2026-12-09) fixes two more advisories, GHSA-rx28-c24h-x234 and GHSA-w7p6-25gg-jppr, that Dependabot
+doesn't list yet. It is a day old, so it waits for the next round.
+
+## 0.44.3: pypdf 7.3.1 in the bases that read PDFs, nanobot included (2026-12-09)
+
+openhands, opensquilla and systemone (#868) and nanobot read the PDFs an agent is handed or a page downloads with
+pypdf, and every pypdf before 7.3.1 has open memory-exhaustion advisories on crafted PDFs; the three pypdf published on
+2026-12-08 (GHSA-q6rc-4jr6-xr5p, /ToUnicode CMaps on `extract_text`'s path; GHSA-qhwx-25gm-r8w7; GHSA-cqgj-xrgp-fjxw)
+are fixed only in 7.3.1. nanobot-ai 0.3.5 declares `pypdf<6`, so nanobot takes 7.3.1 through `nanobot.overrides`.
+
+Measured on the test instance (0.44.3-rc.2): each of the four bases' installed environment reports pypdf 7.3.1, and
+two real nanobot turns on claude-sonnet-5.5 were handed a one-page PDF and asked for its sentence. Each called
+`read_file` on it and answered the sentence exactly, served by the model asked for (2 of 2).
+
+Not changed: JiuwenSwarm's environment holds `pypdf2==3.0.1` (through skillnet-ai). GHSA-4vvm-4w3v-6mr8, an infinite
+loop on a malformed PDF, has no fixed PyPDF2 version, the package being abandoned; the worst case is a JiuwenSwarm task
+that hangs until its turn's timeout.
+
 ## 0.44.0: Z Code and JiuwenSwarm, the release matrix (2026-12-07)
 
 Both bases were measured on the release's own candidates, not on the builds their pull requests were written
@@ -514,6 +585,38 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
 
+## Models changed 2026-12-09
+
+**What was read.** On 2026-12-09: Meta's and Ant's own pricing pages, Tencent's notice, and the aggregators' own lists. Those are OpenRouter's `/api/v1/models` and Vercel's `/v1/models` (both read at 18:47Z), and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-05: `muse-ember-1.1`, which Meta released on 2026-12-08. One comes back, `ling-3.2-flash`, and one goes, `hunyuan-4-preview`.
+
+| Model | Change | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| muse-ember-1.1 | added | 2026-12-08 | free until 11:59pm Pacific 2026-12-15 (150 RPM / 3M TPM while free), then $0.07 / $0.35, $0.002, one rate at any context length, Standard mode only | [Meta: pricing and rate limits](https://dev.meta.ai/docs/pricing-rate-limits) | Vercel (`meta/muse-ember-1.1`) |
+| ling-3.2-flash | back | 2026-11-05 | $0.30 / $0.90, $0.06 for its OpenRouter listing; CNY 2 / 6, 0.40 on Ant's own API | [Ant Ling pricing](https://developer.ant-ling.com/en/docs/models/price/) | OpenRouter (`inclusionai/ling-3.2-flash`) |
+| hunyuan-4-preview | removed | | | [Tencent's notice](https://www.tencentcloud.com/document/product/1300/81489) | none |
+
+**muse-ember-1.1.** Meta's page gives a 1,048,576-token context, tool calling, structured output, image and document input, and six reasoning levels. Vercel lists it with tools, at $0 while it is free. OpenRouter lists only `meta/muse-ember-1.1:free`, a free variant, and no paid id, so the model is held in `_OPENROUTER_NO_CHANNEL`. TokenRouter's list names `meta/muse-ember` (1.0) and not 1.1, so it is held in `_TOKENROUTER_NO_CHANNEL` too, as muse-ember-1.0 is. It is offered on the 26 bases that offer `muse-ember-1.0`, just before it, and comes before it in the model order.
+
+**ling-3.2-flash.** OpenRouter delisted it on 2026-12-02, and it came out of the catalog then. OpenRouter has listed it again since 2026-12-07 (read again 2026-12-09): one endpoint, DeepInfra, with tools, at the price Ant's own page gives for that listing. OpenRouter is still its only route, so it stays in Vercel's and TokenRouter's no-channel sets. It is offered again on hermes and goose, beside `ling-3.0-flash`.
+
+**hunyuan-4-preview.** Tencent discontinued `hy4-preview` on 2026-12-07 and names `hunyuan-4` (`hy4`) as its replacement. OpenRouter no longer lists `tencent/hy4-preview`. Vercel still does, but the vendor no longer serves it. It is removed from the catalog, every base, the model order and the console's lists. `hunyuan-4` and `hunyuan-4-flash` stay.
+
+No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.** `gemini-nano-banana-3`, an image model. OpenRouter's `:free`, `:tee` and `:batch` variants of models already listed.
+
+**Live turns, measured 2026-12-09** on the test instance, running this change as 0.44.2-rc.1, with each model measured alone. Each turn had to run the shell tool and repeat what it printed. A pass means the turn completed with the right output, recorded the asked model, carried no `requested_model` or `model_fallback`, and was served as the model itself:
+
+| Model | Connection: base | Result | Shell tool the base used | Served as |
+|---|---|---|---|---|
+| muse-ember-1.1 | Vercel: hermes | pass | `terminal` | `meta/muse-ember-1.1` |
+| muse-ember-1.1 | Vercel: pi | pass | `bash` | `meta/muse-ember-1.1` |
+| ling-3.2-flash | OpenRouter: hermes | pass | `terminal` | `inclusionai/ling-3.2-flash` |
+| ling-3.2-flash | OpenRouter: goose | pass | `shell` | `inclusionai/ling-3.2-flash` |
+| hunyuan-4 (the replacement, a control) | OpenRouter: hermes | pass | `terminal` | `tencent/hy4` |
+
+OpenRouter and TokenRouter carry no muse-ember-1.1 and Vercel and TokenRouter no ling-3.2-flash, so those rows do not exist.
+
 ## Models added 2026-12-05
 
 **What was read.** On 2026-12-05: Alibaba's own model page, and the aggregators' own lists. Those are OpenRouter's and Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-03: `qwen4-35b-a3b`, the first open-weight Qwen 4, which Alibaba released on 2026-12-04. Every list that carries it lists tools for it. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_05.py`.
@@ -641,7 +744,7 @@ A provider not named in the last column does not carry the model: the gateway ho
 - gemini-4-neon, -hydrogen, -carbon: the 26 bases that reach gemini-4-argon, the Gemini CLI included (its pinned ids carry them), and Google AI Studio's own table.
 - gpt-6.1-terra: Responses-only, on the 8 bases that offer gpt-6-astra (codex, hermes, pi, dsh, opencode, omp, kilo, mimo). OpenAI's model page says tool calling needs the Responses API.
 - muse-ember-1.0: the 24 bases that offer Muse Spark and Wonder (cheetahclaws offers only Glimmer of that family).
-- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it.
+- ling-3.2-flash: hermes and goose, where ling-3.0-flash is. **Removed 2026-12-02:** OpenRouter, its only route, delisted it. **Back 2026-12-09:** OpenRouter lists it again (see "Models changed 2026-12-09").
 - mimo-v2.6-pro, mimo-v2.6-flash, seed-2.1-turbo, seed-2.0-lite, seed-2.0-mini: no sibling in the catalog, so the 25 bases that offer every cross-vendor family (those with step-3.7-flash), the mimo base among them.
 - every other one: the 25 bases of its sibling (grok-4.6, mistral-medium-3.5, kimi-k3, qwen3.8-27b, qwen3.8-flash, glm-5.3-flash, hunyuan-4-preview, step-3.7-flash).
 

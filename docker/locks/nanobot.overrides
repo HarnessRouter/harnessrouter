@@ -1,0 +1,5 @@
+# nanobot-ai 0.3.5 caps pypdf below 6 (pypdf<6.0.0,>=5.0.0). Every pypdf before 7.3.1 has open memory-exhaustion
+# advisories on crafted PDFs (GHSA-5849-834g-hvw5, GHSA-q6rc-4jr6-xr5p and others), and nanobot reads the PDFs an agent
+# is handed (nanobot/utils/document.py) with PdfReader(path, strict=False), .pages and extract_text only, which 7.3.1
+# keeps. Measured with real nanobot turns that read a PDF before this pin shipped (support-matrix-notes, 0.44.3).
+pypdf==7.3.1

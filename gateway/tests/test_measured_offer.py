@@ -15,13 +15,15 @@ import app as gw  # noqa: E402
 # What each model did is in the comment above _NOT_OFFERED; the ids are repeated here on purpose,
 # so removing one there has to be a decision made here too.
 FAILED = {
+    # hunyuan-4-preview failed on mimo, jcode and opensquilla too; it is out of the catalog since Tencent ended it
+    # (2026-12-07; removed 2026-12-09)
     "mimo": {"claude-opus-4.7", "llama-3.3-70b", "llama-4-maverick", "qwen3.8-flash", "gpt-5.6-luna",
-             "hunyuan-4-preview", "nemotron-3-super", "kimi-k3", "mistral-medium-3.5", "gemini-3.5-flash",
+             "nemotron-3-super", "kimi-k3", "mistral-medium-3.5", "gemini-3.5-flash",
              "gemini-3.6-flash", "gpt-5.4-mini"},
     # grok-build-0.1 failed on jcode and nanobot too; it is out of the catalog since xAI ended it (2026-11-19)
-    "jcode": {"hunyuan-4-preview", "kimi-k3", "gemini-3-flash-preview", "nemotron-3-super",
+    "jcode": {"kimi-k3", "gemini-3-flash-preview", "nemotron-3-super",
               "llama-3.3-70b", "muse-glimmer-30b", "muse-spark-1.1"},
-    "opensquilla": {"claude-opus-4.7", "grok-4.20", "llama-3.3-70b", "hunyuan-4-preview", "nemotron-3-super",
+    "opensquilla": {"claude-opus-4.7", "grok-4.20", "llama-3.3-70b", "nemotron-3-super",
                     "gpt-6.1-sol", "gpt-6.2-sol"},   # 6.2-sol as gpt-6.1-sol until the 6.2 line is measured
     "nanobot": {"kimi-k3", "llama-3.3-70b", "grok-4.5", "nemotron-3-super", "gpt-5.6-luna"},
 }

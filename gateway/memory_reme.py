@@ -280,16 +280,21 @@ class ReMe(mp.Provider):
             body = "\n\n".join(f"{p.get('name') or p.get('role')}: {p['text']}" if p.get("name") or p.get("role") else str(p["text"])
                                  for p in parts)
             on_behalf = {"kind": "provider", "id": self.id, "on_behalf_of": f"{writer.get('kind')}:{writer.get('id')}"}
-            front = self._front(rid, {"type": "episode", "attributes": e.get("attributes") or {}, "content": [{"type": "text", "text": body}]}, on_behalf, 1)
+            record = {"type": "episode", "attributes": e.get("attributes") or {}, "content": [{"type": "text", "text": body}]}
+            vf = ((e.get("time") or {}).get("valid_from"))
+            if isinstance(vf, str) and vf:
+                record["time"] = {"valid_from": vf}
+            front = self._front(rid, record, on_behalf, 1)
             path = f"{self._dir(mid)}/episodes/{rid}.md"
             await self._save(mid, path, front, body, None)
             records.append(self._out(path, front, body))
-            note = await self._note_from(mid, rid, parts, on_behalf)
+            note = await self._note_from(mid, rid, parts, on_behalf, vf if isinstance(vf, str) and vf else None)
             if note:
                 records.append(note)
         return {"records": records, "job": None}
 
-    async def _note_from(self, mid: str, rid: str, parts: list[dict], writer: dict) -> dict | None:
+    async def _note_from(self, mid: str, rid: str, parts: list[dict], writer: dict,
+                         valid_from: str | None = None) -> dict | None:
         """ReMe's agent writes a note about the turn into the shared `daily` folder. It is moved into this
         memory's folder before anything else can read it there. A failure here costs the note, not the episode."""
         msgs = [{"name": str(p.get("name") or p.get("role") or "user"), "role": p.get("role") if p.get("role") in ("user", "assistant", "system") else "user", "content": p["text"]} for p in parts]
@@ -307,9 +312,12 @@ class ReMe(mp.Provider):
         if not moved.get("success"):
             await self._call("delete", {"path": made})
             return None
-        await self._call("frontmatter_update", {"path": dst, "metadata": {
+        metadata = {
             "hr_id": note_id, "hr_type": "note", "hr_version": 1, "hr_status": "active", "hr_written_at": _now(), "hr_writer": writer,
-            "hr_refs": [{"rel": "derived_from", "memory_id": mid, "record_id": rid}]}})
+            "hr_refs": [{"rel": "derived_from", "memory_id": mid, "record_id": rid}]}
+        if valid_from:
+            metadata["hr_valid_from"] = valid_from
+        await self._call("frontmatter_update", {"path": dst, "metadata": metadata})
         self._touched(mid, dst)
         return await self._read(dst)
 
