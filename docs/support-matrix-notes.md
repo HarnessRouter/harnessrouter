@@ -10,6 +10,21 @@ The run started on v0.13.5 and finished on v0.13.13. Every release between them 
 
 OpenRouter's `/api/v1/models` no longer lists `tencent/hy3`, and its endpoints list for the id is empty (read 2026-12-11), so a request for `hunyuan-3` there would be rejected. Vercel still lists `tencent/hy3`. So `hunyuan-3` stays in the catalog and comes off OpenRouter's table only, through `_OPENROUTER_NO_CHANNEL`: a setup on it runs through a Vercel AI Gateway connection. `hunyuan-4` and `hunyuan-4-flash` still run through either.
 
+## 0.44.5: skills from a git source, the Cloudron community package, a shared web search recipe (2026-12-11)
+
+No base, model or provider changed, so the matrix is the same as 0.44.4's.
+
+- **Skills from a git source (#23, from #861):**
+  - A harness skill may name `source: {url, ref?, path?}` in place of files.
+  - The gateway classifies the address as it classifies an environment's git import, and the runner clones it through the same path (`_fetch_repo`, with its caps, pin and no-link checkout).
+  - The stored skill is the folder's files plus the commit the ref resolved to. A turn never fetches.
+  - Tests: gateway/tests/test_skill_source.py and runner/tests/test_skill_git_source.py.
+- **Docs (#618 and #709, from #852 and #848):**
+  - The README lists the Cloudron package under "Community packages": unofficial and not an endorsement. It was checked on 12-11: it tracks 0.44.1, is Apache-2.0 and runs broker mode.
+  - The self-hosting guide gains a recipe that attaches Parallel's search MCP server to a Codex and a Claude Code harness. The recipe was run as written on the test instance, and both harnesses called the server's web_search tool.
+  - The recipe no longer says a harness without the entry has no search tools: Codex has its own web search, and used it in the same turn.
+- **Held:** the model-provider PRs, AI/ML API (#840 and the provider code under #848), OrcaRouter (#860) and Opper (#731). Model providers are not being added for now.
+
 ## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
 
 Dependabot listed 59 open alerts, all npm: 41 on packages inside four bases' locks (none on a base's CLI itself)

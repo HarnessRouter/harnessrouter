@@ -330,6 +330,17 @@ Power agentic features in your product with agent harnesses, including knowledge
 - **Real workspaces.** Native filesystem, shell, and Git workflows, with separate session workspaces.
 - **No Console product analytics.** Community Edition disables the Console analytics pipeline.
 
+<a id="community-packages"></a>
+
+### Community packages
+
+Community packages are built and maintained by their publishers, not by the HarnessRouter project.
+A listing is not an endorsement, and problems with a package go to its own repository.
+
+| Package | What it is | Support |
+|---|---|---|
+| [Cloudron](https://github.com/OrcVole/harnessrouter-cloudron) | An unofficial, community-maintained package of Community Edition, installed and kept updated from a Cloudron dashboard. Apache-2.0. | [Issues](https://github.com/OrcVole/harnessrouter-cloudron/issues) |
+
 <a id="local-to-cloud"></a>
 
 <a id="cloud-heading"></a>
