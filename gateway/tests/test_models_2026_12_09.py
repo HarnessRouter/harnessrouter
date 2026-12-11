@@ -149,7 +149,7 @@ def test_hunyuan_4_preview_is_gone_everywhere():
 
 def test_its_replacement_stays_where_it_was():
     for m, slug in (("hunyuan-4", "tencent/hy4"), ("hunyuan-4-flash", "tencent/hy4-flash")):
-        assert len(_bases(m)) == 27, m
+        assert len(_bases(m)) == 28, m   # 27 on 2026-12-09, and vimax, whose own column passed it
         assert gw._vendor_models("openrouter")[m] == gw._vendor_models("vercel")[m] == slug, m
         assert m in gw._TOKENROUTER_NO_CHANNEL, m
     o = list(gw._MODEL_ORDER)

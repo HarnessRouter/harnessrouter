@@ -11065,9 +11065,9 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
     "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
     "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
     "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
-    "hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "nemotron-3.5-lightning",
+    "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
     "nemotron-3-super", "mimo-v2.6-flash", "seed-2.1-turbo"
-]}
+]}   # 67: the column's 68 less hunyuan-4-preview, out of the catalog since 2026-12-09
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A

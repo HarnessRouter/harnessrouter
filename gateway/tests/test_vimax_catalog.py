@@ -44,7 +44,9 @@ def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed
     entry = A._MODEL_CATALOG["vimax"]
     models = entry["models"]
     assert set(entry) == {"default", "models"} and entry["default"] == "gpt-5.5" == vb.DEFAULT_MODEL      # ViMax's own default
-    assert len(models) == 68 == len(set(models)) and entry["default"] in models
+    # 68 passed; hunyuan-4-preview left the whole catalog on 2026-12-09 (Tencent shut it down)
+    assert len(models) == 67 == len(set(models)) and entry["default"] in models
+    assert "hunyuan-4-preview" not in models
     # the candidates were cline's list, and the order is cline's
     cline = A._MODEL_CATALOG["cline"]["models"]
     assert models == [m for m in cline if m in set(models)]

@@ -6400,7 +6400,8 @@ completions as vimax does. The menu showed 76 of them as served by the connectio
 other models cline does not list; they were not candidates and are listed as not run.
 
 **Result.** 72 pairs ran. 68 passed all five scenarios, each served as the model asked for, on the
-one connection. Those 68 are the base's catalog.
+one connection. Those 68 were the base's catalog; it is 67 since `hunyuan-4-preview`, one of them, left the whole
+catalog on 2026-12-09.
 
 | Model | What happened | Kept |
 |---|---|---|

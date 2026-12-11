@@ -36,7 +36,8 @@ instance serves. The system prompt says so.
   The other films and follow-up turns below were made on `gpt-5.4`, the default until 2026-12-09.
   `gpt-6.1-sol` refused ViMax's request on the provider the first live runs used (400,
   `'reasoning_effort' does not support 'none'`).
-- **The models it offers** are the 68 that passed the support matrix's five scenarios on it, on one
+- **The models it offers** are 67 of the 68 that passed the support matrix's five scenarios on it
+  (the other, `hunyuan-4-preview`, was shut down by its vendor and left the catalogue), on one
   provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them
   runs the conversation and the planning; the pictures and clips are the media server's choice.
 - **Changing a finished film.** The person asks for a change; the model revises the part of the
