@@ -40,6 +40,7 @@ import platform
 import pwd
 import ipaddress
 import re
+import secrets
 import uuid
 import sys
 import os
@@ -472,16 +473,35 @@ def write_file(env_id: str, rel: str, data: bytes) -> dict:
             n, old = before[0] + 1 + _missing_dirs(src, p.parent), 0
         after = (n, before[1] - old + len(data))
         _check_quota(before, after)
-        tmp = p.with_name(p.name + ".hr-tmp")
-        tmp_existed = os.path.lexists(tmp)
-        # A failed write may have made parents or left its temporary file behind, so recount it.
+        # A failed write may have made parents, so recount it.
         _source_totals.pop(key, None)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_bytes(data)
-        os.replace(tmp, p)
-        # Replacing a user's existing temporary-name file removes an entry the estimate includes.
-        if not tmp_existed:
-            _source_totals[key] = after
+        for attempt in range(8):
+            tmp = p.parent / f".hr-tmp-{secrets.token_hex(8)}"
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+                break
+            except FileExistsError:
+                if attempt == 7:
+                    raise
+        try:
+            f = os.fdopen(fd, "wb")
+            fd = None
+            with f:
+                f.write(data)
+            os.replace(tmp, p)
+        except BaseException:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        _source_totals[key] = after
     return {"path": rel.strip("/"), "bytes": len(data)}
 
 

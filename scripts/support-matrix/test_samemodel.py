@@ -25,8 +25,8 @@ def test_the_providers_own_name_for_the_model_is_its_alias():
     for is the provider's alias, however it is spelled (tencent/hy3 for hunyuan-3)."""
     assert same_model("hunyuan-3", "tencent/hy3")
     assert same_model("nemotron-3-ultra", "nvidia/nemotron-3-ultra-550b-a55b")
-    assert same_model("hunyuan-4-preview", "tencent/hy4-preview")
-    assert not same_model("hunyuan-3", "tencent/hy4-preview")
+    assert same_model("hunyuan-4", "tencent/hy4")
+    assert not same_model("hunyuan-3", "tencent/hy4")
     assert not same_model("nemotron-3-ultra", "nvidia/nemotron-3.5-lightning")
 
 

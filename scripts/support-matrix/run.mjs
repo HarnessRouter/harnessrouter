@@ -18,7 +18,7 @@ const SM_HERE = path.dirname(new URL(import.meta.url).pathname);
 // every mimo pair's had two — and no rule read it.
 //
 // samemodel.py is the gateway's own rule, called rather than copied (a vendor prefix, a dated suffix
-// and an outright rename like tencent/hy4-preview for hunyuan-4-preview are all the same model). It
+// and an outright rename like tencent/hy3 for hunyuan-3 are all the same model). It
 // needs 3.10+ and a mac's `python3` is 3.9, so the interpreter is chosen by importing the module
 // with it; a run with none to choose stops rather than measuring with a rule that always says no.
 const SM_PYTHON = (() => {

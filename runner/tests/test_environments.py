@@ -1461,7 +1461,7 @@ def test_source_total_is_recounted_after_a_failed_change(store, monkeypatch):
     assert roots == []
 
 
-def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monkeypatch):
+def test_a_failed_write_forces_a_recount_and_a_users_hr_tmp_file_is_left_alone(store, monkeypatch):
     real_usage = E._usage
     env_id = "henv_recount"
     src = E.source_dir(env_id)
@@ -1473,7 +1473,9 @@ def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monk
         with pytest.raises(OSError, match="replace failed"):
             E.write_file(env_id, "failed/deep/file.txt", b"partial")
     assert key not in E._source_totals
-    assert (src / "failed/deep/file.txt.hr-tmp").is_file()
+    assert (src / "failed/deep").is_dir()
+    assert not (src / "failed/deep/file.txt.hr-tmp").exists()
+    assert not any(path.name.startswith(".hr-tmp-") for path in src.rglob("*"))
 
     roots = []
 
@@ -1489,10 +1491,10 @@ def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monk
     E.write_file(env_id, "user.txt.hr-tmp", b"user file")
     roots.clear()
     E.write_file(env_id, "user.txt", b"replacement")
-    assert roots == [] and key not in E._source_totals
-    assert not (src / "user.txt.hr-tmp").exists()
+    assert roots == [] and E._source_totals[key] == real_usage(src)
+    assert (src / "user.txt.hr-tmp").read_bytes() == b"user file"
     E.make_dir(env_id, "after-temporary")
-    assert roots == [src]
+    assert roots == []
     assert E._source_totals[key] == real_usage(src)
 
     real_mkdir = pathlib.Path.mkdir
@@ -1507,6 +1509,25 @@ def test_failed_write_and_an_existing_temporary_name_force_a_recount(store, monk
         with pytest.raises(OSError, match="mkdir failed"):
             E.make_dir(env_id, "a/b")
     assert key not in E._source_totals
+
+
+def test_write_file_uses_a_short_private_temporary_name_and_plain_open_mode(store):
+    env_id = "henv_temporary"
+    long_name = "a" * 251 + ".txt"
+    E.write_file(env_id, long_name, b"long name")
+    assert E.read_file(env_id, long_name)[0] == b"long name"
+
+    src = E.source_dir(env_id)
+    (src / "x.txt.hr-tmp").mkdir()
+    E.write_file(env_id, "x.txt", b"beside directory")
+    assert E.read_file(env_id, "x.txt")[0] == b"beside directory"
+
+    control = src / "control.bin"
+    with open(control, "wb") as f:
+        f.write(b"control")
+    E.write_file(env_id, "written.bin", b"written")
+    assert stat.S_IMODE(os.stat(src / "written.bin").st_mode) == stat.S_IMODE(os.stat(control).st_mode)
+    assert not any(path.name.startswith(".hr-tmp-") for path in src.rglob("*"))
 
 
 def test_imports_and_environment_deletion_drop_the_kept_total(store, tmp_path, monkeypatch):
@@ -1703,3 +1724,19 @@ def test_a_git_import_of_a_tag_or_of_a_repository_with_no_commit(store, tmp_path
     local_git.steps.clear()
     assert local_git("henv_gunborn", "file://" + str(unborn))["written"] == 0
     assert not any("checkout" in c for c in local_git.steps)
+
+
+def test_a_symlinked_parent_directory_cannot_carry_a_write_out_of_the_source(store, tmp_path):
+    # The temporary name is opened O_EXCL, which protects the final name only; the PARENT is confined by _safe_rel, which
+    # resolves every component (a planted `link -> /elsewhere` directory included) and refuses a path that leaves the
+    # source, before write_file makes its temporary file (the security review of #867, 2026-12-09).
+    env_id = "henv_symparent"
+    E.write_file(env_id, "seed.txt", b"seed")
+    src = E.source_dir(env_id)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    os.symlink(outside, src / "link")
+    with pytest.raises(HTTPException) as e:
+        E.write_file(env_id, "link/x.txt", b"escape")
+    assert e.value.status_code == 400 and "escapes" in str(e.value.detail)
+    assert list(outside.iterdir()) == []

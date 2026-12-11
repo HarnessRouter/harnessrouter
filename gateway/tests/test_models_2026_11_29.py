@@ -45,9 +45,11 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                              "vercel": "alibaba/qwen3.8-omni-flash"}),
     "glm-5.3-flashx": ("glm-5.3-flash", {"openrouter": "z-ai/glm-5.3-flashx", "vercel": "zai/glm-5.3-flashx",
                                          "tokenrouter": "z-ai/glm-5.3-flashx"}),
-    # off TokenRouter since 2026-12-07: its route to Tencent refused every turn on billing (_TOKENROUTER_NO_CHANNEL)
-    "hunyuan-4": ("hunyuan-4-preview", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4"}),
-    "hunyuan-4-flash": ("hunyuan-4-preview", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash"}),
+    # off TokenRouter since 2026-12-07: its route to Tencent refused every turn on billing (_TOKENROUTER_NO_CHANNEL).
+    # Placed beside hunyuan-4-preview that day; the preview left the catalog on 2026-12-09 (Tencent ended it on
+    # 2026-12-07, test_models_2026_12_09.py), and the reach the two kept is the cross-vendor one, step-3.7-flash's.
+    "hunyuan-4": ("step-3.7-flash", {"openrouter": "tencent/hy4", "vercel": "tencent/hy4"}),
+    "hunyuan-4-flash": ("step-3.7-flash", {"openrouter": "tencent/hy4-flash", "vercel": "tencent/hy4-flash"}),
     "mimo-v2.6-pro": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-pro", "vercel": "xiaomi/mimo-v2.6-pro",
                                          "tokenrouter": "xiaomi/mimo-v2.6-pro"}),
     "mimo-v2.6-flash": ("step-3.7-flash", {"openrouter": "xiaomi/mimo-v2.6-flash", "vercel": "xiaomi/mimo-v2.6-flash",
@@ -60,6 +62,8 @@ NEW: dict[str, tuple[str, dict[str, str]]] = {
                                          "tokenrouter": "seed-2-0-mini-260428"}),
     # OpenRouter listed stepfun/step-5-preview until 2026-12-03 (it lists stepfun/step-5 since); Vercel still does
     "step-5-preview": ("step-3.7-flash", {"vercel": "stepfun/step-5-preview"}),
+    # delisted by OpenRouter on 2026-12-02 and removed; listed again and back since 2026-12-09 (test_models_2026_12_09.py)
+    "ling-3.2-flash": ("ling-3.0-flash", {"openrouter": "inclusionai/ling-3.2-flash"}),
 }
 # Every provider with a table of its own here; harnessrouter's is the hosted list, read at run time.
 PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "tokenrouter", "vercel", "llmtr",
@@ -73,7 +77,7 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
 NOT_ON_VIMAX = {"mimo-v2.6-pro",                      # one run, its follow-up off the question: left out
                 "seed-2.0-lite", "seed-2.0-mini"}    # not among the candidates of its column
 BASES = {"gemini-4-neon": 29, "gemini-4-hydrogen": 29, "gemini-4-carbon": 29, "gpt-6.1-terra": 8,
-         "muse-ember-1.0": 26}   # every other new id: 28, or 27 where vimax does not offer it
+         "muse-ember-1.0": 26, "ling-3.2-flash": 2}   # every other new id: 28, or 27 where vimax does not offer it
 
 # The release-day list prices as each vendor's own page gave them, per 1M tokens: (what the vendor says
 # of the model, the price, the page). There is no price table in this tree (billing reads the engine's);
@@ -124,13 +128,17 @@ PRICES = {
                       "$0.10 in / $0.40 out, cached $0.02 up to 128k, and above it $0.20 / $0.80, cached $0.04", BYTEPLUS),
     "step-5-preview": ("StepFun, on OpenRouter since 2026-10-08 and Vercel since 2026-09-20",
                        "$1 in / $2.70 out, cached $0.10", "https://platform.stepfun.ai/docs/en/guides/pricing/details"),
+    "ling-3.2-flash": ("Ant Group, Ling-3.2-flash, released 2026-11-05",
+                       "¥2 in / ¥6 out, cached ¥0.40 on Ant's own API, which bills in CNY only, and Ant's own USD price "
+                       "for its OpenRouter listing $0.30 / $0.90, cached $0.06",
+                       "https://developer.ant-ling.com/en/docs/models/price/"),
 }
-# Retiring, still served: the vendor's announced date and replacement, beside the catalog.
+# Retiring, still served: the vendor's announced date and replacement, beside the catalog. hunyuan-4-preview was here
+# until Tencent ended it on 2026-12-07; it left the catalog on 2026-12-09 (test_models_2026_12_09.py).
 RETIRING = {
     "gemini-3.5-flash": "deprecated on the Gemini API 2026-10-08, where Google answers it with gemini-3.6-flash",
     "gemini-3.7-flash": "AI retires it 2027-01-28, replacement gemini-4-hydrogen",
     "kimi-k2.7-code": "closed to new Moonshot users since 2026-10-31, retirement planned for the end of December 2026",
-    "hunyuan-4-preview": "Tencent discontinues hy4-preview 2026-12-07, replacement hunyuan-4 (hy4)",
     "mistral-medium-3.5": "deprecated 2026-10-31, retired 2027-04-30, replacement mistral-large-4",
     "gpt-5.3-codex": "deprecated (notice 2026-10-01), shut down 2027-04-01, replacement gpt-6-sol",
     "deepseek-v4-flash": "retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017",
@@ -171,7 +179,7 @@ def test_each_provider_that_lists_a_new_model_names_it_by_its_own_id_and_no_othe
 
 
 def test_the_slug_reaches_the_wire():
-    backend = {"gpt-6.1-terra": "codex"}
+    backend = {"gpt-6.1-terra": "codex", "ling-3.2-flash": "hermes"}
     for m, (_, slugs) in NEW.items():
         for p, slug in slugs.items():
             b = backend.get(m, "gemini" if p == "google" else "pi")
@@ -183,7 +191,7 @@ def test_an_aggregator_that_does_not_list_one_holds_it_in_its_no_channel_set():
         assert (m in gw._TOKENROUTER_NO_CHANNEL) == ("tokenrouter" not in slugs), m
         assert (m in gw._VERCEL_NO_CHANNEL) == ("vercel" not in slugs), m
         assert (m in gw._OPENROUTER_NO_CHANNEL) == ("openrouter" not in slugs), m
-    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview"}
+    assert gw._OPENROUTER_NO_CHANNEL == {"step-5-preview", "muse-ember-1.1"}   # 1.1 since 2026-12-09
 
 
 def test_each_is_offered_where_its_sibling_reaches_and_nowhere_else():
@@ -214,14 +222,14 @@ def test_each_sits_in_its_family_newest_first():
     run("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra")
     run("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash")   # argon retired 2026-12-01
     run("grok-4.7", "grok-4.6")
-    run("muse-spark-1.1", "muse-ember-1.0", "muse-glimmer-30b")
+    run("muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b")   # ember 1.1 since 2026-12-09
     run("kimi-k3.1-pro", "kimi-k3")
     run("qwen4-max", "qwen3.8-max", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b")
     run("glm-5.3", "glm-5.3-flashx", "glm-5.3-flash")
     run("mistral-large-4", "mistral-medium-3.5")
     run("step-5-preview", "step-3.7-flash")
-    run("hunyuan-4", "hunyuan-4-flash", "hunyuan-4-preview", "hunyuan-3")
-    run("ling-3.0-flash", "mimo-v2.6-pro", "mimo-v2.6-flash",
+    run("hunyuan-4", "hunyuan-4-flash", "hunyuan-3")   # hunyuan-4-preview out since 2026-12-09
+    run("ling-3.2-flash", "ling-3.0-flash", "mimo-v2.6-pro", "mimo-v2.6-flash",
         "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini")
     assert o[-1] == "seed-2.0-mini"
 
