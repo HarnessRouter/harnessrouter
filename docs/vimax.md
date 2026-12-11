@@ -396,6 +396,15 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 - The console's settings for a harness on this base (2026-12-11), looked at by hand: the added
   skill is listed under Skills with the three that were there, `run_command` is among the 17
   tools, and Environment offers an environment built before, takes it, and goes back to none.
+- A film on an instance whose one provider is Vercel AI Gateway (2026-12-11), on `gpt-5.5`, behind
+  the console, with a public `https` address ([Video models](video-models.md)): one scene, two
+  shots, asked for in one message. The film came out in one turn of 7 minutes, 10 seconds long,
+  with no sound track.
+  - Both clips were `bytedance/seedance-2.5` from a first frame, 5 seconds each. The vendor
+    fetched each first frame by its link, through the console's sign-in gate, with no session.
+  - With a public address set, the turn reached the instance's own media server by that address
+    too, with the turn's credential.
+  - 13 pictures and 2 clips; the media server's estimate was 1.52 USD, and the answer said so.
 
 ## What is not measured yet
 
