@@ -394,7 +394,7 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     frames, the clips and the film were made again and did not say that the first shot was one of
     them.
 - The console's settings for a harness on this base (2026-12-11), looked at by hand: the added
-  skill is listed under Skills with the three the base comes with, `run_command` is among the 17
+  skill is listed under Skills with the three that were there, `run_command` is among the 17
   tools, and Environment offers an environment built before, takes it, and goes back to none.
 
 ## What is not measured yet
