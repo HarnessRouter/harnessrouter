@@ -10016,7 +10016,10 @@ _OPENROUTER_RESLUG = {
 # 2026-12-09: OpenRouter lists Muse Ember 1.1 only as meta/muse-ember-1.1:free, a free variant, and no paid id (its
 # /api/v1/models, read 2026-12-09 18:47Z); Vercel lists meta/muse-ember-1.1, so the model is in the catalog and only
 # comes off OpenRouter's table.
-_OPENROUTER_NO_CHANNEL = {"step-5-preview", "muse-ember-1.1"}
+# 2026-12-11: OpenRouter's /v1/models no longer lists tencent/hy3, and its endpoints list for the id is empty (read
+# 2026-12-11 14:3xZ), so every request for hunyuan-3 there would be rejected. Vercel still lists tencent/hy3, so the
+# model stays in the catalog and only comes off OpenRouter's table.
+_OPENROUTER_NO_CHANNEL = {"step-5-preview", "muse-ember-1.1", "hunyuan-3"}
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)
