@@ -73,7 +73,9 @@ refused in words.
 
 Behind the console (`HARNESS_PUBLIC_BASE_URL=https://<your host>/api/harness`), the console's sign-in gate lets
 `GET` and `HEAD` of `/api/harness/v1/media-input/` through without a session: the vendor has none, and the link is the
-credential. Every other route still needs a session or a key.
+credential. Every other route still needs a session or a key. Measured 2026-12-11 on an instance behind the console:
+the vendor fetched two first frames this way and both clips came out; asked with no session, a `POST` to the same
+address and the harness list were refused (401).
 
 The starting picture is handed to the vendor as a link that works for 30 minutes. The gateway's own access log masks it
 (it keeps only a digest of the link), but a reverse proxy in front of the gateway (Caddy, nginx) keeps its own access log:
