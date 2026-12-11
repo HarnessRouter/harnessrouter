@@ -6,6 +6,34 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## Nano Banana 3 in the image tools, and the image tool names a model (2026-12-11)
+
+Google released Nano Banana 3 (`google/gemini-nano-banana-3`) on 2026-12-08: image generation and editing. It is in
+`media_catalog.json` under `text_to_image` and `image_to_image`, through Vercel AI Gateway, SECOND in each chain and
+never at its head. An image here is almost always a frame on the way to a video, and the chain is ordered by latency:
+Nano Banana 3 takes 9-12 s a picture where the head takes about 4. So it is the quality pick for a cover, or an edit
+that must keep a character, and an agent reaches it by naming it.
+
+`generate_image` therefore takes `model` the way `generate_video` already did. That model runs or the tool refuses; it
+never substitutes another, and it never echoes what the caller typed. A model named for the other input says which input
+it takes. `list_capabilities` lists the image models a call can name, each checked at the tool's default size with its
+estimate. With no model named, automatic selection is unchanged.
+
+| model | route | estimate before the call | measured |
+|---|---|---|---|
+| google/gemini-nano-banana-3 (text to image) | Vercel | $0.043 | 2026-12-10, hosted service through Vercel: a 1024x1024 PNG in 9.36 s, Vercel's usage.cost $0.0402 |
+| google/gemini-nano-banana-3 (edit) | Vercel | $0.045 | 2026-12-10, hosted service through Vercel: an edit of a 512x512 PNG, 1024x1024 in 11.82 s, $0.0425 |
+
+**The estimate.** Google lists $1.50 per 1M input tokens (text and image), $7.50 per 1M text output and thinking, and
+$30 per 1M image output; Vercel lists the same for this id. A 1K picture is 1,120 tokens ($0.0336). Nano Banana 3 always
+thinks first, and the thinking is billed. So the estimate is a 1K picture, plus the most thinking measured (1,125 tokens)
+and a 500-token prompt, plus one starting picture for an edit. Vercel reports each render's own cost, and that is what
+a job records.
+
+**Opaque only on this route.** The route is told the shape (9:16, 16:9 or 1:1) and never a background: Vercel refused a
+transparent request before making any call (HTTP 400, nothing billed). Nano Banana 2.1 is not added, because it was
+never measured.
+
 ## OpenRouter stopped serving hunyuan-3, 2026-12-11
 
 OpenRouter's `/api/v1/models` no longer lists `tencent/hy3`, and its endpoints list for the id is empty (read 2026-12-11), so a request for `hunyuan-3` there would be rejected. Vercel still lists `tencent/hy3`. So `hunyuan-3` stays in the catalog and comes off OpenRouter's table only, through `_OPENROUTER_NO_CHANNEL`: a setup on it runs through a Vercel AI Gateway connection. `hunyuan-4` and `hunyuan-4-flash` still run through either.

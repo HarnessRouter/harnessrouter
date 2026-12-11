@@ -18519,7 +18519,7 @@ def _media_walk_over(cap: str, reasons: list[str], billed: list[dict], stopped: 
 
 
 def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
-    """Video choices for these parameters, checked by the same resolver as a real submit.
+    """Video or image choices for these parameters, checked by the same resolver as a real submit.
 
     This is a read: no provider calls or renders. Availability is parameter-specific, and a
     named model still goes through the resolver again when submitted because health can change.
@@ -19351,20 +19351,22 @@ def _media_named_model(cap: str, model: str) -> str:
 
 
 def _media_unlisted_video_model(cap: str, model: str) -> str:
-    """The refusal for a video model a request names that `cap` does not list. Nothing has run.
+    """The refusal for a video or image model a request names that `cap` does not list. Nothing has run.
 
-    When the name is the OTHER video capability's model, the refusal says which input that model
-    takes, because that is the mistake being made (a text-only model asked to start from a
-    picture). It names the capability's own models so the agent can choose without another call.
+    When the name is the OTHER capability's model (text_to_video/image_to_video, text_to_image/image_to_image), the
+    refusal says which input that model takes, because that is the mistake being made (a text-only model asked to
+    start from a picture). It names the capability's own models so the agent can choose without another call.
     What the caller sent is never echoed back: only a catalog id is, and only once one matched."""
-    other = "text_to_video" if cap == "image_to_video" else "image_to_video"
-    known = _media_named_model(other, model)
-    if known and cap == "image_to_video":
-        head = f"{known} makes video from text only here; it cannot start from an image."
+    kind = "images" if cap.endswith("_image") else "video"
+    other = {"text_to_video": "image_to_video", "image_to_video": "text_to_video",
+             "text_to_image": "image_to_image", "image_to_image": "text_to_image"}.get(cap, "")
+    known = _media_named_model(other, model) if other else ""
+    if known and cap.startswith("image_to"):
+        head = f"{known} makes {kind} from text only here; it cannot start from an image."
     elif known:
-        head = f"{known} makes video only from an image here; pass from_image to use it."
+        head = f"{known} makes {kind} only from an image here; pass from_image to use it."
     else:
-        head = f"The requested video model is not listed for {cap}."
+        head = f"The requested {'image' if kind == 'images' else 'video'} model is not listed for {cap}."
     choices = list(dict.fromkeys(
         str(c.get("model")) for c in media_plane.capability(cap).get("candidates") or []
         if isinstance(c, dict) and c.get("model")))
@@ -19717,6 +19719,9 @@ async def _start_media_sweep() -> None:
 # cannot report "no match" is how a silent-substitution bug ships.
 _MEDIA_MUSIC_DEFAULT_S = 30
 
+# generate_image's size when the call names none (its schema's default)
+_MEDIA_IMAGE_DEFAULT_SIZE = "1024x1024"
+
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
@@ -19768,9 +19773,15 @@ _MEDIA_MCP_TOOLS = [
     {"name": "generate_image",
      "description": ("Make one still. Seconds and cents, where a clip is minutes and dollars — "
                      "generate every frame first and show them before you render anything. Use "
-                     "from_image to keep a character the same across shots."),
+                     "from_image to keep a character the same across shots. Optionally name a model "
+                     "from list_capabilities: that model runs or the tool refuses; it never "
+                     "substitutes another model."),
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False,
                      "properties": {
+                         "model": {"type": "string", "minLength": 1, "maxLength": 200,
+                                   "description": ("A model id from list_capabilities for this "
+                                                   "capability. With from_image, choose from "
+                                                   "image_to_image. Omit for automatic selection.")},
                          "prompt": {"type": "string", "maxLength": 2000},
                          "size": {"type": "string", "pattern": "^[0-9]{3,5}x[0-9]{3,5}$",
                                   "default": "1024x1024"},
@@ -20191,6 +20202,12 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
                 row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+            elif cap_name in ("text_to_image", "image_to_image"):
+                # THE IMAGE MODELS AS generate_image's `model` CAN NAME THEM, each checked by the same resolver at the
+                # tool's own default size, the one a call that names none is sent
+                sized = {**probe, "size": _MEDIA_IMAGE_DEFAULT_SIZE}
+                row["models"] = _media_video_models(cap_name, sized, providers)
+                row["checked_parameters"] = {"size": _MEDIA_IMAGE_DEFAULT_SIZE}
             usd = media_plane.estimated_usd(cand, probe) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
@@ -20228,7 +20245,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 params["aspect"] = str(args["aspect"])
             cap = "text_to_video"
         elif name == "generate_image":
-            size = str(args.get("size") or "1024x1024")
+            size = str(args.get("size") or _MEDIA_IMAGE_DEFAULT_SIZE)
             params = {"prompt": str(args.get("prompt") or ""), "size": size}
             cap = "text_to_image"
         elif name == "generate_music":
@@ -20264,7 +20281,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
         only = ""
-        if name == "generate_video" and "model" in args:
+        if name in ("generate_video", "generate_image") and "model" in args:
             # Resolved AFTER the input, so a model is checked against the capability the request
             # actually is (a picture makes it image_to_video).
             only = _media_named_model(cap, str(args["model"]))
@@ -20283,10 +20300,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
-        if name == "generate_video":
+        if name in ("generate_video", "generate_image"):
             out["provider"] = str(job.get("provider") or "")
             if only:
                 out["requested_model"] = only
+        if name == "generate_video":
             out["seconds"] = params["seconds"]
             allowed = cand.get("durations_s")
             if allowed:

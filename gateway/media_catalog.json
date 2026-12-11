@@ -384,7 +384,7 @@
     },
     "text_to_image": {
       "unit": "image",
-      "$order": "Ordered by latency, not by prestige: an image here is almost always a FRAME on the way to a video, so a 91-second model at the head of the chain turns a four-shot storyboard into six minutes of waiting.",
+      "$order": "Ordered by latency, not by prestige: an image here is almost always a FRAME on the way to a video, so a 91-second model at the head of the chain turns a four-shot storyboard into six minutes of waiting. Nano Banana 3 (released 2026-12-08) sits second, after the head and never as it: 9-12 s a picture through Vercel (measured 2026-12-10), the quality pick for a cover or an edit that must keep a character, which a caller reaches by naming it.",
       "candidates": [
         {
           "model": "google/gemini-3.1-flash-lite-image",
@@ -413,6 +413,35 @@
             "1:1"
           ],
           "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
+        },
+        {
+          "model": "google/gemini-nano-banana-3",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "aspect"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": false,
+          "quota_measured": true,
+          "usd": 0.043,
+          "price": "Google's list ($1.50 per 1M input tokens, text and image; $7.50 per 1M text output and thinking; $30 per 1M image output: a 1K picture is 1,120 tokens, $0.0336), which Vercel lists for google/gemini-nano-banana-3 too (its models API, read 2026-12-09). Nano Banana 3 always thinks first and the thinking is billed, so the estimate quoted before the call is a 1K picture plus the most thinking measured (1,125 tokens) and a 500-token prompt: $0.043. Vercel reports the render's own cost as usage.cost.",
+          "note": "Google's Nano Banana 3 (released 2026-12-08): image generation and editing, up to 14 reference pictures. Through Vercel it is told the shape and never a background: Vercel refused a transparent ask before any call (HTTP 400, nothing bought), so this route makes opaque pictures only.",
+          "measured": "verified end to end 2026-12-10 on the hosted service through Vercel AI Gateway: one 1:1 picture at the 1K tier, a 1024x1024 PNG in 9.36 s, usage.cost $0.0402, served google/gemini-nano-banana-3.",
+          "verification": "verified",
+          "latency_s": 9.4,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ]
         },
         {
           "model": "google/gemini-2.5-flash-image",
@@ -754,6 +783,37 @@
             "1:1"
           ],
           "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
+        },
+        {
+          "model": "google/gemini-nano-banana-3",
+          "provider": "vercel",
+          "shape": "openai",
+          "params": [
+            "prompt",
+            "image",
+            "aspect"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image",
+            "text"
+          ],
+          "accepts_input_image": true,
+          "quota_measured": true,
+          "usd": 0.045,
+          "price": "Google's list ($1.50 per 1M input tokens, text and image; $7.50 per 1M text output and thinking; $30 per 1M image output: a 1K picture is 1,120 tokens, $0.0336), which Vercel lists for google/gemini-nano-banana-3 too (its models API, read 2026-12-09). Nano Banana 3 always thinks first and the thinking is billed, so the estimate quoted before the call is a 1K picture plus the most thinking measured (1,125 tokens) and a 500-token prompt, plus one starting picture: $0.045. Vercel reports the render's own cost as usage.cost.",
+          "note": "Google's Nano Banana 3 (released 2026-12-08): image generation and editing, up to 14 reference pictures. Through Vercel it is told the shape and never a background: Vercel refused a transparent ask before any call (HTTP 400, nothing bought), so this route makes opaque pictures only.",
+          "measured": "verified end to end 2026-12-10 on the hosted service through Vercel AI Gateway: an edit of a 512x512 reference PNG, a 1024x1024 PNG in 11.82 s, usage.cost $0.0425, served google/gemini-nano-banana-3.",
+          "verification": "verified",
+          "latency_s": 11.8,
+          "aspects": [
+            "9:16",
+            "16:9",
+            "1:1"
+          ]
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",
