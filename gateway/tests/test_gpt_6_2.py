@@ -33,6 +33,9 @@ DEFAULTS = {
     "realtime": "gpt-realtime-2.1",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
     "zcode": "claude-sonnet-5.5",
+    # fx, opt-in (2026-12-09): claude-sonnet-5.5 as well — _CHAT_BASE_DEFAULT, the default every
+    # chat-completions base here starts on; no column has compared models on it yet.
+    "fx": "claude-sonnet-5.5",
 }
 
 

@@ -1,0 +1,4 @@
+{"type": "turn_start", "session_id": "4BaotTlUmIoX", "model": "probe-model", "provider": "hrrelay"}
+{"type": "tool_start", "call_id": "call_0", "name": "shell", "target": "echo ASK-RAN > ran.txt"}
+{"type": "tool_end", "call_id": "call_0", "name": "shell", "status": "denied", "error": "NonInteractivePermissionRequired"}
+{"type": "result", "output": "", "final_output": "", "exit_code": 1, "model": "probe-model", "resolved_provider": null, "session_id": "4BaotTlUmIoX", "steps": 1, "tool_calls": [{"name": "shell", "status": "error", "action": "run", "error": {"category": "rejected", "code": "rejected"}}], "usage": {"input_tokens": 1000, "output_tokens": 10, "cache_read_tokens": 5}, "error": "NonInteractivePermissionRequired", "notices": []}

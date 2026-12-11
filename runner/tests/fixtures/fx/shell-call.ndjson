@@ -1,0 +1,4 @@
+{"type":"turn_start","session_id":"r66VndOHEbWO","model":"probe-model","provider":"hrrelay"}
+{"type":"tool_start","call_id":"call_0","name":"shell","target":"echo FX-TOOL-RAN > ran.txt; echo done"}
+{"type":"tool_end","call_id":"call_0","name":"shell","status":"completed"}
+{"type":"result","output":"FX-PROBE-OK","final_output":"FX-PROBE-OK","exit_code":0,"model":"probe-model","resolved_provider":null,"session_id":"r66VndOHEbWO","steps":1,"tool_calls":[{"name":"shell","status":"success","command_result":{"kind":"command","command":"echo FX-TOOL-RAN > ran.txt; echo done","cwd":"/w/.harness/home/ws","exit_code":0,"signal":null,"timed_out":false,"duration_ms":8,"stdout_bytes":5,"stderr_bytes":0,"truncated":false,"output_file":"fx-command-replay-a6e142ae3e41-64a9ff181193209dcd7b25c1b5fb633f244ec18f3ba00266253ff1e4b53037a9.bin","stdout_file":null,"stderr_file":null}}],"usage":{"input_tokens":2001,"output_tokens":21,"cache_read_tokens":10},"notices":[]}

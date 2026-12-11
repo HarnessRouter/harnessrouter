@@ -46,7 +46,7 @@ Scenarios: first turn, follow-up in the same session, switch model mid-session, 
 | agentzero | grok-4.5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 34% of input |
 | agentzero | grok-4.6 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 6% of input |
 | agentzero | grok-build-0.1 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) ; cache 32% of input |
-| agentzero | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) ; cache 55% of input |
+| agentzero | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (finding below) ; cache 55% of input |
 | agentzero | kimi-k2.7-code | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 62% of input |
 | agentzero | kimi-k3 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 0% of input |
 | agentzero | llama-3.3-70b | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) ; cache 32% of input |
@@ -64,7 +64,7 @@ Scenarios: first turn, follow-up in the same session, switch model mid-session, 
 | agentzero | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 62% of input |
 | agentzero | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) ; cache 60% of input |
 
-55 pairs, 257 of 262 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+55 pairs, 252 of 257 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -76,6 +76,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - agentzero x claude-sonnet-5: no prompt cache reads over 55459 input tokens (every call paid full price)
 - agentzero x claude-sonnet-5.5: no prompt cache reads over 55454 input tokens (every call paid full price)
 - agentzero x deepseek-v4-flash: served as deepseek-v4.1-flash (the CLI reports the model it ran)
+- agentzero x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 ## Provider: anthropic
 
@@ -909,13 +910,13 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1080,7 +1081,6 @@ Not run in this column, 79 pairs the provider serves that the harness did not ru
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1093,6 +1093,7 @@ Not run in this column, 79 pairs the provider serves that the harness did not ru
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1124,10 +1125,19 @@ Not run in this column, 79 pairs the provider serves that the harness did not ru
 | docker-agent | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat | cache 85% of input |
 | fast-agent | gpt-5.2 | pass | pass | pass (gpt-5.4-mini) | pass | pass | Custom OpenAI Chat |  |
 | fast-agent | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat |  |
+| fx | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 54% of input |
+| fx | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 44% of input |
+| fx | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 69% of input |
+| fx | gpt-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 56% of input |
+| fx | gpt-5.6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 70% of input |
+| fx | gpt-5.6-sol | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 71% of input |
+| fx | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 65% of input |
+| fx | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 71% of input |
+| fx | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | customfx | cache 74% of input |
 | vibe | gpt-5.2 | pass | pass | pass (gpt-5.4-mini) | pass | pass | Custom OpenAI Chat | cache 41% of input |
 | vibe | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat | cache 42% of input |
 
-6 pairs, 30 of 30 scenario runs passed.
+15 pairs, 75 of 75 scenario runs passed.
 
 ## Provider: custom-openai-responses
 
@@ -1301,7 +1311,7 @@ Not run in this column, 6 pairs the provider serves that the harness did not run
 
 61 pairs, 305 of 305 scenario runs passed.
 
-Not run in this column, 34 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 35 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
@@ -1320,6 +1330,7 @@ Not run in this column, 34 pairs the provider serves that the harness did not ru
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1474,7 +1485,7 @@ Not run in this column, 22 pairs the provider serves that the harness did not ru
 
 58 pairs, 290 of 290 scenario runs passed.
 
-Not run in this column, 32 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 33 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
@@ -1498,6 +1509,7 @@ Not run in this column, 32 pairs the provider serves that the harness did not ru
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-ember-1.1: not run, not run in this column
 - dsh x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x nemotron-3.5-lightning: not run, not run in this column
 - dsh x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1708,13 +1720,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - cline x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
-- cline x hunyuan-4-preview: not run, not run in this column
 - cline x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
 - cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x llama-3.3-70b: not run, not run in this column
 - cline x llama-4-maverick: not run, not run in this column
 - cline x mimo-v2.6-flash: not run, not run in this column
@@ -1793,13 +1805,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
-- dsh x hunyuan-4-preview: not run, not run in this column
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
 - dsh x mimo-v2.6-flash: not run, not run in this column
@@ -1878,13 +1890,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - hermes x hunyuan-3: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
-- hermes x hunyuan-4-preview: not run, not run in this column
 - hermes x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x kimi-k2.7-code: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
 - hermes x ling-3.0-flash: not run, not run in this column
+- hermes x ling-3.2-flash: not run, not run in this column
 - hermes x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x llama-4-maverick: not run, not run in this column
 - hermes x mimo-v2.6-flash: not run, not run in this column
@@ -1963,13 +1975,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - opencode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
-- opencode x hunyuan-4-preview: not run, not run in this column
 - opencode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
 - opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x llama-3.3-70b: not run, not run in this column
 - opencode x llama-4-maverick: not run, not run in this column
 - opencode x mimo-v2.6-flash: not run, not run in this column
@@ -2048,13 +2060,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - pi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
-- pi x hunyuan-4-preview: not run, not run in this column
 - pi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
 - pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-4-maverick: not run, not run in this column
 - pi x mimo-v2.6-flash: not run, not run in this column
@@ -2133,13 +2145,13 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - qwen x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
-- qwen x hunyuan-4-preview: not run, not run in this column
 - qwen x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
 - qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x llama-3.3-70b: not run, not run in this column
 - qwen x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
@@ -2634,7 +2646,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - cline x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x hunyuan-4: not run, not run in this column
 - cline x hunyuan-4-flash: not run, not run in this column
-- cline x hunyuan-4-preview: not run, not run in this column
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
@@ -2647,6 +2658,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
+- cline x muse-ember-1.1: not run, not run in this column
 - cline x muse-glimmer-30b: not run, not run in this column
 - cline x muse-spark-1.1: not run, not run in this column
 - cline x muse-spark-1.2: not run, not run in this column
@@ -2714,7 +2726,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
-- dsh x hunyuan-4-preview: not run, not run in this column
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
@@ -2727,6 +2738,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x mistral-medium-3.5: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-ember-1.1: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -2794,7 +2806,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - hermes x hunyuan-3: not run, not run in this column
 - hermes x hunyuan-4: not run, not run in this column
 - hermes x hunyuan-4-flash: not run, not run in this column
-- hermes x hunyuan-4-preview: not run, not run in this column
 - hermes x kimi-k2.7-code: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
@@ -2807,6 +2818,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x mistral-medium-3.5: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
+- hermes x muse-ember-1.1: not run, not run in this column
 - hermes x muse-glimmer-30b: not run, not run in this column
 - hermes x muse-spark-1.1: not run, not run in this column
 - hermes x muse-spark-1.2: not run, not run in this column
@@ -2874,7 +2886,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - opencode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x hunyuan-4: not run, not run in this column
 - opencode x hunyuan-4-flash: not run, not run in this column
-- opencode x hunyuan-4-preview: not run, not run in this column
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
@@ -2887,6 +2898,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x mistral-medium-3.5: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
+- opencode x muse-ember-1.1: not run, not run in this column
 - opencode x muse-glimmer-30b: not run, not run in this column
 - opencode x muse-spark-1.1: not run, not run in this column
 - opencode x muse-spark-1.2: not run, not run in this column
@@ -2954,7 +2966,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - pi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x hunyuan-4: not run, not run in this column
 - pi x hunyuan-4-flash: not run, not run in this column
-- pi x hunyuan-4-preview: not run, not run in this column
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
@@ -2967,6 +2978,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - pi x mistral-large-4: not run, not run in this column
 - pi x mistral-medium-3.5: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
+- pi x muse-ember-1.1: not run, not run in this column
 - pi x muse-glimmer-30b: not run, not run in this column
 - pi x muse-spark-1.1: not run, not run in this column
 - pi x muse-spark-1.2: not run, not run in this column
@@ -3034,7 +3046,6 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - qwen x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x hunyuan-4: not run, not run in this column
 - qwen x hunyuan-4-flash: not run, not run in this column
-- qwen x hunyuan-4-preview: not run, not run in this column
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
@@ -3047,6 +3058,7 @@ Not run in this column, 481 pairs the provider serves that the harness did not r
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x mistral-medium-3.5: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
+- qwen x muse-ember-1.1: not run, not run in this column
 - qwen x muse-glimmer-30b: not run, not run in this column
 - qwen x muse-spark-1.1: not run, not run in this column
 - qwen x muse-spark-1.2: not run, not run in this column
@@ -3366,7 +3378,7 @@ Not run in this column, 8 pairs the provider serves that the harness did not run
 | goose | grok-4.6 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | goose | grok-build-0.1 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
 | goose | hunyuan-3 | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as tencent/hy3 (the provider's alias of the same model) |
-| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as tencent/hy4-preview (finding below) |
 | goose | kimi-k2.7-code | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | goose | kimi-k3 | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | goose | ling-3.0-flash | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as inclusionai/ling-3.0-flash (the provider's alias of the same model) |
@@ -3389,9 +3401,13 @@ Not run in this column, 8 pairs the provider serves that the harness did not run
 | goose | qwen3.8-max | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as qwen/qwen3.8-max-0902 (the provider's alias of the same model) |
 | goose | step-3.7-flash | pass | pass | pass (gpt-5.4) | pass | pass | OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-55 pairs, 274 of 275 scenario runs passed.
+55 pairs, 269 of 270 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
 
-Not run in this column, 39 pairs the provider serves that the harness did not run, with the reason:
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
+
+Not run in this column, 40 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
@@ -3417,6 +3433,7 @@ Not run in this column, 39 pairs the provider serves that the harness did not ru
 - goose x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x kimi-k3.1-pro: not run, not run in this column
+- goose x ling-3.2-flash: not run, not run in this column
 - goose x mimo-v2.6-flash: not run, not run in this column
 - goose x mimo-v2.6-pro: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -3468,7 +3485,7 @@ Not run in this column, 39 pairs the provider serves that the harness did not ru
 | goose | grok-4.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter |  |
 | goose | grok-4.6 | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter |  |
 | goose | grok-build-0.1 | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter | served as tencent/hy4-preview (finding below) |
 | goose | kimi-k2.7-code | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter |  |
 | goose | kimi-k3 | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter |  |
 | goose | mistral-medium-3.5 | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter | served as mistralai/mistral-medium-3-5 (the provider's alias of the same model) |
@@ -3480,7 +3497,11 @@ Not run in this column, 39 pairs the provider serves that the harness did not ru
 | goose | qwen3.8-max | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter |  |
 | goose | step-3.7-flash | pass | pass | pass (gpt-5.4) | pass | pass | My TokenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-42 pairs, 209 of 210 scenario runs passed.
+42 pairs, 204 of 205 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 Not run in this column, 21 pairs the provider serves that the harness did not run, with the reason:
 
@@ -3544,7 +3565,7 @@ Not run in this column, 21 pairs the provider serves that the harness did not ru
 | goose | grok-4.6 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.6 (the provider's alias of the same model) |
 | goose | grok-build-0.1 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as spacexai/grok-build-0.1 (the provider's alias of the same model) |
 | goose | hunyuan-3 | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as tencent/hy3 (the provider's alias of the same model) |
-| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (the provider's alias of the same model) |
+| goose | hunyuan-4-preview | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (finding below) |
 | goose | kimi-k2.7-code | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | goose | kimi-k3 | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | goose | ling-3.0-flash | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as inclusionai/ling-3.0-flash (the provider's alias of the same model) |
@@ -3570,13 +3591,14 @@ Please retry if you think this is a transi |
 | goose | qwen3.8-max | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.8-max (the provider's alias of the same model) |
 | goose | step-3.7-flash | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-57 pairs, 268 of 272 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+57 pairs, 263 of 267 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
 - goose x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 36 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 37 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
@@ -3606,6 +3628,7 @@ Not run in this column, 36 pairs the provider serves that the harness did not ru
 - goose x minimax-m4: not run, not run in this column
 - goose x mistral-large-4: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
+- goose x muse-ember-1.1: not run, not run in this column
 - goose x muse-wonder-1.0: not run, not run in this column
 - goose x qwen3.8-2.4t-a95b: not run, not run in this column
 - goose x qwen3.8-omni-flash: not run, not run in this column
@@ -3657,7 +3680,7 @@ Not run in this column, 36 pairs the provider serves that the harness did not ru
 | grok | grok-4.5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 64% of input |
 | grok | grok-4.6 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 83% of input |
 | grok | grok-build-0.1 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) ; cache 83% of input |
-| grok | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) ; cache 82% of input |
+| grok | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (finding below) ; cache 82% of input |
 | grok | kimi-k2.7-code | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | retested once; first try: artifact no file card (files: none); Create a file named hello-grok.txt containing exactl ; cache 79% of input |
 | grok | kimi-k3 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | retested once; first try: first The turn failed: Internal error: "serialization error: invalid type: null, expec ; cache 79% of input |
 | grok | llama-3.3-70b | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) ; cache 62% of input |
@@ -3675,11 +3698,12 @@ Not run in this column, 36 pairs the provider serves that the harness did not ru
 | grok | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 79% of input |
 | grok | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) ; cache 78% of input |
 
-55 pairs, 269 of 270 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+55 pairs, 264 of 265 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
 - grok x deepseek-v4-flash: served as deepseek-v4.1-flash (the CLI reports the model it ran)
+- grok x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 ## Provider: harnessrouter
 
@@ -4251,7 +4275,7 @@ Not run in this column, 14 pairs the provider serves that the harness did not ru
 | kilo | grok-4.5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 60% of input |
 | kilo | grok-4.6 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 80% of input |
 | kilo | grok-build-0.1 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) ; cache 69% of input |
-| kilo | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) ; cache 79% of input |
+| kilo | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (finding below) ; cache 79% of input |
 | kilo | kimi-k2.7-code | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 79% of input |
 | kilo | kimi-k3 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 59% of input |
 | kilo | llama-3.3-70b | pass | pass | pass (gpt-6.1-sol) | FAIL | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) ; artifact: no file card (files: none); xactly the word HELLO, then reply DONE. KILO CODE write.write(content="HELLO", filePath="/data/workspaces/hsesse ; retested once; first try: first etch Webfetch Webfetch Webfetch Webfetch Webfetch Webfetch Webfetch Webfetch Web ; cache 60% of input |
@@ -4270,7 +4294,7 @@ Not run in this column, 14 pairs the provider serves that the harness did not ru
 | kilo | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 76% of input |
 | kilo | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) ; cache 81% of input |
 
-58 pairs, 281 of 284 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+58 pairs, 276 of 279 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -4281,6 +4305,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - kilo x claude-sonnet-5: no prompt cache reads over 100846 input tokens (every call paid full price)
 - kilo x claude-sonnet-5.5: no prompt cache reads over 100807 input tokens (every call paid full price)
 - kilo x deepseek-v4-flash: served as deepseek-v4.1-flash (the CLI reports the model it ran)
+- kilo x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 ## Provider: minimax-default
 
@@ -4324,7 +4349,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | minimax | grok-4.5 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 68% of input |
 | minimax | grok-4.6 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 47% of input |
 | minimax | grok-build-0.1 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) ; cache 72% of input |
-| minimax | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) ; cache 67% of input |
+| minimax | hunyuan-4-preview | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as tencent/hy4-preview (finding below) ; cache 67% of input |
 | minimax | kimi-k2.7-code | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 66% of input |
 | minimax | kimi-k3 | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 77% of input |
 | minimax | llama-3.3-70b | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) ; retested once; first try: artifact the cards do not match the record: cards [model.txt,model.txt,hello-minimax.txt] ; cache 63% of input |
@@ -4344,7 +4369,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | minimax | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | cache 66% of input |
 | minimax | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | My TokenRouter, OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) ; cache 65% of input |
 
-57 pairs, 278 of 280 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+57 pairs, 273 of 275 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -4359,6 +4384,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - minimax x claude-sonnet-5: no prompt cache reads over 81655 input tokens (every call paid full price)
 - minimax x claude-sonnet-5.5: no prompt cache reads over 81476 input tokens (every call paid full price)
 - minimax x deepseek-v4-flash: served as deepseek-v4.1-flash (the CLI reports the model it ran)
+- minimax x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 ## Provider: omp-anthropic
 
@@ -4492,7 +4518,7 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 | omp | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.5 (the provider's alias of the same model) |
 | omp | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | omp | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (finding below) |
 | omp | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | omp | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | omp | llama-3.3-70b | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) |
@@ -4511,9 +4537,13 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 | omp | qwen3.8-max | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as qwen/qwen3.8-max-0902 (the provider's alias of the same model) |
 | omp | step-3.7-flash | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-52 pairs, 259 of 259 scenario runs passed.
+52 pairs, 254 of 254 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
 
-Not run in this column, 42 pairs the provider serves that the harness did not run, with the reason:
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
+
+Not run in this column, 43 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
@@ -4539,6 +4569,7 @@ Not run in this column, 42 pairs the provider serves that the harness did not ru
 - omp x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x kimi-k3.1-pro: not run, not run in this column
 - omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mimo-v2.6-flash: not run, not run in this column
 - omp x mimo-v2.6-pro: not run, not run in this column
 - omp x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -4595,7 +4626,7 @@ Not run in this column, 42 pairs the provider serves that the harness did not ru
 | omp | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | My TokenRouter | served as x-ai/grok-4.5 (the provider's alias of the same model) |
 | omp | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | My TokenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | omp | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | My TokenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | My TokenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | My TokenRouter | served as tencent/hy4-preview (finding below) |
 | omp | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | omp | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | omp | mistral-medium-3.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as mistralai/mistral-medium-3-5 (the provider's alias of the same model) |
@@ -4607,7 +4638,11 @@ Not run in this column, 42 pairs the provider serves that the harness did not ru
 | omp | qwen3.8-max | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as qwen/qwen3.8-max (the provider's alias of the same model) |
 | omp | step-3.7-flash | pass | pass | pass (gpt-5.6-sol) | pass | pass | My TokenRouter | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-44 pairs, 219 of 219 scenario runs passed.
+44 pairs, 214 of 214 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+
+Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
+
+- omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
 Not run in this column, 19 pairs the provider serves that the harness did not run, with the reason:
 
@@ -4670,7 +4705,7 @@ Not run in this column, 19 pairs the provider serves that the harness did not ru
 | omp | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.5 (the provider's alias of the same model) |
 | omp | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.6 (the provider's alias of the same model) |
 | omp | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-build-0.1 (the provider's alias of the same model) |
-| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (the provider's alias of the same model) |
+| omp | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (finding below) |
 | omp | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | omp | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | omp | llama-3.3-70b | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-3.3-70b (the provider's alias of the same model) ; first: The turn failed: 400 undefined: The maximum tokens you requested exceeds the model limit of 8192. Try again with a maximum tokens value that |
@@ -4691,13 +4726,14 @@ Tool calling is not supporte |
 | omp | qwen3.8-max | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.8-max (the provider's alias of the same model) |
 | omp | step-3.7-flash | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as stepfun/step-3.7-flash (the provider's alias of the same model) |
 
-54 pairs, 252 of 256 scenario runs passed; 1 pairs served by another connection or as another model are findings, not counted.
+54 pairs, 247 of 251 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
 - omp x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 39 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 40 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
@@ -4728,6 +4764,7 @@ Not run in this column, 39 pairs the provider serves that the harness did not ru
 - omp x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mistral-large-4: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
+- omp x muse-ember-1.1: not run, not run in this column
 - omp x muse-wonder-1.0: not run, not run in this column
 - omp x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -5449,7 +5486,7 @@ session_id: 20260913_060549_70cbeb |
 | opencode | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.5 (the provider's alias of the same model) |
 | opencode | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | opencode | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| opencode | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| opencode | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (finding below) |
 | opencode | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
 | opencode | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
 | opencode | llama-3.3-70b | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) |
@@ -5505,7 +5542,7 @@ session_id: 20260913_060549_70cbeb |
 | pi | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.5 (the provider's alias of the same model) |
 | pi | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | pi | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| pi | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| pi | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter | served as tencent/hy4-preview (finding below) |
 | pi | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | retested once; first try:  |
 | pi | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | retested once; first try:  |
 | pi | llama-3.3-70b | pass | pass | pass (gpt-6-astra) | FAIL | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) ; artifact: no file card (files: output.txt,output.txt); Create a file named hello-pi.txt containing exactly the word HELLO, then reply DONE. PI write(" |
@@ -5553,7 +5590,7 @@ session_id: 20260913_060549_70cbeb |
 | qwen | grok-4.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as x-ai/grok-4.5 (the provider's alias of the same model) |
 | qwen | grok-4.6 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as x-ai/grok-4.6 (the provider's alias of the same model) |
 | qwen | grok-build-0.1 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as x-ai/grok-build-0.1 (the provider's alias of the same model) |
-| qwen | hunyuan-4-preview | pass | pass | pass (qwen3.7-max) | pass | pass | OpenRouter | served as tencent/hy4-preview (the provider's alias of the same model) |
+| qwen | hunyuan-4-preview | pass | pass | pass (qwen3.7-max) | pass | pass | OpenRouter | served as tencent/hy4-preview (finding below) |
 | qwen | kimi-k2.7-code | pass | pass | pass (qwen3.7-max) | pass | pass | OpenRouter |  |
 | qwen | kimi-k3 | pass | pass | pass (qwen3.7-max) | pass | pass | OpenRouter |  |
 | qwen | llama-3.3-70b | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter | served as meta-llama/llama-3.3-70b-instruct (the provider's alias of the same model) |
@@ -5708,7 +5745,7 @@ session_id: 20260913_060549_70cbeb |
 | zcode | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 24% of input |
 
-673 pairs, 3311 of 3321 scenario runs passed; 8 pairs served by another connection or as another model are findings, not counted.
+673 pairs, 3296 of 3306 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -5742,8 +5779,11 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - minimax x claude-haiku-5.5: no prompt cache reads over 83953 input tokens (every call paid full price)
 - omp x claude-haiku-5.5: no prompt cache reads over 169082 input tokens (every call paid full price)
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
+- opencode x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - pi x claude-haiku-5.5: no prompt cache reads over 25529 input tokens (every call paid full price)
+- pi x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - qwen x claude-haiku-5.5: no prompt cache reads over 570679 input tokens (every call paid full price)
+- qwen x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - zcode x claude-fable-5-1: no prompt cache reads over 56619 input tokens (every call paid full price)
 - zcode x claude-fable-5-2: no prompt cache reads over 56416 input tokens (every call paid full price)
 - zcode x claude-haiku-4.5: no prompt cache reads over 45510 input tokens (every call paid full price)
@@ -5756,7 +5796,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 56812 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56484 input tokens (every call paid full price)
 
-Not run in this column, 1942 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 1951 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -5810,13 +5850,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - agentzero x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x hunyuan-4: not run, not run in this column
 - agentzero x hunyuan-4-flash: not run, not run in this column
-- agentzero x hunyuan-4-preview: not run, not run in this column
 - agentzero x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x kimi-k2.7-code: not run, not run in this column
 - agentzero x kimi-k3: not run, not run in this column
 - agentzero x kimi-k3.1-pro: not run, not run in this column
 - agentzero x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- agentzero x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x llama-3.3-70b: not run, not run in this column
 - agentzero x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x mimo-v2.6-flash: not run, not run in this column
@@ -5898,13 +5938,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - aider x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x hunyuan-4: not run, not run in this column
 - aider x hunyuan-4-flash: not run, not run in this column
-- aider x hunyuan-4-preview: not run, not run in this column
 - aider x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x kimi-k2.7-code: not run, not run in this column
 - aider x kimi-k3: not run, not run in this column
 - aider x kimi-k3.1-pro: not run, not run in this column
 - aider x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- aider x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x llama-3.3-70b: not run, not run in this column
 - aider x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x mimo-v2.6-flash: not run, not run in this column
@@ -5986,13 +6026,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - cheetahclaws x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x hunyuan-4: not run, not run in this column
 - cheetahclaws x hunyuan-4-flash: not run, not run in this column
-- cheetahclaws x hunyuan-4-preview: not run, not run in this column
 - cheetahclaws x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x kimi-k2.7-code: not run, not run in this column
 - cheetahclaws x kimi-k3: not run, not run in this column
 - cheetahclaws x kimi-k3.1-pro: not run, not run in this column
 - cheetahclaws x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x llama-3.3-70b: not run, not run in this column
 - cheetahclaws x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x mimo-v2.6-flash: not run, not run in this column
@@ -6075,6 +6115,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
 - cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x mimo-v2.6-flash: not run, not run in this column
 - cline x mimo-v2.6-pro: not run, not run in this column
 - cline x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6145,13 +6186,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mimo-v2.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6201,12 +6242,12 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - dcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x hunyuan-4: not run, not run in this column
 - dcode x hunyuan-4-flash: not run, not run in this column
-- dcode x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k3.1-pro: not run, not run in this column
 - dcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x mimo-v2.6-flash: not run, not run in this column
@@ -6250,6 +6291,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - docker-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x kimi-k3.1-pro: not run, not run in this column
 - docker-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x mimo-v2.6-flash: not run, not run in this column
@@ -6297,11 +6339,11 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
-- dsh x hunyuan-4-preview: not run, not run in this column
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
 - dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
 - dsh x mimo-v2.6-flash: not run, not run in this column
@@ -6346,12 +6388,12 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - fast-agent x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x hunyuan-4: not run, not run in this column
 - fast-agent x hunyuan-4-flash: not run, not run in this column
-- fast-agent x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k3.1-pro: not run, not run in this column
 - fast-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fast-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x mimo-v2.6-flash: not run, not run in this column
@@ -6425,13 +6467,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - goose x hunyuan-3: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
-- goose x hunyuan-4-preview: not run, not run in this column
 - goose x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x kimi-k2.7-code: not run, not run in this column
 - goose x kimi-k3: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
 - goose x ling-3.0-flash: not run, not run in this column
+- goose x ling-3.2-flash: not run, not run in this column
 - goose x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x llama-4-maverick: not run, not run in this column
 - goose x mimo-v2.6-flash: not run, not run in this column
@@ -6516,13 +6558,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - grok x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x hunyuan-4: not run, not run in this column
 - grok x hunyuan-4-flash: not run, not run in this column
-- grok x hunyuan-4-preview: not run, not run in this column
 - grok x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x kimi-k2.7-code: not run, not run in this column
 - grok x kimi-k3: not run, not run in this column
 - grok x kimi-k3.1-pro: not run, not run in this column
 - grok x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- grok x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x llama-3.3-70b: not run, not run in this column
 - grok x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x mimo-v2.6-flash: not run, not run in this column
@@ -6580,6 +6622,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - hermes x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x kimi-k3.1-pro: not run, not run in this column
+- hermes x ling-3.2-flash: not run, not run in this column
 - hermes x mimo-v2.6-flash: not run, not run in this column
 - hermes x mimo-v2.6-pro: not run, not run in this column
 - hermes x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6647,13 +6690,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - jcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x hunyuan-4: not run, not run in this column
 - jcode x hunyuan-4-flash: not run, not run in this column
-- jcode x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k2.7-code: not run, not run in this column
 - jcode x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k3.1-pro: not run, not run in this column
 - jcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x mimo-v2.6-flash: not run, not run in this column
@@ -6694,6 +6737,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - jiuwenswarm x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6752,13 +6796,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - kilo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x hunyuan-4: not run, not run in this column
 - kilo x hunyuan-4-flash: not run, not run in this column
-- kilo x hunyuan-4-preview: not run, not run in this column
 - kilo x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x kimi-k2.7-code: not run, not run in this column
 - kilo x kimi-k3: not run, not run in this column
 - kilo x kimi-k3.1-pro: not run, not run in this column
 - kilo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kilo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-4-maverick: not run, not run in this column
 - kilo x mimo-v2.6-flash: not run, not run in this column
@@ -6840,13 +6884,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - kimi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x hunyuan-4: not run, not run in this column
 - kimi x hunyuan-4-flash: not run, not run in this column
-- kimi x hunyuan-4-preview: not run, not run in this column
 - kimi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x kimi-k2.7-code: not run, not run in this column
 - kimi x kimi-k3: not run, not run in this column
 - kimi x kimi-k3.1-pro: not run, not run in this column
 - kimi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kimi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x llama-3.3-70b: not run, not run in this column
 - kimi x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x mimo-v2.6-flash: not run, not run in this column
@@ -6932,13 +6976,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - mimo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x hunyuan-4: not run, not run in this column
 - mimo x hunyuan-4-flash: not run, not run in this column
-- mimo x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k2.7-code: not run, not run in this column
 - mimo x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k3.1-pro: not run, not run in this column
 - mimo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- mimo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x mimo-v2.6-flash: not run, not run in this column
@@ -7023,13 +7067,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - minimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x hunyuan-4: not run, not run in this column
 - minimax x hunyuan-4-flash: not run, not run in this column
-- minimax x hunyuan-4-preview: not run, not run in this column
 - minimax x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x kimi-k2.7-code: not run, not run in this column
 - minimax x kimi-k3: not run, not run in this column
 - minimax x kimi-k3.1-pro: not run, not run in this column
 - minimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- minimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x llama-3.3-70b: not run, not run in this column
 - minimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x mimo-v2.6-flash: not run, not run in this column
@@ -7114,13 +7158,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - nanobot x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x hunyuan-4: not run, not run in this column
 - nanobot x hunyuan-4-flash: not run, not run in this column
-- nanobot x hunyuan-4-preview: not run, not run in this column
 - nanobot x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k2.7-code: not run, not run in this column
 - nanobot x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k3.1-pro: not run, not run in this column
 - nanobot x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- nanobot x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x mimo-v2.6-flash: not run, not run in this column
@@ -7201,13 +7245,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - omp x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
-- omp x hunyuan-4-preview: not run, not run in this column
 - omp x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x kimi-k2.7-code: not run, not run in this column
 - omp x kimi-k3: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
 - omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x llama-3.3-70b: not run, not run in this column
 - omp x llama-4-maverick: not run, not run in this column
 - omp x mimo-v2.6-flash: not run, not run in this column
@@ -7267,6 +7311,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - opencode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x kimi-k3.1-pro: not run, not run in this column
 - opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x mimo-v2.6-flash: not run, not run in this column
 - opencode x mimo-v2.6-pro: not run, not run in this column
 - opencode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7333,13 +7378,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - openhands x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x hunyuan-4: not run, not run in this column
 - openhands x hunyuan-4-flash: not run, not run in this column
-- openhands x hunyuan-4-preview: not run, not run in this column
 - openhands x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x kimi-k2.7-code: not run, not run in this column
 - openhands x kimi-k3: not run, not run in this column
 - openhands x kimi-k3.1-pro: not run, not run in this column
 - openhands x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- openhands x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x llama-3.3-70b: not run, not run in this column
 - openhands x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x mimo-v2.6-flash: not run, not run in this column
@@ -7425,13 +7470,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - opensquilla x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x hunyuan-4: not run, not run in this column
 - opensquilla x hunyuan-4-flash: not run, not run in this column
-- opensquilla x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x kimi-k2.7-code: not run, not run in this column
 - opensquilla x kimi-k3: not run, not run in this column
 - opensquilla x kimi-k3.1-pro: not run, not run in this column
 - opensquilla x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opensquilla x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x mimo-v2.6-flash: not run, not run in this column
@@ -7491,6 +7536,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - pi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x kimi-k3.1-pro: not run, not run in this column
 - pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x mimo-v2.6-flash: not run, not run in this column
 - pi x mimo-v2.6-pro: not run, not run in this column
 - pi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7537,6 +7583,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - qwen x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x kimi-k3.1-pro: not run, not run in this column
 - qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
 - qwen x mimo-v2.6-pro: not run, not run in this column
 - qwen x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7576,6 +7623,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - vibe x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x kimi-k3.1-pro: not run, not run in this column
 - vibe x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x mimo-v2.6-flash: not run, not run in this column
@@ -7602,6 +7650,7 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - zcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7661,13 +7710,13 @@ Not run in this column, 1942 pairs the provider serves that the harness did not 
 - zeroclaw x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x hunyuan-4: not run, not run in this column
 - zeroclaw x hunyuan-4-flash: not run, not run in this column
-- zeroclaw x hunyuan-4-preview: not run, not run in this column
 - zeroclaw x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x kimi-k2.7-code: not run, not run in this column
 - zeroclaw x kimi-k3: not run, not run in this column
 - zeroclaw x kimi-k3.1-pro: not run, not run in this column
 - zeroclaw x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zeroclaw x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x mimo-v2.6-flash: not run, not run in this column
@@ -9179,6 +9228,83 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | fast-agent | qwen3.8-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway |  |
 | fast-agent | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
 | fast-agent | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway |  |
+| fx | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | FAIL | FAIL | vercel | artifact: The turn failed: the provider declined the request (finish_reason content_filter) ; recycle: The turn failed: the provider declined the request (finish_reason content_filter) ; cache 64% of input |
+| fx | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 18% of input |
+| fx | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 73% of input |
+| fx | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 43% of input |
+| fx | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 57% of input |
+| fx | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 31% of input |
+| fx | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 57% of input |
+| fx | gemini-3.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 44% of input |
+| fx | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 22% of input |
+| fx | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 31% of input |
+| fx | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| fx | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 29% of input |
+| fx | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| fx | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 54% of input |
+| fx | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 56% of input |
+| fx | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 74% of input |
+| fx | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 74% of input |
+| fx | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | vercel | cache 65% of input |
+| fx | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| fx | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 45% of input |
+| fx | grok-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 59% of input |
+| fx | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | kimi-k3.1-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 72% of input |
+| fx | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | mimo-v2.6-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | muse-ember-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | muse-ember-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 18% of input |
+| fx | muse-glimmer-30b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 58% of input |
+| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | muse-spark-1.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 53% of input |
+| fx | muse-spark-1.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 33% of input |
+| fx | muse-wonder-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 41% of input |
+| fx | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 59% of input |
+| fx | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | qwen3.8-2.4t-a95b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| fx | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 60% of input |
+| fx | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 44% of input |
+| fx | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 79% of input |
+| fx | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 81% of input |
+| fx | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 72% of input |
 | goose | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) |
 | goose | gpt-6.1-sol | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | served as openai/gpt-6.1-sol (the provider's alias of the same model) ; cache 62% of input |
 | goose | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 44% of input |
@@ -9338,7 +9464,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | opencode | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.5 (the provider's alias of the same model) |
 | opencode | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.6 (the provider's alias of the same model) |
 | opencode | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-build-0.1 (the provider's alias of the same model) |
-| opencode | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (the provider's alias of the same model) |
+| opencode | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (finding below) |
 | opencode | llama-3.3-70b | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | first: The turn failed: undefined: The maximum tokens you requested exceeds the model limit of 8192. Try again with a maximum tokens value that is  |
 | opencode | llama-4-maverick | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-4-maverick (the provider's alias of the same model) ; first: The turn failed: Tool calling is not supported for model: meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8 |
 | opencode | llama-4-scout | pass | pass | pass (gpt-6-astra) | FAIL | FAIL | Vercel AI Gateway | served as meta/llama-4-scout (the provider's alias of the same model) ; artifact: no file card (files: none); e word HELLO, then reply DONE. OPENCODE Used a tool write(content="HELLO", filePath="/data/workspaces/hsess427c8 ; recycle: answered without M1-llama-4-scout: What exact word did I ask you to reply with in my very first message of this task? Reply with just that w |
@@ -9375,7 +9501,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | pi | grok-4.5 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.5 (the provider's alias of the same model) |
 | pi | grok-4.6 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.6 (the provider's alias of the same model) |
 | pi | grok-build-0.1 | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as spacexai/grok-build-0.1 (the provider's alias of the same model) |
-| pi | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (the provider's alias of the same model) |
+| pi | hunyuan-4-preview | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (finding below) |
 | pi | llama-3.3-70b | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-3.3-70b (the provider's alias of the same model) ; first: The turn failed: 400: {"message":"undefined: The maximum tokens you requested exceeds the model limit of 8192. Try again with a maximum toke |
 | pi | llama-4-maverick | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-4-maverick (the provider's alias of the same model) ; first: The turn failed: 405: {"message":"Tool calling is not supported for model: meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8","type":"AI_API |
 | pi | llama-4-scout | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as meta/llama-4-scout (the provider's alias of the same model) |
@@ -9401,7 +9527,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | qwen | grok-4.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.5 (the provider's alias of the same model) |
 | qwen | grok-4.6 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as spacexai/grok-4.6 (the provider's alias of the same model) |
 | qwen | grok-build-0.1 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as spacexai/grok-build-0.1 (the provider's alias of the same model) |
-| qwen | hunyuan-4-preview | pass | pass | pass (qwen3.7-max) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (the provider's alias of the same model) |
+| qwen | hunyuan-4-preview | pass | pass | pass (qwen3.7-max) | pass | pass | Vercel AI Gateway | served as tencent/hy4-preview (finding below) |
 | qwen | llama-3.3-70b | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | first: The turn failed: API Error: 400 undefined: The maximum tokens you requested exceeds the model limit of 8192. Try again with a maximum tokens |
 | qwen | llama-4-maverick | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | first: The turn failed: API Error: 405 Tool calling is not supported for model: meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8 |
 | qwen | llama-4-scout | pass | pass | pass (gpt-5.6-sol) | FAIL | FAIL | Vercel AI Gateway | served as meta/llama-4-scout (the provider's alias of the same model) ; artifact: The turn failed: API Error: Model stream ended with empty response text. ; recycle: answered without M1-llama-4-scout:  very first message of this task? Reply with just that word. QWEN CODE DONE <write_file for file_path '/d |
@@ -9551,7 +9677,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | zeroclaw | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 24% of input |
 
-587 pairs, 2811 of 2831 scenario runs passed; 12 pairs served by another connection or as another model are findings, not counted.
+664 pairs, 3179 of 3201 scenario runs passed; 15 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -9589,10 +9715,13 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - nanobot x claude-sonnet-5.5: no prompt cache reads over 69723 input tokens (every call paid full price)
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 - opencode x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- opencode x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - opensquilla x claude-sonnet-5.5: no prompt cache reads over 81157 input tokens (every call paid full price)
 - pi x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- pi x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - qwen x claude-haiku-5.5: no prompt cache reads over 569929 input tokens (every call paid full price)
 - qwen x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
+- qwen x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 - zcode x claude-fable-5: no prompt cache reads over 56636 input tokens (every call paid full price)
 - zcode x claude-fable-5-1: no prompt cache reads over 56566 input tokens (every call paid full price)
 - zcode x claude-fable-5-2: no prompt cache reads over 56361 input tokens (every call paid full price)
@@ -9607,7 +9736,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
 - zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 1996 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2016 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9660,7 +9789,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - agentzero x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x hunyuan-4: not run, not run in this column
 - agentzero x hunyuan-4-flash: not run, not run in this column
-- agentzero x hunyuan-4-preview: not run, not run in this column
 - agentzero x kimi-k2.7-code: not run, not run in this column
 - agentzero x kimi-k3: not run, not run in this column
 - agentzero x kimi-k3.1-pro: not run, not run in this column
@@ -9673,6 +9801,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - agentzero x mistral-large-4: not run, not run in this column
 - agentzero x mistral-medium-3.5: not run, not run in this column
 - agentzero x muse-ember-1.0: not run, not run in this column
+- agentzero x muse-ember-1.1: not run, not run in this column
 - agentzero x muse-glimmer-30b: not run, not run in this column
 - agentzero x muse-spark-1.1: not run, not run in this column
 - agentzero x muse-spark-1.2: not run, not run in this column
@@ -9742,7 +9871,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - aider x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x hunyuan-4: not run, not run in this column
 - aider x hunyuan-4-flash: not run, not run in this column
-- aider x hunyuan-4-preview: not run, not run in this column
 - aider x kimi-k2.7-code: not run, not run in this column
 - aider x kimi-k3: not run, not run in this column
 - aider x kimi-k3.1-pro: not run, not run in this column
@@ -9755,6 +9883,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - aider x mistral-large-4: not run, not run in this column
 - aider x mistral-medium-3.5: not run, not run in this column
 - aider x muse-ember-1.0: not run, not run in this column
+- aider x muse-ember-1.1: not run, not run in this column
 - aider x muse-glimmer-30b: not run, not run in this column
 - aider x muse-spark-1.1: not run, not run in this column
 - aider x muse-spark-1.2: not run, not run in this column
@@ -9823,7 +9952,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - cheetahclaws x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x hunyuan-4: not run, not run in this column
 - cheetahclaws x hunyuan-4-flash: not run, not run in this column
-- cheetahclaws x hunyuan-4-preview: not run, not run in this column
 - cheetahclaws x kimi-k2.7-code: not run, not run in this column
 - cheetahclaws x kimi-k3: not run, not run in this column
 - cheetahclaws x kimi-k3.1-pro: not run, not run in this column
@@ -9836,6 +9964,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - cheetahclaws x mistral-large-4: not run, not run in this column
 - cheetahclaws x mistral-medium-3.5: not run, not run in this column
 - cheetahclaws x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x muse-glimmer-30b: not run, not run in this column
 - cheetahclaws x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9909,7 +10038,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - claude-code x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- claude-code x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9922,6 +10050,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - claude-code x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9998,6 +10127,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
+- cline x muse-ember-1.1: not run, not run in this column
 - cline x muse-wonder-1.0: not run, not run in this column
 - cline x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10057,7 +10187,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - codex x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x hunyuan-4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10070,6 +10199,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10107,7 +10237,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - dcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x hunyuan-4: not run, not run in this column
 - dcode x hunyuan-4-flash: not run, not run in this column
-- dcode x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k3.1-pro: not run, not run in this column
 - dcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10118,6 +10247,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - dcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x mistral-large-4: not run, not run in this column
 - dcode x muse-ember-1.0: not run, not run in this column
+- dcode x muse-ember-1.1: not run, not run in this column
 - dcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10155,6 +10285,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - docker-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x mistral-large-4: not run, not run in this column
 - docker-agent x muse-ember-1.0: not run, not run in this column
+- docker-agent x muse-ember-1.1: not run, not run in this column
 - docker-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10210,7 +10341,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - dsh x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x hunyuan-4: not run, not run in this column
 - dsh x hunyuan-4-flash: not run, not run in this column
-- dsh x hunyuan-4-preview: not run, not run in this column
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
@@ -10223,6 +10353,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x mistral-medium-3.5: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-ember-1.1: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -10259,7 +10390,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - fast-agent x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x hunyuan-4: not run, not run in this column
 - fast-agent x hunyuan-4-flash: not run, not run in this column
-- fast-agent x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k3.1-pro: not run, not run in this column
 - fast-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10270,6 +10400,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - fast-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x mistral-large-4: not run, not run in this column
 - fast-agent x muse-ember-1.0: not run, not run in this column
+- fast-agent x muse-ember-1.1: not run, not run in this column
 - fast-agent x nemotron-3-super: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10282,6 +10413,17 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - fast-agent x seed-2.1-turbo: not run, not run in this column
 - fast-agent x step-5: not run, not run in this column
 - fast-agent x step-5-preview: not run, not run in this column
+- fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-fable-5: not run, not run in this column
 - goose x claude-fable-5-1: not run, not run in this column
 - goose x claude-fable-5-2: not run, not run in this column
@@ -10332,7 +10474,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - goose x hunyuan-3: not run, not run in this column
 - goose x hunyuan-4: not run, not run in this column
 - goose x hunyuan-4-flash: not run, not run in this column
-- goose x hunyuan-4-preview: not run, not run in this column
 - goose x kimi-k2.7-code: not run, not run in this column
 - goose x kimi-k3: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
@@ -10345,6 +10486,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - goose x mistral-large-4: not run, not run in this column
 - goose x mistral-medium-3.5: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
+- goose x muse-ember-1.1: not run, not run in this column
 - goose x muse-glimmer-30b: not run, not run in this column
 - goose x muse-spark-1.1: not run, not run in this column
 - goose x muse-spark-1.2: not run, not run in this column
@@ -10417,7 +10559,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - grok x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x hunyuan-4: not run, not run in this column
 - grok x hunyuan-4-flash: not run, not run in this column
-- grok x hunyuan-4-preview: not run, not run in this column
 - grok x kimi-k2.7-code: not run, not run in this column
 - grok x kimi-k3: not run, not run in this column
 - grok x kimi-k3.1-pro: not run, not run in this column
@@ -10430,6 +10571,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - grok x mistral-large-4: not run, not run in this column
 - grok x mistral-medium-3.5: not run, not run in this column
 - grok x muse-ember-1.0: not run, not run in this column
+- grok x muse-ember-1.1: not run, not run in this column
 - grok x muse-glimmer-30b: not run, not run in this column
 - grok x muse-spark-1.1: not run, not run in this column
 - grok x muse-spark-1.2: not run, not run in this column
@@ -10502,6 +10644,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x mistral-medium-3.5: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
+- hermes x muse-ember-1.1: not run, not run in this column
 - hermes x muse-wonder-1.0: not run, not run in this column
 - hermes x nemotron-3-ultra: not run, not run in this column
 - hermes x qwen3.7-flash: not run, not run in this column
@@ -10565,7 +10708,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - jcode x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x hunyuan-4: not run, not run in this column
 - jcode x hunyuan-4-flash: not run, not run in this column
-- jcode x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k2.7-code: not run, not run in this column
 - jcode x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k3.1-pro: not run, not run in this column
@@ -10578,6 +10720,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - jcode x mistral-large-4: not run, not run in this column
 - jcode x mistral-medium-3.5: not run, not run in this column
 - jcode x muse-ember-1.0: not run, not run in this column
+- jcode x muse-ember-1.1: not run, not run in this column
 - jcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.2: not run, not run in this column
@@ -10608,6 +10751,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x muse-ember-1.1: not run, not run in this column
 - jiuwenswarm x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x claude-fable-5: not run, not run in this column
@@ -10660,7 +10804,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - kilo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x hunyuan-4: not run, not run in this column
 - kilo x hunyuan-4-flash: not run, not run in this column
-- kilo x hunyuan-4-preview: not run, not run in this column
 - kilo x kimi-k2.7-code: not run, not run in this column
 - kilo x kimi-k3: not run, not run in this column
 - kilo x kimi-k3.1-pro: not run, not run in this column
@@ -10673,6 +10816,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - kilo x mistral-large-4: not run, not run in this column
 - kilo x mistral-medium-3.5: not run, not run in this column
 - kilo x muse-ember-1.0: not run, not run in this column
+- kilo x muse-ember-1.1: not run, not run in this column
 - kilo x muse-glimmer-30b: not run, not run in this column
 - kilo x muse-spark-1.1: not run, not run in this column
 - kilo x muse-spark-1.2: not run, not run in this column
@@ -10742,7 +10886,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - kimi x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x hunyuan-4: not run, not run in this column
 - kimi x hunyuan-4-flash: not run, not run in this column
-- kimi x hunyuan-4-preview: not run, not run in this column
 - kimi x kimi-k2.7-code: not run, not run in this column
 - kimi x kimi-k3: not run, not run in this column
 - kimi x kimi-k3.1-pro: not run, not run in this column
@@ -10755,6 +10898,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - kimi x mistral-large-4: not run, not run in this column
 - kimi x mistral-medium-3.5: not run, not run in this column
 - kimi x muse-ember-1.0: not run, not run in this column
+- kimi x muse-ember-1.1: not run, not run in this column
 - kimi x muse-glimmer-30b: not run, not run in this column
 - kimi x muse-spark-1.1: not run, not run in this column
 - kimi x muse-spark-1.2: not run, not run in this column
@@ -10827,7 +10971,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - mimo x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x hunyuan-4: not run, not run in this column
 - mimo x hunyuan-4-flash: not run, not run in this column
-- mimo x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k2.7-code: not run, not run in this column
 - mimo x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k3.1-pro: not run, not run in this column
@@ -10840,6 +10983,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - mimo x mistral-large-4: not run, not run in this column
 - mimo x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x muse-ember-1.0: not run, not run in this column
+- mimo x muse-ember-1.1: not run, not run in this column
 - mimo x muse-glimmer-30b: not run, not run in this column
 - mimo x muse-spark-1.1: not run, not run in this column
 - mimo x muse-spark-1.2: not run, not run in this column
@@ -10912,7 +11056,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - minimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x hunyuan-4: not run, not run in this column
 - minimax x hunyuan-4-flash: not run, not run in this column
-- minimax x hunyuan-4-preview: not run, not run in this column
 - minimax x kimi-k2.7-code: not run, not run in this column
 - minimax x kimi-k3: not run, not run in this column
 - minimax x kimi-k3.1-pro: not run, not run in this column
@@ -10924,6 +11067,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - minimax x mistral-large-4: not run, not run in this column
 - minimax x mistral-medium-3.5: not run, not run in this column
 - minimax x muse-ember-1.0: not run, not run in this column
+- minimax x muse-ember-1.1: not run, not run in this column
 - minimax x muse-glimmer-30b: not run, not run in this column
 - minimax x muse-spark-1.1: not run, not run in this column
 - minimax x muse-spark-1.2: not run, not run in this column
@@ -10996,7 +11140,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - nanobot x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x hunyuan-4: not run, not run in this column
 - nanobot x hunyuan-4-flash: not run, not run in this column
-- nanobot x hunyuan-4-preview: not run, not run in this column
 - nanobot x kimi-k2.7-code: not run, not run in this column
 - nanobot x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k3.1-pro: not run, not run in this column
@@ -11009,6 +11152,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - nanobot x mistral-large-4: not run, not run in this column
 - nanobot x mistral-medium-3.5: not run, not run in this column
 - nanobot x muse-ember-1.0: not run, not run in this column
+- nanobot x muse-ember-1.1: not run, not run in this column
 - nanobot x muse-glimmer-30b: not run, not run in this column
 - nanobot x muse-spark-1.1: not run, not run in this column
 - nanobot x muse-spark-1.2: not run, not run in this column
@@ -11076,7 +11220,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - omp x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x hunyuan-4: not run, not run in this column
 - omp x hunyuan-4-flash: not run, not run in this column
-- omp x hunyuan-4-preview: not run, not run in this column
 - omp x kimi-k2.7-code: not run, not run in this column
 - omp x kimi-k3: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
@@ -11089,6 +11232,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - omp x mistral-large-4: not run, not run in this column
 - omp x mistral-medium-3.5: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
+- omp x muse-ember-1.1: not run, not run in this column
 - omp x muse-glimmer-30b: not run, not run in this column
 - omp x muse-spark-1.1: not run, not run in this column
 - omp x muse-spark-1.2: not run, not run in this column
@@ -11163,6 +11307,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x mistral-medium-3.5: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
+- opencode x muse-ember-1.1: not run, not run in this column
 - opencode x muse-wonder-1.0: not run, not run in this column
 - opencode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11222,7 +11367,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - openhands x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x hunyuan-4: not run, not run in this column
 - openhands x hunyuan-4-flash: not run, not run in this column
-- openhands x hunyuan-4-preview: not run, not run in this column
 - openhands x kimi-k2.7-code: not run, not run in this column
 - openhands x kimi-k3: not run, not run in this column
 - openhands x kimi-k3.1-pro: not run, not run in this column
@@ -11235,6 +11379,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - openhands x mistral-large-4: not run, not run in this column
 - openhands x mistral-medium-3.5: not run, not run in this column
 - openhands x muse-ember-1.0: not run, not run in this column
+- openhands x muse-ember-1.1: not run, not run in this column
 - openhands x muse-glimmer-30b: not run, not run in this column
 - openhands x muse-spark-1.1: not run, not run in this column
 - openhands x muse-spark-1.2: not run, not run in this column
@@ -11308,7 +11453,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - opensquilla x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x hunyuan-4: not run, not run in this column
 - opensquilla x hunyuan-4-flash: not run, not run in this column
-- opensquilla x hunyuan-4-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x kimi-k2.7-code: not run, not run in this column
 - opensquilla x kimi-k3: not run, not run in this column
 - opensquilla x kimi-k3.1-pro: not run, not run in this column
@@ -11321,6 +11465,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - opensquilla x mistral-large-4: not run, not run in this column
 - opensquilla x mistral-medium-3.5: not run, not run in this column
 - opensquilla x muse-ember-1.0: not run, not run in this column
+- opensquilla x muse-ember-1.1: not run, not run in this column
 - opensquilla x muse-glimmer-30b: not run, not run in this column
 - opensquilla x muse-spark-1.1: not run, not run in this column
 - opensquilla x muse-spark-1.2: not run, not run in this column
@@ -11395,6 +11540,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - pi x mistral-large-4: not run, not run in this column
 - pi x mistral-medium-3.5: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
+- pi x muse-ember-1.1: not run, not run in this column
 - pi x muse-wonder-1.0: not run, not run in this column
 - pi x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11462,6 +11608,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x mistral-medium-3.5: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
+- qwen x muse-ember-1.1: not run, not run in this column
 - qwen x muse-wonder-1.0: not run, not run in this column
 - qwen x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11500,6 +11647,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x mistral-large-4: not run, not run in this column
 - vibe x muse-ember-1.0: not run, not run in this column
+- vibe x muse-ember-1.1: not run, not run in this column
 - vibe x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x nemotron-3.5-lightning: not run, not run in this column
 - vibe x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11518,6 +11666,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x muse-ember-1.1: not run, not run in this column
 - zcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x claude-fable-5: not run, not run in this column
@@ -11571,7 +11720,6 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - zeroclaw x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x hunyuan-4: not run, not run in this column
 - zeroclaw x hunyuan-4-flash: not run, not run in this column
-- zeroclaw x hunyuan-4-preview: not run, not run in this column
 - zeroclaw x kimi-k2.7-code: not run, not run in this column
 - zeroclaw x kimi-k3: not run, not run in this column
 - zeroclaw x kimi-k3.1-pro: not run, not run in this column
@@ -11584,6 +11732,7 @@ Not run in this column, 1996 pairs the provider serves that the harness did not 
 - zeroclaw x mistral-large-4: not run, not run in this column
 - zeroclaw x mistral-medium-3.5: not run, not run in this column
 - zeroclaw x muse-ember-1.0: not run, not run in this column
+- zeroclaw x muse-ember-1.1: not run, not run in this column
 - zeroclaw x muse-glimmer-30b: not run, not run in this column
 - zeroclaw x muse-spark-1.1: not run, not run in this column
 - zeroclaw x muse-spark-1.2: not run, not run in this column
