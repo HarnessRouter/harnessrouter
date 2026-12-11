@@ -23,6 +23,13 @@ No base, model or provider changed, so the matrix is the same as 0.44.4's.
   - The README lists the Cloudron package under "Community packages": unofficial and not an endorsement. It was checked on 12-11: it tracks 0.44.1, is Apache-2.0 and runs broker mode.
   - The self-hosting guide gains a recipe that attaches Parallel's search MCP server to a Codex and a Claude Code harness. The recipe was run as written on the test instance, and both harnesses called the server's web_search tool.
   - The recipe no longer says a harness without the entry has no search tools: Codex has its own web search, and used it in the same turn.
+- **Three privately reported issues, fixed (advisories published with this release):**
+  - GHSA-wg53-345p-g3x8 (critical): a key held to one workspace could read and replace the instance's model connections and its Deploy to Cloud destinations.
+    - The integrations admin check and every /v1/admin and /v1/cloud-upload route now refuse such a key, in any identity mode.
+    - The batch Deploy to Cloud route also skips another workspace's harness as "not found", and a new route scan keeps these routes guarded.
+  - GHSA-v5g2-v776-6jgm (high): an upload is now stamped with its workspace. Deleting it, or attaching it to a task by file_id, follows the workspace rule (_scope_keeps). An upload made before this release carries no workspace, so it counts as the Default Workspace's.
+  - GHSA-8672-mm27-qr34 (low): a media id is a name, never a path, so the media key refuses anything else. A scene write can no longer change what an existing media element points at.
+  - Tests: gateway/tests/test_scope_instance_files_media.py, 17 checks that all fail on 0.44.4's code. `file_id` joins the id scan in test_workspace_scope.py.
 - **The console refuses the published password everywhere (#878):**
   - The image was already safe. Its entrypoint never accepts `harnessrouter`, set or unset: it writes a random initial password (root-only, 0600) at first boot, and the session key derives from that.
   - The console's own code still fell back to `harnessrouter` when nothing set a password, so a console started without the entrypoint accepted it, and a cookie signed with it verified.
