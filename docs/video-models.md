@@ -44,10 +44,11 @@ the picture (measured 2026-12-06). `generate_video` takes `audio` to say which i
 |---|---|---|---|
 | `kling-v3`, image to video | silent | sound, with `audio: true` | $0.112 per second silent; $0.168 per second with sound |
 | `bytedance/seedance-2.5`, text to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (the two were charged the same) |
+| `bytedance/seedance-2.5`, image to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (measured 2026-12-11) |
 
 The provider is told about sound only when the state asked for is not the one the model gives by itself, in the field
 measured for it. Not measured, so skipped when `audio` is given: `kling-v3` from text, `kling-v2-6`,
-`bytedance/seedance-2.5` from a starting picture, and every other video model. A silent Seedance clip costs what one with sound costs: neither
+and every other video model. A silent Seedance clip costs what one with sound costs: neither
 answer carried a cost, and the provider's record of the two generations shows the same charge for both.
 
 ## Seedance image to video

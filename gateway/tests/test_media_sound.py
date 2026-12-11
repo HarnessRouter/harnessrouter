@@ -41,18 +41,24 @@ KLING = _cand("image_to_video", "kling-v3")
 SEEDANCE = _cand("text_to_video", "bytedance/seedance-2.5")
 FRAME = {"prompt": "the boat drifts", "seconds": 5, "image": B64, "image_mime": "image/png"}
 TEXT = {"prompt": "a boat in a gutter", "seconds": 4}
+SEEDANCE_FRAME = _cand("image_to_video", "bytedance/seedance-2.5")
+LINKED = {"prompt": "the boat drifts", "seconds": 4, "image": B64, "image_mime": "image/png",
+          "image_url": "https://gw.example/v1/media-input/t"}
 
 
 # ── the catalogue ───────────────────────────────────────────────────────────────────────────
-def test_the_two_measured_entries_say_what_their_clip_has_by_itself_and_no_other_entry_does():
+def test_the_three_measured_entries_say_what_their_clip_has_by_itself_and_no_other_entry_does():
     assert media_plane.sound_default(KLING) is False and media_plane.sound_default(SEEDANCE) is True
     declared = {(cap, c["model"], c["provider"])
                 for cap in ("text_to_video", "image_to_video")
                 for c in media_plane.capability(cap)["candidates"] if media_plane.sound_default(c) is not None}
     assert declared == {("image_to_video", "kling-v3", "tokenrouter"),
-                        ("text_to_video", "bytedance/seedance-2.5", "vercel")}
-    for c in (KLING, SEEDANCE):
+                        ("text_to_video", "bytedance/seedance-2.5", "vercel"),
+                        ("image_to_video", "bytedance/seedance-2.5", "vercel")}
+    for c in (KLING, SEEDANCE, SEEDANCE_FRAME):
         assert "audio" in media_plane.declared_params(c) and c["sound"]["measured"]
+    assert media_plane.sound_default(SEEDANCE_FRAME) is True
+    assert media_plane.limits_of(SEEDANCE_FRAME)["sound"] == {"default": True, "can_be_set": True}
     assert media_plane.limits_of(KLING)["sound"] == {"default": False, "can_be_set": True}
     assert media_plane.limits_of(SEEDANCE)["sound"] == {"default": True, "can_be_set": True}
     assert "sound" not in media_plane.limits_of(_cand("image_to_video", "kling-v2-6"))
@@ -86,6 +92,21 @@ def test_seedance_is_told_only_when_no_sound_is_wanted_at_the_top_of_the_body():
     assert off.body["generateAudio"] is False and off.tunables["audio"] is False
     on = media_plane.build_submit(SEEDANCE, VERCEL, {**TEXT, "audio": True})
     assert "generateAudio" not in on.body and on.body == media_plane.build_submit(SEEDANCE, VERCEL, dict(TEXT)).body
+
+
+def test_seedance_from_a_first_frame_is_told_only_when_no_sound_is_wanted_and_keeps_its_link():
+    # measured 2026-12-11: told nothing its clip has a sound track, told false it has none
+    plain = media_plane.build_submit(SEEDANCE_FRAME, VERCEL, dict(LINKED))
+    assert "generateAudio" not in plain.body and "audio" not in plain.tunables
+    assert plain.body["image"] == {"type": "url", "url": LINKED["image_url"], "mediaType": "image/png"}
+    on = media_plane.build_submit(SEEDANCE_FRAME, VERCEL, {**LINKED, "audio": True})
+    assert on.body == plain.body, "a clip with sound is what it makes told nothing: the request it was measured with"
+    off = media_plane.build_submit(SEEDANCE_FRAME, VERCEL, {**LINKED, "audio": False})
+    assert off.body == {**plain.body, "generateAudio": False} and off.tunables["audio"] is False
+    for audio in (True, False):
+        assert media_plane.can_serve(SEEDANCE_FRAME, {**LINKED, "audio": audio}) == ""
+    with pytest.raises(media_plane.MediaRefused):
+        media_plane.build_submit(SEEDANCE_FRAME, VERCEL, {**LINKED, "image_url": "", "audio": False})
 
 
 def test_a_word_about_sound_that_is_not_true_or_false_is_no_word():
@@ -160,6 +181,9 @@ def test_the_estimate_is_for_the_clip_that_was_asked_for():
     assert media_plane.estimated_usd(SEEDANCE, {**TEXT, "audio": False}) == pytest.approx(0.410032), "the same rate"
     assert _cand("text_to_video", "bytedance/seedance-2.5")["sound"]["other_usd_per_second"] == SEEDANCE["usd_per_second"]
     assert media_plane.estimated_usd(KLING, {"audio": True}) is None, "no length, no price"
+    for said in ({}, {"audio": True}, {"audio": False}):
+        assert media_plane.estimated_usd(SEEDANCE_FRAME, {**LINKED, **said}) == pytest.approx(0.410032)
+    assert SEEDANCE_FRAME["sound"]["other_usd_per_second"] == SEEDANCE_FRAME["usd_per_second"]
 
 
 # ── the tools ───────────────────────────────────────────────────────────────────────────────

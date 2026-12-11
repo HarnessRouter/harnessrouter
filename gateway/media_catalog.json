@@ -364,7 +364,8 @@
             "prompt",
             "duration",
             "image",
-            "aspect"
+            "aspect",
+            "audio"
           ],
           "in": [
             "text",
@@ -386,6 +387,11 @@
           "input_image_encoding": "url",
           "quota_measured": true,
           "usd_per_second": 0.102508,
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.102508,
+            "measured": "2026-12-11, from a first frame (an 854x480 PNG handed over as a link), 4 s at 480p. The request as it is sent with nothing about sound: a clip with a sound track (AAC, 4.06 s beside 4.04 s of picture; listened to: water, as the prompt asked). The same request with generateAudio = false at the top of the body: a clip with no sound track (listened to: silent). Both clips open on the picture. Neither answer carried a cost. Asked afterwards (the gateway's record of each generation by its id), Vercel charged the same for both: total_cost 0.415481 for the clip with sound and 0.415481 for the silent one. So a silent clip is priced at the rate of one with sound (other_usd_per_second = usd_per_second)."
+          },
           "price": "Per rendered second (above), the price quoted before the call.",
           "latency_s": 144.0,
           "note": "2026-12-04. The starting picture goes as a LINK Seedance fetches, never as bytes: Vercel's image-to-video docs say Seedance requires image URLs, and the start request is capped at 300 KiB. The gateway hands over a signed, encrypted link to a copy of the picture, alive 30 minutes (the gateway's _media_input_link); with no public https address there is no link and the candidate is skipped before any paid call. Wire format as the AI SDK gateway sends it: image {type:url,url,mediaType}, aspectRatio adaptive (the picture's own shape, always: asked 9:16 from a first frame, Seedance refused with \"the output ratio follows the first-frame image\"), resolution 480p, duration. Model limits (Vercel docs): 4-30 s, aspects 16:9 4:3 1:1 3:4 9:16 21:9 adaptive, 480p/720p/1080p; this entry offers 4-15 s (the tool's own maximum), 480p and the tool's three aspects. Price: Vercel lists $10.70 per 1M generated tokens, tokens = output s x W x H x fps / 1024 (no tokens for an input picture); the text-to-video entry measured $0.5182759 for a 5.056 s 480p clip, $0.102508/s, which is this entry's rate. Ranked after Kling so automatic selection is unchanged; a request that names the model reaches it.",
