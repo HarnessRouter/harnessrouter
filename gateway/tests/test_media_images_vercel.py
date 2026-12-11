@@ -29,10 +29,13 @@ def _chain(cap):
 
 
 def test_vercel_serves_the_image_models_first_at_their_listed_price():
-    t2i = [(c["model"], c["provider"]) for c in _chain("text_to_image")][:3]
+    # Nano Banana 3 sits second in both chains since 2026-12-11 (test_media_nano_banana_3.py); the rest keep their order.
+    t2i = [(c["model"], c["provider"]) for c in _chain("text_to_image")
+           if c["model"] != "google/gemini-nano-banana-3"][:3]
     assert t2i == [("google/gemini-3.1-flash-lite-image", "vercel"), ("google/gemini-2.5-flash-image", "vercel"),
                    ("bytedance/seedream-5.5", "vercel")]
-    i2i = [(c["model"], c["provider"]) for c in _chain("image_to_image")][:2]
+    i2i = [(c["model"], c["provider"]) for c in _chain("image_to_image")
+           if c["model"] != "google/gemini-nano-banana-3"][:2]
     assert i2i == [("google/gemini-2.5-flash-image", "vercel"), ("google/gemini-3.1-flash-lite-image", "vercel")]
     price = {(c["model"], c["provider"]): media_plane.estimated_usd(c, {"prompt": "x"}) for c in _chain("text_to_image")}
     assert price[("google/gemini-3.1-flash-lite-image", "vercel")] == 0.034
