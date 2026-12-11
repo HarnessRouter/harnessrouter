@@ -393,8 +393,6 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
 - A change to one of a film's characters, and a render after a revision that failed part way and
   was asked for again. Covered by tests with stand-ins for ViMax's pipelines, not run on them.
-- `HR_VIMAX_MAX_CLIPS` acting on a live film. It is covered by tests; the measured film needed
-  fewer clips than the cap.
 - A film of more than three shots, and what a film's model calls cost.
 - Which video model served the clips of the films measured before 2026-12-06. Since then the
   trace records it with each request.
