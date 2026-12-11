@@ -23,6 +23,11 @@ No base, model or provider changed, so the matrix is the same as 0.44.4's.
   - The README lists the Cloudron package under "Community packages": unofficial and not an endorsement. It was checked on 12-11: it tracks 0.44.1, is Apache-2.0 and runs broker mode.
   - The self-hosting guide gains a recipe that attaches Parallel's search MCP server to a Codex and a Claude Code harness. The recipe was run as written on the test instance, and both harnesses called the server's web_search tool.
   - The recipe no longer says a harness without the entry has no search tools: Codex has its own web search, and used it in the same turn.
+- **The console refuses the published password everywhere (#878):**
+  - The image was already safe. Its entrypoint never accepts `harnessrouter`, set or unset: it writes a random initial password (root-only, 0600) at first boot, and the session key derives from that.
+  - The console's own code still fell back to `harnessrouter` when nothing set a password, so a console started without the entrypoint accepted it, and a cookie signed with it verified.
+  - Now an unset or published password signs nobody in, the session key falls back to a random per-process one, and the profile page refuses to set the published password.
+  - Test: ui/src/app/api/selfhost/login/route.default.test.ts (6 of its 7 checks fail on 0.44.4's code).
 - **Held:** the model-provider PRs, AI/ML API (#840 and the provider code under #848), OrcaRouter (#860) and Opper (#731). Model providers are not being added for now.
 
 ## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
