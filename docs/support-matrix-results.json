@@ -288057,5 +288057,2189 @@
   },
   "deleted": 200,
   "note": "0.44.0, 2026-12-08: its Anthropic client, Anthropic connection only (rechecked on rc.11)."
+ },
+ "vercel|codex|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "codex",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:28:13.094Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.93,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 4.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess854995338bec4a9d9d2333a69bb2c7e4",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.11,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 5.0 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.66,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Codex \u00b7 gpt-6.2-astra \u00b7 Done in 4.2 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.19,
+   "tail": "Create a file named hello-codex.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create the file and verify its exact contents. Ran 3 commands DONE txt hello-codex.txt TXT Codex \u00b7 gpt-6.3-astra \u00b7 Done in 11.3 s",
+   "answer": "I\u2019ll create the file and verify its exact contents.\n\nDONE",
+   "turn_files": [
+    "hello-codex.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-codex.txt"
+   ],
+   "record_files": [
+    "hello-codex.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.6,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 3.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess854995338bec4a9d9d2333a69bb2c7e4\",\"checkpoint_sha\":\"6b3405127967c31f990ab4f800cbdd29b3780378d8018352a1fc54f2a730b068\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 134651,
+   "cache_read": 228089,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|hermes|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "hermes",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:29:24.011Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.93,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 8.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess80335e8bf6b149b9961359b313b78309",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 15.73,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 13.1 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.49,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Hermes \u00b7 gpt-6.2-astra \u00b7 Done in 9.4 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.49,
+   "tail": "Create a file named hello-hermes.txt containing exactly the word HELLO, then reply DONE. Searched code, ran 2 commands, created a file +1 \u22120 DONE txt hello-hermes.txt TXT Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 17.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-hermes.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-hermes.txt"
+   ],
+   "record_files": [
+    "hello-hermes.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 12.75,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 9.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess80335e8bf6b149b9961359b313b78309\",\"checkpoint_sha\":\"e6edd80147eb4be4bf234a1a2ddd566d44a2f96e9d08776a44b8fa809ef488ce\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 57214,
+   "cache_read": 59379,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|opencode|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "opencode",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:23:57.891Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.4,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 12.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessdc2ff400f6734783a006729e43c55ecf",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.76,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 9.8 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.06,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra OpenCode \u00b7 gpt-6.2-astra \u00b7 Done in 8.7 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 42.17,
+   "tail": "Create a file named hello-opencode.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-opencode.txt and verify it contains exactly five bytes. Edited a file, ran 3 commands DONE txt hello-opencode.txt TXT OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 20.1 s",
+   "answer": "I\u2019ll create `hello-opencode.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-opencode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-opencode.txt"
+   ],
+   "record_files": [
+    "hello-opencode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.34,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 11.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessdc2ff400f6734783a006729e43c55ecf\",\"checkpoint_sha\":\"29278d01ea3ab5932a09a9d7385f36ef66d091814ede3295abc32196ece1c8ad\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 27,
+   "cache_read": 51510,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|omp|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "omp",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:25:49.346Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.9,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 6.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6072363241334631acceb0ea1920e911",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.93,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 5.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.1,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Oh My Pi \u00b7 gpt-6.2-astra \u00b7 Done in 8.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.11,
+   "tail": "Create a file named hello-omp.txt containing exactly the word HELLO, then reply DONE. Created hello-omp.txt +1 \u22120 DONE txt hello-omp.txt TXT Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 10.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-omp.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-omp.txt"
+   ],
+   "record_files": [
+    "hello-omp.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.08,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 7.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6072363241334631acceb0ea1920e911\",\"checkpoint_sha\":\"0e8c56d32cdcf77f0b02414734d65f6fd66a6e479f7c40c3bd723d97be8041af\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 34218,
+   "cache_read": 45099,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|pi|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "pi",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:23:57.685Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.07,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 4.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess24ce59b4c5244b23aa364edda8975bf4",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.58,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.17,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Pi \u00b7 gpt-6.2-astra \u00b7 Done in 3.8 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.98,
+   "tail": "Create a file named hello-pi.txt containing exactly the word HELLO, then reply DONE. Created hello-pi.txt +1 \u22120 DONE txt hello-pi.txt TXT Pi \u00b7 gpt-6.3-astra \u00b7 Done in 4.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-pi.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-pi.txt"
+   ],
+   "record_files": [
+    "hello-pi.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.44,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.3 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess24ce59b4c5244b23aa364edda8975bf4\",\"checkpoint_sha\":\"e9c1b5cb76de71f25d7ad4d008f1dd03bf054dc199023714aecdba4886f9d2ff\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 9758,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|dsh|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "dsh",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:25:01.581Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.92,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 6.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessfb9fd758496f4060806b04ecef0890f5",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.15,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 6.0 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.23,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra DeepSeek Harness \u00b7 gpt-6.2-astra \u00b7 Done in 6.8 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.57,
+   "tail": "Create a file named hello-dsh.txt containing exactly the word HELLO, then reply DONE. Created hello-dsh.txt +1 \u22120 DONE txt hello-dsh.txt TXT DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 9.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-dsh.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-dsh.txt"
+   ],
+   "record_files": [
+    "hello-dsh.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.43,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 6.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessfb9fd758496f4060806b04ecef0890f5\",\"checkpoint_sha\":\"bcb62c17e4d2745e9988c1a05d713e086e4c62e68dd7f125fb7f402ffd22e111\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 26834,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|codex|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "codex",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:19:33.520Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.94,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 5.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess27c99e12f3ae4661bfed31686f7dd65d",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.53,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 3.5 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.77,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Codex \u00b7 gpt-6.2-astra \u00b7 Done in 3.0 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.12,
+   "tail": "ile and verify its exact contents. Ran set -e apply_patch <<'PATCH' *** Begin Patch *** Add File: hello-codex.txt +HELLO *** End Patch PATCH truncate -s 5 hello-codex.txt printf HELLO | cmp - hello-codex.txt The patch tool is unavailable, so I\u2019ll use printf. Ran printf HELLO > hello-codex.txt && printf HELLO | cmp - hello-codex.txt DONE txt hello-codex.txt TXT Codex \u00b7 gpt-6.3-astra \u00b7 Done in 8.0 s",
+   "answer": "I\u2019ll create the file and verify its exact contents.\n\nThe patch tool is unavailable, so I\u2019ll use `printf`.\n\nDONE",
+   "turn_files": [
+    "hello-codex.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-codex.txt"
+   ],
+   "record_files": [
+    "hello-codex.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.29,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 2.4 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess27c99e12f3ae4661bfed31686f7dd65d\",\"checkpoint_sha\":\"af5ac2cd4eb8a3fcf6bbfb06dfb15b34a14b6a85a78a636bd706f975c003acf2\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 173242,
+   "cache_read": 147059,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|hermes|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "hermes",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:20:58.962Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.02,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 11.6 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess0fb174ae3fcc4b82b29c72056db0a321",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 14.21,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 11.2 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.12,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Hermes \u00b7 gpt-6.2-astra \u00b7 Done in 12.0 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 24.07,
+   "tail": "Create a file named hello-hermes.txt containing exactly the word HELLO, then reply DONE. Created a file, ran a command +1 \u22120 DONE txt hello-hermes.txt TXT Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 19.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-hermes.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-hermes.txt"
+   ],
+   "record_files": [
+    "hello-hermes.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 15.9,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 12.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess0fb174ae3fcc4b82b29c72056db0a321\",\"checkpoint_sha\":\"794ee3caf9c8435ba3d02e3c86b4804bf9ebe0ae104f19f3f8031f4d816005b3\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 69692,
+   "cache_read": 31881,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|kilo|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "kilo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:23:57.442Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 26.57,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 23.2 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess3730b19f5af349c792bfd56fa482b11b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.77,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 19.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.39,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Kilo Code \u00b7 gpt-6.2-astra \u00b7 Done in 17.5 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 54.2,
+   "tail": "Create a file named hello-kilo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-kilo.txt and verify it contains exactly five bytes. Found files, edited a file, ran 3 commands DONE txt hello-kilo.txt TXT Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 31.6 s",
+   "answer": "I\u2019ll create `hello-kilo.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-kilo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-kilo.txt"
+   ],
+   "record_files": [
+    "hello-kilo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 21.75,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 17.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess3730b19f5af349c792bfd56fa482b11b\",\"checkpoint_sha\":\"af11bda7c222e35007f0d0103cb730391dc4397efb742842e37454be9b60fdb1\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 30,
+   "cache_read": 94331,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|mimo|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "mimo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:26:38.647Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.88,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 8.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessff7fbf9a009b4454b2b93c359a881c68",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 11.1,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 9.4 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.19,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra MiMo Code \u00b7 gpt-6.2-astra \u00b7 Done in 13.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.18,
+   "tail": "Create a file named hello-mimo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create the file and verify it contains exactly five bytes, with no trailing newline. Ran 2 commands DONE txt hello-mimo.txt TXT MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 13.4 s",
+   "answer": "I\u2019ll create the file and verify it contains exactly five bytes, with no trailing newline.\n\nDONE",
+   "turn_files": [
+    "hello-mimo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-mimo.txt"
+   ],
+   "record_files": [
+    "hello-mimo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.05,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 9.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessff7fbf9a009b4454b2b93c359a881c68\",\"checkpoint_sha\":\"0888a577c93c22083be2f9a3274262de04179aae8f1084d8570a4a9c271adf03\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21,
+   "cache_read": 51431,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|opencode|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "opencode",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:19:33.435Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.34,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 11.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse13064dd55ab4a4f877660def3053842",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.23,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 8.5 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 12.66,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra OpenCode \u00b7 gpt-6.2-astra \u00b7 Done in 9.6 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 38.58,
+   "tail": "Create a file named hello-opencode.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-opencode.txt and verify it contains exactly five bytes. Found files, edited a file, ran 3 commands DONE txt hello-opencode.txt TXT OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 17.6 s",
+   "answer": "I\u2019ll create `hello-opencode.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-opencode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-opencode.txt"
+   ],
+   "record_files": [
+    "hello-opencode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.34,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 11.6 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse13064dd55ab4a4f877660def3053842\",\"checkpoint_sha\":\"2db41ad737aa668d80d95e90e0a9d489984ed901f9b824c6a14be24d31af9b12\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 30,
+   "cache_read": 58809,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|omp|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "omp",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:21:19.399Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.09,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 6.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess198e178c01af4df3a2fd291c5db4da65",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.13,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 6.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.12,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Oh My Pi \u00b7 gpt-6.2-astra \u00b7 Done in 6.7 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 12.69,
+   "tail": "Create a file named hello-omp.txt containing exactly the word HELLO, then reply DONE. Created hello-omp.txt +1 \u22120 DONE txt hello-omp.txt TXT Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 9.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-omp.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-omp.txt"
+   ],
+   "record_files": [
+    "hello-omp.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.16,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 10.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess198e178c01af4df3a2fd291c5db4da65\",\"checkpoint_sha\":\"2c221cf17e8c382a2ad577d1bfe6d5f0a67eef895639f3aaf38d87fdb01ba9b4\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 34326,
+   "cache_read": 45167,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|pi|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "pi",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:19:33.659Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.93,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 4.4 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess754c41b1c5f947eab0947063c9292a69",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.06,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.82,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Pi \u00b7 gpt-6.2-astra \u00b7 Done in 3.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.48,
+   "tail": "Create a file named hello-pi.txt containing exactly the word HELLO, then reply DONE. Created hello-pi.txt +1 \u22120 DONE txt hello-pi.txt TXT Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-pi.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-pi.txt"
+   ],
+   "record_files": [
+    "hello-pi.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.07,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.6 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess754c41b1c5f947eab0947063c9292a69\",\"checkpoint_sha\":\"50d87d4bdc37ea9ccf18fb2f9e07342793b1894d787346dac770c5d0546119f1\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 9790,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|dsh|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "dsh",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:20:45.881Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.81,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 5.2 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess7afad2f20ae04363912974764a6aafde",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.2,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 6.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.94,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra DeepSeek Harness \u00b7 gpt-6.2-astra \u00b7 Done in 5.2 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.2,
+   "tail": "Create a file named hello-dsh.txt containing exactly the word HELLO, then reply DONE. Created hello-dsh.txt +1 \u22120 DONE txt hello-dsh.txt TXT DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 6.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-dsh.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-dsh.txt"
+   ],
+   "record_files": [
+    "hello-dsh.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.18,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 4.9 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess7afad2f20ae04363912974764a6aafde\",\"checkpoint_sha\":\"b87c2532ce82604d022bb454fb96ebd3ceb4e3d7dbb8b5923c757507cbfd656e\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 26898,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|kilo|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "kilo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:28:13.210Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.6,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 22.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess7db904eb2f9a48e19f1d81278ff3d081",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.6,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 19.1 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.78,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Kilo Code \u00b7 gpt-6.2-astra \u00b7 Done in 17.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 50.77,
+   "tail": "Create a file named hello-kilo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-kilo.txt and verify it contains exactly five bytes. Edited a file, ran 2 commands, read a file, created a file +1 \u22120 DONE txt hello-kilo.txt TXT Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 28.3 s",
+   "answer": "I\u2019ll create `hello-kilo.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-kilo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-kilo.txt"
+   ],
+   "record_files": [
+    "hello-kilo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.46,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 18.3 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess7db904eb2f9a48e19f1d81278ff3d081\",\"checkpoint_sha\":\"db3dac4634ff5d36d02927d540ce2ae149f94d100645dc936a6e57c17dd1aae8\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 30,
+   "cache_read": 95788,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|mimo|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "mimo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:30:47.315Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.94,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 8.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess4e8553840a344ff98e25562edf0f253d",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.19,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 10.2 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.03,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra MiMo Code \u00b7 gpt-6.2-astra \u00b7 Done in 9.3 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.23,
+   "tail": "Create a file named hello-mimo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-mimo.txt and verify it contains exactly five bytes, with no trailing newline. Ran 2 commands DONE txt hello-mimo.txt TXT MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 13.9 s",
+   "answer": "I\u2019ll create `hello-mimo.txt` and verify it contains exactly five bytes, with no trailing newline.\n\nDONE",
+   "turn_files": [
+    "hello-mimo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-mimo.txt"
+   ],
+   "record_files": [
+    "hello-mimo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.12,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 11.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess4e8553840a344ff98e25562edf0f253d\",\"checkpoint_sha\":\"729d36db02b067a26732c2a263e8bf99c31190112dec1e35c446b4b7a851f020\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21,
+   "cache_read": 51112,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|codex|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "codex",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:23:57.514Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.99,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 5.2 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessdc5a86ebd34f43838bfbc1dfccf95987",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.99,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 4.1 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.02,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Codex \u00b7 gpt-6.2-astra \u00b7 Done in 4.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.34,
+   "tail": "Create a file named hello-codex.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create the file and verify it\u2019s exactly five bytes. Ran 2 commands DONE txt hello-codex.txt TXT Codex \u00b7 gpt-6.3-astra \u00b7 Done in 9.2 s",
+   "answer": "I\u2019ll create the file and verify it\u2019s exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-codex.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-codex.txt"
+   ],
+   "record_files": [
+    "hello-codex.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.09,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Codex \u00b7 gpt-6.3-astra \u00b7 Done in 2.9 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessdc5a86ebd34f43838bfbc1dfccf95987\",\"checkpoint_sha\":\"09b759753ac312c170711785b7c6cd4ad8a40c740d9d78031bf8769cfcb66676\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 173146,
+   "cache_read": 146963,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openrouter|hermes|gpt-6.3-astra": {
+  "provider": "openrouter",
+  "harness": "hermes",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:25:05.620Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.89,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 8.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc9239a9d9e7a4997a2ec167924894a6a",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 12.96,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 10.9 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.2,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Hermes \u00b7 gpt-6.2-astra \u00b7 Done in 12.2 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.59,
+   "tail": "Create a file named hello-hermes.txt containing exactly the word HELLO, then reply DONE. Searched code, ran 2 commands, created a file +1 \u22120 DONE txt hello-hermes.txt TXT Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 15.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-hermes.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-hermes.txt"
+   ],
+   "record_files": [
+    "hello-hermes.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 12.63,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Hermes \u00b7 gpt-6.3-astra \u00b7 Done in 10.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc9239a9d9e7a4997a2ec167924894a6a\",\"checkpoint_sha\":\"f13e4c1961ac2b26254c6ef43ce89d3cae91c90d1fc2e935e7417404c77113f7\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenRouter",
+  "connections": [
+   "integration:OpenRouter"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 15089,
+   "cache_read": 59548,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|opencode|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "opencode",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:28:13.200Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.15,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 11.1 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessd913316fb7bb4498a0591f39fc3a9fa8",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.42,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 10.3 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.13,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra OpenCode \u00b7 gpt-6.2-astra \u00b7 Done in 8.9 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 41.51,
+   "tail": "Create a file named hello-opencode.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-opencode.txt and verify it contains exactly five bytes. Found files, edited a file, ran 3 commands DONE txt hello-opencode.txt TXT OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 21.7 s",
+   "answer": "I\u2019ll create `hello-opencode.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-opencode.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-opencode.txt"
+   ],
+   "record_files": [
+    "hello-opencode.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.96,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra OpenCode \u00b7 gpt-6.3-astra \u00b7 Done in 9.9 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessd913316fb7bb4498a0591f39fc3a9fa8\",\"checkpoint_sha\":\"552fafc695d6daa8273a8f3c11f022fe99871163219523872ebf21afcfdfeabb\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 30,
+   "cache_read": 59169,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|omp|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "omp",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:30:04.364Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 10.89,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 6.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6398ce75fd704f27bd7a8a8393d3478f",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.98,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 5.6 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.26,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Oh My Pi \u00b7 gpt-6.2-astra \u00b7 Done in 6.1 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.22,
+   "tail": "Create a file named hello-omp.txt containing exactly the word HELLO, then reply DONE. Created hello-omp.txt +1 \u22120 DONE txt hello-omp.txt TXT Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 14.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-omp.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-omp.txt"
+   ],
+   "record_files": [
+    "hello-omp.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.09,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Oh My Pi \u00b7 gpt-6.3-astra \u00b7 Done in 7.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6398ce75fd704f27bd7a8a8393d3478f\",\"checkpoint_sha\":\"c3727b3ec7aff2b15aa7bb6b59ce70ae345a613ac296301962dea0a13415ebbc\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 68046,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|pi|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "pi",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:28:12.895Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.88,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 4.4 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc1f64112ce334dbcadc94fa502e8bd0c",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.8 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.98,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Pi \u00b7 gpt-6.2-astra \u00b7 Done in 3.6 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.06,
+   "tail": "Create a file named hello-pi.txt containing exactly the word HELLO, then reply DONE. Created hello-pi.txt +1 \u22120 DONE txt hello-pi.txt TXT Pi \u00b7 gpt-6.3-astra \u00b7 Done in 5.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-pi.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-pi.txt"
+   ],
+   "record_files": [
+    "hello-pi.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.99,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Pi \u00b7 gpt-6.3-astra \u00b7 Done in 3.5 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc1f64112ce334dbcadc94fa502e8bd0c\",\"checkpoint_sha\":\"c11b8f1956661ef155d80a4ed42aac6848ff47f9ce47493219714c15ddab89c7\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 9726,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "vercel|dsh|gpt-6.3-astra": {
+  "provider": "vercel",
+  "harness": "dsh",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:29:07.914Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.84,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 4.8 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess1d5471211cd24e6e86e04fb18a816627",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.17,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 5.1 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.08,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra DeepSeek Harness \u00b7 gpt-6.2-astra \u00b7 Done in 6.0 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.08,
+   "tail": "Create a file named hello-dsh.txt containing exactly the word HELLO, then reply DONE. Created hello-dsh.txt +1 \u22120 DONE txt hello-dsh.txt TXT DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 7.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-dsh.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-dsh.txt"
+   ],
+   "record_files": [
+    "hello-dsh.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.97,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra DeepSeek Harness \u00b7 gpt-6.3-astra \u00b7 Done in 5.0 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess1d5471211cd24e6e86e04fb18a816627\",\"checkpoint_sha\":\"f264895b4ffadce5a8985b124545a275d280dc60da3e039ef4f32f9b49ee80e6\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "connections": [
+   "integration:Vercel AI Gateway"
+  ],
+  "served": [
+   "openai/gpt-6.3-astra",
+   "openai/gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "openai/gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18,
+   "cache_read": 26923,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|kilo|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "kilo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:19:33.219Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 26.44,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 22.6 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess9804a33165c94bab96acdc28d38b3490",
+  "followup": {
+   "ok": true,
+   "status": "done",
+   "pill": "done",
+   "s": 21.95,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 18.9 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.32,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra Kilo Code \u00b7 gpt-6.2-astra \u00b7 Done in 17.7 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 51.38,
+   "tail": "Create a file named hello-kilo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-kilo.txt and verify it contains exactly five bytes. Edited a file, ran 3 commands DONE txt hello-kilo.txt TXT Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 29.1 s",
+   "answer": "I\u2019ll create `hello-kilo.txt` and verify it contains exactly five bytes.\n\nDONE",
+   "turn_files": [
+    "hello-kilo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-kilo.txt"
+   ],
+   "record_files": [
+    "hello-kilo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.63,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra Kilo Code \u00b7 gpt-6.3-astra \u00b7 Done in 18.6 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess9804a33165c94bab96acdc28d38b3490\",\"checkpoint_sha\":\"43f103faf21d9d7c4ac34274597362ab0f429feb44fa32639b279e66e3a8c194\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 27,
+   "cache_read": 82244,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "openai|mimo|gpt-6.3-astra": {
+  "provider": "openai",
+  "harness": "mimo",
+  "model": "gpt-6.3-astra",
+  "at": "2026-12-12T03:22:09.327Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.01,
+   "tail": "Reply with exactly: M1-gpt-6.3-astra M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 10.7 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess4d17ee25782846e4ad6988933391cc60",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.23,
+   "tail": "Reply with exactly: M2-gpt-6.3-astra M2-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 9.1 s",
+   "answer": "M2-gpt-6.3-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6.2-astra",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.04,
+   "tail": "Reply with exactly: M3-gpt-6.2-astra M3-gpt-6.2-astra MiMo Code \u00b7 gpt-6.2-astra \u00b7 Done in 8.5 s",
+   "answer": "M3-gpt-6.2-astra",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.24,
+   "tail": "Create a file named hello-mimo.txt containing exactly the word HELLO, then reply DONE. I\u2019ll create hello-mimo.txt and verify it contains exactly five bytes, with no trailing newline. Ran 2 commands DONE txt hello-mimo.txt TXT MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 13.8 s",
+   "answer": "I\u2019ll create `hello-mimo.txt` and verify it contains exactly five bytes, with no trailing newline.\n\nDONE",
+   "turn_files": [
+    "hello-mimo.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-mimo.txt"
+   ],
+   "record_files": [
+    "hello-mimo.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.09,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6.3-astra MiMo Code \u00b7 gpt-6.3-astra \u00b7 Done in 9.3 s",
+   "answer": "M1-gpt-6.3-astra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess4d17ee25782846e4ad6988933391cc60\",\"checkpoint_sha\":\"82ddf3fb7f590a674916518455a8aa60eeedb63713486608e5fa8de98a677553\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:OpenAI",
+  "connections": [
+   "integration:OpenAI"
+  ],
+  "served": [
+   "gpt-6.3-astra",
+   "gpt-6.2-astra"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6.2-astra"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21,
+   "cache_read": 51067,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
  }
 }
