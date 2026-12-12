@@ -31,6 +31,7 @@ DEFAULTS = {
     # HarnessRouter API, and the pass-through channels grey it (_CHANNEL_REFUSES).
     "jiuwenswarm": "claude-sonnet-5.5",
     "realtime": "gpt-realtime-2.1",
+    "vimax": "gpt-5.5",
     # Z Code, opt-in: the newest Sol (GPT 5.4 is never a default, Richard 2026-12-05)
     "zcode": "claude-sonnet-5.5",
 }
@@ -75,8 +76,10 @@ def test_each_is_offered_exactly_where_its_predecessor_is():
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
         if base in gw._STILL_QUALIFYING:
-            # offers only what it has run so far (roder: gpt-6.1-sol alone); the line is not offered
-            assert not ({ASTRA, SOL} & set(models)), base
+            # offers only what it has run so far (roder: gpt-6.1-sol alone); the line is not offered, but for the
+            # one its own column ran: vimax passed all five scenarios on gpt-6.2-sol (2026-12-08, Vercel)
+            ran = {SOL} if base == "vimax" else set()
+            assert {ASTRA, SOL} & set(models) == ran, base
             continue
         for m, pred in PRED.items():
             assert (m in models) == (pred in models), (base, m)

@@ -59,8 +59,8 @@ def test_the_console_is_told_the_base_takes_no_environment(monkeypatch):
     bases = {b["id"]: b for b in asyncio.run(gw.list_bases(None))["bases"]}
     assert bases["qoder"]["takesEnvironments"] is False
     # realtime declares the same for a reason of its own: nothing on it reads a mounted layer
-    # (gateway/tests/test_realtime_catalog.py)
-    assert all(b["takesEnvironments"] is True for k, b in bases.items() if k not in ("qoder", "realtime"))
+    # (gateway/tests/test_realtime_catalog.py), and so does vimax (gateway/tests/test_vimax_catalog.py)
+    assert all(b["takesEnvironments"] is True for k, b in bases.items() if k not in ("qoder", "realtime", "vimax"))
 
 
 def test_one_provider_its_own_and_nothing_else_drives_it():

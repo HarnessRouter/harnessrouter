@@ -1713,6 +1713,15 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("openrouter", "roder"): "openai-api",     ("custom", "roder"): "openai-api",
     ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
     ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
+    # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
+    # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. So
+    # its rows are the vendors that serve chat completions on one: OpenAI itself, OpenRouter and a
+    # custom endpoint on `openai-api`, the aggregators on `tokenrouter`. No Azure row (its address
+    # names a deployment, which ViMax's client does not build), and no Anthropic or Google row.
+    ("openai", "vimax"): "openai",
+    ("openrouter", "vimax"): "openai-api",     ("custom", "vimax"): "openai-api",
+    ("tokenrouter", "vimax"): "tokenrouter",   ("vercel", "vimax"): "tokenrouter",
+    ("llmtr", "vimax"): "tokenrouter",         ("harnessrouter", "vimax"): "tokenrouter",
     # No vtcode rows: VT Code is not in this tree. It was built, measured (a column of 55 green
     # rows out of 56) and then taken out whole, because in `vtcode exec` a harness's MCP servers
     # cannot reach the model — the CLI spawns the server its config names and never sends
@@ -4474,6 +4483,12 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
                 # person's own server never carries it.
                 entry["platform"] = _MEMORIES_SERVER
+            elif hosted == _HOSTED_MCP_PREFIX + _MEDIA_SERVER:
+                # The same word for the media server, for the same reason: after the relay the address
+                # no longer says which server this is. A base whose driver calls the media server
+                # itself (ViMax, runner/vimax_media.py) finds it by this, and the relay lets that
+                # entry's two file routes through beside its MCP endpoint.
+                entry["platform"] = _MEDIA_SERVER
             mcp_out.append(entry)
             continue
 
@@ -6278,9 +6293,10 @@ UHP_CAPABILITIES = {
 UHP_CONFORMANCE_CLASS = "full"
 # The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
 # (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
-# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
-# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
-_INPUT_REQUEST_BASES = {"claude", "realtime"}
+# AskTool; a voice call has none, the model asks aloud), vimax as a tool its driver adds to ViMax's
+# registry (runner/vimax_tools.py ask_spec). The others ask in prose until each gets its own wiring.
+# Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime", "vimax"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -7521,7 +7537,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                # jiuwenswarm: a custom OpenAI endpoint is what its measured client speaks. Its
                # Anthropic dialect exists and is unmeasured here, so it stays off the anthropic set
                # for the reason jcode's and opensquilla's Messages providers do.
-               "jiuwenswarm"},
+               "jiuwenswarm",
+               # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
+               "vimax"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -11053,6 +11071,45 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
+# (_STILL_QUALIFYING): one provider column has run on it (Vercel, 2026-12-08, the five scenarios), and
+# the steps after it have not. It offers the 68 models that passed all five there, in cline's order
+# (the candidates were cline's list: the measured base that speaks chat completions as this one
+# does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
+# twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
+# the region the column ran in, so not measured). Its stills and clips come from the media server
+# (runner/vimax_media.py).
+# gpt-5.5: ViMax's own default (its agent_runtime/config.py DEFAULT_LLM_MODEL, 1.2.0), the model its
+# prompts were written on, and one of the 68. Not _CHAT_BASE_DEFAULT (claude-sonnet-5.5), which the
+# other bases that speak chat/completions default to: those refused the newest GPT with function
+# tools on a common connection, and gpt-5.5 does not. Measured on this base 2026-12-09, on Vercel and
+# on TokenRouter: a skill loaded, a skill's script run and a command run, each a function tool over
+# chat/completions. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default anywhere
+# (Richard, 2026-12-05). One film and its follow-up turns are measured on gpt-5.5 (2026-12-09), the
+# earlier ones on gpt-5.4. Its first
+# default, gpt-6.1-sol, was never measured and failed its first live turn
+# (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
+# "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
+# 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
+# so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
+# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen). On Vercel it passed
+# the column.
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
+    "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2",
+    "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+    "claude-haiku-5.5", "claude-haiku-4.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7",
+    "grok-4.5", "grok-4.3", "grok-4.20", "deepseek-v4.1-flash", "deepseek-v4-pro",
+    "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+    "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
+    "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
+    "nemotron-3-super", "mimo-v2.6-flash", "seed-2.1-turbo"
+]}   # 67: the column's 68 less hunyuan-4-preview, out of the catalog since 2026-12-09
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
@@ -11066,7 +11123,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -11292,6 +11349,10 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   llama-3.3-70b    answers that recall "DONE" (the artifact turn's reply): the HarnessRouter API 2 of 2 and
     #                    once on OpenRouter; the same reason it is off vibe, goose, hermes and pi
     "zcode": frozenset({"grok-4.5", "muse-spark-1.1", "llama-3.3-70b"}),
+    # vimax, its Vercel column (2026-12-08; docs/support-matrix-notes.md, "vimax: the first provider column"):
+    #   grok-4.6         declines the FIRST turn, twice: ViMax's own instructions make the model a video
+    #                    assistant, and it will not repeat a word on those grounds
+    "vimax": frozenset({"grok-4.6"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -11349,7 +11410,9 @@ RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.2-as
 CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "minimax",
                       "cheetahclaws", "grok", "agentzero",
                       "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
-                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm")
+                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm",
+                      # vimax: ViMax's client calls chat.completions and has no Responses path
+                      "vimax")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -23899,6 +23962,53 @@ _BASE_CATALOG: dict[str, dict] = {
         # off, the shell can still write a file.
         "tool_enforcement": "hard",
     },
+    "vimax": {
+        "label": "ViMax", "backend": "vimax", "status": "ready",
+        # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
+        # and workflow parts (runner/vimax_driver.py Instructions): this base reads no instruction file
+        # from the workspace.
+        "system_prompt": ("You make short films from an idea or a script. Ask what you need to "
+                          "know before you plan, keep the person's own words for the story, and say "
+                          "plainly what each step produced."),
+        # ViMax's own tool names (agent_runtime/tools.py and its three pipeline tools), the ids a
+        # disable carries. Its shell tool and its novel-planning tool are not listed: both are withheld
+        # on every turn (the novel tool's embedding model and reranker have no route here). The two
+        # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
+        # run_command is the driver's, and the Realtime base's (runner/realtime_shell.py through
+        # runner/vimax_skills.py): one command in the task's sandbox, off the network, with no
+        # credential, offered only where the turn has such a sandbox. ViMax's own run_shell has none
+        # of those bounds, which is why it stays withheld.
+        "tools": [("vimax_narrative_planning", "Plan a Story"),
+                  ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
+                  # write_file is the driver's (runner/vimax_tools.py): ViMax itself writes JSON only
+                  ("write_json", "Write JSON"), ("write_file", "File Write"),
+                  ("list_files", "List Files"), ("glob_files", "Glob"),
+                  ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),
+                  ("memory_write", "Memory Write"), ("todo_read", "Todo Read"), ("todo_write", "Todo Write"),
+                  ("sleep", "Wait"), ("run_command", "Shell")],
+        # Skills are taken as the Realtime base takes them, for a model that is handed no skill folder:
+        # their names and descriptions ride in the instructions and `load_skill` returns one's
+        # instructions (runner/realtime_skills.py). A skill that carries scripts runs them with
+        # run_command; where a turn has none, the driver does not offer it and names it on the turn
+        # (system/skills_unavailable).
+        # "hard": a tool that is off is taken out of ViMax's registry before the turn, so it is left out
+        # of the tool list the model is sent and a call to it by name is answered "Unknown tool" and
+        # runs nothing (pinned by runner/tests/test_vimax_driver.py).
+        "tool_enforcement": "hard",
+        # A turn can end on a question for the person: `ask_user` is added to ViMax's registry by the
+        # driver (runner/vimax_tools.py ask_spec), since the stdio server the claude base is given
+        # cannot be started here.
+        "input_requests": True,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. The runner applies the layer to the driver's environment,
+        # which a command inherits (runner/environments.py apply_env), and the instructions carry the
+        # environment's section. The layer adds no network and no credential.
+        # Its stills and clips are made by the media server this gateway hosts (runner/vimax_media.py),
+        # and without it a render is refused. So a harness made on this base has the media server
+        # attached when it is made (_base_media_attach): nowhere else attaches it to a harness that
+        # was not launched from a kit or built by New setup with the media plugin chosen.
+        "media": True,
+    },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
         "system_prompt": ("You are OpenSquilla, an autonomous agent. You work on a real git "
@@ -27697,6 +27807,36 @@ async def create_harness_public(body: HarnessBody, request: Request) -> dict:
                                     ws=_plug_workspace(request, p) if p.get("org") else "")
 
 
+async def _base_media_attach(org: str, hid: str) -> bool:
+    """A harness on a base whose own work is made by the media server gets the media server, when it
+    is made. True when it was attached here.
+
+    The base says so in the catalog (`media`). ViMax is the one today: its pictures and clips are tool
+    calls its driver makes on this gateway's media server, and a ViMax harness without it can plan a
+    film and render none of it. The entry is the one a kit's launch and New setup write
+    (_hosted_media_attach, the same id), so a harness that already has it is left as it is, a
+    person can still switch it off, and it holds no secret.
+
+    WHEN IT IS MADE, AND NOT AFTER. An entry a person later takes out of the harness stays out: this
+    does not run on an update. And a failure here never fails the create: an instance with no
+    address an agent could reach it on (nothing in HARNESS_PUBLIC_BASE_URL, and not local) makes
+    the harness without the media server, and a render then says that none is connected.
+    """
+    v = await _vertex_get(hid)
+    base = str((v or {}).get("base") or "")
+    if not (_BASE_CATALOG.get(base) or {}).get("media"):
+        return False
+    if any(str(e.get("id") or "") == _SETUP_MEDIA_DECL["id"] for e in _mcp_list(v)):
+        return False
+    try:
+        await _hosted_media_attach(org, hid, v, dict(_SETUP_MEDIA_DECL))
+    except Exception as e:  # noqa: BLE001 — the harness is made either way; see above
+        code = (e.detail.get("code") if isinstance(getattr(e, "detail", None), dict) else "") or type(e).__name__
+        print(f"[media] {hid}: media tools not attached to a new {base} harness ({code})", flush=True)
+        return False
+    return True
+
+
 async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
                              idem_key: str = "", ws: str = "") -> dict:
     """The public create, for the caller `p`: every check it makes, then the record. `hid` is the id
@@ -27740,6 +27880,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
             await control_store.idem_release(org, idem_sha, hid)
         raise
     await _plugs_ensure_required(org, hid)
+    await _base_media_attach(org, hid)
     await _memory_provision_new(org, p, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
@@ -27759,8 +27900,9 @@ class SetupBuildBody(BaseModel):
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
-# command at a time and no file tools, where Auto builds an agent that edits files.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
+# command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
+# and has no shell and no file editor, for the same reason.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 

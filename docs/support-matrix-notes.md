@@ -6504,6 +6504,73 @@ The realtime base offers `gemini-3.8-live` beside `gpt-realtime-2.1` (the defaul
 The harness's reports are in its repository (`docs/reports/realtime-checks-gemini-3.8-live-2026-11-30.json` and
 `…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.
 
+## vimax: the first provider column, Vercel (2026-12-08)
+
+Step 1 of the order for a new base (docs/harness-verification.md): the five scenarios on one provider.
+The steps after it (the custom-harness dimension, the plugin matrix, the family tour, a second
+provider) have not run, so vimax stays in `_STILL_QUALIFYING`.
+
+**The instance.** A self-hosted instance in a container, built from this branch with the media
+server's (#809), and one connection, Vercel AI Gateway, from the instance's environment. No
+integration saved, no other provider. No clip could be rendered (`HR_VIMAX_MAX_CLIPS=0`, no media
+provider on the instance): every turn of the suite is a text turn.
+
+**The candidates** were cline's list, 80 names: cline is the measured base that speaks chat
+completions as vimax does. The menu showed 76 of them as served by the connection. Vercel serves
+other models cline does not list; they were not candidates and are listed as not run.
+
+**Result.** 72 pairs ran. 68 passed all five scenarios, each served as the model asked for, on the
+one connection. Those 68 were the base's catalog; it is 67 since `hunyuan-4-preview`, one of them, left the whole
+catalog on 2026-12-09.
+
+| Model | What happened | Kept |
+|---|---|---|
+| claude-haiku-4.5 | First try: recycle answered `HELLO`, the word of the artifact turn, not `M1-…`. Second try: all five pass | yes |
+| qwen3.8-flash | First try: recycle answered `DONE`, the artifact turn's reply. Second try: all five pass | yes |
+| mistral-medium-3.5 | First try: artifact wrote `.working_dir/<session>/hello-vimax.txt`, no file card. A fault of the base, fixed (below). On the fixed build: all five pass | yes |
+| grok-4.6 | Declined the first turn both times ("I can't reply with that exact phrase. What would you like to make with ViMax instead?"). The other four Grok models pass | no |
+| mimo-v2.6-pro | One run: the follow-up was answered with a remark about workflows instead of `M2-…`, no tool called. The other four scenarios pass. Not retested | no |
+| muse-wonder-1.0, muse-spark-1.3 | The provider refused the first turn: 403, the model is not available in the region the column ran in | no |
+| muse-spark-1.2, muse-spark-1.1, muse-ember-1.0, muse-glimmer-30b | Not run: the same refusal was expected. Not measured, not a result about the base | no |
+
+For the two recycle misses the saved conversation was read on the second try: every exchange before
+the question, in order, as messages. The first tries are the model's answer to the question, not a
+lost history.
+
+**The fault the column found: write_file wrote where the person is not shown.** ViMax keeps its own
+working tree in `.working_dir/` and the base does not show it as the task's output. `write_file`
+(the base's addition, for text files) took a path inside it and answered "Wrote 5 bytes", so the
+model replied DONE and the person had no file. Fixed: `write_file` refuses a path under
+`.working_dir/`, `.vimax/` or `.harness/` with the reason and a path to use, and its description
+says so (runner/vimax_tools.py, with tests).
+
+**Which rows ran on which build.** 59 pairs were recorded before the fix and 13 after (the two
+retests of that run and eleven first runs). The pairs recorded before it were not re-run: each
+one's record names `hello-vimax.txt` at the top of the workspace, a path the fix does not touch.
+What that does not rule out is a model that wrote under `.working_dir/` first and at the top second;
+the traces of passed sessions go with the session, so it was not looked at.
+
+**The column was not stopped at each failure.** It stopped at the first (claude-haiku-4.5), which
+was opened up and found to be the model's answer. After that it ran until three failures in a run,
+then stopped; the write_file fault was fixed before the last run.
+
+**Findings.**
+
+- **No prompt cache reads on Claude.** All twelve Claude models read nothing from cache across
+  their five turns (28,000 to 41,000 input tokens a pair, every call at full price). Every GPT and
+  Grok model and most of the others read from cache. The cause, found 2026-12-09: ViMax drives
+  every model through OpenAI chat and sets no cache breakpoint, and its route did not ask the
+  relay for the two it sets for the other chat bases (vibe, docker-agent, fast-agent). It asks
+  now (`vimax_backend.RELAY_FLAGS`). Read on 2026-12-10 on `claude-sonnet-5.5` through Vercel:
+  two turns of two calls each read 7,152 and 14,519 tokens from cache. The twelve rows themselves
+  were measured before the change and are not run again.
+- **A later turn does not see the earlier tool calls.** ViMax's saved conversation holds the
+  person's messages and its answers as text, not the calls in between. A model asked later about a
+  file it wrote sees its own "DONE" and no call. It did not fail a scenario here; it matters for a
+  follow-up on a finished film, which is not measured yet.
+- **A model can decline a turn that is not about video.** ViMax's own instructions make the model a
+  video assistant. grok-4.6 declined to repeat a word on those grounds, twice.
+
 ## Z Code qualification (opt-in, 2026-12-04; moved to 4.2.0 and the model switch fixed 2026-12-07)
 
 Z Code (`zai-org/ZCode`) is installed from Z Ai's own Linux desktop package: the CLI inside it

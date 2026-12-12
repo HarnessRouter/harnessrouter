@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'vimax' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -243,6 +243,14 @@ export const OOB: OobHarness[] = [
     // model does not answer. Nothing is built in, so the tools are the harness's MCP servers'.
     models: ['gpt-realtime-2.1', 'gemini-3.8-live'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
     systemPrompt: 'You are a realtime assistant. Answer briefly and plainly, in the language the person uses. Use a tool when the task needs one, and say what it returned.',
+    tools: [], skills: [] },
+  { id: 'vimax', name: 'ViMax', version: '1.2.0', backend: 'vimax', status: 'ready',
+    // Placeholder only: the gateway's catalog wins once fetched. ViMax plans and renders a film from an
+    // idea or a script. Still qualifying, so it offers the one model its default names. Its tools are
+    // its own (the gateway's catalog lists them), and its stills and clips are made by the media
+    // server its harness is given.
+    models: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-opus-4.7', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'claude-haiku-4.5', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.5', 'grok-4.3', 'grok-4.20', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-flash', 'qwen3.8-omni-flash', 'qwen3.8-27b', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-large-4', 'mistral-medium-3.5', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'nemotron-3.5-lightning', 'nemotron-3-super', 'mimo-v2.6-flash', 'seed-2.1-turbo'], defaultModel: 'gpt-5.5', moreModels: 0,
+    systemPrompt: "You make short films from an idea or a script. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
     tools: [], skills: [] },
   { id: 'mimo', name: 'MiMo Code', version: 'v0.1.15', backend: 'mimo', status: 'ready',
     // Placeholder only, like every list above: the gateway's catalog wins once fetched. MiMo Code is
@@ -756,15 +764,16 @@ export async function testDatabase(engine: string, connectionString: string):
 // gateway/tests/test_instruction_file_label.py now holds this map to the runner's function, so the
 // next base that chooses its own name cannot drift the same way.
 //
-// systemone, qoder and realtime have no file at all: systemone and realtime read no workspace file
-// and their instructions travel in the job, and qoder's travel with the hosted session it drives,
-// so the page calls the box "Instructions".
+// systemone, qoder, realtime and vimax have no file at all: systemone, realtime and vimax read no
+// workspace file and their instructions travel in the job, and qoder's travel with the hosted session
+// it drives, so the page calls the box "Instructions".
 export const INSTRUCTION_FILE: Record<string, string> = {
   qwen: 'QWEN.md',
   gemini: 'GEMINI.md',
   systemone: 'Instructions',
   qoder: 'Instructions',
   realtime: 'Instructions',
+  vimax: 'Instructions',
   // jiuwenswarm's project-memory rail reads JIUWENSWARM.md from the project root (CLAUDE.md
   // appears only in a rail's description, not in its PROJECT_MEMORY_FILES tuple).
   jiuwenswarm: 'JIUWENSWARM.md',

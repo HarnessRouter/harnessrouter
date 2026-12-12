@@ -57,7 +57,11 @@ def test_it_sees_images():
 def test_the_qualifying_exception_names_real_bases_that_offer_it_alone():
     """gw._STILL_QUALIFYING is the one exception to the family rules here and in
     test_default_models.py. Every base in it is in the catalog, and none offers the family it is
-    excused from: once one does, it is measured and leaves the set."""
+    excused from: once one does, it is measured and leaves the set.
+
+    vimax is between the two: its first provider column ran (2026-12-08, Vercel) and it offers the 68 ids that
+    passed it, gpt-6-sol among them, while the steps a measured base has behind it (a second provider, the family
+    tour) have not run. It offers no id its column did not pass (test_vimax_catalog.py)."""
     assert gw._STILL_QUALIFYING <= set(gw._MODEL_CATALOG)
-    for base in gw._STILL_QUALIFYING:
+    for base in gw._STILL_QUALIFYING - {"vimax"}:
         assert "gpt-6-sol" not in gw._MODEL_CATALOG[base]["models"], base

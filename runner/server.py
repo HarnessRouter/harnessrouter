@@ -96,6 +96,8 @@ import ask_user_mcp   # the `ask_user` tool a base asks the person through, and 
 import roder_backend   # Roder's app-server base: its builder, tool table and stream (runner/roder_backend.py)
 import realtime_backend   # the realtime base: its builder, its one-call relay route and its session probe (runner/realtime_backend.py)
 import realtime_shell   # run_command on the realtime base: one command in the task's sandbox (runner/realtime_shell.py)
+import vimax_backend   # the vimax base: its builder and its session probe (runner/vimax_backend.py)
+import vimax_media     # the media server as the vimax driver reaches it: which entry it is, its two file routes
 
 app = FastAPI(title="harness-runner")
 
@@ -787,6 +789,9 @@ _SESSION_PRESENT = {
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.
     "realtime": realtime_backend.session_present,
+    # vimax: the conversation is one file in the workspace, which the driver puts back into ViMax's
+    # loop every turn; a turn that names a session whose file is gone starts from nothing.
+    "vimax": vimax_backend.session_present,
 }
 
 
@@ -2690,7 +2695,7 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     instructions and its managed block (_write_agent_doc says what is in it); "" for a base that reads
     no workspace. Made from the turn's request alone, with nothing read from the workspace, so it is
     the owner's text whatever the agent has written there."""
-    if backend in ("systemone", "qoder", "realtime"):
+    if backend in ("systemone", "qoder", "realtime", "vimax"):
         return ""
     base = (agent_doc or "").strip()
     lines = [_AGENTS_BEGIN, "## Workspace", "",
@@ -5131,7 +5136,9 @@ def _mcp_through_relay(servers: list[dict] | None, stable_for: tuple[str, str] |
                 _MCP_RELAY["server"], _MCP_RELAY["port"] = srv, srv.server_address[1]
             tok = (_mcp_session_token(stable_for, str(s.get("name") or ""), url) if stable_for
                    else "hr-mcp-" + uuid.uuid4().hex)
-            _MCP_RELAY["routes"][tok] = {"url": url, "headers": _mcp_headers(s), "endpoints": {}}
+            _MCP_RELAY["routes"][tok] = {"url": url, "headers": _mcp_headers(s), "endpoints": {},
+                                         # the gateway's media server: its two file routes pass too (_forward)
+                                         "media": vimax_media.is_media_server(s)}
             port = _MCP_RELAY["port"]
         sse = str(s.get("transport") or "").lower() == "sse" or parts.path.rstrip("/").endswith("/sse")
         out.append({k: v for k, v in s.items() if k not in ("url", "auth", "headers")}
@@ -5294,6 +5301,13 @@ class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
             target = route["url"]
         elif tail.startswith("/x/") and tail[3:] in route["endpoints"]:
             target = route["endpoints"][tail[3:]]
+        elif route.get("media") and tail.startswith("/mcp/") and vimax_media.file_route(tail[4:], self.command):
+            # The media server's file routes sit under its MCP address (<address>/files, <address>/files/<id>).
+            # A base whose driver edits what the media server made (ViMax) reads and adds files there, on
+            # the same credential, which stays here.
+            at = urllib.parse.urlsplit(route["url"])
+            target = urllib.parse.urlunsplit(at._replace(
+                path=at.path.rstrip("/") + vimax_media.file_route(tail[4:], self.command)))
         else:
             self._refuse(404, "this address is not part of this server")
             return
@@ -17207,6 +17221,11 @@ BACKENDS = {
     # the provider counted. The process is still this box's: it is not `remote`.
     "realtime": {"providers": sorted(realtime_backend.PROVIDERS), "default_model": realtime_backend.DEFAULT_MODEL,
                  "normalize": _claude_passthrough, "stop_grace": True},
+    # A turn of ViMax's agent loop (github.com/HKUDS/ViMax), in a one-turn driver that imports ViMax as
+    # it is and emits claude's stream-json itself, so its normaliser is the passthrough. `stop_grace`
+    # for realtime's reason: the driver writes the conversation and says its result on its way out.
+    "vimax": {"providers": sorted(vimax_backend.PROVIDERS), "default_model": vimax_backend.DEFAULT_MODEL,
+              "normalize": _claude_passthrough, "stop_grace": True},
     # jcode's NDJSON is its OWN schema (src/cli/commands.rs emit_ndjson_event), including a `tokens`
     # event the turn has to ACCUMULATE because its own `done.usage` holds only the last request's.
     "jcode": {"providers": sorted(JCODE_PROVIDERS), "default_model": JCODE_DEFAULT_MODEL,
@@ -17489,7 +17508,9 @@ def _kill_capped(proc: subprocess.Popen, rec: dict) -> None:
 # CLI's own. jcode is absent too — its counter in _jcode_to_claude predates this one and emits
 # jcode's own usage, so it stays.
 _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
-                        "opencode", "mimo", "kilo", "qoder", "roder"}
+                        "opencode", "mimo", "kilo", "qoder", "roder",
+                        # ViMax's loop has a ceiling of its own (50 rounds of tool calls) and takes no budget
+                        "vimax"}
 
 
 # ── a question for the person ends the turn (UHP Tasks §3.2, #476) ──────────────────────────────
@@ -17503,8 +17524,9 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
 # `input_request` item.
 _ASK_SERVER_NAME = "harnessrouter"
 # The bases served `ask_user` when the turn takes a question: claude as one more MCP server (_ask_user_server), the
-# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way.
-_ASKING_BASES = {"claude", "realtime"}
+# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way,
+# and vimax as a tool its driver adds to ViMax's registry (vimax_tools.ask_spec), named the same way too.
+_ASKING_BASES = {"claude", "realtime", "vimax"}
 
 
 def _ask_user_server() -> dict:
@@ -20318,6 +20340,25 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                          # ask_user, built into the driver: no stdio server for this base
                                          input_requests=bool(req.input_requests))
+        elif backend == "vimax":
+            model = model or vimax_backend.DEFAULT_MODEL
+            # The owner's instructions travel in the job: ViMax builds its own system prompt and the
+            # driver adds them to it, so nothing on this box reads a workspace file for them. They carry
+            # the environment's section when the turn has an environment and run_command, the one tool
+            # that reaches it (_realtime_doc: this base's shell is the Realtime base's, vimax_skills.py).
+            # The turn's environment is in `env` already (apply_env above), which a command inherits.
+            _git_exclude(cwd, vimax_backend.OWN_FILES, "ViMax's own working tree and state, never the task's output")
+            cmd = vimax_backend.build(req.provider, auth, model, req.prompt, cwd, env,
+                                      relay=lambda base, key: _hermes_relay_route(base, key, **vimax_backend.RELAY_FLAGS),
+                                      driver_cmd=_driver_cmd,
+                                      resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
+                                      tools_disabled=req.tools_disabled,
+                                      timeout_seconds=_turn_cap(req.timeout_seconds),
+                                      agent_doc=_realtime_doc(agent_doc, turn_environment, req.tools_disabled),
+                                      skills=installed_skills,
+                                      shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
+                                      # ask_user, built into the driver: no stdio server for this base
+                                      input_requests=bool(req.input_requests))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,

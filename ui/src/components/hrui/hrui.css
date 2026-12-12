@@ -3432,3 +3432,6 @@
 /* The Realtime Harness mark's dark-theme version (white to blue): swapped here, so every <img> of the mark follows the theme */
 #hrui[data-theme="dark"] img[src="/logos/realtime.svg"]{content:url(/logos/realtime-dark.svg)}
 @media (prefers-color-scheme: dark){#hrui:not([data-theme="light"]) img[src="/logos/realtime.svg"]{content:url(/logos/realtime-dark.svg)}}
+/* The ViMax mark is near-black, so a dark theme draws the white one its repository publishes: the same swap */
+#hrui[data-theme="dark"] img[src="/logos/vimax.svg"]{content:url(/logos/vimax-dark.svg)}
+@media (prefers-color-scheme: dark){#hrui:not([data-theme="light"]) img[src="/logos/vimax.svg"]{content:url(/logos/vimax-dark.svg)}}

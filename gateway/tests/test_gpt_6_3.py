@@ -47,6 +47,7 @@ DEFAULTS = {
     "zeroclaw": "claude-sonnet-5.5", "vibe": "claude-sonnet-5.5", "docker-agent": "claude-sonnet-5.5",
     "fast-agent": "claude-sonnet-5.5", "dcode": "gpt-6.1-sol", "roder": "gpt-6.1-sol", "systemone": "jev-latest",
     "qoder": "ultimate", "jiuwenswarm": "claude-sonnet-5.5", "realtime": "gpt-realtime-2.1", "zcode": "claude-sonnet-5.5",
+    "vimax": "gpt-5.5",
 }
 
 

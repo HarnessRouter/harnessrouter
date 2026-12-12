@@ -140,6 +140,12 @@ run, by you, under their own licenses:
                               committed in docker/entrypoint.sh). Opt-in: installed only when
                               HR_BACKENDS names it. No mark of its own is redistributed: the
                               console falls back to its generic glyph.
+  ViMax (vimax)               MIT (HKUDS/ViMax, PyPI vimax; 1.2.0 from PyPI, with its whole
+                              dependency tree pinned by version and hash in docker/locks).
+                              Opt-in: installed only when HR_BACKENDS names it. The console's
+                              ViMax marks, ui/public/logos/vimax.svg and vimax-dark.svg, are
+                              that project's own (web/public/vimax-dark.svg and
+                              web/public/vimax-light.svg), unchanged, under the same license.
   JiuwenSwarm (jiuwenswarm)   Apache-2.0 (openJiuwen-ai/jiuwenswarm, PyPI workswarm; 0.2.10 from
                               PyPI, with its whole dependency tree pinned by version and hash in
                               docker/locks, jieba (MIT) built there from its hashed sdist). Opt-in:
