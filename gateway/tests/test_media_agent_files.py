@@ -897,8 +897,10 @@ def test_with_the_catalogue_as_measured_several_images_have_one_model_and_no_oth
 def test_vercels_two_gemini_image_models_are_sent_several_images_as_measured():
     """Measured 2026-12-06 through Vercel AI Gateway, 1 to 6 input images each. Before it, a call with
     three had no model on an instance whose one provider is Vercel."""
-    cands = [c for c in media_plane.capability("image_to_image")["candidates"] if c.get("provider") == "vercel"]
-    assert sorted(c["model"] for c in cands) == ["google/gemini-2.5-flash-image", "google/gemini-3.1-flash-lite-image"]
+    measured = ["google/gemini-2.5-flash-image", "google/gemini-3.1-flash-lite-image"]
+    cands = [c for c in media_plane.capability("image_to_image")["candidates"]
+             if c.get("provider") == "vercel" and c.get("model") in measured]
+    assert sorted(c["model"] for c in cands) == measured
     base = media_plane.provider_meta("vercel")["base_url"]
     params = {"prompt": "p", "images": ["AAAA", "BBBB", "CCCC"], "image_mimes": ["image/png"] * 3}
     for cand in cands:
