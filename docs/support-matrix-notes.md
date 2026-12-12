@@ -6,7 +6,7 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
-## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24)
+## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24 turns; full matrix 120 of 120)
 
 **What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
 
@@ -44,6 +44,28 @@ Every session was deleted by its id afterwards, and the model's route on the ins
 Served model on every turn: `gpt-6.3-astra` on OpenAI, `openai/gpt-6.3-astra` on OpenRouter and Vercel. Each base used its own shell
 tool (codex `Bash`, hermes `terminal`, mimo `exec`, the rest `bash`). mimo prefixed its answer with one sentence ("I'll run the command
 once.") before the codeword, as it does for other models.
+
+**Full matrix (2026-12-12 03:19-03:32 UTC, 0.44.7 on the test instance), 120 of 120.** The support matrix's five scenarios (first
+turn, follow-up in the same session, switch model mid-session, artifact, recycle) for every pair: 8 bases x 3 connections, one column
+per connection, with gpt-6.3-astra and its switch partner gpt-6.2-astra both routed to the connection under test. Every scenario
+passed on every pair; every turn was served by the model asked for (`gpt-6.3-astra`, then `gpt-6.2-astra` after the switch; the
+`openai/` slugs on OpenRouter and Vercel), no substitution, and no turn left the column's connection. The records are in
+support-matrix-results.json under `openai|`, `openrouter|` and `vercel|` `<base>|gpt-6.3-astra`.
+
+| Base | OpenAI | OpenRouter | Vercel AI Gateway |
+|---|---|---|---|
+| codex | 5/5 | 5/5 | 5/5 |
+| hermes | 5/5 | 5/5 | 5/5 |
+| pi | 5/5 | 5/5 | 5/5 |
+| dsh | 5/5 | 5/5 | 5/5 |
+| opencode | 5/5 | 5/5 | 5/5 |
+| omp | 5/5 | 5/5 | 5/5 |
+| kilo | 5/5 | 5/5 | 5/5 |
+| mimo | 5/5 | 5/5 | 5/5 |
+
+The rendered support-matrix.md was regenerated from these results with render.py against the current catalog. Besides gpt-6.3-astra's
+rows it now also shows catalog changes since 0.44.0 that the rendered page had not caught up with: hunyuan-4-preview removed,
+hunyuan-3 no longer on OpenRouter, and muse-ember-1.1 and ling-3.2-flash listed as not yet run in the columns that serve them.
 
 ## Nano Banana 3 in the image tools, and the image tool names a model (2026-12-11)
 
