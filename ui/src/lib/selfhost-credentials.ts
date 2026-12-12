@@ -13,7 +13,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { sameSecret } from './selfhost-auth';
+import { envPasswordUsable, sameSecret, unusableSessionKey } from './selfhost-auth';
 
 /** On the data volume, so a changed password survives `docker rm` and comes back on restart.
  *  The entrypoint reads the same path to derive HR_SESSION_KEY at boot — one location, named
@@ -21,7 +21,8 @@ import { sameSecret } from './selfhost-auth';
 export const CREDENTIAL_STORE = process.env.HR_AUTH_STORE || '/data/selfhost-auth.json';
 
 const ENV_USER = process.env.HR_AUTH_USER || 'harnessrouter';
-const ENV_PASSWORD = process.env.HR_AUTH_PASSWORD || 'harnessrouter';
+// Unset is no password at all, never the published one (#878): see PUBLISHED_PASSWORD.
+const ENV_PASSWORD = process.env.HR_AUTH_PASSWORD || '';
 
 interface StoredCredentials { user: string; salt: string; hash: string; updatedAt: number }
 
@@ -50,21 +51,23 @@ export function authUser(): string {
   return readStore()?.user || ENV_USER;
 }
 
-/** Whether this instance is still on the password published in the README. */
+/** Whether this instance has no password that can sign anyone in: none stored, and the
+ *  environment's is unset or the published one. Nobody can sign in until one is set. */
 export function usingDefaultPassword(): boolean {
-  return readStore() === null && ENV_PASSWORD === 'harnessrouter';
+  return readStore() === null && !envPasswordUsable(ENV_PASSWORD);
 }
 
 /** The session signing key for the CURRENT credentials — which is not necessarily the one the
  *  running process booted with. The entrypoint computes the same value at start-up. */
 export function currentSessionKey(): string {
   const stored = readStore();
-  return stored ? `${stored.user}:${stored.hash}` : `${ENV_USER}:${ENV_PASSWORD}`;
+  if (stored) return `${stored.user}:${stored.hash}`;
+  return envPasswordUsable(ENV_PASSWORD) ? `${ENV_USER}:${ENV_PASSWORD}` : unusableSessionKey();
 }
 
 export function passwordValid(password: string): boolean {
   const stored = readStore();
-  if (!stored) return sameSecret(password, ENV_PASSWORD);
+  if (!stored) return envPasswordUsable(ENV_PASSWORD) && sameSecret(password, ENV_PASSWORD);
   const want = Buffer.from(stored.hash, 'hex');
   const got = Buffer.from(hashPassword(password, stored.salt), 'hex');
   return want.length === got.length && timingSafeEqual(want, got);

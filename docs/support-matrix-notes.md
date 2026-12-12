@@ -6,6 +6,126 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24 turns; full matrix 120 of 120)
+
+**What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
+
+| Model | Released | List price: in / out, cached | Above 272K prompt tokens | Cache write | Carried by |
+|---|---|---|---|---|---|
+| gpt-6.3-astra | 2026-12-11 | $8 / $40, $0.40 | $16 / $60, $0.80 | $10 (30 minutes), $20 (12 hours) | OpenAI (`gpt-6.3-astra`), OpenRouter and Vercel (`openai/gpt-6.3-astra`) |
+
+Prices are list prices per million tokens, Standard, no markup, the same as gpt-6.2-astra's. They are written beside the gateway's catalog and pinned by `gateway/tests/test_gpt_6_3.py`.
+
+**Where it is offered.** On the 8 bases that offer `gpt-6.2-astra` (codex, hermes, pi, dsh, opencode, omp, kilo, mimo), just before it, and first in the OpenAI family's model order. It is Responses-only, as gpt-6.2-astra is, so no chat-only base lists it. No default changed. The vision and text-only sets, and the reasoning levels in `runner/reasoning.py`, wait for a measurement.
+
+**Not carried.**
+- Azure OpenAI: gpt-6.2-astra answered `DeploymentNotFound` in its measurement ("GPT-6.2 Astra and Sol", below), and no Azure catalog entry for 6.3 was read.
+- TokenRouter: it answered gpt-6.2-astra with `404 model_not_found`, so 6.3 is held in `_TOKENROUTER_NO_CHANNEL`.
+- LLMTR: its list was not read for 6.3.
+
+6.3 was not measured on any of the three.
+
+**Live turns.** 24 of 24 on 2026-12-12 between 01:15 and 01:19 UTC, on the test instance running 0.44.7-rc.1 (this branch). One real
+turn per base and connection: the turn had to call its shell tool once to run `echo <codeword>` and reply with what it printed, and the
+model the provider served, read back from the session's turn record, had to be the one asked for, with no fallback or substitution.
+Every session was deleted by its id afterwards, and the model's route on the instance was restored to what it was.
+
+| Base | OpenAI (`gpt-6.3-astra`) | OpenRouter (`openai/gpt-6.3-astra`) | Vercel AI Gateway (`openai/gpt-6.3-astra`) |
+|---|---|---|---|
+| codex | pass, 6 s | pass, 5 s | pass, 5 s |
+| hermes | pass, 10 s | pass, 8 s | pass, 10 s |
+| pi | pass, 4 s | pass, 4 s | pass, 4 s |
+| dsh | pass, 6 s | pass, 6 s | pass, 6 s |
+| opencode | pass, 9 s | pass, 9 s | pass, 8 s |
+| omp | pass, 8 s | pass, 7 s | pass, 10 s |
+| kilo | pass, 20 s | pass, 17 s | pass, 16 s |
+| mimo | pass, 13 s | pass, 12 s | pass, 10 s |
+
+Served model on every turn: `gpt-6.3-astra` on OpenAI, `openai/gpt-6.3-astra` on OpenRouter and Vercel. Each base used its own shell
+tool (codex `Bash`, hermes `terminal`, mimo `exec`, the rest `bash`). mimo prefixed its answer with one sentence ("I'll run the command
+once.") before the codeword, as it does for other models.
+
+**Full matrix (2026-12-12 03:19-03:32 UTC, 0.44.7 on the test instance), 120 of 120.** The support matrix's five scenarios (first
+turn, follow-up in the same session, switch model mid-session, artifact, recycle) for every pair: 8 bases x 3 connections, one column
+per connection, with gpt-6.3-astra and its switch partner gpt-6.2-astra both routed to the connection under test. Every scenario
+passed on every pair; every turn was served by the model asked for (`gpt-6.3-astra`, then `gpt-6.2-astra` after the switch; the
+`openai/` slugs on OpenRouter and Vercel), no substitution, and no turn left the column's connection. The records are in
+support-matrix-results.json under `openai|`, `openrouter|` and `vercel|` `<base>|gpt-6.3-astra`.
+
+| Base | OpenAI | OpenRouter | Vercel AI Gateway |
+|---|---|---|---|
+| codex | 5/5 | 5/5 | 5/5 |
+| hermes | 5/5 | 5/5 | 5/5 |
+| pi | 5/5 | 5/5 | 5/5 |
+| dsh | 5/5 | 5/5 | 5/5 |
+| opencode | 5/5 | 5/5 | 5/5 |
+| omp | 5/5 | 5/5 | 5/5 |
+| kilo | 5/5 | 5/5 | 5/5 |
+| mimo | 5/5 | 5/5 | 5/5 |
+
+The rendered support-matrix.md was regenerated from these results with render.py against the current catalog. Besides gpt-6.3-astra's
+rows it now also shows catalog changes since 0.44.0 that the rendered page had not caught up with: hunyuan-4-preview removed,
+hunyuan-3 no longer on OpenRouter, and muse-ember-1.1 and ling-3.2-flash listed as not yet run in the columns that serve them.
+
+## Nano Banana 3 in the image tools, and the image tool names a model (2026-12-11)
+
+Google released Nano Banana 3 (`google/gemini-nano-banana-3`) on 2026-12-08: image generation and editing. It is in
+`media_catalog.json` under `text_to_image` and `image_to_image`, through Vercel AI Gateway, SECOND in each chain and
+never at its head. An image here is almost always a frame on the way to a video, and the chain is ordered by latency:
+Nano Banana 3 takes 9-12 s a picture where the head takes about 4. So it is the quality pick for a cover, or an edit
+that must keep a character, and an agent reaches it by naming it.
+
+`generate_image` therefore takes `model` the way `generate_video` already did. That model runs or the tool refuses; it
+never substitutes another, and it never echoes what the caller typed. A model named for the other input says which input
+it takes. `list_capabilities` lists the image models a call can name, each checked at the tool's default size with its
+estimate. With no model named, automatic selection is unchanged.
+
+| model | route | estimate before the call | measured |
+|---|---|---|---|
+| google/gemini-nano-banana-3 (text to image) | Vercel | $0.043 | 2026-12-10, hosted service through Vercel: a 1024x1024 PNG in 9.36 s, Vercel's usage.cost $0.0402 |
+| google/gemini-nano-banana-3 (edit) | Vercel | $0.045 | 2026-12-10, hosted service through Vercel: an edit of a 512x512 PNG, 1024x1024 in 11.82 s, $0.0425 |
+
+**The estimate.** Google lists $1.50 per 1M input tokens (text and image), $7.50 per 1M text output and thinking, and
+$30 per 1M image output; Vercel lists the same for this id. A 1K picture is 1,120 tokens ($0.0336). Nano Banana 3 always
+thinks first, and the thinking is billed. So the estimate is a 1K picture, plus the most thinking measured (1,125 tokens)
+and a 500-token prompt, plus one starting picture for an edit. Vercel reports each render's own cost, and that is what
+a job records.
+
+**Opaque only on this route.** The route is told the shape (9:16, 16:9 or 1:1) and never a background: Vercel refused a
+transparent request before making any call (HTTP 400, nothing billed). Nano Banana 2.1 is not added, because it was
+never measured.
+
+## OpenRouter stopped serving hunyuan-3, 2026-12-11
+
+OpenRouter's `/api/v1/models` no longer lists `tencent/hy3`, and its endpoints list for the id is empty (read 2026-12-11), so a request for `hunyuan-3` there would be rejected. Vercel still lists `tencent/hy3`. So `hunyuan-3` stays in the catalog and comes off OpenRouter's table only, through `_OPENROUTER_NO_CHANNEL`: a setup on it runs through a Vercel AI Gateway connection. `hunyuan-4` and `hunyuan-4-flash` still run through either.
+
+## 0.44.5: skills from a git source, the Cloudron community package, a shared web search recipe (2026-12-11)
+
+No base, model or provider changed, so the matrix is the same as 0.44.4's.
+
+- **Skills from a git source (#23, from #861):**
+  - A harness skill may name `source: {url, ref?, path?}` in place of files.
+  - The gateway classifies the address as it classifies an environment's git import, and the runner clones it through the same path (`_fetch_repo`, with its caps, pin and no-link checkout).
+  - The stored skill is the folder's files plus the commit the ref resolved to. A turn never fetches.
+  - Tests: gateway/tests/test_skill_source.py and runner/tests/test_skill_git_source.py.
+- **Docs (#618 and #709, from #852 and #848):**
+  - The README lists the Cloudron package under "Community packages": unofficial and not an endorsement. It was checked on 12-11: it tracks 0.44.1, is Apache-2.0 and runs broker mode.
+  - The self-hosting guide gains a recipe that attaches Parallel's search MCP server to a Codex and a Claude Code harness. The recipe was run as written on the test instance, and both harnesses called the server's web_search tool.
+  - The recipe no longer says a harness without the entry has no search tools: Codex has its own web search, and used it in the same turn.
+- **Three privately reported issues, fixed (advisories published with this release):**
+  - GHSA-wg53-345p-g3x8 (critical): a key held to one workspace could read and replace the instance's model connections and its Deploy to Cloud destinations.
+    - The integrations admin check and every /v1/admin and /v1/cloud-upload route now refuse such a key, in any identity mode.
+    - The batch Deploy to Cloud route also skips another workspace's harness as "not found", and a new route scan keeps these routes guarded.
+  - GHSA-v5g2-v776-6jgm (high): an upload is now stamped with its workspace. Deleting it, or attaching it to a task by file_id, follows the workspace rule (_scope_keeps). An upload made before this release carries no workspace, so it counts as the Default Workspace's.
+  - GHSA-8672-mm27-qr34 (low): a media id is a name, never a path, so the media key refuses anything else. A scene write can no longer change what an existing media element points at.
+  - Tests: gateway/tests/test_scope_instance_files_media.py, 17 checks that all fail on 0.44.4's code. `file_id` joins the id scan in test_workspace_scope.py.
+- **The console refuses the published password everywhere (#878):**
+  - The image was already safe. Its entrypoint never accepts `harnessrouter`, set or unset: it writes a random initial password (root-only, 0600) at first boot, and the session key derives from that.
+  - The console's own code still fell back to `harnessrouter` when nothing set a password, so a console started without the entrypoint accepted it, and a cookie signed with it verified.
+  - Now an unset or published password signs nobody in, the session key falls back to a random per-process one, and the profile page refuses to set the published password.
+  - Test: ui/src/app/api/selfhost/login/route.default.test.ts (6 of its 7 checks fail on 0.44.4's code).
+- **Held:** the model-provider PRs, AI/ML API (#840 and the provider code under #848), OrcaRouter (#860) and Opper (#731). Model providers are not being added for now.
+
 ## 0.44.4: npm advisories in the Cline, Pi, Pi MCP adapter and MiniMax locks and the console (2026-12-10)
 
 Dependabot listed 59 open alerts, all npm: 41 on packages inside four bases' locks (none on a base's CLI itself)

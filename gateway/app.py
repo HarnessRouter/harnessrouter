@@ -6664,6 +6664,16 @@ def _key_scope(p: dict) -> str:
     return ws
 
 
+async def _require_instance_wide(request: Request) -> dict:
+    """The caller of a route that serves the whole instance rather than one workspace, such as its
+    Deploy to Cloud destinations: anyone signed in, except a key held to one workspace, which would
+    otherwise read, add (as the default) or delete the operator's destinations (GHSA-wg53-345p-g3x8)."""
+    p = await _principal(request)
+    if _key_scope(p):
+        raise uhp_error(403, "forbidden", "A key held to one workspace cannot use the instance's Deploy to Cloud destinations.")
+    return p
+
+
 def _scope_keeps(p: dict, item_ws) -> bool:
     """THE workspace rule, in one place: whether this caller may touch something stamped with
     `item_ws`. A key held to a workspace (_key_scope) reaches what is stamped with that workspace
@@ -7257,6 +7267,11 @@ _SECRET_SENTINEL = "__secret__"
 
 async def _require_integrations_admin(request: Request) -> dict:
     p = await _principal(request)
+    # The instance's model connections serve every workspace, so a key held to one workspace never
+    # reads or changes them, in any identity mode (GHSA-wg53-345p-g3x8). Self-hosted, the check
+    # below returned every caller, and a workspace's key could repoint every workspace's provider.
+    if _key_scope(p):
+        raise uhp_error(403, "forbidden", "A key held to one workspace cannot read or change the instance's connections.")
     # Self-hosted (identity off) is single-tenant: the one operator IS the administrator, and
     # bringing your own key is the whole point of running it yourself. Requiring an allow-list
     # there would lock the owner out of their own box.
@@ -9508,6 +9523,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "claude-haiku-4.5":  "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     },
     "openai": {
+        "gpt-6.3-astra": "gpt-6.3-astra",   # 2026-12-11, see the catalog's note
         "gpt-6.2-astra": "gpt-6.2-astra",
         "gpt-6.2-sol":   "gpt-6.2-sol",
         "gpt-6-astra":   "gpt-6-astra",
@@ -9525,6 +9541,8 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.3-codex": "gpt-5.3-codex",
     },
     "azure-foundry": {
+        # gpt-6.3-astra (2026-12-11) is not here: gpt-6.2-astra answered DeploymentNotFound on our Azure resource in
+        # its measurement (2026-11-17), no Azure catalog entry for 6.3 was read, and 6.3 was not measured on Azure.
         "gpt-6.2-astra": "gpt-6.2-astra",
         "gpt-6.2-sol":   "gpt-6.2-sol",
         "gpt-6-astra":   "gpt-6-astra",
@@ -9541,6 +9559,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.3-codex": "gpt-5.3-codex",
     },
     "openrouter": {
+        "gpt-6.3-astra":      "openai/gpt-6.3-astra",   # 2026-12-11, see the catalog's note
         "gpt-6.2-astra":      "openai/gpt-6.2-astra",
         "gpt-6.2-sol":        "openai/gpt-6.2-sol",
         "gpt-6-astra":        "openai/gpt-6-astra",
@@ -9743,6 +9762,8 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
     # and reachable through openrouter, tokenrouter and vercel. Left alone here rather than
     # worked around in one vendor's table.
     "llmtr": {
+        # gpt-6.3-astra (2026-12-11) is not here: LLMTR's /v1/models was not read for it, so it is not known to be on
+        # that list, and 6.3 was not measured on LLMTR (no such connection on the test instance).
         "gpt-6.2-astra":      "openai/gpt-6.2-astra",
         "gpt-6.2-sol":        "openai/gpt-6.2-sol",
         "gpt-6-astra":        "openai/gpt-6-astra",
@@ -9863,6 +9884,9 @@ _TOKENROUTER_NO_CHANNEL = {
     # 2026-12-09: its public /api/pricing lists meta/muse-ember (muse-ember-1.0) and no muse-ember-1.1, so a channel
     # for it is unverified; Vercel lists meta/muse-ember-1.1.
     "muse-ember-1.1",
+    # 2026-12-11: gpt-6.3-astra. TokenRouter answered 404 model_not_found for gpt-6.2-astra in that line's measurement
+    # (2026-11-17), and 6.3 was not measured on TokenRouter; OpenRouter and Vercel list openai/gpt-6.3-astra.
+    "gpt-6.3-astra",
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -10016,7 +10040,10 @@ _OPENROUTER_RESLUG = {
 # 2026-12-09: OpenRouter lists Muse Ember 1.1 only as meta/muse-ember-1.1:free, a free variant, and no paid id (its
 # /api/v1/models, read 2026-12-09 18:47Z); Vercel lists meta/muse-ember-1.1, so the model is in the catalog and only
 # comes off OpenRouter's table.
-_OPENROUTER_NO_CHANNEL = {"step-5-preview", "muse-ember-1.1"}
+# 2026-12-11: OpenRouter's /v1/models no longer lists tencent/hy3, and its endpoints list for the id is empty (read
+# 2026-12-11 14:3xZ), so every request for hunyuan-3 there would be rejected. Vercel still lists tencent/hy3, so the
+# model stays in the catalog and only comes off OpenRouter's table.
+_OPENROUTER_NO_CHANNEL = {"step-5-preview", "muse-ember-1.1", "hunyuan-3"}
 _VENDOR_MODELS["openrouter"] = {c: _OPENROUTER_RESLUG.get(c, v) for c, v in _SHARED_SLUGS.items()
                                 if c not in _OPENROUTER_NO_CHANNEL}
 # System One models. TypeSafe's Jev is a decision model (typed answers with probabilities, no text)
@@ -10148,8 +10175,8 @@ _VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
 # order it was written. Add a new model to its family here, not at the end of a catalog.
 _MODEL_ORDER: tuple[str, ...] = (
     # OpenAI
-    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-    "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol",
+    "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
     # Anthropic
     "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
     "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10335,6 +10362,21 @@ _MODEL_CATALOG: dict[str, dict] = {
     # where its predecessor is, gpt-6.2-astra beside gpt-6-astra (the Responses bases,
     # RESPONSES_ONLY_MODELS) and gpt-6.2-sol beside gpt-6.1-sol (every base that offers it, the same
     # channel refusals and exclusions), newest first; no default changed. Real turns prune them.
+    #
+    # gpt-6.3-astra (released 2026-12-11: OpenAI's pricing and models pages and its announcement,
+    # read 2026-12-12; OpenRouter's /api/v1/models and Vercel's /v1/models, read 2026-12-12) is the
+    # line's new most capable model; there is no 6.3 sol, and OpenAI publishes no dated snapshot id.
+    # 1.05M context, 128k output, function tools, "available via the Responses API", so Responses-only
+    # as gpt-6.2-astra is. openai names it `gpt-6.3-astra`, openrouter and vercel `openai/gpt-6.3-astra`
+    # (OpenRouter's canonical id is openai/gpt-6.3-astra-20261211, its dated alias of the same model).
+    # List prices, no markup (OpenAI's pricing page, read 2026-12-12, Standard; per 1M tokens):
+    # gpt-6.3-astra $8 in / $40 out, cached $0.40, cache write $10 (30 minutes) or $20 (12 hours), and
+    # above 272k prompt tokens $16 / $60, cached $0.80, as gpt-6.2-astra. Not carried by azure-foundry
+    # (gpt-6.2-astra answered DeploymentNotFound there in its measurement), tokenrouter (it answered
+    # gpt-6.2-astra 404 model_not_found; _TOKENROUTER_NO_CHANNEL) or llmtr (its list was not read for
+    # it): 6.3 was not measured on any of the three. NOT YET MEASURED: a candidate placed exactly where
+    # gpt-6.2-astra is (the Responses bases, RESPONSES_ONLY_MODELS), just before it, newest first; no
+    # default changed. Real turns prune it.
     #
     # qwen4-max (Alibaba, 2026-11-16; Model Studio's model and pricing pages, updated 2026-11-21, and
     # the aggregators' own /v1/models, read 2026-11-22): the first and so far only model of the Qwen 4
@@ -10555,7 +10597,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # $0.20; luna $0.10 / $0.50, cached $0.01; astra $10 / $50, cached $1; all doubled above
     # 272k prompt tokens as the gpt-5.x line is.
     "codex":  {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           # Codex-optimized line (separate from the general one; 5.3-codex is
                           # OpenAI's most capable agentic coding model, there is no 5.6-codex).
@@ -10572,7 +10614,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # (2026-07-21: gpt-5.5 via azure-foundry + opus-4.8/haiku-4.5 via Bedrock probe-verified
     # through the hermes CLI).
     "hermes": {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           "gpt-5.3-codex",
                           "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
@@ -10606,7 +10648,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # and the frontier set was probed per-model through the dsh driver (2026-08-20).
     "dsh": {"default": "deepseek-v4-pro",
             "models": ["deepseek-v4-pro", "deepseek-v4-flash",
-                       "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                       "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10622,7 +10664,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # turn, which is what the bar at the top of this table asks for. Probe before relying on any
     # single row here.
     "opencode": {"default": "gpt-6.1-sol",
-                 "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                 "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                             "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10842,7 +10884,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
-           "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+           "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10981,7 +11023,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # chat-completions-only channel is what would fail here. MEASURED (2026-10-19, the Vercel
 # connection through the runner's own relay, five scenarios): claude-haiku-5.5 and gemini-3-flash,
 # each asked for and each served as itself over /v1/responses, across a mid-session switch its
-# session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.2-astra, gpt-6-astra) are
+# session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.3-astra, gpt-6.2-astra, gpt-6-astra) are
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
 # zcode (Z Code) is the same reach once more: its provider config's `openai-chat-completions` wire
 # is a chat/completions client, and every turn rides the relay, so it takes kimi's list. Its
@@ -11272,10 +11314,12 @@ for _b, _e in _MODEL_CATALOG.items():
 # 2026-09-05/07), and the harnesses that speak chat/completions and nothing else. A limitation, not
 # an omission: the support matrix lists these pairs as not run for that reason, and the chat-only
 # test forbids listing such an id for such a harness.
+# gpt-6.3-astra: OpenAI says it is "available via the Responses API" (read 2026-12-12), and it is placed
+# as gpt-6.2-astra is; its own measurement follows.
 # gpt-6.2-astra: as gpt-6-astra; the 6.2 line's own measurement follows.
 # gpt-6.1-terra: its model page says "Tool calling requires the Responses API" (read 2026-11-29), so it
 # is placed as gpt-6-astra is; its own measurement follows.
-RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"})
+RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"})
 # kimi speaks chat/completions only: the runner defines its model with provider type `openai`
 # through the relay (Kimi Code CLI has an openai_responses type too, but it is not the one the runner
 # sets), so a Responses-API-only id would be a picker row that fails on send.
@@ -11355,8 +11399,8 @@ _PROVIDER_CLAUDE_IDS = {v.lower() for v in [*_BEDROCK_CLAUDE.values(), *_ANTHROP
 # sorts first. When nothing on the instance serves one, hermes keeps its default (the main
 # model), which is today's behaviour and the honest answer: we cannot route to a model that no
 # integration here can reach.
-# gpt-6.2-sol: as gpt-6.1-sol; the 6.2 line's own measurement follows. (gpt-6.2-astra is not here,
-# as gpt-6-astra is not.)
+# gpt-6.2-sol: as gpt-6.1-sol; the 6.2 line's own measurement follows. (gpt-6.3-astra and gpt-6.2-astra
+# are not here, as gpt-6-astra is not.)
 _VISION_CAPABLE = ("claude-haiku-5.5", "claude-haiku-4.5", "gpt-5.4-mini", "claude-sonnet-5.5", "claude-sonnet-5", "gpt-5.6-luna", "gpt-6-luna", "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-sol",
                    "gpt-5.4", "claude-sonnet-4.6", "claude-opus-5.5", "claude-opus-5", "gpt-5.5")
 
@@ -14152,7 +14196,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         prompt = _history_prompt(history, prompt, max_turns=_IMPORT_MAX_MESSAGES, clip=_IMPORT_MAX_CHARS,
                                  max_bytes=_IMPORT_MAX_CHARS + 20 * _IMPORT_MAX_MESSAGES)
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
-    await _resolve_uploads(files_in, org)
+    await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
                 for f in files_in if f.get("content_b64") and f.get("filename")]
     if body.instructions:
@@ -15470,7 +15514,11 @@ async def upload_file(request: Request, purpose: str = Form("user_data"), file: 
     # #198); _resolve_uploads reads the org back and refuses a mismatch.
     await _blob_put(f"uploads/{fid}.meta", json.dumps(
         {"filename": file.filename, "media_type": file.content_type or "application/octet-stream",
-         "org": str(principal.get("org") or "")}).encode(),
+         "org": str(principal.get("org") or ""),
+         # and its workspace, which a key held to one workspace is held to (_scope_keeps): every
+         # workspace of a self-hosted instance shares one organization, so the organization alone
+         # kept no workspace's uploads from another's (GHSA-v5g2-v776-6jgm)
+         "workspace": str(principal.get("workspace") or "")}).encode(),
         kb=RESP_BLOB_KB)
     return {"id": fid, "object": "file", "bytes": nbytes, "created_at": int(time.time()),
             "filename": file.filename, "purpose": purpose}
@@ -15502,7 +15550,8 @@ async def delete_file(file_id: str, request: Request) -> dict:
     principal = await _principal(request)
     org = str(principal.get("org") or "")
     meta = await _upload_meta(file_id)
-    if meta is None or meta.get("deleted_at") or (meta.get("org") and str(meta["org"]) != org):
+    if (meta is None or meta.get("deleted_at") or (meta.get("org") and str(meta["org"]) != org)
+            or not _scope_keeps(principal, meta.get("workspace"))):
         raise uhp_error(404, "file_not_found", f"No file with id {file_id}.", "file_id")
     meta["deleted_at"] = _now_ms()
     if not await _blob_put(f"uploads/{file_id}.meta", json.dumps(meta).encode(), kb=RESP_BLOB_KB):
@@ -15510,7 +15559,7 @@ async def delete_file(file_id: str, request: Request) -> dict:
     return {"id": file_id, "object": "file", "deleted": True}
 
 
-async def _resolve_uploads(files_in: list[dict], org: str) -> None:
+async def _resolve_uploads(files_in: list[dict], org: str, p: dict | None = None) -> None:
     """Inline the uploads a task references by file_id, for THIS org only.
 
     Files §5: a file_id from another principal answers 404, never the bytes. The owner is read
@@ -15531,7 +15580,9 @@ async def _resolve_uploads(files_in: list[dict], org: str) -> None:
                 meta = {}
         owner = str(meta.get("org") or "")
         gone = bool(meta.get("deleted_at"))
-        data = None if (gone or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
+        # A key held to one workspace reaches only that workspace's uploads (GHSA-v5g2-v776-6jgm).
+        other_ws = p is not None and not _scope_keeps(p, meta.get("workspace"))
+        data = None if (gone or other_ws or (owner and owner != org)) else await _blob_get(f"uploads/{fid}", kb=RESP_BLOB_KB)
         if data is None:
             raise uhp_error(404, "file_not_found", f"No file with id {fid}.", "input")
         f["content_b64"] = base64.b64encode(data).decode()
@@ -18499,7 +18550,7 @@ def _media_walk_over(cap: str, reasons: list[str], billed: list[dict], stopped: 
 
 
 def _media_video_models(cap: str, params: dict, providers: dict) -> list[dict]:
-    """Video choices for these parameters, checked by the same resolver as a real submit.
+    """Video or image choices for these parameters, checked by the same resolver as a real submit.
 
     This is a read: no provider calls or renders. Availability is parameter-specific, and a
     named model still goes through the resolver again when submitted because health can change.
@@ -18706,7 +18757,16 @@ async def _media_spend(sid: str) -> float:
 
 
 # ── the media store ───────────────────────────────────────────────────────────────────────────
+_MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MEDIA_EXT = re.compile(r"[A-Za-z0-9]{1,8}")
+
+
 def _media_blob(sid: str, med: str, ext: str) -> str:
+    """The key of one session's media file. A media id is a name we minted (med_ and hex), never a
+    path: a scene once carried "../<another session>/<id>" as an element's mediaId, and an export
+    read the other session's video through this key (GHSA-8672-mm27-qr34)."""
+    if not _MEDIA_ID.fullmatch(str(med or "")) or not _MEDIA_EXT.fullmatch(str(ext or "")):
+        raise uhp_error(404, "media_not_found", "No media with that id.", "media_id")
     return f"media/{sid}/{med}.{ext}"
 
 
@@ -18739,6 +18799,8 @@ async def _media_store(sid: str, kind: str, data: bytes, meta: dict) -> dict:
 
 async def _media_meta(sid: str, med: str) -> dict | None:
     """The record beside the bytes, found without knowing the extension."""
+    if not _MEDIA_ID.fullmatch(str(med or "")):
+        return None
     listing = await _blob_list_all(f"media/{sid}/{med}.", kb=BLOB_KB)
     for it in listing:
         fid = str(it.get("file_id") or "")
@@ -19320,20 +19382,22 @@ def _media_named_model(cap: str, model: str) -> str:
 
 
 def _media_unlisted_video_model(cap: str, model: str) -> str:
-    """The refusal for a video model a request names that `cap` does not list. Nothing has run.
+    """The refusal for a video or image model a request names that `cap` does not list. Nothing has run.
 
-    When the name is the OTHER video capability's model, the refusal says which input that model
-    takes, because that is the mistake being made (a text-only model asked to start from a
-    picture). It names the capability's own models so the agent can choose without another call.
+    When the name is the OTHER capability's model (text_to_video/image_to_video, text_to_image/image_to_image), the
+    refusal says which input that model takes, because that is the mistake being made (a text-only model asked to
+    start from a picture). It names the capability's own models so the agent can choose without another call.
     What the caller sent is never echoed back: only a catalog id is, and only once one matched."""
-    other = "text_to_video" if cap == "image_to_video" else "image_to_video"
-    known = _media_named_model(other, model)
-    if known and cap == "image_to_video":
-        head = f"{known} makes video from text only here; it cannot start from an image."
+    kind = "images" if cap.endswith("_image") else "video"
+    other = {"text_to_video": "image_to_video", "image_to_video": "text_to_video",
+             "text_to_image": "image_to_image", "image_to_image": "text_to_image"}.get(cap, "")
+    known = _media_named_model(other, model) if other else ""
+    if known and cap.startswith("image_to"):
+        head = f"{known} makes {kind} from text only here; it cannot start from an image."
     elif known:
-        head = f"{known} makes video only from an image here; pass from_image to use it."
+        head = f"{known} makes {kind} only from an image here; pass from_image to use it."
     else:
-        head = f"The requested video model is not listed for {cap}."
+        head = f"The requested {'image' if kind == 'images' else 'video'} model is not listed for {cap}."
     choices = list(dict.fromkeys(
         str(c.get("model")) for c in media_plane.capability(cap).get("candidates") or []
         if isinstance(c, dict) and c.get("model")))
@@ -19702,6 +19766,9 @@ async def _start_media_sweep() -> None:
 # cannot report "no match" is how a silent-substitution bug ships.
 _MEDIA_MUSIC_DEFAULT_S = 30
 
+# generate_image's size when the call names none (its schema's default)
+_MEDIA_IMAGE_DEFAULT_SIZE = "1024x1024"
+
 _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
@@ -19763,9 +19830,15 @@ _MEDIA_MCP_TOOLS = [
     {"name": "generate_image",
      "description": ("Make one still. Seconds and cents, where a clip is minutes and dollars — "
                      "generate every frame first and show them before you render anything. Use "
-                     "from_image to keep a character the same across shots."),
+                     "from_image to keep a character the same across shots. Optionally name a model "
+                     "from list_capabilities: that model runs or the tool refuses; it never "
+                     "substitutes another model."),
      "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False,
                      "properties": {
+                         "model": {"type": "string", "minLength": 1, "maxLength": 200,
+                                   "description": ("A model id from list_capabilities for this "
+                                                   "capability. With from_image, choose from "
+                                                   "image_to_image. Omit for automatic selection.")},
                          "prompt": {"type": "string", "maxLength": 2000},
                          "size": {"type": "string", "pattern": "^[0-9]{3,5}x[0-9]{3,5}$",
                                   "default": "1024x1024"},
@@ -20195,6 +20268,12 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
                 row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+            elif cap_name in ("text_to_image", "image_to_image"):
+                # THE IMAGE MODELS AS generate_image's `model` CAN NAME THEM, each checked by the same resolver at the
+                # tool's own default size, the one a call that names none is sent
+                sized = {**probe, "size": _MEDIA_IMAGE_DEFAULT_SIZE}
+                row["models"] = _media_video_models(cap_name, sized, providers)
+                row["checked_parameters"] = {"size": _MEDIA_IMAGE_DEFAULT_SIZE}
             usd = media_plane.estimated_usd(cand, probe) if cand else None
             if usd is not None:
                 row["estimated_usd_per_unit"] = usd
@@ -20245,7 +20324,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 params["audio"] = args["audio"]
             cap = "text_to_video"
         elif name == "generate_image":
-            size = str(args.get("size") or "1024x1024")
+            size = str(args.get("size") or _MEDIA_IMAGE_DEFAULT_SIZE)
             params = {"prompt": str(args.get("prompt") or ""), "size": size}
             cap = "text_to_image"
         elif name == "generate_music":
@@ -20311,7 +20390,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
         only = ""
-        if name == "generate_video" and "model" in args:
+        if name in ("generate_video", "generate_image") and "model" in args:
             # Resolved AFTER the input, so a model is checked against the capability the request
             # actually is (a picture makes it image_to_video).
             only = _media_named_model(cap, str(args["model"]))
@@ -20330,10 +20409,11 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
-        if name == "generate_video":
+        if name in ("generate_video", "generate_image"):
             out["provider"] = str(job.get("provider") or "")
             if only:
                 out["requested_model"] = only
+        if name == "generate_video":
             out["seconds"] = params["seconds"]
             allowed = cand.get("durations_s")
             if allowed:
@@ -21373,6 +21453,16 @@ async def put_media_scene(hid: str, eid: str, sid: str, body: SceneWrite,
         before = {e.get("id") for e in cur.get("elements") or [] if media_plane.is_media(e)}
         after = {e.get("id") for e in incoming.get("elements") or [] if media_plane.is_media(e)}
         if before != after:
+            raise uhp_error(422, "media_elements_are_the_agents",
+                            "Media elements are placed and removed by the agent.")
+        # The same elements must point at the same media: keeping an element's id while changing
+        # its mediaId pointed an export at another session's file (GHSA-8672-mm27-qr34).
+        def _media_ref(e: dict) -> tuple:
+            m = media_plane.media_of(e)
+            return (str(m.get("mediaId") or ""), str(m.get("posterMediaId") or ""))
+        was = {e.get("id"): _media_ref(e) for e in cur.get("elements") or [] if media_plane.is_media(e)}
+        if any(was.get(e.get("id")) != _media_ref(e)
+               for e in incoming.get("elements") or [] if media_plane.is_media(e)):
             raise uhp_error(422, "media_elements_are_the_agents",
                             "Media elements are placed and removed by the agent.")
         incoming["meta"] = {**(incoming.get("meta") or {}), "rev": rev}
@@ -24406,7 +24496,15 @@ _SKILLS_SCHEMA = {
               "properties": {"name": {"type": "string"},
                              "files": {"type": "array", "items": _FILE_SCHEMA},
                              "content": {"type": "string", "description": "SKILL.md alone, instead of files"},
-                             "enabled": {"type": "boolean", "default": True}}}}
+                             "enabled": {"type": "boolean", "default": True},
+                             "source": {"type": "object", "description": "A public git source, instead of files: "
+                                        "fetched when the skill is saved without files or content, then stored as "
+                                        "those files with the commit the ref resolved to kept as provenance.",
+                                        "required": ["url"],
+                                        "properties": {"url": {"type": "string", "description": "an https:// or http:// repository url, without credentials"},
+                                                       "ref": {"type": "string", "description": "the branch or tag to fetch; the default branch when absent"},
+                                                       "path": {"type": "string", "description": "the skill's folder in the repository; its root when absent"},
+                                                       "commit": {"type": "string", "description": "the commit a fetch resolved the ref to, kept as provenance"}}}}}}
 _PLUGINS_SCHEMA = {
     "description": "Installed Agent Plugins packages. A new package is {files: [...]} with plugin.json at its root "
                    "(it must name \"$schema\": \"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\"), tools "
@@ -24988,6 +25086,53 @@ async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None 
     return sealed
 
 
+def _skill_source_clean(source, name: str) -> dict:
+    """A skill's source as the harness stores it: {url, ref?, path?, commit?}. Public repositories
+    only for now: http(s), never an address that carries a credential (a token in the URL would be
+    returned by every read). The ref and path are what the fetch uses; commit is provenance the
+    fetch writes back, and one a caller sends back is kept as it was."""
+    if not isinstance(source, dict):
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source must be an object with a url.", "skills")
+    url = str(source.get("url") or "").strip()
+    if not url:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source has no url.", "skills")
+    if not url.startswith(("https://", "http://")):
+        raise uhp_error(400, "invalid_skill_source",
+                        f"skill '{name}': source url must be https:// or http://, for a public repository.", "skills")
+    if "@" in url.split("://", 1)[1].split("/", 1)[0]:
+        raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source url cannot carry a credential.", "skills")
+    out = {"url": url}
+    for key in ("ref", "path", "commit"):
+        val = source.get(key)
+        if val is None:
+            continue
+        if not isinstance(val, str):
+            raise uhp_error(400, "invalid_skill_source", f"skill '{name}': source {key} must be text.", "skills")
+        if val.strip():
+            out[key] = val.strip()
+    return out
+
+
+async def _skill_source_fetch(source: dict, name: str) -> dict:
+    """{commit, files} for one skill's source, fetched by the runner (the process that reaches the
+    network) after this side classifies the git address (_git_url_refused) and pins the clone to it.
+    Configuration-time only: a turn materializes the files this stored, and never fetches."""
+    refused, pin = await _git_url_refused(source["url"])
+    if refused:
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': that source cannot be used: {refused}.", "skills")
+    r = await _env_runner("POST", "/skills/fetch", "skills", timeout=660.0,
+                          params={"url": source["url"], "ref": source.get("ref", ""),
+                                  "path": source.get("path", ""), "git_pin": pin})
+    if r.status_code != 200:
+        try:
+            msg = str((r.json() or {}).get("detail") or "the source could not be read")
+        except (ValueError, AttributeError):
+            msg = "the source could not be read"
+        raise uhp_error(422, "invalid_skill_source", f"skill '{name}': {msg}", "skills")
+    body = r.json() or {}
+    return {"commit": str(body.get("commit") or ""), "files": body.get("files") or []}
+
+
 async def _skills_prepare(skills: list | None) -> list:
     """Validate + normalize harness skills at config time (HRP-008).
 
@@ -24995,7 +25140,12 @@ async def _skills_prepare(skills: list | None) -> list:
     (_write_skills skips nameless/payload-less entries). Reject them loudly here.
     Large inline bundles are offloaded to the skills/{id}.json blob — the exact
     key _harness_plugins resolves — so the vertex prop carries only
-    {name, enabled, blob} and the bundle actually reaches the runner."""
+    {name, enabled, blob} and the bundle actually reaches the runner.
+
+    A skill may name a `source` ({url, ref?, path?}) instead of carrying files. It is fetched here,
+    at configuration time, and stored as the files an upload stores, keeping the commit the ref
+    resolved to as provenance. A save of that stored entry carries its files and fetches nothing;
+    a source-only save is how it is checked for updates."""
     out: list = []
     for i, sk in enumerate(skills or []):
         if not isinstance(sk, dict):
@@ -25007,8 +25157,18 @@ async def _skills_prepare(skills: list | None) -> list:
             out.append(sk)            # suppress-marker for an inherited built-in: no payload needed
             continue
         files, content, blob = sk.get("files"), sk.get("content"), sk.get("blob")
-        if not (files or content or blob):
-            raise HTTPException(400, f"skill '{name}': no files, content or blob payload")
+        source = sk.get("source")
+        if source is not None:
+            source = _skill_source_clean(source, str(name))
+            sk = {**sk, "source": source}
+        if not (files or content or blob or source):
+            raise HTTPException(400, f"skill '{name}': no files, content, blob or source payload")
+        if source and not (files or content or blob):
+            got = await _skill_source_fetch(source, str(name))
+            files = got["files"]
+            if got["commit"]:
+                source = {**source, "commit": got["commit"]}
+            sk = {**sk, "files": files, "source": source}
         if files:
             if not isinstance(files, list):
                 raise HTTPException(400, f"skill '{name}': files must be a list of {{path, content}}")
@@ -28917,13 +29077,16 @@ def _cloud_fingerprint(body: dict) -> str:
     return hashlib.sha256(json.dumps(stable, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 
 
-async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict) -> dict:
+async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: dict | None = None) -> dict:
     """Upload one harness. Returns the per-row result the dialog renders; never raises for a
     single harness, so a batch finishes every row."""
     if not _HID_RE.match(hid):
         return {"id": hid, "ok": False, "action": "skip", "error": "built-in"}
     v = await _vertex_get(hid)
-    if not v or str(v.get("org") or "") != org or str(v.get("deleted") or "") in ("1", "true"):
+    # Another workspace's harness is not found for a key held to one workspace, as on every route
+    # that takes a harness id: the batch route took ids and uploaded them unchecked.
+    if (not v or str(v.get("org") or "") != org or str(v.get("deleted") or "") in ("1", "true")
+            or (p is not None and not _scope_keeps(p, v.get("workspace")))):
         return {"id": hid, "ok": False, "action": "skip", "error": "not found"}
     refused = await _cloud_base_refused(target.get("base_url") or "")
     if refused:          # a destination stored before the address was checked
@@ -29017,7 +29180,7 @@ def _cloud_status(hid: str, records: dict, fp: str | None, target: dict) -> dict
 
 @app.get("/v1/cloud-upload/targets")
 async def cloud_targets_get(request: Request) -> dict:
-    await _principal(request)
+    await _require_instance_wide(request)
     doc = await _cloud_targets()
     # Self-heal a label: a target stored while the hosted side could not name its workspace keeps
     # empty fields, and the hosted side has since learned to answer (names are stamped on keys at
@@ -29055,7 +29218,7 @@ async def cloud_targets_get(request: Request) -> dict:
 @app.post("/v1/cloud-upload/targets")
 async def cloud_targets_add(body: CloudTargetBody, request: Request) -> dict:
     """Add (or refresh) a stored destination: the key is verified before anything is written."""
-    await _principal(request)
+    await _require_instance_wide(request)
     key = (body.api_key or "").strip()
     base = (body.base_url or "").strip().rstrip("/") or _CLOUD_UPLOAD_DEFAULT_BASE
     if not key:
@@ -29128,7 +29291,7 @@ def _cloud_open_url(target: dict | None, remote_id: str) -> str:
 @app.post("/v1/cloud-upload/targets/test")
 async def cloud_targets_test(body: CloudTargetBody, request: Request) -> dict:
     """Where would this key land. Nothing is stored."""
-    await _principal(request)
+    await _require_instance_wide(request)
     key = (body.api_key or "").strip()
     base = (body.base_url or "").strip().rstrip("/") or _CLOUD_UPLOAD_DEFAULT_BASE
     if not key:
@@ -29142,7 +29305,7 @@ async def cloud_targets_test(body: CloudTargetBody, request: Request) -> dict:
 async def cloud_targets_remove(request: Request, id: str = "") -> dict:
     """Remove one stored destination (?id=), or every one of them (no id). Upload records stay:
     they are history, and re-adding the same workspace's key finds them again."""
-    await _principal(request)
+    await _require_instance_wide(request)
     doc = await _cloud_targets()
     if id:
         doc["targets"].pop(id, None)
@@ -29199,7 +29362,7 @@ async def cloud_upload_batch(body: CloudUploadBody, request: Request) -> dict:
     p = await _principal(request)
     target = await _cloud_pick_target(body.target)
     records = await _cloud_records()
-    results = [await _cloud_upload_one(p.get("org", ""), str(h), target, records) for h in body.ids[:200]]
+    results = [await _cloud_upload_one(p.get("org", ""), str(h), target, records, p) for h in body.ids[:200]]
     await BACKING.secrets.put(GLOBAL_TENANT, _CLOUD_UPLOAD_RECORDS_KEY, json.dumps(records))
     await _cloud_remember_last(target)
     if any(x.get("refused") for x in results):
@@ -29217,7 +29380,7 @@ async def cloud_upload_one(hid: str, request: Request, body: CloudUploadOneBody 
     await _harness_in_reach(p, hid)
     target = await _cloud_pick_target((body.target if body else None))
     records = await _cloud_records()
-    res = await _cloud_upload_one(p.get("org", ""), hid, target, records)
+    res = await _cloud_upload_one(p.get("org", ""), hid, target, records, p)
     await BACKING.secrets.put(GLOBAL_TENANT, _CLOUD_UPLOAD_RECORDS_KEY, json.dumps(records))
     await _cloud_remember_last(target)
     if res.get("refused"):
@@ -29254,7 +29417,7 @@ async def cloud_upload_status(hid: str, request: Request) -> dict:
 @app.get("/v1/cloud-upload/status")
 async def cloud_upload_status_all(request: Request) -> dict:
     """For the list: which harnesses have been uploaded, and whether each changed since."""
-    p = await _principal(request)
+    p = await _require_instance_wide(request)
     records = await _cloud_records()
     out = {}
     for hid, per in records.get("harnesses", {}).items():

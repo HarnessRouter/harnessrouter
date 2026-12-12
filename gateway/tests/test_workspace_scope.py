@@ -244,7 +244,7 @@ def test_a_held_keys_plug_routes_are_about_its_own_workspace_whatever_header_it_
 
 # ── every route that takes an id asks ──────────────────────────────────────────────────────────
 
-IDS = {"hid", "harness_id", "sid", "response_id", "container_id", "kid", "env_id", "wid"}
+IDS = {"hid", "harness_id", "sid", "response_id", "container_id", "kid", "env_id", "wid", "file_id"}
 ASKS = {"_owned_session", "_owned_environment", "_harness_in_reach", "_harness_for_route", "_media_route",
         "_response_in_reach", "_scope_keeps"}
 # A route that takes an id and is not held to a workspace, with the reason it is not.

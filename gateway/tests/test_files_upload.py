@@ -35,7 +35,8 @@ def test_an_upload_lands_in_the_local_store_and_answers_the_file_object():
     import asyncio
     assert asyncio.run(gw._blob_get(f"uploads/{f['id']}", kb=gw.RESP_BLOB_KB)) == b"The secret token is uhp-198.\n"
     meta = json.loads(asyncio.run(gw._blob_get(f"uploads/{f['id']}.meta", kb=gw.RESP_BLOB_KB)))
-    assert meta == {"filename": "brief.txt", "media_type": "text/plain", "org": "local"}
+    # and the workspace it was made in, which a key held to one workspace is held to (GHSA-v5g2-v776-6jgm)
+    assert meta == {"filename": "brief.txt", "media_type": "text/plain", "org": "local", "workspace": ""}
 
 
 def test_an_upload_is_served_to_its_owner_only_and_an_unknown_id_is_a_404():
