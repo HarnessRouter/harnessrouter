@@ -35,8 +35,10 @@ nothing and is answered with the reason: a render that changes nothing in the pl
 to get another take of the same thing, and a revision of the shot's description says what the take
 should change (our call, 2026-12-09).
 
-Not covered: a revision of characters.json does not make the portraits stale in ViMax's table, so they
-are kept. The superseded files are never removed.
+Not covered: a revision of characters.json does not make the portraits stale in ViMax's table, so the
+portraits that are there are kept. A character the revision gave another name has none under that name,
+and ViMax draws them (measured 2026-12-12: "The Red Paper Boat" became "The Blue Paper Boat", three new
+portraits, the old three left beside them). The superseded files are never removed.
 
 Nothing here needs ViMax installed: the registry, the session index and the result type are handed in.
 """
@@ -299,7 +301,7 @@ def connect(registry, index, result_type, cwd) -> bool:
         payload = dict(getattr(result, "metadata", None) or {})
         payload["made_again"] = [k for k in (*PLANNED, *RENDERED) if k in done["moved"]]
         payload["revised_units"] = done["units"]
-        payload["kept_from_before"] = "everything of the film that made_again does not name; the characters' portraits are never made again"
+        payload["kept_from_before"] = "everything of the film that made_again does not name; a character's portraits are kept, and drawn only for a character the revision gave a new name"
         if done["earlier_film"]:
             payload["earlier_film"] = done["earlier_film"]
         return result_type(RENDER, True, json.dumps(payload, ensure_ascii=False, indent=2), payload)

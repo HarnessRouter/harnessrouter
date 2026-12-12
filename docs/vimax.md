@@ -57,7 +57,8 @@ instance serves. The system prompt says so.
   from before the change stays with the person as `films/<session>/earlier-<n>/final_video.mp4`.
   A change is paid for like a render: the same estimate at the end of the turn, the same ceilings.
   Not offered: another take of the same plan with nothing revised (`force` alone renders nothing and
-  says so), and new portraits after a change to the characters (ViMax marks nothing for them). The
+  says so), and new portraits for a character whose name the change left as it was (ViMax marks
+  nothing for them; a character the revision renames gets portraits under its new name). The
   files moved aside stay in the session's folder (`.superseded/`) and are not removed.
 - **`write_file`** is the base's addition for text files (ViMax writes JSON only). It does not write
   under `.working_dir/`, `.vimax/` or `.harness/`: a file there is not shown to the person.
@@ -406,6 +407,32 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
   - With a public address set, the turn reached the instance's own media server by that address
     too, with the turn's credential.
   - 13 pictures and 2 clips; the media server's estimate was 1.52 USD, and the answer said so.
+- A turn stopped by its step budget part way through a render, and the render asked for again
+  (2026-12-12), on `gpt-5.5`: a harness with a budget of 12 steps, a film of two shots.
+  - The first turn ended `incomplete` (`max_steps`) after ten pictures, with no clip started. The
+    console said it had reached its step limit and where to raise it. Estimate 0.38 USD.
+  - "Go on" in the same chat finished the film in one turn: the nine portraits were the same
+    bytes as before, and only the frames and the clips were made (6 pictures, 3 videos, 1.92
+    USD). The tenth picture of the first turn, asked for as the budget ran out, is not in the
+    film's tree.
+- A change to one of a film's characters (2026-12-12), on `gpt-5.5`: a film of two shots, then
+  "the paper boat is blue, not red". The model revised `characters.json` and rendered with
+  `force`.
+  - ViMax's revision renamed the character, and three portraits were drawn under the new name.
+    The other characters' portraits and the old boat's are the same bytes as before.
+  - Every frame and clip of the scene was made again: 11 pictures and 3 videos, an estimate of
+    2.06 USD against 2.20 for the first film. The boat is blue in both shots.
+  - The earlier film was kept and handed back beside the new one.
+- A film asked for as two scenes of three shots each (2026-12-12), on `gpt-5.5`, with
+  `HR_VIMAX_MAX_CLIPS=8`: not finished in its turn.
+  - ViMax's planning wrote six shots for each scene, twelve where six were asked for. The model
+    rendered the plan as written, as the message asked.
+  - Where one camera follows another's shot ViMax renders a transition video first, and each
+    counts as a clip: the eight the turn could start were four shots and four transitions, all
+    in the first scene. The turn's answer named the limit, said no film was made and that the
+    render can go on in a later turn. Estimate 5.38 USD (26 pictures, 8 videos).
+  - The same two-shot film cost 3 videos on this day's plans (one a transition) and 2 on
+    2026-12-11's: whether a shot needs a transition is the plan's.
 
 ## What is not measured yet
 
@@ -416,12 +443,12 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
 - A second provider column of the support matrix, the family tour and the benchmark dimension.
-- A change to one of a film's characters, and a render after a revision that failed part way and
-  was asked for again. Covered by tests with stand-ins for ViMax's pipelines, not run on them.
-- A film of more than three shots, and what a film's model calls cost.
+- A render after a revision that failed part way and was asked for again. Covered by tests with
+  stand-ins for ViMax's pipelines, not run on them.
+- A finished film of more than three shots (the one asked for on 2026-12-12 was stopped by the
+  clip limit, below), and what a film's model calls cost.
 - Which video model served the clips of the films measured before 2026-12-06. Since then the
   trace records it with each request.
 - A film on an instance whose one provider's image-to-video model takes its first frame as a
   link and which has no public address ([Video models](video-models.md)): by the catalogue such
   an instance draws every picture and has no model for a clip. Not run.
-- A turn stopped by its step budget part way through a render.
