@@ -1252,7 +1252,7 @@ _BROKER_TTL_S = int(os.environ.get("HR_LLM_BROKER_TTL_S", str(6 * 3600)))   # > 
 # transparent to the CLI. bedrock/vertex sign with the cloud SDK and are handled separately
 # (see _auth_from_conn) — they keep their own credential until their signing path is brokered.
 _BROKERABLE_PROVIDERS = {"anthropic", "tokenrouter", "openai", "azure", "azure-foundry",
-                         "openrouter", "openai-api", "custom", "google", "typesafe"}
+                         "openrouter", "openai-api", "custom", "google", "typesafe", "aimlapi"}
 
 # Backends that speak a provider's NATIVE API rather than the OpenAI or Anthropic shape the broker
 # and the loopback relays carry: nothing sits between the CLI and the provider, so the sandbox
@@ -1554,6 +1554,8 @@ HR_HOSTED_CONSOLE = os.environ.get("HR_HOSTED_CONSOLE", "https://app.harnessrout
 HR_HOSTED_MODELS_URL = f"{HR_HOSTED_BASE}/v1/models"
 HR_HOSTED_BALANCE_URL = f"{HR_HOSTED_BASE}/v1/balance"
 HR_HOSTED_CONNECT_URL = f"{HR_HOSTED_BASE}/v1/connect"
+# AI/ML API's one endpoint. Not configurable: its key is never sent anywhere else.
+AIMLAPI_BASE = "https://api.aimlapi.com/v1"
 # integration provider type × runner backend -> the runner-side provider that carries it.
 # Absent pair = that backend can't use the integration (mapping falls through to the chain).
 _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
@@ -1848,6 +1850,21 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # reason it is absent from _CUSTOM_FORMAT_BACKENDS: a custom integration is OpenAI- or
     # Anthropic-shaped.
     ("google", "gemini"): "google",
+    # AI/ML API (aimlapi.com): one key, an OpenAI-compatible chat/completions surface at
+    # https://api.aimlapi.com/v1. It is wired only where a base speaks that one shape through the
+    # loopback relay, the bases Google AI Studio reaches as 'openai-api'. Not claude (Messages) and
+    # not codex, dcode or roder (Responses): unprobed is unlisted, the rule this table keeps.
+    ("aimlapi", "hermes"): "openai-api",       ("aimlapi", "pi"): "openai-api",
+    ("aimlapi", "dsh"): "openai-api",          ("aimlapi", "opencode"): "openai-api",
+    ("aimlapi", "kilo"): "openai-api",         ("aimlapi", "qwen"): "openai-api",
+    ("aimlapi", "cline"): "openai-api",        ("aimlapi", "omp"): "openai-api",
+    ("aimlapi", "aider"): "openai-api",        ("aimlapi", "kimi"): "openai-api",
+    ("aimlapi", "minimax"): "openai-api",      ("aimlapi", "grok"): "openai-api",
+    ("aimlapi", "openhands"): "openai-api",    ("aimlapi", "agentzero"): "openai-api",
+    ("aimlapi", "vibe"): "openai-api",         ("aimlapi", "fast-agent"): "openai-api",
+    ("aimlapi", "docker-agent"): "openai-api", ("aimlapi", "mimo"): "openai-api",
+    ("aimlapi", "jcode"): "openai-api",        ("aimlapi", "opensquilla"): "openai-api",
+    ("aimlapi", "nanobot"): "openai-api",      ("aimlapi", "zeroclaw"): "openai-api",
     # TokenRouter serves Google's native API under the vendor prefix (models/google/<id>:, key in
     # x-goog-api-key; measured 2026-09-07) for the seven Gemini ids its table carries, so it drives
     # the gemini backend too; the runner still builds gemini as provider google and routes the CLI
@@ -5320,7 +5337,8 @@ _PROVIDER_BASE = {"openai": "https://api.openai.com/v1", "anthropic": "https://a
                   "google": "https://generativelanguage.googleapis.com/v1beta/openai",
                   # Qoder's Managed API, global region; the China region (api.qoder.com.cn) is a
                   # connection with its base_url set
-                  "qoder": "https://api.qoder.com/api/v1/cloud"}
+                  "qoder": "https://api.qoder.com/api/v1/cloud",
+                  "aimlapi": AIMLAPI_BASE}
 
 
 def _with_provider_base(conn: dict | None) -> dict | None:
@@ -5644,6 +5662,9 @@ def _provider_base_url(provider: str, base_url: str) -> str:
         # The hand-off's payload names the endpoint and the console stores it; a connection
         # without one (a pasted key) gets this gateway's constant. A person never types it.
         return base if base.endswith("/v1/provider") else HR_HOSTED_PROVIDER_BASE
+    if provider.lower() == "aimlapi":
+        # The key goes to AI/ML API's own host and nowhere else, whatever a stored connection says.
+        return AIMLAPI_BASE
     if base and provider.lower() in ("azure", "azure-foundry") and "/openai/" not in base:
         base += "/openai/v1"
     return base
@@ -7390,6 +7411,16 @@ _PROVIDER_CATALOG: dict[str, dict] = {
         "secret": "api_key",
         "secret_label": "API Key",
         "key_hint": "llmtr-…",
+    },
+    # AI/ML API, a gateway on OpenAI's chat/completions shape. Its key is a Bearer and goes to this
+    # base only: _provider_base_url pins the address, so a connection that names another one is
+    # still sent here.
+    "aimlapi": {
+        "label": "AI/ML API",
+        "base_url": AIMLAPI_BASE,
+        "fields": [],
+        "secret": "api_key",
+        "secret_label": "API Key",
     },
     # Media only: it serves no chat model, so it carries no entry in _VENDOR_MODELS and shows no
     # models on its row. It is HERE because the console validates every entry in the integrations
@@ -10165,6 +10196,60 @@ _VENDOR_MODELS["google"] = {m: m for m in ("gemini-4-neon", "gemini-4-hydrogen",
 # Live model, stable (GA) since September 2026, reached with an ephemeral token the connection's key mints, on the
 # Live API's WebSocket (runner/realtime_backend.py). It answers no chat call, so only the realtime base lists it.
 _VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
+# AI/ML API: the INTERSECTION of its live catalogue with _MODEL_CATALOG, as LLMTR's table is, so
+# connecting it adds no name to any picker. Read from GET https://api.aimlapi.com/v1/models?include=all
+# (no key needed) on 2026-11-24: of 362 rows of type openai/chat-completions, an id is kept when it
+# outputs text only and lists both `tools` and `streaming` in its capabilities, and the canonical it
+# serves is in the catalogue. gemini-4-argon is no longer in the catalogue, so its successor
+# gemini-4-carbon is listed in its place. The gpt-5+/codex ids are left out for llmtr's rule 3:
+# hermes and the relay drive them over /v1/responses, and this connection is wired for
+# chat/completions only.
+_VENDOR_MODELS["aimlapi"] = {
+    "claude-fable-5":         "anthropic/claude-fable-5",
+    "claude-fable-5-1":       "anthropic/claude-fable-5-1",
+    "claude-fable-5-2":       "anthropic/claude-fable-5-2",
+    "claude-opus-5.5":        "anthropic/claude-opus-5.5",
+    "claude-opus-5":          "anthropic/claude-opus-5",
+    "claude-opus-4.8":        "anthropic/claude-opus-4.8",
+    "claude-opus-4.7":        "anthropic/claude-opus-4.7",
+    "claude-sonnet-5.5":      "anthropic/claude-sonnet-5.5",
+    "claude-sonnet-5":        "anthropic/claude-sonnet-5",
+    "claude-sonnet-4.6":      "anthropic/claude-sonnet-4.6",
+    "claude-haiku-5.5":       "anthropic/claude-haiku-5.5",
+    "claude-haiku-4.5":       "anthropic/claude-haiku-4.5",
+    "gemini-4-carbon":        "google/gemini-4-carbon",
+    "gemini-3.8-flash":       "google/gemini-3.8-flash",
+    "gemini-3.7-flash":       "google/gemini-3.7-flash",
+    "gemini-3.6-flash":       "google/gemini-3.6-flash",
+    "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
+    "gemini-3-flash-preview": "google/gemini-3-flash-preview",
+    "deepseek-v4.1-flash":    "deepseek/deepseek-v4.1-flash",
+    "deepseek-v4-pro":        "deepseek/deepseek-v4-pro",
+    "deepseek-v4-flash":      "deepseek/deepseek-v4-flash",
+    "qwen4-max":              "alibaba/qwen4-max",
+    "qwen3.8-max":            "alibaba/qwen3.8-max",
+    "qwen3.8-flash":          "alibaba/qwen3.8-flash",
+    "qwen3.7-max":            "alibaba/qwen3.7-max",
+    "qwen3.7-plus":           "alibaba/qwen3.7-plus",
+    "kimi-k3":                "moonshot/kimi-k3",
+    "glm-5.3":                "zhipu/glm-5.3",
+    "glm-5.3-flash":          "z-ai/glm-5.3-flash",
+    "minimax-m3":             "minimax/minimax-m3",
+    "minimax-m3.1-flash":     "minimax/minimax-m3.1-flash",
+    "mistral-medium-3.5":     "mistralai/mistral-medium-3-5",
+    "muse-wonder-1.0":        "meta/muse-wonder",
+    "muse-spark-1.3":         "meta/muse-spark-1.3",
+    "muse-spark-1.2":         "meta/muse-spark-1.2",
+    "muse-spark-1.1":         "meta/muse-spark-1.1",
+    "muse-glimmer-30b":       "meta/muse-glimmer-30b",
+    "nemotron-3-ultra":       "nvidia/nemotron-3-ultra-550b-a55b",
+    "nemotron-3-super":       "nvidia/nemotron-3-super-120b-a12b",
+    "nemotron-3.5-lightning": "nvidia/nemotron-3.5-lightning",
+    "hunyuan-4-preview":      "tencent/hy4-preview",
+    "hunyuan-3":              "tencent/hy3",
+    "ling-3.0-flash":         "inclusionai/ling-3.0-flash",
+    "step-3.7-flash":         "stepfun/step-3.7-flash",
+}
 
 
 # ── one order for every model list ────────────────────────────────────────────────────────────
