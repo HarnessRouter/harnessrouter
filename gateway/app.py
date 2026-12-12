@@ -9523,6 +9523,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "claude-haiku-4.5":  "us.anthropic.claude-haiku-4-5-20251001-v1:0",
     },
     "openai": {
+        "gpt-6.3-astra": "gpt-6.3-astra",   # 2026-12-11, see the catalog's note
         "gpt-6.2-astra": "gpt-6.2-astra",
         "gpt-6.2-sol":   "gpt-6.2-sol",
         "gpt-6-astra":   "gpt-6-astra",
@@ -9540,6 +9541,8 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.3-codex": "gpt-5.3-codex",
     },
     "azure-foundry": {
+        # gpt-6.3-astra (2026-12-11) is not here: gpt-6.2-astra answered DeploymentNotFound on our Azure resource in
+        # its measurement (2026-11-17), no Azure catalog entry for 6.3 was read, and 6.3 was not measured on Azure.
         "gpt-6.2-astra": "gpt-6.2-astra",
         "gpt-6.2-sol":   "gpt-6.2-sol",
         "gpt-6-astra":   "gpt-6-astra",
@@ -9556,6 +9559,7 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.3-codex": "gpt-5.3-codex",
     },
     "openrouter": {
+        "gpt-6.3-astra":      "openai/gpt-6.3-astra",   # 2026-12-11, see the catalog's note
         "gpt-6.2-astra":      "openai/gpt-6.2-astra",
         "gpt-6.2-sol":        "openai/gpt-6.2-sol",
         "gpt-6-astra":        "openai/gpt-6-astra",
@@ -9758,6 +9762,8 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
     # and reachable through openrouter, tokenrouter and vercel. Left alone here rather than
     # worked around in one vendor's table.
     "llmtr": {
+        # gpt-6.3-astra (2026-12-11) is not here: LLMTR's /v1/models was not read for it, so it is not known to be on
+        # that list, and 6.3 was not measured on LLMTR (no such connection on the test instance).
         "gpt-6.2-astra":      "openai/gpt-6.2-astra",
         "gpt-6.2-sol":        "openai/gpt-6.2-sol",
         "gpt-6-astra":        "openai/gpt-6-astra",
@@ -9878,6 +9884,9 @@ _TOKENROUTER_NO_CHANNEL = {
     # 2026-12-09: its public /api/pricing lists meta/muse-ember (muse-ember-1.0) and no muse-ember-1.1, so a channel
     # for it is unverified; Vercel lists meta/muse-ember-1.1.
     "muse-ember-1.1",
+    # 2026-12-11: gpt-6.3-astra. TokenRouter answered 404 model_not_found for gpt-6.2-astra in that line's measurement
+    # (2026-11-17), and 6.3 was not measured on TokenRouter; OpenRouter and Vercel list openai/gpt-6.3-astra.
+    "gpt-6.3-astra",
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -10166,8 +10175,8 @@ _VENDOR_MODELS["google"]["gemini-3.8-live"] = "gemini-3.8-live"
 # order it was written. Add a new model to its family here, not at the end of a catalog.
 _MODEL_ORDER: tuple[str, ...] = (
     # OpenAI
-    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-    "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
+    "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol",
+    "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
     # Anthropic
     "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
     "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10353,6 +10362,21 @@ _MODEL_CATALOG: dict[str, dict] = {
     # where its predecessor is, gpt-6.2-astra beside gpt-6-astra (the Responses bases,
     # RESPONSES_ONLY_MODELS) and gpt-6.2-sol beside gpt-6.1-sol (every base that offers it, the same
     # channel refusals and exclusions), newest first; no default changed. Real turns prune them.
+    #
+    # gpt-6.3-astra (released 2026-12-11: OpenAI's pricing and models pages and its announcement,
+    # read 2026-12-12; OpenRouter's /api/v1/models and Vercel's /v1/models, read 2026-12-12) is the
+    # line's new most capable model; there is no 6.3 sol, and OpenAI publishes no dated snapshot id.
+    # 1.05M context, 128k output, function tools, "available via the Responses API", so Responses-only
+    # as gpt-6.2-astra is. openai names it `gpt-6.3-astra`, openrouter and vercel `openai/gpt-6.3-astra`
+    # (OpenRouter's canonical id is openai/gpt-6.3-astra-20261211, its dated alias of the same model).
+    # List prices, no markup (OpenAI's pricing page, read 2026-12-12, Standard; per 1M tokens):
+    # gpt-6.3-astra $8 in / $40 out, cached $0.40, cache write $10 (30 minutes) or $20 (12 hours), and
+    # above 272k prompt tokens $16 / $60, cached $0.80, as gpt-6.2-astra. Not carried by azure-foundry
+    # (gpt-6.2-astra answered DeploymentNotFound there in its measurement), tokenrouter (it answered
+    # gpt-6.2-astra 404 model_not_found; _TOKENROUTER_NO_CHANNEL) or llmtr (its list was not read for
+    # it): 6.3 was not measured on any of the three. NOT YET MEASURED: a candidate placed exactly where
+    # gpt-6.2-astra is (the Responses bases, RESPONSES_ONLY_MODELS), just before it, newest first; no
+    # default changed. Real turns prune it.
     #
     # qwen4-max (Alibaba, 2026-11-16; Model Studio's model and pricing pages, updated 2026-11-21, and
     # the aggregators' own /v1/models, read 2026-11-22): the first and so far only model of the Qwen 4
@@ -10573,7 +10597,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # $0.20; luna $0.10 / $0.50, cached $0.01; astra $10 / $50, cached $1; all doubled above
     # 272k prompt tokens as the gpt-5.x line is.
     "codex":  {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           # Codex-optimized line (separate from the general one; 5.3-codex is
                           # OpenAI's most capable agentic coding model, there is no 5.6-codex).
@@ -10590,7 +10614,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # (2026-07-21: gpt-5.5 via azure-foundry + opus-4.8/haiku-4.5 via Bedrock probe-verified
     # through the hermes CLI).
     "hermes": {"default": "gpt-6.1-sol",
-               "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+               "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           "gpt-5.3-codex",
                           "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
@@ -10624,7 +10648,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # and the frontier set was probed per-model through the dsh driver (2026-08-20).
     "dsh": {"default": "deepseek-v4-pro",
             "models": ["deepseek-v4-pro", "deepseek-v4-flash",
-                       "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                       "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10640,7 +10664,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # turn, which is what the bar at the top of this table asks for. Probe before relying on any
     # single row here.
     "opencode": {"default": "gpt-6.1-sol",
-                 "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+                 "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                             "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10860,7 +10884,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     "pi": {"default": "gpt-6.1-sol",
-           "models": ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
+           "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
@@ -10999,7 +11023,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # chat-completions-only channel is what would fail here. MEASURED (2026-10-19, the Vercel
 # connection through the runner's own relay, five scenarios): claude-haiku-5.5 and gemini-3-flash,
 # each asked for and each served as itself over /v1/responses, across a mid-session switch its
-# session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.2-astra, gpt-6-astra) are
+# session had pinned. The Responses-API-only ids codex lists (gpt-5.3-codex, gpt-6.3-astra, gpt-6.2-astra, gpt-6-astra) are
 # NOT added here: this base could serve them and no turn has, and a list is not a place to guess.
 # zcode (Z Code) is the same reach once more: its provider config's `openai-chat-completions` wire
 # is a chat/completions client, and every turn rides the relay, so it takes kimi's list. Its
@@ -11290,10 +11314,12 @@ for _b, _e in _MODEL_CATALOG.items():
 # 2026-09-05/07), and the harnesses that speak chat/completions and nothing else. A limitation, not
 # an omission: the support matrix lists these pairs as not run for that reason, and the chat-only
 # test forbids listing such an id for such a harness.
+# gpt-6.3-astra: OpenAI says it is "available via the Responses API" (read 2026-12-12), and it is placed
+# as gpt-6.2-astra is; its own measurement follows.
 # gpt-6.2-astra: as gpt-6-astra; the 6.2 line's own measurement follows.
 # gpt-6.1-terra: its model page says "Tool calling requires the Responses API" (read 2026-11-29), so it
 # is placed as gpt-6-astra is; its own measurement follows.
-RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"})
+RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-astra"})
 # kimi speaks chat/completions only: the runner defines its model with provider type `openai`
 # through the relay (Kimi Code CLI has an openai_responses type too, but it is not the one the runner
 # sets), so a Responses-API-only id would be a picker row that fails on send.
@@ -11373,8 +11399,8 @@ _PROVIDER_CLAUDE_IDS = {v.lower() for v in [*_BEDROCK_CLAUDE.values(), *_ANTHROP
 # sorts first. When nothing on the instance serves one, hermes keeps its default (the main
 # model), which is today's behaviour and the honest answer: we cannot route to a model that no
 # integration here can reach.
-# gpt-6.2-sol: as gpt-6.1-sol; the 6.2 line's own measurement follows. (gpt-6.2-astra is not here,
-# as gpt-6-astra is not.)
+# gpt-6.2-sol: as gpt-6.1-sol; the 6.2 line's own measurement follows. (gpt-6.3-astra and gpt-6.2-astra
+# are not here, as gpt-6-astra is not.)
 _VISION_CAPABLE = ("claude-haiku-5.5", "claude-haiku-4.5", "gpt-5.4-mini", "claude-sonnet-5.5", "claude-sonnet-5", "gpt-5.6-luna", "gpt-6-luna", "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-sol",
                    "gpt-5.4", "claude-sonnet-4.6", "claude-opus-5.5", "claude-opus-5", "gpt-5.5")
 
