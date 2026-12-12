@@ -6,6 +6,27 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), not yet measured
+
+**What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
+
+| Model | Released | List price: in / out, cached | Above 272K prompt tokens | Cache write | Carried by |
+|---|---|---|---|---|---|
+| gpt-6.3-astra | 2026-12-11 | $8 / $40, $0.40 | $16 / $60, $0.80 | $10 (30 minutes), $20 (12 hours) | OpenAI (`gpt-6.3-astra`), OpenRouter and Vercel (`openai/gpt-6.3-astra`) |
+
+Prices are list prices per million tokens, Standard, no markup, the same as gpt-6.2-astra's. They are written beside the gateway's catalog and pinned by `gateway/tests/test_gpt_6_3.py`.
+
+**Where it is offered.** On the 8 bases that offer `gpt-6.2-astra` (codex, hermes, pi, dsh, opencode, omp, kilo, mimo), just before it, and first in the OpenAI family's model order. It is Responses-only, as gpt-6.2-astra is, so no chat-only base lists it. No default changed. The vision and text-only sets, and the reasoning levels in `runner/reasoning.py`, wait for a measurement.
+
+**Not carried.**
+- Azure OpenAI: gpt-6.2-astra answered `DeploymentNotFound` in its measurement ("GPT-6.2 Astra and Sol", below), and no Azure catalog entry for 6.3 was read.
+- TokenRouter: it answered gpt-6.2-astra with `404 model_not_found`, so 6.3 is held in `_TOKENROUTER_NO_CHANNEL`.
+- LLMTR: its list was not read for 6.3.
+
+6.3 was not measured on any of the three.
+
+**Live turns.** None yet. The results follow in a later change.
+
 ## Nano Banana 3 in the image tools, and the image tool names a model (2026-12-11)
 
 Google released Nano Banana 3 (`google/gemini-nano-banana-3`) on 2026-12-08: image generation and editing. It is in
