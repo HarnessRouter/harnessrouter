@@ -6,7 +6,7 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
-## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), not yet measured
+## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24)
 
 **What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
 
@@ -25,7 +25,25 @@ Prices are list prices per million tokens, Standard, no markup, the same as gpt-
 
 6.3 was not measured on any of the three.
 
-**Live turns.** None yet. The results follow in a later change.
+**Live turns.** 24 of 24 on 2026-12-12 between 01:15 and 01:19 UTC, on the test instance running 0.44.7-rc.1 (this branch). One real
+turn per base and connection: the turn had to call its shell tool once to run `echo <codeword>` and reply with what it printed, and the
+model the provider served, read back from the session's turn record, had to be the one asked for, with no fallback or substitution.
+Every session was deleted by its id afterwards, and the model's route on the instance was restored to what it was.
+
+| Base | OpenAI (`gpt-6.3-astra`) | OpenRouter (`openai/gpt-6.3-astra`) | Vercel AI Gateway (`openai/gpt-6.3-astra`) |
+|---|---|---|---|
+| codex | pass, 6 s | pass, 5 s | pass, 5 s |
+| hermes | pass, 10 s | pass, 8 s | pass, 10 s |
+| pi | pass, 4 s | pass, 4 s | pass, 4 s |
+| dsh | pass, 6 s | pass, 6 s | pass, 6 s |
+| opencode | pass, 9 s | pass, 9 s | pass, 8 s |
+| omp | pass, 8 s | pass, 7 s | pass, 10 s |
+| kilo | pass, 20 s | pass, 17 s | pass, 16 s |
+| mimo | pass, 13 s | pass, 12 s | pass, 10 s |
+
+Served model on every turn: `gpt-6.3-astra` on OpenAI, `openai/gpt-6.3-astra` on OpenRouter and Vercel. Each base used its own shell
+tool (codex `Bash`, hermes `terminal`, mimo `exec`, the rest `bash`). mimo prefixed its answer with one sentence ("I'll run the command
+once.") before the codeword, as it does for other models.
 
 ## Nano Banana 3 in the image tools, and the image tool names a model (2026-12-11)
 
