@@ -3769,3 +3769,103 @@ def test_export_and_import_say_a_canvas_they_could_not_read(api, client, harness
             assert e.status_code == 503, f"{e.status_code}: {e.text[:300]}"
     assert _element_ids(session) == before
 
+
+
+# ══ Nano Banana 3, named through the image tool (2026-12-11) ═══════════════════════════════════════════════════════════
+# generate_image takes `model` the way generate_video does: that model runs or the tool refuses, never a substitute, and
+# nothing the caller typed is echoed. Nano Banana 3 sits second in both image chains, so it is reached by naming it.
+VERCEL_KEY = "vck-SENTINEL-do-not-leak-6b1e2f90"
+NB3 = "google/gemini-nano-banana-3"
+
+
+@pytest.fixture()
+def vercel_on():
+    """The deployment's Vercel connection beside the two this file always has, for one test, then taken away again so no
+    other test's automatic selection moves."""
+    doc = [{"name": "tr", "provider": "tokenrouter", "config": {"api_key": PROVIDER_KEY, "base_url": TR}},
+           {"name": "el", "provider": "elevenlabs", "config": {"api_key": ELEVEN_KEY, "base_url": EL}},
+           {"name": "vc", "provider": "vercel",
+            "config": {"api_key": VERCEL_KEY, "base_url": "https://ai-gateway.vercel.sh/v1"}}]
+    asyncio.run(app._vault_put(app.GLOBAL_TENANT, app._INTEGRATIONS_KEY, json.dumps(doc)))
+    yield
+    _connect_provider()
+
+
+@pytest.mark.parametrize("named", [NB3, "gemini-nano-banana-3", " GOOGLE/GEMINI-NANO-BANANA-3 "])
+def test_image_named_nano_banana_3_runs_it_and_only_it(client, harness, session, provider, vercel_on, named):
+    _calls.clear()
+    out = _ok(_call(client, _cred(harness, session), "generate_image",
+                    {"model": named, "prompt": "two people under one umbrella", "size": "768x1344"}))
+    assert out["model"] == out["requested_model"] == NB3 and out["provider"] == "vercel"
+    assert out["capability"] == "text_to_image" and out["media_id"]
+    assert len(_calls) == 1, "one render bought, nothing else tried first"
+    call = _calls[0]
+    assert call["url"] == "https://ai-gateway.vercel.sh/v1/chat/completions"
+    assert call["auth"] == f"Bearer {VERCEL_KEY}"
+    assert call["body"]["model"] == NB3
+    assert call["body"]["providerOptions"] == {"google": {"imageConfig": {"aspectRatio": "9:16"}}}
+    saved = asyncio.run(app._media_job_get(out["job_id"]))
+    assert saved["provider"] == "vercel" and saved["model"] == NB3
+
+
+def test_image_named_nano_banana_3_edits_a_picture(client, harness, session, provider, vercel_on):
+    tok = _cred(harness, session)
+    face = _ok(_call(client, tok, "generate_image", {"prompt": "a face"}))
+    _calls.clear()
+    out = _ok(_call(client, tok, "generate_image", {"model": NB3, "prompt": "the same face as a watercolor",
+                                                    "from_image": face["media_id"]}))
+    assert out["capability"] == "image_to_image" and out["model"] == out["requested_model"] == NB3
+    assert [c["url"] for c in _calls] == ["https://ai-gateway.vercel.sh/v1/chat/completions"]
+    parts = _calls[0]["body"]["messages"][0]["content"]
+    assert parts[0] == {"type": "text", "text": "the same face as a watercolor"}
+    assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_with_no_model_named_automatic_selection_does_not_reach_nano_banana_3(client, harness, session, provider,
+                                                                              vercel_on):
+    _calls.clear()
+    out = _ok(_call(client, _cred(harness, session), "generate_image", {"prompt": "a"}))
+    assert out["model"] == "google/gemini-3.1-flash-lite-image" and "requested_model" not in out
+    assert all(c["body"].get("model") != NB3 for c in _calls)
+
+
+def test_an_image_model_named_for_the_wrong_input_says_which_input_it_takes(client, harness, session, provider,
+                                                                           vercel_on):
+    tok = _cred(harness, session)
+    face = _ok(_call(client, tok, "generate_image", {"prompt": "a face"}))
+    _calls.clear()
+    said = _err(_call(client, tok, "generate_image", {"model": "bytedance/seedream-5.5", "prompt": "a",
+                                                      "from_image": face["media_id"]}))
+    assert "bytedance/seedream-5.5 makes images from text only here; it cannot start from an image." in said
+    assert "The models listed for image_to_image are" in said and NB3 in said and "nothing was charged" in said
+    assert _calls == []
+
+
+@pytest.mark.parametrize("named", ["imagegen-9000", "wrong-vendor/gemini-nano-banana-3", "  "])
+def test_an_unknown_image_model_never_buys_a_substitute_or_echoes(client, harness, session, provider, vercel_on,
+                                                                   named):
+    _calls.clear()
+    said = _err(_call(client, _cred(harness, session), "generate_image", {"model": named, "prompt": "a"}))
+    assert "The requested image model is not listed for text_to_image." in said and "nothing was charged" in said
+    assert "imagegen-9000" not in said and "wrong-vendor" not in said
+    assert _calls == []
+
+
+def test_discovery_lists_the_image_models_with_their_price_at_the_default_size(client, harness, provider, vercel_on):
+    _calls.clear()
+    caps = {c["name"]: c for c in _ok(_call(client, _cred(harness, "s1"), "list_capabilities"))["capabilities"]}
+    for cap, usd in (("text_to_image", 0.043), ("image_to_image", 0.045)):
+        row = caps[cap]
+        assert row["checked_parameters"] == {"size": "1024x1024"}
+        nb3 = next(m for m in row["models"] if m["model"] == NB3)
+        assert nb3["available"] is True and nb3["provider"] == "vercel" and nb3["estimated_usd_per_unit"] == usd
+        assert nb3["verification"] == "verified"
+        assert row["model"] != NB3, "the capability's own pick is unchanged"
+    assert _calls == [], "discovery buys nothing"
+
+
+def test_the_image_tool_declares_model_and_the_door_takes_it(client, harness):
+    tools = {t["name"]: t for t in _rpc(client, _cred(harness, "s1"), "tools/list").json()["result"]["tools"]}
+    prop = tools["generate_image"]["inputSchema"]["properties"]["model"]
+    assert prop["type"] == "string" and "image_to_image" in prop["description"]
+    assert "never substitutes another model" in tools["generate_image"]["description"]

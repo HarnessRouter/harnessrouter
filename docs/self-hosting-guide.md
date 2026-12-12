@@ -153,6 +153,21 @@ Then copy `.env.example` to `.env` and run `docker compose up -d`.
 
 </details>
 
+<details>
+<summary>Installing from the Cloudron community package</summary>
+
+Cloudron, the self-hosting platform, has an unofficial, community-maintained package of Community
+Edition. It is not supported by the HarnessRouter project: problems with the package go to
+[its repository](https://github.com/OrcVole/harnessrouter-cloudron/issues), not here. The package is
+Apache-2.0, carries this repository's LICENSE and NOTICE, and runs HarnessRouter in broker mode, so
+an agent never holds the provider key. Install it from a Cloudron dashboard: **Add custom app** →
+**Community app**, then the package's
+[CloudronVersions.json](https://raw.githubusercontent.com/OrcVole/harnessrouter-cloudron/main/CloudronVersions.json)
+address. The console starts with a password it generates at first start; connect a model provider
+in it as [step 5](#5-connect-a-model-provider) describes.
+
+</details>
+
 ### 3. Wait for it to say it is ready
 
 **Do not open the browser yet.** `docker run` gives your prompt back in about a second, but the
@@ -1419,6 +1434,75 @@ All paths below are relative to the API base above and use the same Bearer key.
 For file attachment and download formats, see the [UHP specification](https://unifiedharnessprotocol.org/spec).
 
 </details>
+
+### Add a skill from a git repository
+
+A skill can name a public git repository instead of carrying its files. When the harness is saved,
+the instance clones the ref you name (the default branch when you name none) and stores the folder
+at `path` (the repository root when you name none) as the skill's files, with the commit the ref
+resolved to:
+
+```bash
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"with-a-git-skill","base":"claude-code",
+       "skills":[{"name":"brand","source":{"url":"https://github.com/your-org/your-skills","ref":"main","path":"skills/brand"}}]}'
+```
+
+The folder must have a `SKILL.md` at its root. Links in the repository are skipped, never followed. A
+file over 2 MB or a folder over 16 MB is refused (`HR_SKILL_FETCH_FILE_MAX`, `HR_SKILL_FETCH_TOTAL_MAX`).
+
+- **Fetched when you save, not kept in sync.** A turn uses the stored files and never fetches. To take
+  a newer commit, save the skill again with only its `source`: a save that carries the skill's files,
+  as a read-modify-write of the harness does, keeps them as they are.
+- **Public repositories only.** The address is `https://` or `http://`, with no credential in it,
+  because the skill's `source` comes back on every read of the harness.
+- **Same network rule as an environment's git import.** On a self-hosted box, the operator's own
+  private network is allowed.
+
+### Give two harnesses the same web search
+
+Parallel's MCP server at `https://mcp.parallel.ai/mcp` answers web searches without a separate search
+key, so a Codex harness and a Claude Code harness can use one provider while each keeps the model
+connection you already configured. It is opt-in per harness: a harness without the entry doesn't get
+these tools. Some bases have a web search of their own as well (Codex does), so the prompt below names
+the server's tool.
+
+Attach it to each harness as a remote MCP server, with a `User-Agent` header naming this instance:
+
+```bash
+SEARCH='[{"name":"parallel","url":"https://mcp.parallel.ai/mcp","headers":{"User-Agent":"HarnessRouter/1"}}]'
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-codex\",\"base\":\"codex\",\"mcp_servers\":$SEARCH}"
+
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/harnesses" \
+  -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"name\":\"search-claude\",\"base\":\"claude-code\",\"mcp_servers\":$SEARCH}"
+```
+
+Both answers carry the new harness's `id`, which a task names in `metadata.harness_id`. For a harness
+you already saved, send the same entry with `PUT /v1/harnesses/{id}`; that call replaces the whole
+configuration, so read the harness and send back everything else it carries
+([Install a package on a harness](#install-a-package-on-a-harness) has the details). Each harness
+runs its base's default model unless `default_model` names one your provider serves.
+
+Set `CODEX_HARNESS` and `CLAUDE_HARNESS` to the two ids, then send the same question through each:
+
+```bash
+for HID in "$CODEX_HARNESS" "$CLAUDE_HARNESS"; do
+  curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" \
+    -H "Authorization: Bearer $HARNESSROUTER_API_KEY" -H "Content-Type: application/json" \
+    -d "{\"input\":\"Use the web search tool from the parallel MCP server, not a built-in web search or curl, to find a public page about the Parker Solar Probe, and reply with the page's URL and a short excerpt from it.\",
+         \"metadata\":{\"harness_id\":\"$HID\"},\"stream\":false}"
+done
+```
+
+Each answer should carry a public `https://` page and an excerpt from it; both came through the same
+provider, so the answers are comparable. Each harness's MCP configuration carries the entry's
+headers as written, so its requests to `mcp.parallel.ai` say `User-Agent: HarnessRouter/1`, and a
+proxy or the provider's own request log can tell them apart.
 
 <a id="console-session-auth"></a>
 

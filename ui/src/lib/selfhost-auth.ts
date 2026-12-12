@@ -21,19 +21,45 @@ const VERSION = 'v1';
 export const AUTH_DISABLED = process.env.HR_AUTH_DISABLED === '1';
 export const SELF_HOSTED = process.env.NEXT_PUBLIC_HR_EDITION === 'selfhost';
 
+/** The password the README once published. It never signs anyone in: the image's entrypoint
+ *  replaces it with a random one at first boot, and this module and selfhost-credentials.ts refuse
+ *  it too, so a console started some other way (no entrypoint, no password set) is closed rather
+ *  than open to anyone who has read the repository (#878). */
+export const PUBLISHED_PASSWORD = 'harnessrouter';
+
+/** Whether a password from the environment may sign anyone in: set, and not the published one. */
+export function envPasswordUsable(password: string): boolean {
+  return password !== '' && password !== PUBLISHED_PASSWORD;
+}
+
 /** The credentials this process booted with. The entrypoint resolves the stored file first, so
  *  these are only the fallback for an instance whose credentials were never changed. */
 const ENV_USER = process.env.HR_AUTH_USER || 'harnessrouter';
-const ENV_PASSWORD = process.env.HR_AUTH_PASSWORD || 'harnessrouter';
+const ENV_PASSWORD = process.env.HR_AUTH_PASSWORD || '';
 
 /** How long a session lasts. Long enough not to be a nuisance on a box you use daily. */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const enc = new TextEncoder();
 
+let keyNothingMatches = '';
+
+/** A key no cookie was ever signed with: random, made once per process and never stored. It is
+ *  the key when there is no usable password, so a cookie signed with the published credentials
+ *  (or any other) does not verify. */
+export function unusableSessionKey(): string {
+  if (!keyNothingMatches) {
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    keyNothingMatches = `unset:${Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+  }
+  return keyNothingMatches;
+}
+
 /** Key material for the signature, as of boot. */
 export function bootSessionKey(): string {
-  return process.env.HR_SESSION_KEY || `${ENV_USER}:${ENV_PASSWORD}`;
+  if (process.env.HR_SESSION_KEY) return process.env.HR_SESSION_KEY;
+  return envPasswordUsable(ENV_PASSWORD) ? `${ENV_USER}:${ENV_PASSWORD}` : unusableSessionKey();
 }
 
 async function hmac(message: string, key: string): Promise<string> {

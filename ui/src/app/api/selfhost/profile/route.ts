@@ -16,7 +16,7 @@
 // than a one-second restart.
 import type { NextRequest } from 'next/server';
 import {
-  AUTH_DISABLED, SELF_HOSTED, SESSION_COOKIE, SESSION_TTL_MS, mintSessionWith,
+  AUTH_DISABLED, PUBLISHED_PASSWORD, SELF_HOSTED, SESSION_COOKIE, SESSION_TTL_MS, mintSessionWith,
 } from '@/lib/selfhost-auth';
 import {
   authUser, currentSessionKey, passwordValid, setCredentials, usingDefaultPassword,
@@ -63,6 +63,10 @@ export async function PUT(req: NextRequest) {
   if (newPassword && newPassword.length < MIN_PASSWORD) {
     return Response.json(
       { detail: `Password must be at least ${MIN_PASSWORD} characters.` }, { status: 400 });
+  }
+  if (newPassword === PUBLISHED_PASSWORD) {
+    return Response.json(
+      { detail: 'That password is published in the README. Choose another.' }, { status: 400 });
   }
   if (username === authUser() && !newPassword) {
     return Response.json({ detail: 'Nothing to change.' }, { status: 400 });
