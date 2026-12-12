@@ -73,6 +73,15 @@ function isPublic(path: string): boolean {
     || (!path.startsWith('/api/') && !path.startsWith('/data/') && STATIC_ASSET.test(path));
 }
 
+/** A video model fetching the starting picture of a render it was just asked for (Seedance takes that picture
+ *  only as a link, docs/video-models.md). The vendor has no session here and sends no key. The link is the
+ *  credential: the gateway made it for that one render, signed and encrypted, it names one copy of one picture
+ *  and it dies after 30 minutes, and the gateway answers nothing for a token it did not make. Without this the
+ *  gate answers the vendor 401 and no self-hosted instance can start such a clip. Reading only: GET and HEAD. */
+function isMediaInput(method: string, path: string): boolean {
+  return (method === 'GET' || method === 'HEAD') && path.startsWith('/api/harness/v1/media-input/');
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   // An older console address is answered with its place in this console before any page loads, so
@@ -91,6 +100,7 @@ export async function middleware(req: NextRequest) {
   if (!SELF_HOSTED || AUTH_DISABLED) return NextResponse.next();
 
   if (isPublic(pathname)) return NextResponse.next();
+  if (isMediaInput(req.method, pathname)) return NextResponse.next();
   if (isApiKeyCall(req, pathname)) return NextResponse.next();
   if (await sessionValid(req.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
 

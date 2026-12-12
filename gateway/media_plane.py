@@ -128,8 +128,8 @@ SESSION_BUDGET_USD = float(os.environ.get("HR_MEDIA_SESSION_BUDGET_USD", "25"))
 # A candidate that declares none of its own is held to this — so "only whitelisted params are
 # forwarded" is true for every entry in the file, including one added later without a `params`.
 _SHAPE_TUNABLES = {
-    "video-generation": ("prompt", "duration", "image", "mode", "size"),
-    "vercel-video": ("prompt", "duration", "image", "size", "aspect"),
+    "video-generation": ("prompt", "duration", "image", "mode", "size", "audio"),
+    "vercel-video": ("prompt", "duration", "image", "size", "aspect", "audio"),
     "vercel-speech": ("prompt", "voice"),
     "vercel-music": ("prompt", "duration"),
     "image-generation": ("prompt", "n", "size", "image"),
@@ -273,12 +273,54 @@ def auth_headers(prov: dict) -> dict:
     return {header: f"{prefix}{prov.get('api_key') or ''}"}
 
 
+# Several input images on one request. The limit on the tool, whatever a candidate says it takes.
+MAX_INPUT_IMAGES = 6
+# The shapes whose builder below has a place for more than one image. A catalogue entry on any
+# other shape that claimed several would have all but the first dropped on the way out.
+_MULTI_IMAGE_SHAPES = ("gemini", "openai")
+
+
+def input_images_max(cand: dict) -> int:
+    """How many input images this candidate is sent in one request: 0 when it takes none, 1 unless
+    its entry says more AND its shape can carry them, never above the tool's own limit."""
+    if not cand.get("accepts_input_image"):
+        return 0
+    if str(cand.get("shape") or "") not in _MULTI_IMAGE_SHAPES:
+        return 1
+    try:
+        declared = int(cand.get("max_input_images") or 1)
+    except (TypeError, ValueError):
+        declared = 1
+    return max(1, min(declared, MAX_INPUT_IMAGES))
+
+
 def declared_params(cand: dict) -> set[str]:
     """The tunables this candidate accepts. Its own list when it names one, the shape's otherwise —
     never "everything the caller sent"."""
     own = [str(p) for p in (cand.get("params") or [])]
     tunables = set(_SHAPE_TUNABLES.get(str(cand.get("shape") or ""), ()))
     return ({p for p in own if p in tunables} or tunables) if own else tunables
+
+
+def sound_default(cand: dict) -> bool | None:
+    """Whether a clip of this candidate has a sound track when the request says nothing about sound,
+    or None where that was never measured. The providers differ: asked the same way, Kling's clip is
+    silent and Seedance's has sound (measured 2026-12-06). An entry says so with `sound.default`, and
+    an entry that does has also had the other state asked for and delivered."""
+    s = cand.get("sound")
+    d = s.get("default") if isinstance(s, dict) else None
+    return d if isinstance(d, bool) else None
+
+
+def sound_told(cand: dict, params: dict | None) -> bool | None:
+    """What the provider must be TOLD about sound for this request: True or False where the caller
+    asked for the state this candidate does not give by itself, else None. A request for the state it
+    already gives is the request it was measured with, and carries no word about sound."""
+    asked = (params or {}).get("audio")
+    default = sound_default(cand)
+    if not isinstance(asked, bool) or default is None or asked == default:
+        return None
+    return asked
 
 
 def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
@@ -292,6 +334,14 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     if not cand.get("quota_measured"):
         return None
     secs = (params or {}).get("seconds")
+    if sound_told(cand, params) is not None:
+        # A clip in the state this candidate does not give by itself has a price of its own (Kling
+        # with sound is 1.5 times Kling without), or none where that state was delivered and its
+        # charge could not be read. It is never the other state's figure.
+        other = cand["sound"].get("other_usd_per_second")
+        ok = (isinstance(other, (int, float)) and not isinstance(other, bool)
+              and isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0)
+        return round(float(other) * float(secs), 6) if ok else None
     by_len = cand.get("usd_by_duration")
     if isinstance(by_len, dict):
         hit = by_len.get(_fmt_s(float(secs))) if isinstance(secs, (int, float)) and not isinstance(secs, bool) else None
@@ -385,6 +435,9 @@ def limits_of(cand: dict) -> dict:
         out["accepts_input_image"] = bool(cand["accepts_input_image"])
     if cand.get("watermark"):
         out["watermark"] = True
+    if sound_default(cand) is not None and "audio" in declared_params(cand):
+        # Only where it was measured: what a clip has when nothing is said, and that `audio` is obeyed.
+        out["sound"] = {"default": sound_default(cand), "can_be_set": True}
     served = aspects_of(cand)
     if served:
         # Derived, never declared: the shapes fall out of the frame and the floor this entry
@@ -466,6 +519,18 @@ def can_serve(cand: dict, params: dict) -> str:
         # them here is what stops image_to_video quietly becoming text_to_video.
         return f"{model} ignores an input image and would bill for a text-only render"
 
+    images = params.get("images")
+    if images is not None:
+        # SEVERAL INPUT IMAGES ARE ALL SENT OR THE CANDIDATE IS SKIPPED. A candidate that takes
+        # fewer would render from the first ones and drop the rest: a picture still comes back,
+        # without the character the dropped image was there to carry, and it bills the same.
+        if not cand.get("accepts_input_image"):
+            return f"{model} ignores an input image and would bill for a text-only render"
+        most = input_images_max(cand)
+        if len(images) > most:
+            return (f"{model} takes {most} input image{'' if most == 1 else 's'} and "
+                    f"{len(images)} were sent")
+
     size = params.get("size")
     if size and cand.get("min_pixels"):
         w, h = parse_size(str(size))
@@ -486,6 +551,14 @@ def can_serve(cand: dict, params: dict) -> str:
 
     if cand.get("watermark") and not params.get("allow_watermark"):
         return f"{model} watermarks its output"
+
+    audio = params.get("audio")
+    if isinstance(audio, bool) and (sound_default(cand) is None or "audio" not in declared_params(cand)):
+        # A CALLER THAT SAID WHICH IT WANTS GETS THAT OR A REFUSAL. What an unmeasured model returns
+        # is not known either way: a silent clip for a film that was to have sound, or a sound track
+        # (and, on some models, its price) on one that was to have none.
+        return (f"{model} was never measured for sound, so it cannot be asked for a clip "
+                f"{'with' if audio else 'without'} it")
 
     voice = params.get("voice")
     if voice and cand.get("voices") and voice not in cand["voices"]:
@@ -773,6 +846,17 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         tun[name] = value
         return value
 
+    def several() -> list[tuple[str, str]]:
+        """(base64, mime) for each of several input images, in the order they were named. Only on
+        a candidate that declares `image`, and recorded as a count: megabytes are not a tunable."""
+        images = params.get("images")
+        if not images or "image" not in allow:
+            return []
+        mimes = list(params.get("image_mimes") or [])
+        tun["images"] = len(images)
+        return [(img, str(mimes[i]) if i < len(mimes) and mimes[i] else "")
+                for i, img in enumerate(images)]
+
     # The caller's own size, or the one that expresses the aspect it asked for — per candidate,
     # because the walk may end on a different model than it started at and each one is asked in
     # its own numbers. `None` where this candidate takes no size, so `take` drops it.
@@ -794,6 +878,11 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         mode = take("mode", params.get("mode"))
         if mode is not None:
             body["mode"] = mode
+        sound = take("audio", sound_told(cand, params))
+        if sound is not None:
+            # In `metadata`, as the relay's own documentation writes it. Measured 2026-12-06 on
+            # kling-v3 from a first frame: "on" brought a clip with a sound track.
+            body["metadata"] = {"sound": "on" if sound else "off"}
         size = take("size", asked_size)
         if size is not None:
             body["size"] = (size.replace("x", "*") if cand.get("size_format") == "W*H"
@@ -875,6 +964,11 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
                 asp = take("aspect", asp)
                 if asp is not None:
                     body["aspectRatio"] = asp
+            sound = take("audio", sound_told(cand, params))
+            if sound is not None:
+                # At the top of the body, beside the prompt. Measured 2026-12-06 on seedance-2.5 from
+                # text: told nothing its clip has a sound track, told false it has none.
+                body["generateAudio"] = sound
             # `/start`, NOT the plain endpoint. The plain one renders inside the request and a
             # seedance render is ~116 s, which is longer than a tool call will wait: the first run
             # through the kit reached this model and then timed out at the transport with no job
@@ -925,6 +1019,8 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             content.append({"type": "image_url",
                             "image_url": {"url": _data_uri(img, params.get("image_mime"))}})
+        for more, mime in several():
+            content.append({"type": "image_url", "image_url": {"url": _data_uri(more, mime)}})
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
         asp = take("aspect", image_aspect(cand, params) or None)
         if asp is not None:
@@ -941,7 +1037,9 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             parts.append({"inlineData": {"mimeType": params.get("image_mime") or "image/png",
                                          "data": img}})
-        body = {"contents": [{"parts": parts}]}
+        for more, mime in several():
+            parts.append({"inlineData": {"mimeType": mime or "image/png", "data": more}})
+        body ={"contents": [{"parts": parts}]}
         # THE FULL ID, `google/` prefix and all: the bare name answers 503. Measured.
         # `/v1beta` hangs off the API ROOT, not off `/v1` — the other four shapes are `/v1`
         # relative, this one is not. Measured 2026-08-15 with a model id that does not exist, so
