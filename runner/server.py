@@ -17661,8 +17661,18 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     # turn of this product's has run on either, which is where jcode's and jiuwenswarm's Messages
     # clients stand too), so the relay's chat/completions route is the one path and the served model
     # is read off the provider's own answer as it passes.
+    #
+    # tool_index_fill: fx's chat parser refuses a streamed tool-call delta that has no `index`
+    # (InvalidChunk, its gateway/chat_completions_protocol.zig accept_tools), and Google's
+    # OpenAI-compatible surface sends none. MEASURED on 0.45.0-rc.1, the Google column: first turn,
+    # follow-up and switch passed on gemini-4-neon and the artifact turn — the first that calls a
+    # tool — failed after 176 s with "fx ended the run with InvalidChunk" (fx retried the same answer
+    # until it gave up); the same request straight at generativelanguage.googleapis.com streamed
+    # `tool_calls:[{extra_content, function, id, type}]`, no index. vibe's reason, and the same
+    # repair: it only ever ADDS the field OpenAI's streaming shape already defines.
     if auth.api_key:
-        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True)
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True,
+                                                    tool_index_fill=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.

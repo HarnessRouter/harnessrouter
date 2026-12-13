@@ -192,6 +192,20 @@ def test_a_keyed_turn_rides_the_relay_and_the_file_holds_no_secret():
     assert env["FX_AUTO_UPGRADE"] == "0" and env["FX_NO_OPEN_BROWSER"] == "1"
 
 
+def test_the_route_supplies_the_tool_call_index_googles_stream_leaves_out():
+    """fx refuses a streamed tool-call delta with no `index` (InvalidChunk), and Google's
+    OpenAI-compatible surface sends none: MEASURED on 0.45.0-rc.1, every tool-calling turn on the
+    Google column failed that way while its plain turns passed. The relay repairs it on routes that
+    ask (_tool_call_index_line, vibe's measurement); fx's route must be one of them, and a keyed
+    turn's route is read back here rather than the builder's source."""
+    import server as S
+    ws = _ws()
+    _argv, env = _build(ws, auth=Auth(base_url=UP, api_key=KEY))
+    _up, _key, flags = S._HERMES_RELAY["routes"][env["HR_FX_RELAY_KEY"]]
+    assert flags.get("tool_index_fill") is True
+    assert flags.get("chat_cache") is True
+
+
 def test_a_keyless_connection_is_written_as_one_rather_than_with_an_empty_bearer():
     ws = _ws()
     _, env = _build(ws, auth=Auth(base_url=UP, api_key=""))
