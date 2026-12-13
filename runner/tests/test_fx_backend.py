@@ -569,3 +569,18 @@ def test_a_failed_turn_says_nothing_in_the_answers_place():
     assert [e for e in events if e.get("type") == "assistant"] == []
     tail = _result(events)
     assert tail["is_error"] is True and "HTTP 401" in tail["result"]
+
+
+def test_fxs_own_context_notices_never_reach_the_reply():
+    """fx's prompt-assembly notices stay out of what the person reads; a notice about the turn does not.
+
+    CAPTURED on 0.0.20 (0.45.0-rc.2, a loopback stand-in model and the product's built-in skills in
+    $FX_HOME/skills): the result carried `{"topic": "system", "text": "[context] skill descriptions
+    shortened: 3; source=compiled default\\n"}`, and before this the reply of EVERY turn ended in that
+    line as a note. fx raises it as a context notice that its own interface shows only in its most
+    verbose view. The fixture is the earlier capture with that notice added ahead of its own."""
+    events = _replay("a-context-notice-every-turn.json", terminal=True)
+    assert _notices(events) == [
+        'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"']
+    assert not any("[context]" in n or "skill descriptions" in n for n in _notices(events))
+    assert _result(events)["result"] == "M1-gpt-6-sol"

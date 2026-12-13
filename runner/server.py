@@ -17455,10 +17455,22 @@ def _fx_notices(result: dict) -> list[dict]:
     TWENTY-EIGHT of them, the whole retry ladder ("Gateway error · retrying in 1s (try 2)" up to
     "(try 15)"), and that turn also failed with the provider's own sentence as its reason. The
     story of a failed turn is its reason; these are the progress beside it, so a handful is the
-    useful part and the rest is the same line again."""
+    useful part and the rest is the same line again.
+
+    fx's CONTEXT notices are left out, by fx's own rule rather than ours: it raises them while it
+    assembles its prompt (topic "context", visibility "full_only", so its own interface shows them
+    only in its most verbose view), and the text arrives here as `[context] …`. Measured on rc.2
+    of 0.45.0: "[context] skill descriptions shortened: 3; source=compiled default" closed EVERY
+    reply of every turn (the product's built-in skills carry descriptions longer than fx's per-skill
+    budget), which told the person nothing about their task. A notice about the turn itself (a
+    renamed model id, a retry) still reaches them."""
     out, seen = [], set()
     for n in (result.get("notices") or []):
         text = str((n.get("text") if isinstance(n, dict) else n) or "").strip()
+        if isinstance(n, dict) and (n.get("topic") == "context" or n.get("visibility") == "full_only"):
+            continue
+        if text.startswith("[context]"):
+            continue
         if not text or text in seen:
             continue
         seen.add(text)
