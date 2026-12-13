@@ -206,6 +206,8 @@ def test_the_route_supplies_the_tool_call_index_googles_stream_leaves_out():
     assert flags.get("chat_cache") is True
     # and Azure's opening chunk (no choice, no usage) is dropped before fx's parser refuses it
     assert flags.get("choiceless_drop") is True
+    # and an answer that called a tool finishes `tool_calls`, which Google's surface does not say
+    assert flags.get("tool_finish_fix") is True
 
 
 def test_a_keyless_connection_is_written_as_one_rather_than_with_an_empty_bearer():

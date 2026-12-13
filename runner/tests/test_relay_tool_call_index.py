@@ -184,3 +184,43 @@ def test_fxs_own_route_asks_for_both_repairs():
     src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
     fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
     assert "tool_index_fill=True" in fx and "choiceless_drop=True" in fx
+
+
+# Google's two chunks for one tool call, as measured 2026-12-13 straight at
+# generativelanguage.googleapis.com/v1beta/openai (gemini-4-neon, one function tool, streamed).
+GOOGLE_CALL = (b'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":'
+               b'{"thought_signature":"sig"}},"function":{"arguments":"{\\"path\\":\\"hello.txt\\",\\"content\\":'
+               b'\\"HELLO\\"}","name":"write_file"},"id":"call_1","type":"function"}]},"index":0}],"created":1,'
+               b'"id":"g1","model":"gemini-4-neon","object":"chat.completion.chunk","usage":{"completion_tokens":27,'
+               b'"prompt_tokens":111,"total_tokens":190}}')
+GOOGLE_STOP = (b'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],"created":1,'
+               b'"id":"g1","model":"gemini-4-neon","object":"chat.completion.chunk","usage":{"completion_tokens":27,'
+               b'"prompt_tokens":111,"total_tokens":190}}')
+PLAIN_STOP = (b'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],'
+              b'"id":"g2","model":"gemini-4-neon","object":"chat.completion.chunk"}')
+
+
+def _finish(line: bytes) -> str:
+    return json.loads(line[5:])["choices"][0]["finish_reason"]
+
+
+def test_a_stop_after_a_streamed_tool_call_finishes_as_tool_calls():
+    flags, state = {"tool_index_fill": True, "tool_finish_fix": True}, {}
+    first = _rewrite_stream_line(GOOGLE_CALL, flags, state)
+    assert _calls(first)[0]["index"] == 0
+    assert _finish(_rewrite_stream_line(GOOGLE_STOP, flags, state)) == "tool_calls"
+
+
+def test_a_plain_answers_stop_and_routes_that_did_not_ask_are_untouched():
+    assert _rewrite_stream_line(PLAIN_STOP, {"tool_finish_fix": True}, {}) == PLAIN_STOP
+    state = {}
+    _rewrite_stream_line(GOOGLE_CALL, {"tool_index_fill": True}, state)
+    assert _finish(_rewrite_stream_line(GOOGLE_STOP, {"tool_index_fill": True}, state)) == "stop"
+
+
+def test_the_finish_repair_forwards_the_rewrite_and_fx_asks_for_it():
+    from server import _rewrites_stream_lines
+    assert _rewrites_stream_lines({"tool_finish_fix": True}) is True
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_finish_fix=True" in fx

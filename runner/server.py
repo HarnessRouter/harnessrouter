@@ -9092,6 +9092,49 @@ def _tool_call_index_line(line: bytes, state: dict) -> bytes:
     return b"data: " + json.dumps(obj, separators=(",", ":")).encode()
 
 
+def _tool_finish_reason_line(line: bytes, state: dict) -> bytes:
+    """One SSE line whose `stop` finish follows a streamed tool call, finishing as `tool_calls`.
+
+    Google's OpenAI-compatible surface ends an answer that called a tool with `finish_reason:
+    "stop"`. MEASURED 2026-12-13 straight at generativelanguage.googleapis.com/v1beta/openai,
+    gemini-4-neon with one function tool: the call arrives in one chunk (no index, see
+    _tool_call_index_line) and the next chunk is `{"delta": {"role": "assistant"}, "finish_reason":
+    "stop"}`. OpenAI's shape says `tool_calls` there, and fx 0.0.20's chat parser holds a stream to
+    it: an answer with tool calls must finish `tool_calls`, one without must not
+    (InconsistentFinishReason, its chat_completions_protocol.zig). On 0.45.0-rc.5, with the index
+    already supplied, the Google column's artifact turn failed exactly so after 183 s while every
+    plain turn passed. Only a `stop` on a choice that carried a tool call in this stream changes;
+    a plain answer's `stop` and every other reason go as they came."""
+    raw = line.strip()
+    if not raw.startswith(b"data:") or (b'"tool_calls"' not in raw and b'"finish_reason"' not in raw):
+        return line
+    payload = raw[5:].strip()
+    if not payload.startswith(b"{"):
+        return line
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        return line
+    choices = obj.get("choices") if isinstance(obj, dict) else None
+    if not isinstance(choices, list):
+        return line
+    called = state.setdefault("tool_called", set())
+    changed = False
+    for ch in choices:
+        if not isinstance(ch, dict):
+            continue
+        key = str(ch.get("index", 0))
+        delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else {}
+        if isinstance(delta.get("tool_calls"), list) and delta["tool_calls"]:
+            called.add(key)
+        if ch.get("finish_reason") == "stop" and key in called:
+            ch["finish_reason"] = "tool_calls"
+            changed = True
+    if not changed:
+        return line
+    return b"data: " + json.dumps(obj, separators=(",", ":")).encode()
+
+
 def _choiceless_chunk_line(line: bytes) -> bytes:
     """One SSE line, dropped when it carries no choice and no usage: nothing in it is for a client.
 
@@ -9131,7 +9174,7 @@ def _rewrites_stream_lines(flags: dict) -> bool:
     means a route that rewrites lines never holds back a final line without a newline unsent."""
     return bool(flags.get("usage_no_nulls") or flags.get("plain_stream") or flags.get("tool_index_fill")
                 or flags.get("split_finish_content") or flags.get("tool_call_deltas_no_empty")
-                or flags.get("choiceless_drop"))
+                or flags.get("choiceless_drop") or flags.get("tool_finish_fix"))
 
 
 def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
@@ -9141,6 +9184,8 @@ def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
         line = _usage_without_nulls(line)
     if flags.get("tool_index_fill"):
         line = _tool_call_index_line(line, state)
+    if flags.get("tool_finish_fix"):
+        line = _tool_finish_reason_line(line, state)
     if flags.get("plain_stream"):
         line = _plain_trailer_line(line, state)
     if flags.get("tool_call_deltas_no_empty"):
@@ -9276,7 +9321,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         tool_index_fill: bool = False, turn_reasoning_only: bool = False,
                         split_finish_content: bool = False, chat_cache: bool = False,
                         tool_call_deltas_no_empty: bool = False, model_as: str = "",
-                        choiceless_drop: bool = False) -> tuple[str, str]:
+                        choiceless_drop: bool = False, tool_finish_fix: bool = False) -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9304,6 +9349,8 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime).
     `choiceless_drop` drops a streamed chunk that carries no choice and no usage (Azure's opening
     prompt_filter_results), for a client that refuses one before the answer (_choiceless_chunk_line; fx).
+    `tool_finish_fix` finishes as `tool_calls` an answer that called a tool and arrived finishing `stop`
+    (Google's OpenAI-compatible surface), for a client that holds the two to agree (_tool_finish_reason_line; fx).
     `model_as` sends every chat/completions and Messages request on this route as that model,
     whatever the client named, for a client whose stored conversation is bound to the model it
     started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
@@ -9327,7 +9374,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "tool_index_fill": bool(tool_index_fill), "turn_reasoning_only": bool(turn_reasoning_only),
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
-                 "choiceless_drop": bool(choiceless_drop),
+                 "choiceless_drop": bool(choiceless_drop), "tool_finish_fix": bool(tool_finish_fix),
                  **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
@@ -17710,9 +17757,15 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     # usage; measured straight at the resource). On 0.45.0-rc.1 every Azure turn failed that way, the
     # first included, after 157 s. The chunk is dropped; a choiceless usage trailer is kept
     # (_choiceless_chunk_line).
+    #
+    # tool_finish_fix: and an answer that called a tool must finish `tool_calls`, which Google's
+    # surface does not do (it says `stop`); with the index supplied, rc.5's Google artifact turn
+    # failed on that instead ("InconsistentFinishReason", 183 s). The relay finishes such an answer
+    # as OpenAI's shape says (_tool_finish_reason_line); a plain answer's `stop` is untouched.
     if auth.api_key:
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True,
-                                                    tool_index_fill=True, choiceless_drop=True)
+                                                    tool_index_fill=True, choiceless_drop=True,
+                                                    tool_finish_fix=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.
