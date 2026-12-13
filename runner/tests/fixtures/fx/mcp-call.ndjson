@@ -1,0 +1,6 @@
+{"type":"turn_start","session_id":"aDOlhIU2oZOt","model":"probe-model","provider":"hrrelay"}
+{"type":"tool_start","call_id":"call_0","name":"toolbox","target":"fxprobe"}
+{"type":"tool_end","call_id":"call_0","name":"toolbox","status":"completed"}
+{"type":"tool_start","call_id":"call_1","name":"mcp_fxprobe_probe_echo","target":""}
+{"type":"tool_end","call_id":"call_1","name":"mcp_fxprobe_probe_echo","status":"completed"}
+{"type":"result","output":"FX-PROBE-OK","final_output":"FX-PROBE-OK","exit_code":0,"model":"probe-model","resolved_provider":null,"session_id":"aDOlhIU2oZOt","steps":2,"tool_calls":[{"name":"toolbox","status":"success"},{"name":"mcp_fxprobe_probe_echo","status":"success"}],"usage":{"input_tokens":3003,"output_tokens":33,"cache_read_tokens":15},"notices":[]}

@@ -784,6 +784,10 @@ _SESSION_PRESENT = {
     # conversation could not be restored" at the top of every reply after the first. Its store is
     # asked here, the same lookup _build_zcode makes.
     "zcode": _zcode_session_present,
+    # fx: _build_fx asks fx's own store ($FX_HOME/sessions/v2/<id>/log.jsonl) and passes --resume
+    # only on a hit, so the id in argv IS that lookup's conclusion — and it has to be, because an
+    # id fx does not hold ends the run before the first model call rather than starting fresh.
+    "fx": _argv_session_present,
     # realtime: the session is one file in the workspace, which the driver replays to a new
     # connection every turn; a turn that names a session whose file is gone starts from nothing.
     "realtime": realtime_backend.session_present,
@@ -1225,6 +1229,18 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       # exclusions are these two files and not the directory (nanobot's shape).
                       "./.harness/home/.zcode/v2/provider_config.json",
                       "./.harness/home/.zcode/cli/config.json",
+                      # fx under $FX_HOME (.harness/home/.fx). mcp.json is written every turn and
+                      # carries each remote server's headers as the harness declared them, which
+                      # commonly hold a token — the server's BEARER does not travel in it (fx
+                      # refuses a literal Authorization header, so it rides the environment and the
+                      # file names the variable), but a person's own header can. settings.json is
+                      # rewritten every turn too (the relay's port is fresh on every runner start)
+                      # and backups/ is fx's copy of it per write, which would otherwise add one
+                      # file to the checkpoint per turn forever. sessions/ is what --resume reads
+                      # and MUST travel, so these are three paths and not the directory.
+                      "./.harness/home/.fx/mcp.json",
+                      "./.harness/home/.fx/settings.json",
+                      "./.harness/home/.fx/backups",
                       # Dependency/scratch dirs (any depth): re-creatable by the agent, and they
                       # dominate checkpoint size — a node project checkpointed 200MB+ and paid
                       # that again on every hydrate. The agent reinstalls when it needs them.
@@ -2032,6 +2048,18 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         # ones this turn gets, which _jiuwenswarm_skills reads back from this directory.
         rootrels = [".harness/jiuwenswarm/agent/workspace/skills"]
         entryroot = ".harness/jiuwenswarm/agent/workspace/skills"
+    elif backend == "fx":
+        # $FX_HOME/skills/<name>/SKILL.md — one of fx's own user-level skill roots, with $FX_HOME
+        # under .harness/ so the bundle is not handed back as a produced file. fx's workspace roots
+        # (<ws>/.fx/skills, <ws>/.claude/skills, <ws>/.agents/skills) all work and all sit in the
+        # directory the person collects, which is why the user root is the one used. MEASURED on
+        # 0.0.20 in this exact layout (cwd the workspace, $HOME its .harness/home, $FX_HOME the
+        # .fx below that): a skill written here is listed in the turn's system prompt under
+        # `<toolbox>` by NAME AND DESCRIPTION ONLY, with the body nowhere in the request — fx
+        # defers it behind its `toolbox` tool, so the agent reads the instructions with
+        # `toolbox open <name>` rather than having them in context.
+        rootrels = [".harness/home/.fx/skills"]
+        entryroot = ".harness/home/.fx/skills"
     elif backend == "dcode":
         # $HOME/.deepagents/agent/skills/<name>/SKILL.md — the user-level skills directory of its
         # default agent profile (get_user_skills_dir), with $HOME redirected to .harness/home. Not
@@ -2297,6 +2325,12 @@ _BRIDGED_TRANSPORTS = {"codex": ("sse",), "dsh": ("sse",), "goose": ("sse",), "g
                        # the product's own servers are streamable HTTP, which it speaks, and an SSE
                        # server a harness declares has no client there at all.
                        "vibe": ("sse",),
+                       # fx answers a `type: "sse"` entry with `status: "not_supported"` (measured
+                       # on 0.0.20: `fx mcp list --json` says exactly that, `fx doctor mcp` adds
+                       # "ssesrv uses a transport fx does not support", and the server simply has no
+                       # tools in the turn). Its own streamable-HTTP client is fine, loopback
+                       # included, so only SSE is bridged.
+                       "fx": ("sse",),
                        # docker-agent's remote toolset takes transport_type "streamable" or "sse",
                        # and the product's own servers are streamable; an SSE one is bridged for
                        # the same reason as the others until that path is measured.
@@ -2614,7 +2648,20 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
                                    # carried the CURRENT file as well as the first turn's copy in
                                    # its replayed history — so it is not in the continued-instructions
                                    # table below.
-                                   "zcode")
+                                   "zcode",
+                                   # fx's project-instruction loader reads AGENTS.md from the start
+                                   # directory (and its parents, and $FX_HOME/AGENTS.md beside
+                                   # them). MEASURED on 0.0.20 against a recording stand-in, in
+                                   # BOTH layouts, because the first probe looked like a trap and
+                                   # was not: fx also writes a `<project-rules-omitted from="."
+                                   # reason="workspace is not below home" />` note, which is about
+                                   # the walk UP from the workspace and not about the workspace's
+                                   # own file — the sentinel in this file arrived in the system
+                                   # prompt inside `<project-rules from="AGENTS.md">` whether or
+                                   # not the session directory sat under $HOME, and it is read
+                                   # again on every request, so a resumed turn gets the current
+                                   # file and needs no changed-instructions note.
+                                   "fx")
         # jiuwenswarm reads its own name from the project root: PROJECT_MEMORY_FILES is
         # ("JIUWENSWARM.md", ".jiuwen/JIUWENSWARM.md"), and CLAUDE.md appears only in a rail's
         # DESCRIPTION, not in that tuple. Measured from a turn's own request bytes: a token written
@@ -17115,6 +17162,516 @@ def _build_jiuwenswarm(provider: str, auth: Auth, model: str, prompt: str, cwd: 
             pass
     return [JIUWENSWARM_BIN, "--run-json", str(doc)]
 
+
+# ── fx (vercel-labs/fx) ───────────────────────────────────────────────────────────────────────
+# A native coding agent (Zig, Apache-2.0) whose headless surface is `fx ask`. Everything in this
+# section was MEASURED against the pinned 0.0.20 binary with a recording OpenAI-compatible
+# stand-in in front of it — no provider key is needed for any of it — and each measurement is
+# written at the code it justifies.
+#
+# `fx ask --stream-events` writes JSON Lines on stdout: `turn_start`, `tool_start`, `tool_end`,
+# and one terminal `result` object carrying exactly the fields `--json` prints. The assistant's
+# text arrives ONLY in that terminal object (`final_output`), so there is nothing to stream as it
+# is written and _fx_to_claude emits the answer at the end; the tool rows stream as they happen.
+FX_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
+FX_BIN = os.environ.get("HR_FX_BIN", "/data/agent-tools/bin/fx")
+FX_DEFAULT_MODEL = os.environ.get("FX_DEFAULT_MODEL", "claude-sonnet-5.5")   # the gateway's _CHAT_BASE_DEFAULT; never gpt-5.4
+
+# Everything fx keeps lives under $FX_HOME, which is set explicitly on every turn rather than left
+# to default to $HOME/.fx: $HOME is already this session's .harness/home (turn()), so both spellings
+# land in the same place today, and naming it means a change to either cannot move the store in
+# silence. Inside it: settings.json (the connection), mcp.json (the servers), skills/ (the harness's
+# bundles) and sessions/v2/<id>/ (the conversation --resume reads).
+_FX_HOME_REL = pathlib.Path(".harness", "home", ".fx")
+# The connection name written into settings.json. fx reserves `gateway`, `google`, `codex` and
+# `grok`, and a name must start with a letter, then letters, digits, `_` or `-`.
+_FX_CONN = "harnessrouter"
+# The env variable settings.json names as the connection's bearer source (`auth.env`). The token
+# goes in the ENVIRONMENT and the file carries only this NAME, which is two things at once: the
+# relay's taps find a turn's route by the placeholder bearer among its env VALUES
+# (_relay_served_model, _relay_usage), so a credential that lived only in a config file would leave
+# the served-model rule unevaluable; and settings.json then holds no secret at all.
+_FX_KEY_ENV = "HR_FX_RELAY_KEY"
+# The prefix for the env variable each remote MCP server's bearer rides in (see _fx_mcp_config:
+# fx REFUSES a literal Authorization header and skips the whole server).
+_FX_MCP_TOKEN_ENV = "HR_FX_MCP_TOKEN_"
+
+# Every tool fx 0.0.20 offers a turn, CAPTURED from the request a recording stand-in received
+# rather than asked of the agent — a model's account of its own tools is a hypothesis, the request
+# is a fact. Eleven function declarations, on a custom OpenAI-compatible connection with nothing
+# switched off.
+#
+# Three tools fx documents are deliberately NOT here, each for a measured reason:
+#   * `web_search` is not declared on a custom connection at all (it is the gateway provider's own
+#     search), so offering it would be a switch for a tool the agent never has;
+#   * `install_skill` and `vision` are reachable only THROUGH `toolbox`, which is why `toolbox` is
+#     in this list: it is the one door to skills, MCP servers and the deferred tools, and a person
+#     switching it off is switching all of them off.
+ALL_FX_TOOLS = {"read_file", "glob_files", "grep_files", "edit_file", "write_file", "shell",
+                "subagent", "toolbox", "ask_user_question", "web_fetch", "read_tool_result"}
+
+# `ask_user_question` is OFFERED rather than withheld, which is the opposite of what this file does
+# for jiuwenswarm's `ask_user` and Z Code's `AskUserQuestion`, and the reason is a measurement
+# rather than a preference: fx refuses it by itself on a noninteractive run — the call returns
+# "(ask_user_question is only available in the interactive shell; ask the user freeform instead)"
+# and the turn carries on — and withholding a tool here costs the permission reviewer on EVERY
+# shell call of EVERY turn (see _fx_permission below). Paying that to replace fx's own refusal with
+# ours would be a worse turn for the person, so the tool stays and the refusal is fx's.
+
+
+def _fx_home(cwd: str) -> pathlib.Path:
+    return pathlib.Path(cwd) / _FX_HOME_REL
+
+
+def _fx_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
+    """Whether fx's own store holds this conversation — a path lookup, not a search.
+
+    fx keys a session by its id: $FX_HOME/sessions/v2/<id>/log.jsonl. Asking the store matters here
+    because a `--resume` on an id fx does not have does NOT fall back to a new conversation — it
+    ends the run before the first model call (`exit_code: 1`, `error: "SessionNotFound"`, measured
+    on 0.0.20) — so _build_fx passes --resume only on a hit and _resume_lost says so on a miss."""
+    p = _safe_join(cwd, str(_FX_HOME_REL / "sessions" / "v2" / (session_id or "")) + "/log.jsonl")
+    return bool(session_id) and p is not None and p.is_file()
+
+
+def _fx_permission(denied: list[str]) -> tuple[str, dict]:
+    """The permission mode and rules for a turn that withholds `denied`, and the measurement behind
+    choosing between fx's two modes. Returns (permission_mode, rules).
+
+    fx has exactly two doors to a tool the person switched off, and they are mutually exclusive:
+
+      * `--full-access` turns fx's permission checks OFF. Measured on 0.0.20: with
+        `permission: {"shell": "deny"}` in settings.json and `--full-access` on the command line,
+        `shell` was declared to the model and the command RAN. So on this door a person's switch
+        does nothing, which is UHP 4.3's overstatement — the console would report a tool as off
+        while it is callable.
+      * `permission_mode: "auto"` honours the rules. Measured the same way: `{"shell": "deny"}`
+        removed `shell` from the declared tool list entirely (11 tools became 10), and a deny on a
+        tool fx still declares (`web_fetch`) refused the call at the gate instead —
+        `{"error":{"type":"tool_permission_denied","reason":"policy_denied","denied":true}}` back
+        to the model, nothing run. Either shape is a real withhold, which is what `hard` claims.
+
+    `auto` costs something real, and it is not small: in that mode EVERY `shell` call is sent to a
+    separate safety-review model request first. Measured four ways — with no rules, with
+    `{"*": "allow"}`, with `{"bash": "allow"}` and with `{"echo *": "allow"}` — and on commands as
+    plain as `echo RAN > ran.txt`: the reviewer ran every time, so an allow rule does not buy past
+    it. A turn therefore pays one extra provider request per shell call, and a reviewer that does
+    not answer with its own tool call HOLDS the action ("Review unavailable", nothing runs).
+
+    So the mode is chosen per turn by whether the person asked for anything to be withheld:
+    nothing switched off keeps `--full-access` and the reviewer never runs; a switch brings `auto`
+    and the rules it needs to mean anything. Two paths, each measured, and the cost falls only on
+    the turns that asked for it.
+
+    fx names a THIRD mode, `ask`, and it is not a door a machine run can use: measured on 0.0.20,
+    a turn in `ask` mode whose model called the shell ended at that call — "permission required for
+    tool execution in noninteractive mode", `reason=noninteractive_permission_prompt_unavailable`,
+    a `tool_end` of `status: "denied"` with `error: "NonInteractivePermissionRequired"`, and the
+    run itself `exit_code: 1` with nothing written and no answer. Nobody is attached to approve it,
+    so it would turn every withheld-tool turn into a failed one. Nor is there a door at the
+    declaration level: an agent PROFILE's `tools` list ("*", "!shell") is one, but `fx ask` has no
+    --profile ("unknown flag --profile" on 0.0.20) and FX_AGENT, which looks like its env form,
+    changed the declared list not at all."""
+    if not denied:
+        return "full-access", {}
+    return "auto", {t: "deny" for t in sorted(denied)}
+
+
+def _fx_settings(cwd: str, base_url: str, api_key: str, model: str, denied: list[str],
+                 max_turns: int | None) -> tuple[pathlib.Path, str]:
+    """Write $FX_HOME/settings.json for this turn; → (its path, the permission mode written).
+
+    The connection is a `openai-chat-completions` provider pointed at the relay. Two things about
+    the base_url that fx's own validator decides: it appends `/chat/completions` to it (so the
+    relay's `/v1` base is handed over as given), and it requires HTTPS EXCEPT for loopback —
+    `localhost`, `127.0.0.1` and `[::1]` — which is exactly where the relay lives.
+
+    Rewritten on every turn: the relay's port is fresh on every runner start, so a settings file
+    kept from a previous deploy would point this turn at a port nobody is listening on.
+
+    Every key written here is one fx 0.0.20 knows — checked by reading the file back with
+    `fx config list --show-origin`, which listed provider, providers.<name>.*, models.<name>,
+    permission_mode, permission.<tool>, auto_upgrade and max_agent_steps, each with this file as
+    its origin. A key fx does NOT know is a warning and not a refusal (`unknown setting …` from
+    `fx doctor config`, and the turn still ran), so a name that drifts in a later release would be
+    silent in a turn: that is what docker/entrypoint.sh's install guard is for, and why the pin is
+    re-measured rather than bumped."""
+    home = _fx_home(cwd)
+    home.mkdir(parents=True, exist_ok=True)
+    mode, rules = _fx_permission(denied)
+    conn: dict = {"protocol": "openai-chat-completions", "base_url": base_url.rstrip("/"),
+                  "auth": ({"type": "bearer", "env": _FX_KEY_ENV} if api_key else {"type": "none"})}
+    doc: dict = {"provider": _FX_CONN, "providers": {_FX_CONN: conn},
+                 "models": {_FX_CONN: model}, "permission_mode": mode,
+                 # fx checks for a new release in the background and `fx upgrade` installs it, so
+                 # the pin in docker/entrypoint.sh is only a pin while this is off: a self-updating
+                 # launcher has replaced a binary under this product's measurements before.
+                 # FX_AUTO_UPGRADE=0 in the turn's environment says the same thing; both are set so
+                 # neither alone is load-bearing.
+                 "auto_upgrade": False}
+    if rules:
+        doc["permission"] = rules
+    if max_turns:
+        # fx's own per-run ceiling on model steps, so a model that will not stop ends at the
+        # harness's budget rather than at the runner's wall clock. The key is fx's own, and it is
+        # read: with `max_agent_steps: 3` in this file, `fx doctor config --json` reports
+        # `agent_step_limit: 3` and `resolved … agent_step_limit=3`, and `fx config list
+        # --show-origin` names the file it came from (measured on 0.0.20).
+        doc["max_agent_steps"] = int(max_turns)
+    path = home / "settings.json"
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return path, mode
+
+
+def _fx_mcp_config(cwd: str, servers: list[dict] | None, env: dict) -> list[str]:
+    """Write $FX_HOME/mcp.json for this turn's MCP servers; → the names actually written.
+
+    Two things fx refuses, both measured on 0.0.20 and both SILENT in a turn (the server is simply
+    not there, and only `fx mcp list` / `fx doctor mcp` say why):
+
+      * **A literal Authorization header skips the WHOLE server.** `fx mcp list --json` returned
+        `{"servers":[]}` and a note — "fx won't send its Authorization header; put the token in
+        bearer_token_env, or sign in with login" — for a server written the way every other writer
+        here writes one. _mcp_headers puts the bearer the gateway resolved for the harness in
+        `Authorization`, so written straight through, every authenticated remote server a person
+        declares would be dropped on this base, this product's own `plugs` browser server first.
+        The bearer therefore goes into the ENVIRONMENT and the file names the variable
+        (`bearer_token_env`); the other headers are written as they are. Verified the other way
+        round too: with the token moved, the same loopback server came back `lo ready · 1 tool`,
+        `authentication: ok`, and the stand-in server's log shows the request arriving WITH the
+        header, so nothing is lost by the move.
+      * **A plain-http url is accepted only for loopback.** `http://example.invalid/mcp` was
+        skipped with "fx uses plain http only for localhost, 127.0.0.1 and [::1]; use https", and
+        `http://127.0.0.1:...` was not — which is why fx is NOT in _BRIDGE_LOOPBACK_BACKENDS: the
+        loopback server this product injects (the browser plugs) is reached by fx's own client.
+
+    SSE never reaches here: fx answers a `type: "sse"` entry with `status: "not_supported"` and the
+    server has no tools, so _BRIDGED_TRANSPORTS turns an SSE server into a stdio launcher before
+    this function sees it, and what arrives is http or a command.
+
+    A stdio server is given its environment explicitly because fx passes only HOME, LOGNAME, PATH,
+    SHELL, TERM and USER down to one."""
+    home = _fx_home(cwd)
+    entries: dict = {}
+    for s in servers or []:
+        s = s or {}
+        name = _mcp_name(s.get("name") or s.get("id") or "mcp")
+        url, command = s.get("url"), s.get("command")
+        if url:
+            entry: dict = {"type": "http", "url": str(url)}
+            hdrs = dict(_mcp_headers(s))
+            bearer = hdrs.pop("Authorization", "")
+            if bearer:
+                var = _FX_MCP_TOKEN_ENV + re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
+                env[var] = bearer[7:] if bearer.lower().startswith("bearer ") else bearer
+                entry["bearer_token_env"] = var
+            if hdrs:
+                entry["headers"] = hdrs
+        elif command:
+            entry = {"type": "stdio", "command": [str(command), *[str(a) for a in (s.get("args") or [])]]}
+            if isinstance(s.get("env"), dict):
+                entry["env"] = {str(k): str(v) for k, v in s["env"].items() if k and v is not None}
+        else:
+            continue
+        entries[name] = entry
+    path = home / "mcp.json"
+    home.mkdir(parents=True, exist_ok=True)
+    if not entries:
+        # Left behind from an earlier turn, a server the harness no longer declares would still be
+        # loaded: the file is removed rather than left as it was.
+        path.unlink(missing_ok=True)
+        return []
+    path.write_text(json.dumps({"mcpServers": entries}, indent=2), encoding="utf-8")
+    return sorted(entries)
+
+
+def _fx_tool_input(name: str, target: str) -> dict:
+    """A streamed call's arguments, as far as `tool_start` carries them.
+
+    fx's stream gives a call its name and ONE string, `target`. What that string holds was observed
+    on the wire for four of the eleven — the command for `shell`, the path for `write_file`, the url
+    for `web_fetch` and the name opened for `toolbox` — and the KEY each is written under is taken
+    from that tool's own declared parameter schema, captured from the request rather than guessed:
+    `path` for the three file tools, `pattern` for `glob_files` and `grep_files`, `url`, `open`,
+    `command`, `agent`. A tool with no entry gets `target`, which is the truth about what is known
+    rather than a guess at the rest of the arguments; the stream carries none of the others
+    (`old_string`, `content`, a subagent's `message`), so a row names the call and its subject and
+    claims nothing more."""
+    if not target:
+        return {}
+    key = {"shell": "command", "read_file": "path", "write_file": "path", "edit_file": "path",
+           "glob_files": "pattern", "grep_files": "pattern", "web_fetch": "url",
+           "toolbox": "open", "subagent": "agent"}.get(name)
+    return {key or "target": target}
+
+
+def _fx_unstreamed_calls(state: dict, result: dict) -> list[dict]:
+    """Tool rows for calls the TERMINAL RESULT reports and the event stream never carried.
+
+    The two surfaces do not agree, and the one that disagrees is the stream. MEASURED on 0.0.20:
+    `ask_user_question` is answered by fx itself on a noninteractive run — the model is told
+    "(ask_user_question is only available in the interactive shell; ask the user freeform
+    instead)" — and no `tool_start` or `tool_end` is written for it, while `result.tool_calls`
+    lists it with `status: "success"`. A record built from the stream alone would say the agent
+    called nothing on a turn where it called that, and the dimension that reads a turn's tool list
+    to decide whether a withheld tool stayed unused would be reading an incomplete list.
+
+    Matched by NAME and COUNT rather than by id, because `result.tool_calls` carries no call id.
+    A denied call is in both surfaces (the stream says `denied`, the result says
+    `status: "error"`), so it matches here and is not added twice."""
+    streamed = dict(state.get("_fx_streamed") or {})
+    out: list[dict] = []
+    for i, call in enumerate(result.get("tool_calls") or []):
+        if not isinstance(call, dict):
+            continue
+        name = str(call.get("name") or "tool")
+        if streamed.get(name):
+            streamed[name] -= 1
+            continue
+        status = str(call.get("status") or "")
+        out += [{"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": f"fx-result-{i}", "name": name, "input": {}}]}},
+                {"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": f"fx-result-{i}",
+                     "is_error": status not in ("success", ""),
+                     "content": status or "reported by fx after the stream ended"}]}}]
+    return out
+
+
+_FX_NOTICE_MAX = 5
+
+
+def _fx_notices(result: dict) -> list[dict]:
+    """fx's own `notices` as events the gateway renders, de-duplicated and capped.
+
+    The cap is a measurement, not taste: one turn against a stand-in answering 503 came back with
+    TWENTY-EIGHT of them, the whole retry ladder ("Gateway error · retrying in 1s (try 2)" up to
+    "(try 15)"), and that turn also failed with the provider's own sentence as its reason. The
+    story of a failed turn is its reason; these are the progress beside it, so a handful is the
+    useful part and the rest is the same line again."""
+    out, seen = [], set()
+    for n in (result.get("notices") or []):
+        text = str((n.get("text") if isinstance(n, dict) else n) or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        out.append({"type": "system", "subtype": "notice", "text": text[:500]})
+        if len(out) >= _FX_NOTICE_MAX:
+            break
+    return out
+
+
+def _fx_usage(result: dict) -> dict:
+    """The turn's token usage, read off the terminal result.
+
+    fx ALREADY sums a turn's requests: a two-request turn reported input_tokens 2468 against two
+    requests of 1234 each (measured), so nothing is accumulated here. `input_tokens` is the
+    provider's gross prompt count with the cache as a subset of it — the stand-in returned
+    prompt_tokens 1234 with cached_tokens 7 and fx passed both through unchanged — which is the
+    shape _norm_token_usage nets. Subagent usage is excluded by fx's own documentation and is not
+    added back: `subagents` carries it per subagent, and counting it here would double what the
+    main agent already reported for the requests it made."""
+    u = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    # The names are _norm_token_usage's own: it picks a write count from cache_write_tokens,
+    # cacheWriteTokens, cache_creation_input_tokens or cacheWriteInputTokens and from nothing else,
+    # so handing it fx's field under any other spelling would zero that category in silence.
+    return _norm_token_usage({"input_tokens": u.get("input_tokens"),
+                              "output_tokens": u.get("output_tokens"),
+                              "cache_read_tokens": u.get("cache_read_tokens"),
+                              "cache_write_tokens": u.get("cache_write_tokens")})
+
+
+def _fx_failure(result: dict) -> str:
+    """Why this turn failed, in fx's own words where it has them, or "" when it did not fail.
+
+    fx says it three different ways and all three are measured on 0.0.20:
+      * a provider refusal puts the sentence in `output` and leaves `final_output` empty — HTTP 401
+        came back as "configured provider authentication failed · HTTP 401" with an
+        `auth_failure` object beside it, and a 503 as "API request failed · HTTP 503 ·
+        upstream_error: <the provider's text>" with `recovery: {"state":"failed","attempt":15}`;
+      * a run that cannot start names a code and says nothing else — `--resume` on an id the store
+        does not hold is `exit_code: 1`, `error: "SessionNotFound"`, `output: ""`;
+      * and `exit_code` is in the JSON as well as on the process, so a result object is enough.
+    `output` is used as given and nothing is wrapped around it: the gateway's own
+    _turn_failure_message already prefixes the sentence a driver hands up."""
+    if int(result.get("exit_code") or 0) == 0 and not result.get("error") and not result.get("auth_failure"):
+        return ""
+    said = str(result.get("output") or "").strip()
+    if said:
+        return said[:1000]
+    code = str(result.get("error") or "")
+    rec = result.get("recovery") if isinstance(result.get("recovery"), dict) else {}
+    if code:
+        return f"fx ended the run with {code}"
+    if rec.get("state"):
+        return f"fx ended the run without recovering ({rec.get('cause') or rec['state']})"
+    return "fx ended the run with a nonzero exit and no reason"
+
+
+def _fx_to_claude(obj: dict, state: dict) -> list[dict]:
+    """Map ONE `fx ask --stream-events` line to zero+ canonical claude stream-json events.
+
+    A call is HELD from `tool_start` until its `tool_end`, which is not about argument streaming
+    (fx sends a call whole) but about what the outcome means: a call fx DENIED never ran, and
+    recording it as a tool call would make this base's tool list mean something different from
+    every other base's — the custom-harness dimension reads exactly that list to decide whether a
+    withheld tool stayed unused. A denied call becomes the `system/notice` the gateway renders, so
+    the person whose switch stopped the agent is told, and the turn's tool list still means "what
+    ran". vibe, vtcode and jiuwenswarm are the other members of that class.
+
+    `status` is one of three, measured: `completed`, `failed` (it ran and the tool reported an
+    error) and `denied`. Two different things arrive as `denied` and they are told apart by the
+    error text fx writes beside it, which is the only thing the stream carries: "Denied: …" is the
+    policy refusing a tool the harness switched off, and "Review unavailable: …" is `auto` mode's
+    safety reviewer failing to answer, which is not the person's switch and must not be reported
+    as one."""
+    t = str(obj.get("type") or "")
+    if t == "turn_start":
+        sid = str(obj.get("session_id") or "")
+        state["_fx_sid"] = sid
+        return [{"type": "system", "subtype": "init", "session_id": sid,
+                 "model": str(obj.get("model") or state.get("model") or "")}]
+    if t == "tool_start":
+        name = str(obj.get("name") or "tool")
+        state.setdefault("_fx_calls", {})[str(obj.get("call_id") or "")] = {
+            "name": name, "target": str(obj.get("target") or "")}
+        streamed = state.setdefault("_fx_streamed", {})
+        streamed[name] = streamed.get(name, 0) + 1
+        return []
+    if t == "tool_end":
+        cid = str(obj.get("call_id") or "")
+        held = (state.get("_fx_calls") or {}).pop(cid, None) or {"name": str(obj.get("name") or "tool"),
+                                                                 "target": ""}
+        name = str(obj.get("name") or held["name"])
+        status = str(obj.get("status") or "")
+        err = str(obj.get("error") or "")
+        if status == "denied":
+            if err.startswith("Review unavailable"):
+                text = (f"fx held the {name} call: its safety reviewer did not return a decision, "
+                        f"so the action did not run")
+            elif "NonInteractivePermission" in err or "noninteractive" in err.lower():
+                # fx's third permission mode (`ask`) reaching for a person this run has none of.
+                # The runner never writes that mode, so this is a release that changed its own
+                # default rather than anything the person switched: measured on 0.0.20, the turn
+                # also ends `exit_code: 1` with `error: "NonInteractivePermissionRequired"`, which
+                # _fx_failure reports as the turn's reason. Saying "switched off" here would blame
+                # the person's harness for a run that asked a terminal nobody is at.
+                text = (f"fx stopped at the {name} call to ask a person for permission, which a "
+                        f"machine run has nobody to give")
+            else:
+                text = f"{name} was not run: this harness has it switched off"
+            return [{"type": "system", "subtype": "notice", "text": text}]
+        return [{"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": cid or "tool", "name": name,
+                     "input": _fx_tool_input(name, held["target"])}]}},
+                {"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": cid or "tool",
+                     "is_error": status != "completed",
+                     # fx's stream reports a call's OUTCOME and not its output: the output goes to
+                     # stderr as progress and into the session's own blobs, which `read_tool_result`
+                     # reads back. So the row carries what fx said about the call and nothing it
+                     # does not know.
+                     "content": (err or status or "completed")[:8000]}]}}]
+    if t == "result":
+        state["_fx_result"] = obj
+        return []
+    # turn_end and anything a later release adds: the fields this product reads are all in the
+    # terminal `result` object, so an unknown line is progress and is dropped rather than guessed at.
+    return []
+
+
+def _fx_eof(state: dict, rc: int) -> list[dict]:
+    """The turn's verdict, from the terminal `result` object — or from its absence.
+
+    A run with no result object at all is a run that was killed (the turn's cap, a cancel) or that
+    died before it began, and it has no answer and no reason of its own; the runner's own stderr
+    tail is what explains those, as it does for every other base here."""
+    result = state.get("_fx_result") if isinstance(state.get("_fx_result"), dict) else None
+    if result is None:
+        return [{"type": "result", "subtype": "error", "is_error": True,
+                 "result": "fx ended without reporting a result" + (f" (exit {rc})" if rc else ""),
+                 "usage": {}}]
+    why = _fx_failure(result)
+    final = str(result.get("final_output") or "")
+    if not why and not final.strip():
+        # Exit 0, no error, and NOT ONE WORD of an answer. An empty string in the result slot
+        # reaches the person as a done pill over a blank reply; a turn that says nothing is a turn
+        # that failed, and the record says so. `partial` is fx's own word for a run that produced
+        # text and no completed final response, and `steps` is how far it got — both are named
+        # because they are the facts about the stop that the stream carried.
+        said = str(result.get("output") or "").strip()
+        why = ("the agent ended the turn without a final answer"
+               + (" (fx reported it as partial)" if result.get("partial") else "")
+               + (f" after {result['steps']} steps" if result.get("steps") else ""))
+        if said:
+            final = said
+    ok = not why
+    # The answer is emitted as the assistant's own text block, BEFORE the notices, and not left to
+    # the terminal result alone. fx streams no text at all — `final_output` arrives only in that
+    # result object — and the gateway takes a result's text only when nothing has been said in the
+    # turn yet (_blocks_from_canonical: `if not self.any_text`). Its own `_Note:` paragraph counts
+    # as something said, so ONE notice ahead of the answer swallowed the whole answer and the
+    # person read the note alone: measured on 9 of 9 pairs of a custom OpenAI connection, where fx
+    # warns that the server answered with a renamed model id ("requested model \"gpt-6-sol\", but
+    # the server answered with \"openai/gpt-6-sol\"") and the reply carried that sentence and
+    # nothing else, while fx alone on the same request answered `M1-gpt-6-sol` beside the warning.
+    # The result still carries the same string: a turn whose text is already said takes this branch
+    # of the gateway's guard instead, so nothing is doubled.
+    said = [{"type": "assistant", "message": {"content": [{"type": "text", "text": final}]}}] \
+        if ok and final.strip() else []
+    return [*_fx_unstreamed_calls(state, result), *said, *_fx_notices(result),
+            {"type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
+             "result": final if ok else (why or final), "usage": _fx_usage(result)}]
+
+
+_fx_to_claude.eof = _fx_eof   # type: ignore[attr-defined]
+
+
+def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
+              resume_session_id: str | None = None,
+              mcp_servers: list[dict] | None = None,
+              tools_disabled: list[str] | None = None,
+              max_turns: int | None = None) -> list[str]:
+    pr = provider or "openai-api"
+    if pr not in FX_PROVIDERS:
+        raise HTTPException(400, f"unknown fx provider '{pr}' (one of {sorted(FX_PROVIDERS)})")
+    if not auth.base_url:
+        raise HTTPException(400, f"fx provider '{pr}' needs a base_url (none configured)")
+    # Every keyed turn rides the loopback relay, whatever the provider: fx's connection protocol
+    # here is always `openai-chat-completions` (its Anthropic and Responses protocols exist and no
+    # turn of this product's has run on either, which is where jcode's and jiuwenswarm's Messages
+    # clients stand too), so the relay's chat/completions route is the one path and the served model
+    # is read off the provider's own answer as it passes.
+    if auth.api_key:
+        relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True)
+        auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
+    # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
+    # dropped on the way through and disables nothing while the console reports it as off.
+    denied = [t for t in sorted(ALL_FX_TOOLS) if t in {str(x) for x in (tools_disabled or ())}]
+    _fx_settings(cwd, auth.base_url or "", auth.api_key or "", model, denied, max_turns)
+    _fx_mcp_config(cwd, mcp_servers, env)
+    home = _fx_home(cwd)
+    env["FX_HOME"] = str(home)
+    if auth.api_key:
+        env[_FX_KEY_ENV] = auth.api_key
+    # The update check and the browser it would open: a pinned binary that replaces itself is not
+    # pinned, and nothing here can answer a sign-in page.
+    env["FX_AUTO_UPGRADE"] = "0"
+    env["FX_NO_OPEN_BROWSER"] = "1"
+    cmd = [FX_BIN, "ask", "--stream-events", "--no-color",
+           "--provider", _FX_CONN, "--model", model]
+    if not denied:
+        # No switch to honour, so fx's permission reviewer never runs (_fx_permission has the
+        # measurement). With a switch, the mode comes from settings.json and no flag may override
+        # it — `--full-access` would turn the person's policy off.
+        cmd.append("--full-access")
+    if resume_session_id and _fx_session_present(cwd, cmd, resume_session_id):
+        cmd += ["--resume", resume_session_id]
+    # `--` first: a prompt that begins with a dash is otherwise read as a flag.
+    cmd += ["--", prompt]
+    return cmd
+
+
 BACKENDS = {
     "claude": {"providers": sorted(CLAUDE_PROVIDERS), "default_model": CLAUDE_DEFAULT_MODEL,
                "normalize": _claude_passthrough},
@@ -17254,6 +17811,11 @@ BACKENDS = {
     "jiuwenswarm": {"providers": sorted(JIUWENSWARM_PROVIDERS),
                     "default_model": JIUWENSWARM_DEFAULT_MODEL,
                     "normalize": _jiuwenswarm_to_claude},
+    # fx's `ask --stream-events` is its OWN JSON Lines schema (turn_start / tool_start / tool_end
+    # and one terminal result object), mapped by _fx_to_claude; its eof covers a run killed before
+    # that object, which is also the only place the answer arrives.
+    "fx": {"providers": sorted(FX_PROVIDERS), "default_model": FX_DEFAULT_MODEL,
+           "normalize": _fx_to_claude},
 }
 
 
@@ -20387,6 +20949,14 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             cmd = _build_zcode(req.provider, auth, model, req.prompt, cwd, env,
                                resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                                tools_disabled=req.tools_disabled, own_memory_off=platform_memory)
+        elif backend == "fx":
+            model = model or FX_DEFAULT_MODEL
+            # Skills are already on disk at $FX_HOME/skills (_write_skills), one of fx's own user
+            # roots, so nothing names them here; AGENTS.md in the workspace is read on every
+            # request, resumed turns included, so no changed-instructions note is needed either.
+            cmd = _build_fx(req.provider, auth, model, req.prompt, cwd, env,
+                            resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
+                            tools_disabled=req.tools_disabled, max_turns=req.max_turns)
         else:
             claude_servers = list(req.mcp_servers or [])
             claude_tools_off = list(req.tools_disabled or [])

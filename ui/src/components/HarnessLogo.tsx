@@ -51,6 +51,11 @@ const LOGO: Record<string, string> = {
   // umbrella project's blue mark, and not docs/assets/images/logo.svg, whose mask names an element
   // the file does not define and renders clipped.
   jiuwenswarm: '/logos/jiuwenswarm.png',
+  // No entry for fx, and it is not an omission: the Apache-2.0 vercel-labs/fx repository ships no
+  // brand mark at all (its only images are two end-to-end test fixtures, a favicon.png and a
+  // placeholder-logo.png, neither of them fx's own), and the product's own identity in the CLI is
+  // typographic — `fx --help` prints "𝒇x". A mapping to a file that does not exist renders a
+  // broken image, which is worse than the generic glyph a base with no mark draws.
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.

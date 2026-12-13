@@ -35,6 +35,6 @@ def test_it_leads_the_meta_family_wherever_it_passed_and_is_off_where_it_failed(
     # offer the Meta family for the same reason every other id on them is offered — the wire reach
     # implies it. No column has run on those four, which docs/support-matrix-notes.md says.
     # 23 with zcode and jiuwenswarm (0.44.0), which take kimi's list for the same reason.
-    assert len(offered) == 23, sorted(offered)
+    assert len(offered) == 24, sorted(offered)   # + fx (2026-12-09), which takes kimi's list
     assert all("muse-wonder-1.0" in gw._NOT_OFFERED[b] for b in ("agentzero", "aider", "openhands"))
     assert gw._MODEL_ORDER.count("muse-wonder-1.0") == 1

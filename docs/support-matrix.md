@@ -1127,10 +1127,19 @@ Not run in this column, 80 pairs the provider serves that the harness did not ru
 | docker-agent | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat | cache 85% of input |
 | fast-agent | gpt-5.2 | pass | pass | pass (gpt-5.4-mini) | pass | pass | Custom OpenAI Chat |  |
 | fast-agent | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat |  |
+| fx | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 54% of input |
+| fx | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 44% of input |
+| fx | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 69% of input |
+| fx | gpt-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 56% of input |
+| fx | gpt-5.6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 70% of input |
+| fx | gpt-5.6-sol | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 71% of input |
+| fx | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 65% of input |
+| fx | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | customfx | cache 71% of input |
+| fx | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | customfx | cache 74% of input |
 | vibe | gpt-5.2 | pass | pass | pass (gpt-5.4-mini) | pass | pass | Custom OpenAI Chat | cache 41% of input |
 | vibe | gpt-5.4-mini | pass | pass | pass (gpt-5.2) | pass | pass | Custom OpenAI Chat | cache 42% of input |
 
-6 pairs, 30 of 30 scenario runs passed.
+15 pairs, 75 of 75 scenario runs passed.
 
 ## Provider: custom-openai-responses
 
@@ -9287,6 +9296,83 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | fast-agent | qwen3.8-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway |  |
 | fast-agent | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 68% of input |
 | fast-agent | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway |  |
+| fx | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | FAIL | FAIL | vercel | artifact: The turn failed: the provider declined the request (finish_reason content_filter) ; recycle: The turn failed: the provider declined the request (finish_reason content_filter) ; cache 64% of input |
+| fx | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 18% of input |
+| fx | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 73% of input |
+| fx | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 43% of input |
+| fx | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 57% of input |
+| fx | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 31% of input |
+| fx | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 57% of input |
+| fx | gemini-3.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 44% of input |
+| fx | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 22% of input |
+| fx | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 31% of input |
+| fx | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| fx | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 29% of input |
+| fx | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 48% of input |
+| fx | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 54% of input |
+| fx | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 56% of input |
+| fx | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 74% of input |
+| fx | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 74% of input |
+| fx | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | vercel | cache 65% of input |
+| fx | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| fx | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 45% of input |
+| fx | grok-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 59% of input |
+| fx | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 70% of input |
+| fx | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | kimi-k3.1-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 72% of input |
+| fx | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | mimo-v2.6-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | muse-ember-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | muse-ember-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 18% of input |
+| fx | muse-glimmer-30b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 58% of input |
+| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | muse-spark-1.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 53% of input |
+| fx | muse-spark-1.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 33% of input |
+| fx | muse-wonder-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 67% of input |
+| fx | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 0% of input |
+| fx | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 41% of input |
+| fx | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 59% of input |
+| fx | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | qwen3.8-2.4t-a95b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 52% of input |
+| fx | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 60% of input |
+| fx | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 69% of input |
+| fx | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 44% of input |
+| fx | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 79% of input |
+| fx | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 71% of input |
+| fx | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 65% of input |
+| fx | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 64% of input |
+| fx | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 81% of input |
+| fx | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 72% of input |
 | goose | claude-haiku-5.5 | pass | pass | pass (claude-haiku-4.5) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) ; served as anthropic/claude-haiku-5.5 (the provider's alias of the same model) |
 | goose | gpt-6.1-sol | pass | pass | pass (gpt-6-sol) | pass | pass | Vercel AI Gateway | served as openai/gpt-6.1-sol (the provider's alias of the same model) ; cache 62% of input |
 | goose | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 44% of input |
@@ -9665,7 +9751,7 @@ Not run in this column, 808 pairs the provider serves that the harness did not r
 | zeroclaw | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 24% of input |
 
-595 pairs, 2836 of 2856 scenario runs passed; 15 pairs served by another connection or as another model are findings, not counted.
+672 pairs, 3219 of 3241 scenario runs passed; 15 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -9724,7 +9810,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
 - zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 2026 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2038 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10409,6 +10495,18 @@ Not run in this column, 2026 pairs the provider serves that the harness did not 
 - fast-agent x seed-2.1-turbo: not run, not run in this column
 - fast-agent x step-5: not run, not run in this column
 - fast-agent x step-5-preview: not run, not run in this column
+- fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- fx x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-fable-5: not run, not run in this column
 - goose x claude-fable-5-1: not run, not run in this column
 - goose x claude-fable-5-2: not run, not run in this column
