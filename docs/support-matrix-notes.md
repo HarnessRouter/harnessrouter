@@ -6,6 +6,54 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.45.0: fx, the release matrix (2026-12-13)
+
+fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-ins is "fx qualification" further down) was measured on this release's own candidates, rc.1 to rc.7, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the three relay repairs below change only a stream fx was refusing outright, and the notice change only what a reply shows. Google, Azure and the HarnessRouter API were measured with rc.6's runner; rc.7 only takes three models off fx's list (below).
+
+### Columns
+
+| Provider | fx |
+|---|---|
+| Vercel AI Gateway | 77 pairs, 379 of 381 on the first run; the two rows that failed passed 5 of 5 on their re-run, and both models are off fx's list (below) |
+| OpenRouter | 78 pairs, 385 of 386 on the first run; the one row that failed passed 5 of 5 on its re-run, and the model is off fx's list |
+| HarnessRouter API | 77 pairs, 384 of 385; the one row that failed is muse-spark-1.1's recycle, and the model is off fx's list |
+| OpenAI | 9 pairs, 45 of 45 |
+| Anthropic | 12 pairs, 60 of 60, through Anthropic's OpenAI-compatible surface |
+| Google AI Studio | 9 pairs, 45 of 45, after two relay repairs (below) |
+| Azure OpenAI | 9 pairs, 45 of 45, after a relay repair (below) |
+| TokenRouter | not measured: the test instance's TokenRouter key has expired (401 "This API key has expired"); the product's own refusal message named the key correctly |
+| LLMTR | not run: no LLMTR connection on the test instance |
+
+### The other steps (docs/harness-verification.md)
+
+| Step | fx |
+|---|---|
+| 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass: the script ran, `web_fetch` was withheld and never called, the deepwiki server was called |
+| 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | 5 of 5 |
+| 4. Family tour (one conversation, every family) | 13 of 13 on a Vercel-only instance, each turn served by the family asked for; llama-3.3-70b is not on Vercel |
+| 6. A pass through the console (Playwright, the test instance at four widths) | pass: fx's mark, "Harness default (claude-sonnet-5.5)", 80 of 80 models runnable, a file written and its card shown, a switch to gpt-6.2-sol kept the thread |
+| Fresh volume (`HR_BACKENDS=fx` only, no seed): install, second start, root boundary, licences, secret-canary gate | holds; clean (1 of 1, not blind) |
+| What a session can read | as its session user: `/run/hr-secrets` and `/data/secrets` denied, `/data/secret-key` absent, the runner's key file root-only, no instance or provider secret among its environment's names |
+
+### What the matrix found and what was done
+
+Product faults, each fixed in this release and pinned by a test built from the measured lines:
+
+1. **Google: every tool call failed.** fx's chat parser refuses a streamed tool-call delta that has no `index`, and Google's OpenAI-compatible surface sends none (measured straight at generativelanguage.googleapis.com: `tool_calls:[{extra_content, function, id, type}]`). The artifact turn, the first that calls a tool, failed after 176 s with "fx ended the run with InvalidChunk" while every plain turn passed. fx's route now asks for the relay's existing repair (`tool_index_fill`, vibe's).
+2. **Google: the same turn then failed on its finish.** Google ends an answer that called a tool with `finish_reason: "stop"`; fx holds an answer with tool calls to finish `tool_calls` ("InconsistentFinishReason", 183 s). A new relay repair, `tool_finish_fix`, rewrites that `stop` on fx's route; a plain answer's `stop` is untouched. After both: 45 of 45, the artifact turn in 8 s.
+3. **Azure: every turn failed, the first included.** Azure opens every chat stream with a chunk that has no choice and no usage (`choices: []` with its `prompt_filter_results`, measured straight at the resource), and fx refuses a choiceless chunk before the answer has finished (InvalidChunk, 157 s). A new relay repair, `choiceless_drop`, drops such a chunk on fx's route; the usage trailer and every chunk with a choice are kept.
+4. **A note about fx's own prompt closed every reply.** "Note: [context] skill descriptions shortened: 3; source=compiled default" — fx's context notice, which its own interface shows only in its most verbose view (captured from the pinned binary). Those notices are no longer shown; a notice about the turn itself, such as a renamed model id, still is.
+5. **A resume id was joined into a path unchecked** (CodeQL): it is now held to the session identifier's token rule before any path is built.
+6. **fx draws its own mark** in the console: the icon fx.sh serves (the repository ships none).
+
+Off fx's list, each failing on a first try (its re-run passed, and a base offers only the models that run every time):
+
+* `muse-spark-1.1`: asked to reply with the literal `M1-muse-spark-1.1`, or after a recycle to repeat it, it answered `M1-claude-sonnet-4.1` or `M1-claude-spark-1.1`, a word nowhere in the request: Vercel, OpenRouter and the HarnessRouter API, once each (#876's own run saw the same). Z Code is off it for the same rewrite.
+* `glm-5.3-flash`: asked after a recycle for the first message's word, it answered the artifact turn's `DONE` (Vercel), with the whole conversation in its input.
+* `grok-4.20`: on the artifact turn it narrated the write ("Creating hello-fx.txt … Next: calling write_file tool") and called no tool, so there was no file, and the console said so (Vercel; #876's first run, the same).
+
+"fx qualification" below is #876's own record of how each driver claim was measured against stand-ins. Its "What this qualification does NOT cover" is superseded by the columns above, except the custom OpenAI connection, which this release did not measure again.
+
 ## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24 turns; full matrix 120 of 120)
 
 **What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
