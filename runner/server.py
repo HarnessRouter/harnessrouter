@@ -9092,6 +9092,33 @@ def _tool_call_index_line(line: bytes, state: dict) -> bytes:
     return b"data: " + json.dumps(obj, separators=(",", ":")).encode()
 
 
+def _choiceless_chunk_line(line: bytes) -> bytes:
+    """One SSE line, dropped when it carries no choice and no usage: nothing in it is for a client.
+
+    Azure OpenAI opens EVERY chat stream with one. MEASURED 2026-12-13 straight at
+    <resource>.openai.azure.com/openai/v1, gpt-6-sol, a plain streamed request: the first chunk is
+    `{"choices": [], "prompt_filter_results": [...], "id": "", ...}` with no usage, then the answer's
+    choices, then a choiceless usage trailer. fx 0.0.20's chat parser refuses a chunk with no choice
+    before the answer has finished (InvalidChunk, its chat_completions_protocol.zig) and retries the
+    same request until it gives up: on 0.45.0-rc.1 every turn of fx's Azure column failed that way,
+    the first turn included, after 157 s. The filter results are Azure's account of its own prompt
+    screening, which no base reads; a choiceless chunk that DOES carry usage (the trailer) is kept,
+    and a chunk with a choice is never touched."""
+    raw = line.strip()
+    if not raw.startswith(b"data:") or b'"choices"' not in raw:
+        return line
+    payload = raw[5:].strip()
+    if not payload.startswith(b"{"):
+        return line
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        return line
+    if isinstance(obj, dict) and obj.get("choices") == [] and not isinstance(obj.get("usage"), dict):
+        return b""                       # an empty line: nothing for the client to read
+    return line
+
+
 def _rewrites_stream_lines(flags: dict) -> bool:
     """Whether this route rewrites a stream line by line (_rewrite_stream_line), and so forwards
     whole lines as rewritten rather than each read as it came.
@@ -9103,7 +9130,8 @@ def _rewrites_stream_lines(flags: dict) -> bool:
     because the bytes still went through untouched. One gate for the stream and its last line also
     means a route that rewrites lines never holds back a final line without a newline unsent."""
     return bool(flags.get("usage_no_nulls") or flags.get("plain_stream") or flags.get("tool_index_fill")
-                or flags.get("split_finish_content") or flags.get("tool_call_deltas_no_empty"))
+                or flags.get("split_finish_content") or flags.get("tool_call_deltas_no_empty")
+                or flags.get("choiceless_drop"))
 
 
 def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
@@ -9117,6 +9145,8 @@ def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
         line = _plain_trailer_line(line, state)
     if flags.get("tool_call_deltas_no_empty"):
         line = _tool_call_delta_without_empty_fields(line)
+    if flags.get("choiceless_drop") and line:
+        line = _choiceless_chunk_line(line)
     return line
 
 
@@ -9245,7 +9275,8 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         aux: bool = False, plain_stream: bool = False,
                         tool_index_fill: bool = False, turn_reasoning_only: bool = False,
                         split_finish_content: bool = False, chat_cache: bool = False,
-                        tool_call_deltas_no_empty: bool = False, model_as: str = "") -> tuple[str, str]:
+                        tool_call_deltas_no_empty: bool = False, model_as: str = "",
+                        choiceless_drop: bool = False) -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9271,6 +9302,8 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     (_turn_relay_flags passes it over). `tool_call_deltas_no_empty` drops an empty-string id or name
     from a streamed tool-call delta, for a client that lets a continuation delta's "" overwrite the
     call's real ones (_tool_call_delta_without_empty_fields; the DeepSeek Harness runtime).
+    `choiceless_drop` drops a streamed chunk that carries no choice and no usage (Azure's opening
+    prompt_filter_results), for a client that refuses one before the answer (_choiceless_chunk_line; fx).
     `model_as` sends every chat/completions and Messages request on this route as that model,
     whatever the client named, for a client whose stored conversation is bound to the model it
     started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
@@ -9294,6 +9327,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "tool_index_fill": bool(tool_index_fill), "turn_reasoning_only": bool(turn_reasoning_only),
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
+                 "choiceless_drop": bool(choiceless_drop),
                  **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
@@ -17670,9 +17704,15 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     # until it gave up); the same request straight at generativelanguage.googleapis.com streamed
     # `tool_calls:[{extra_content, function, id, type}]`, no index. vibe's reason, and the same
     # repair: it only ever ADDS the field OpenAI's streaming shape already defines.
+    #
+    # choiceless_drop: the same parser refuses a chunk with no choice before the answer has
+    # finished, and Azure opens every stream with one (`choices: []` + prompt_filter_results, no
+    # usage; measured straight at the resource). On 0.45.0-rc.1 every Azure turn failed that way, the
+    # first included, after 157 s. The chunk is dropped; a choiceless usage trailer is kept
+    # (_choiceless_chunk_line).
     if auth.api_key:
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True,
-                                                    tool_index_fill=True)
+                                                    tool_index_fill=True, choiceless_drop=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.

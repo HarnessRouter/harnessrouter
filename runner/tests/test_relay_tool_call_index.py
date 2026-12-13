@@ -154,3 +154,33 @@ def test_every_rewrite_flag_is_named_in_the_gate_THAT_FORWARDS_THE_REWRITE():
     assert "_rewrites_stream_lines(flags)" in tail, tail   # the last line goes through the same gate
     missing = sorted(f for f in read if not _rewrites_stream_lines({f: True}))
     assert not missing, f"the rewriter acts on {missing}, which the gate never turns on"
+
+
+# Azure OpenAI's opening chunk, as measured 2026-12-13 straight at <resource>.openai.azure.com/openai/v1
+# (gpt-6-sol, streamed): no choice, the prompt filter's results, no usage. fx 0.0.20 refuses a chunk with
+# no choice before the answer has finished (InvalidChunk); every Azure turn of fx's column failed so.
+AZURE_OPENING = (b'data: {"choices":[],"created":0,"id":"","model":"","object":"",'
+                 b'"prompt_filter_results":[{"prompt_index":0,"content_filter_results":{}}]}')
+AZURE_TRAILER = (b'data: {"choices":[],"created":1,"id":"c1","model":"gpt-6-sol","object":"chat.completion.chunk",'
+                 b'"usage":{"completion_tokens":4,"prompt_tokens":11,"total_tokens":15}}')
+AZURE_TEXT = (b'data: {"choices":[{"content_filter_results":{},"delta":{"content":"OK"},"finish_reason":null,'
+              b'"index":0}],"id":"c1","model":"gpt-6-sol","object":"chat.completion.chunk","usage":null}')
+
+
+def test_the_choiceless_opening_chunk_is_dropped_and_nothing_else_is():
+    flags = {"choiceless_drop": True}
+    assert _rewrite_stream_line(AZURE_OPENING, flags, {}) == b""
+    assert _rewrite_stream_line(AZURE_TRAILER, flags, {}) == AZURE_TRAILER     # usage kept
+    assert _rewrite_stream_line(AZURE_TEXT, flags, {}) == AZURE_TEXT           # a choice never touched
+    assert _rewrite_stream_line(AZURE_OPENING, {}, {}) is AZURE_OPENING         # only where asked
+
+
+def test_a_route_that_drops_choiceless_chunks_forwards_the_rewrite():
+    from server import _rewrites_stream_lines
+    assert _rewrites_stream_lines({"choiceless_drop": True}) is True
+
+
+def test_fxs_own_route_asks_for_both_repairs():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_index_fill=True" in fx and "choiceless_drop=True" in fx
