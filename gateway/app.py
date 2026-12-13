@@ -11312,6 +11312,17 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   llama-3.3-70b    answers that recall "DONE" (the artifact turn's reply): the HarnessRouter API 2 of 2 and
     #                    once on OpenRouter; the same reason it is off vibe, goose, hermes and pi
     "zcode": frozenset({"grok-4.5", "muse-spark-1.1", "llama-3.3-70b"}),
+    # fx, its 0.45.0 columns (2026-12-13; docs/support-matrix-notes.md "0.45.0"). Each failed on a first try
+    # and passed its re-run, and a base offers only what runs every time (only-reliable, 2026-10-12):
+    #   muse-spark-1.1   asked to reply with the literal "M1-muse-spark-1.1" (or, after a recycle, to repeat it),
+    #                    answered "M1-claude-sonnet-4.1" / "M1-claude-spark-1.1", a word nowhere in the request:
+    #                    Vercel, OpenRouter and the HarnessRouter API, one try each; #876's own run saw it too.
+    #                    zcode is off it for the same rewrite
+    #   glm-5.3-flash    asked after a recycle for the first message's word, answered the artifact turn's "DONE"
+    #                    (Vercel) with the whole conversation in its input
+    #   grok-4.20        on the artifact turn, narrated the write ("Creating hello-fx.txt … Next: calling write_file
+    #                    tool") and called no tool, so no file (Vercel; #876's first run, the same)
+    "fx": frozenset({"muse-spark-1.1", "glm-5.3-flash", "grok-4.20"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
