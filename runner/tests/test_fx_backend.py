@@ -316,6 +316,14 @@ def test_a_resume_id_that_is_not_a_plain_token_names_no_conversation():
     _store(ws, "ok")
     argv, _ = _build(ws, resume_session_id="../../../../etc")
     assert "--resume" not in argv
+    # A path that stays INSIDE the store and lands on a real conversation is still not an id fx
+    # gave: _safe_join would keep it in the session's folder, so the token rule is what refuses it,
+    # and it never reaches fx's argv.
+    for sid in ("x/../ok", "./ok", "..", ".", "ok/", "o k"):
+        argv, _ = _build(ws, resume_session_id=sid)
+        assert "--resume" not in argv, sid
+    argv, _ = _build(ws, resume_session_id="ok")
+    assert argv[argv.index("--resume") + 1] == "ok"
 
 
 def test_a_resumed_turn_is_not_pinned_to_its_first_model():

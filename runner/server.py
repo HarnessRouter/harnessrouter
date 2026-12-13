@@ -17229,9 +17229,16 @@ def _fx_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
     fx keys a session by its id: $FX_HOME/sessions/v2/<id>/log.jsonl. Asking the store matters here
     because a `--resume` on an id fx does not have does NOT fall back to a new conversation — it
     ends the run before the first model call (`exit_code: 1`, `error: "SessionNotFound"`, measured
-    on 0.0.20) — so _build_fx passes --resume only on a hit and _resume_lost says so on a miss."""
-    p = _safe_join(cwd, str(_FX_HOME_REL / "sessions" / "v2" / (session_id or "")) + "/log.jsonl")
-    return bool(session_id) and p is not None and p.is_file()
+    on 0.0.20) — so _build_fx passes --resume only on a hit and _resume_lost says so on a miss.
+
+    The id is a plain token or it names no conversation at all, before any path is built from it
+    (the session identifier's own rule, _ws, and jiuwenswarm's). _safe_join alone would keep a
+    `x/../<id>` inside the session's folder, but that is still a path the caller wrote rather than
+    an id fx gave, and it would travel on into fx's own argv as `--resume x/../<id>`."""
+    if not session_id or _SID_SAFE.search(session_id) or session_id in (".", ".."):
+        return False
+    p = _safe_join(cwd, str(_FX_HOME_REL / "sessions" / "v2" / session_id) + "/log.jsonl")
+    return p is not None and p.is_file()
 
 
 def _fx_permission(denied: list[str]) -> tuple[str, dict]:
