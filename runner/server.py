@@ -17831,10 +17831,21 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     # claude-fable-5.2, 3 of 3). On 0.45.0-rc.6 the TokenRouter column's claude-fable-5-2 artifact
     # turn failed so after 4 s. The relay numbers the calls from 0 in the order they came
     # (_tool_index_dense_line); a stream already numbered so is untouched.
+    #
+    # plain_stream: once an answer has finished, the same parser takes a later chunk only if it
+    # carries the usage (a choice repeated after its finish without usage is InconsistentFinishReason,
+    # its chat_completions_protocol.zig), and TokenRouter's Gemini sends two: after the chunk that
+    # carries the call and finishes `tool_calls`, a choice with `content: ""` and then one finishing
+    # `stop`, both `usage: null`, before its usage trailer (measured straight at api.tokenrouter.com,
+    # gemini-3.7-flash, 2 of 2). On the TokenRouter column every Gemini artifact turn failed so
+    # (3.7-flash after 188 s; 3.6-flash and 4-neon the same). opensquilla's repair: after a finish,
+    # a chunk without usage is dropped and one with usage goes as OpenAI's bare trailer
+    # (_plain_trailer_line); nothing before the finish is touched.
     if auth.api_key:
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True,
                                                     tool_index_fill=True, choiceless_drop=True,
-                                                    tool_finish_fix=True, tool_index_dense=True)
+                                                    tool_finish_fix=True, tool_index_dense=True,
+                                                    plain_stream=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.

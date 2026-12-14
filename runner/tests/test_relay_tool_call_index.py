@@ -316,3 +316,53 @@ def test_the_dense_repair_runs_only_where_asked_and_fx_asks_for_it():
     src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
     fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
     assert "tool_index_dense=True" in fx
+
+
+# TokenRouter's Gemini stream for one tool call, as measured 2026-12-14 straight at api.tokenrouter.com/v1
+# (google/gemini-3.7-flash, one write_file tool, streamed, 2 of 2); fields and order kept, ids and the
+# usage details shortened. The call finishes `tool_calls`, and then come a choice with `content: ""` and
+# one finishing `stop`, both with `usage: null`: fx 0.0.20 takes nothing after a finish but a chunk with
+# usage (InconsistentFinishReason), so every Gemini artifact turn of fx's TokenRouter column failed.
+def _trg(choices: str, usage: str = "null", fp: str = "null") -> bytes:
+    return ('data: {"id":"chatcmpl-01","object":"chat.completion.chunk","created":1797223150,'
+            '"model":"gemini-3.7-flash","system_fingerprint":' + fp + ',"choices":' + choices +
+            ',"usage":' + usage + '}').encode()
+
+
+TRG_STREAM = [
+    _trg('[{"delta":{"content":"","role":"assistant"},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{"content":"I will create a file named hello.txt containing the text HELLO."},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{"content":"","tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"write_file",'
+         '"arguments":"{\\"content\\":\\"HELLO\\",\\"path\\":\\"hello.txt\\"}"}}]},"logprobs":null,"finish_reason":"tool_calls","index":0}]'),
+    _trg('[{"delta":{"content":""},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{},"logprobs":null,"finish_reason":"stop","index":0}]'),
+    _trg('[]', '{"prompt_tokens":54,"completion_tokens":94,"total_tokens":148}', '""'),
+    b'data: [DONE]',
+]
+
+
+def test_after_tokenrouters_gemini_finish_only_the_usage_trailer_reaches_fx():
+    flags = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True,
+             "tool_index_dense": True, "plain_stream": True}
+    state: dict = {}
+    got = [_rewrite_stream_line(line, flags, state) for line in TRG_STREAM]
+    assert got[:3] == TRG_STREAM[:3]                       # the answer and its call, as they came
+    assert got[3] == b"" and got[4] == b""                 # the two usage-less chunks after the finish
+    trailer = json.loads(got[5][5:])
+    assert trailer["choices"] == [] and trailer["usage"]["total_tokens"] == 148
+    assert got[6] == b"data: [DONE]"
+    # what fx keeps of it: one call, finishing tool_calls
+    assert _merged([x for x in got[:3]]) == {0: ("write_file", '{"content":"HELLO","path":"hello.txt"}')}
+
+
+def test_without_plain_stream_the_usage_less_chunks_reach_fx_after_the_finish():
+    flags = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True, "tool_index_dense": True}
+    state: dict = {}
+    got = [_rewrite_stream_line(line, flags, state) for line in TRG_STREAM]
+    assert got[3] == TRG_STREAM[3]                         # what fx refused (InconsistentFinishReason)
+
+
+def test_fxs_route_asks_for_plain_stream():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "plain_stream=True" in fx
