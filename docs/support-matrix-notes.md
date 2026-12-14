@@ -8,7 +8,7 @@ The run started on v0.13.5 and finished on v0.13.13. Every release between them 
 
 ## 0.45.0: fx, the release matrix (2026-12-13)
 
-fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-ins is "fx qualification" further down) was measured on this release's own candidates, rc.1 to rc.7, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the three relay repairs below change only a stream fx was refusing outright, and the notice change only what a reply shows. Google, Azure and the HarnessRouter API were measured with rc.6's runner; rc.7 only takes three models off fx's list (below).
+fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-ins is "fx qualification" further down) was measured on this release's own candidates, rc.1 to rc.9, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the relay repairs below change only a stream fx was refusing outright, and the notice change only what a reply shows. Google, Azure and the HarnessRouter API were measured with rc.6's runner; rc.7 only takes three models off fx's list (below). TokenRouter was measured last, with rc.9's runner (its two repairs, 7 and 8 below), after the test instance's expired TokenRouter key was replaced; on rc.9 the test instance also ran fx once on each of the ten fx models it routes to TokenRouter, 50 of 50.
 
 ### Columns
 
@@ -21,7 +21,7 @@ fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-i
 | Anthropic | 12 pairs, 60 of 60, through Anthropic's OpenAI-compatible surface |
 | Google AI Studio | 9 pairs, 45 of 45, after two relay repairs (below) |
 | Azure OpenAI | 9 pairs, 45 of 45, after a relay repair (below) |
-| TokenRouter | not measured: the test instance's TokenRouter key has expired (401 "This API key has expired"); the product's own refusal message named the key correctly |
+| TokenRouter | 49 pairs, 245 of 245, after two relay repairs (below). With the expired key the first turn failed with the product's own refusal naming the key, so the column waited for a new key |
 | LLMTR | not run: no LLMTR connection on the test instance |
 
 ### The other steps (docs/harness-verification.md)
@@ -31,7 +31,7 @@ fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-i
 | 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass: the script ran, `web_fetch` was withheld and never called, the deepwiki server was called |
 | 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | 5 of 5 |
 | 4. Family tour (one conversation, every family) | 13 of 13 on a Vercel-only instance, each turn served by the family asked for; llama-3.3-70b is not on Vercel |
-| 6. A pass through the console (Playwright, the test instance at four widths) | pass: fx's mark, "Harness default (claude-sonnet-5.5)", 80 of 80 models runnable, a file written and its card shown, a switch to gpt-6.2-sol kept the thread |
+| 6. A pass through the console (Playwright, the test instance at four widths) | pass on rc.6, rc.7 and rc.9: fx's mark, "Harness default (claude-sonnet-5.5)", every listed model runnable (80 of 80 on rc.6; 77 of 77 from rc.7, the three models below gone from the menu), a file written and its card shown, a switch to gpt-6.2-sol kept the thread |
 | Fresh volume (`HR_BACKENDS=fx` only, no seed): install, second start, root boundary, licences, secret-canary gate | holds; clean (1 of 1, not blind) |
 | What a session can read | as its session user: `/run/hr-secrets` and `/data/secrets` denied, `/data/secret-key` absent, the runner's key file root-only, no instance or provider secret among its environment's names |
 
@@ -45,6 +45,10 @@ Product faults, each fixed in this release and pinned by a test built from the m
 4. **A note about fx's own prompt closed every reply.** "Note: [context] skill descriptions shortened: 3; source=compiled default" — fx's context notice, which its own interface shows only in its most verbose view (captured from the pinned binary). Those notices are no longer shown; a notice about the turn itself, such as a renamed model id, still is.
 5. **A resume id was joined into a path unchecked** (CodeQL): it is now held to the session identifier's token rule before any path is built.
 6. **fx draws its own mark** in the console: the icon fx.sh serves (the repository ships none).
+7. **TokenRouter: a Claude tool call after text failed.** TokenRouter numbers a Claude tool call by its place among the answer's content blocks, so a call that follows a sentence arrives as `index` 1 with no call 0 (measured straight at api.tokenrouter.com: claude-fable-5.2, 3 of 3; claude-sonnet-5.5 numbered the same call 0). fx refuses a gap in an answer's call numbering (InvalidToolName): claude-fable-5-2's artifact turn failed after 4 s, and claude-opus-5.5's the same. A new relay repair, `tool_index_dense`, numbers the calls from 0 in the order they came on fx's route; a stream already numbered so is untouched.
+8. **TokenRouter: every Gemini tool call failed on what follows its finish.** After the chunk that carries the call and finishes `tool_calls`, TokenRouter's Gemini sends a choice with `content: ""` and then one finishing `stop`, both with `usage: null`, before its usage trailer (measured straight at api.tokenrouter.com: gemini-3.7-flash, 2 of 2). fx takes nothing after a finish but a chunk with usage (InconsistentFinishReason): gemini-3.7-flash's artifact turn failed after 188 s, 3.6-flash and 4-neon the same. fx's route now also asks for the relay's existing `plain_stream` repair (opensquilla's): after a finish, a chunk without usage is dropped and one with usage goes as the bare trailer.
+
+Through TokenRouter, Claude models other than claude-haiku-4.5 read no prompt cache on fx, as on JiuwenSwarm, docker-agent and fast-agent through the same connection: a trait of the provider, listed among the TokenRouter findings in docs/support-matrix.md.
 
 Off fx's list, each failing on a first try (its re-run passed, and a base offers only the models that run every time):
 

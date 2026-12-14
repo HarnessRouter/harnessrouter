@@ -315872,5 +315872,4464 @@
    "turns_with_usage": 5
   },
   "deleted": 200
+ },
+ "tokenrouter|fx|gpt-6-luna": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-6-luna",
+  "at": "2026-12-14T04:44:16.297Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.68,
+   "tail": "Reply with exactly: M1-gpt-6-luna M1-gpt-6-luna Note: requested model \"openai/gpt-6-luna\", but the server answered with \"gpt-6-luna\" fx \u00b7 gpt-6-luna \u00b7 Done in 2.0 s",
+   "answer": "M1-gpt-6-luna\n\n_Note: requested model \"openai/gpt-6-luna\", but the server answered with \"gpt-6-luna\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessfc91d77382ca440095b002514f95ef84",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Reply with exactly: M2-gpt-6-luna M2-gpt-6-luna fx \u00b7 gpt-6-luna \u00b7 Done in 1.7 s",
+   "answer": "M2-gpt-6-luna",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.97,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.16,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Found files, ran 2 commands, created a file DONE txt hello-fx.txt TXT fx \u00b7 gpt-6-luna \u00b7 Done in 4.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.78,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6-luna fx \u00b7 gpt-6-luna \u00b7 Done in 1.4 s",
+   "answer": "M1-gpt-6-luna",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessfc91d77382ca440095b002514f95ef84\",\"checkpoint_sha\":\"940ae9833542158b67c2da98b2ffc417f37035fb6894d7a45b65d994e1255a10\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-6-luna",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11703,
+   "cache_read": 34098,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.6-luna": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.6-luna",
+  "at": "2026-12-14T04:46:17.973Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.72,
+   "tail": "Reply with exactly: M1-gpt-5.6-luna M1-gpt-5.6-luna Note: requested model \"openai/gpt-5.6-luna\", but the server answered with \"gpt-5.6-luna\" fx \u00b7 gpt-5.6-luna \u00b7 Done in 1.7 s",
+   "answer": "M1-gpt-5.6-luna\n\n_Note: requested model \"openai/gpt-5.6-luna\", but the server answered with \"gpt-5.6-luna\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess2431f5c8a7b94054b2d8d5c39838b8fa",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.9,
+   "tail": "Reply with exactly: M2-gpt-5.6-luna M2-gpt-5.6-luna fx \u00b7 gpt-5.6-luna \u00b7 Done in 1.7 s",
+   "answer": "M2-gpt-5.6-luna",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.79,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, read a file DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.6-luna \u00b7 Done in 3.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.74,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.6-luna fx \u00b7 gpt-5.6-luna \u00b7 Done in 1.5 s",
+   "answer": "M1-gpt-5.6-luna",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess2431f5c8a7b94054b2d8d5c39838b8fa\",\"checkpoint_sha\":\"d938bcd9ae26060ea46f6829609ccdc604d00aca77c3e646ef614cdb2e107435\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.6-luna",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11773,
+   "cache_read": 28364,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-fable-5-2": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-fable-5-2",
+  "at": "2026-12-14T04:48:19.298Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.9,
+   "tail": "Reply with exactly: M1-claude-fable-5-2 M1-claude-fable-5-2 Note: requested model \"anthropic/claude-fable-5.2\", but the server answered with \"claude-fable-5-2\" fx \u00b7 claude-fable-5-2 \u00b7 Done in 5.3 s",
+   "answer": "M1-claude-fable-5-2\n\n_Note: requested model \"anthropic/claude-fable-5.2\", but the server answered with \"claude-fable-5-2\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6baf1b9181cc463791c9fc98268d6ac7",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.19,
+   "tail": "Reply with exactly: M2-claude-fable-5-2 M2-claude-fable-5-2 fx \u00b7 claude-fable-5-2 \u00b7 Done in 4.6 s",
+   "answer": "M2-claude-fable-5-2",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.76,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.56,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-fable-5-2 \u00b7 Done in 12.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.09,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-2 fx \u00b7 claude-fable-5-2 \u00b7 Done in 3.7 s",
+   "answer": "M1-claude-fable-5-2",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6baf1b9181cc463791c9fc98268d6ac7\",\"checkpoint_sha\":\"aaa580eda05bb06949d686fa0521a12ac704b07f4db3c5d1531d5190c09d56f3\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-fable-5-2",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 53003,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-opus-5.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-opus-5.5",
+  "at": "2026-12-14T04:50:00.885Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.97,
+   "tail": "Reply with exactly: M1-claude-opus-5.5 M1-claude-opus-5.5 Note: requested model \"anthropic/claude-opus-5.5\", but the server answered with \"claude-opus-5-5\" fx \u00b7 claude-opus-5.5 \u00b7 Done in 4.3 s",
+   "answer": "M1-claude-opus-5.5\n\n_Note: requested model \"anthropic/claude-opus-5.5\", but the server answered with \"claude-opus-5-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess44dd0bdb5e2b4b4697c107923e575a0b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.06,
+   "tail": "Reply with exactly: M2-claude-opus-5.5 M2-claude-opus-5.5 fx \u00b7 claude-opus-5.5 \u00b7 Done in 3.9 s",
+   "answer": "M2-claude-opus-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.86,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.35,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-opus-5.5 \u00b7 Done in 9.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.16,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5.5 fx \u00b7 claude-opus-5.5 \u00b7 Done in 4.7 s",
+   "answer": "M1-claude-opus-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess44dd0bdb5e2b4b4697c107923e575a0b\",\"checkpoint_sha\":\"0ba8387d232e12f9e1ca442e56349491f3c05ff7e1afac9354c50afa51f5a170\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-opus-5-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 53075,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-opus-4.7": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-opus-4.7",
+  "at": "2026-12-14T04:51:42.422Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.98,
+   "tail": "Reply with exactly: M1-claude-opus-4.7 M1-claude-opus-4.7 Note: requested model \"anthropic/claude-opus-4.7\", but the server answered with \"claude-opus-4-7\" fx \u00b7 claude-opus-4.7 \u00b7 Done in 4.2 s",
+   "answer": "M1-claude-opus-4.7\n\n_Note: requested model \"anthropic/claude-opus-4.7\", but the server answered with \"claude-opus-4-7\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessba14d53a895740d79613091a4a8e270f",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.07,
+   "tail": "Reply with exactly: M2-claude-opus-4.7 M2-claude-opus-4.7 fx \u00b7 claude-opus-4.7 \u00b7 Done in 5.5 s",
+   "answer": "M2-claude-opus-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.94,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.36,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-opus-4.7 \u00b7 Done in 10.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.7 fx \u00b7 claude-opus-4.7 \u00b7 Done in 4.9 s",
+   "answer": "M1-claude-opus-4.7",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessba14d53a895740d79613091a4a8e270f\",\"checkpoint_sha\":\"23248d50f5c3193f966deb545f44ed4b1a26f2eab186797ebbfe277c5b03af16\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-opus-4-7",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 54812,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-haiku-4.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-haiku-4.5",
+  "at": "2026-12-14T04:53:23.752Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.68,
+   "tail": "Reply with exactly: M1-claude-haiku-4.5 M1-claude-haiku-4.5 Note: requested model \"anthropic/claude-haiku-4.5\", but the server answered with \"anthropic/claude-haiku-4-5\" fx \u00b7 claude-haiku-4.5 \u00b7 Done in 1.5 s",
+   "answer": "M1-claude-haiku-4.5\n\n_Note: requested model \"anthropic/claude-haiku-4.5\", but the server answered with \"anthropic/claude-haiku-4-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess60e506b70e8745ec9daceb6dd3468993",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17,
+   "tail": "Reply with exactly: M2-claude-haiku-4.5 M2-claude-haiku-4.5 fx \u00b7 claude-haiku-4.5 \u00b7 Done in 1.3 s",
+   "answer": "M2-claude-haiku-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.81,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 2.0 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.77,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-haiku-4.5 \u00b7 Done in 2.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.13,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-haiku-4.5 fx \u00b7 claude-haiku-4.5 \u00b7 Done in 1.4 s",
+   "answer": "M1-claude-haiku-4.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess60e506b70e8745ec9daceb6dd3468993\",\"checkpoint_sha\":\"db6122481251d73d360dae596778fd440b0e5d2ffeb92560cf4605464b405510\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "anthropic/claude-haiku-4-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 20174,
+   "cache_read": 22638,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.7-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.7-flash",
+  "at": "2026-12-14T04:55:34.179Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 32.22,
+   "tail": "Reply with exactly: M1-gemini-3.7-flash M1-gemini-3.7-flash Note: requested model \"google/gemini-3.7-flash\", but the server answered with \"gemini-3.7-flash\" fx \u00b7 gemini-3.7-flash \u00b7 Done in 10.7 s",
+   "answer": "M1-gemini-3.7-flash\n\n_Note: requested model \"google/gemini-3.7-flash\", but the server answered with \"gemini-3.7-flash\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessccfafef6b4ab42f6b3c0a6e6d7f7ad3c",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.8,
+   "tail": "Reply with exactly: M2-gemini-3.7-flash M2-gemini-3.7-flash fx \u00b7 gemini-3.7-flash \u00b7 Done in 2.0 s",
+   "answer": "M2-gemini-3.7-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.9,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 2.0 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 42.5,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.7-flash \u00b7 Done in 40.4 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.8,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.7-flash fx \u00b7 gemini-3.7-flash \u00b7 Done in 2.5 s",
+   "answer": "M1-gemini-3.7-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessccfafef6b4ab42f6b3c0a6e6d7f7ad3c\",\"checkpoint_sha\":\"bac114f905617210b6918386c5f534cd511be9f16efcd28f7630fcfb501991ef\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.7-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18899,
+   "cache_read": 15937,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.5-flash-lite": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.5-flash-lite",
+  "at": "2026-12-14T04:58:07.567Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.7,
+   "tail": "Reply with exactly: M1-gemini-3.5-flash-lite M1-gemini-3.5-flash-lite Note: requested model \"google/gemini-3.5-flash-lite\", but the server answered with \"gemini-3.5-flash-lite\" fx \u00b7 gemini-3.5-flash-lite \u00b7 Done in 1.7 s",
+   "answer": "M1-gemini-3.5-flash-lite\n\n_Note: requested model \"google/gemini-3.5-flash-lite\", but the server answered with \"gemini-3.5-flash-lite\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess512a581d4f124b0986d362d8939a21a5",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.9,
+   "tail": "Reply with exactly: M2-gemini-3.5-flash-lite M2-gemini-3.5-flash-lite fx \u00b7 gemini-3.5-flash-lite \u00b7 Done in 1.3 s",
+   "answer": "M2-gemini-3.5-flash-lite",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.94,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.08,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.5-flash-lite \u00b7 Done in 2.4 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.95,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.5-flash-lite fx \u00b7 gemini-3.5-flash-lite \u00b7 Done in 1.7 s",
+   "answer": "M1-gemini-3.5-flash-lite",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess512a581d4f124b0986d362d8939a21a5\",\"checkpoint_sha\":\"156d8689733947914acc3ee981e3604f6f902dcdc60c78a880f2271552790cb1\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.5-flash-lite",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 20979,
+   "cache_read": 14181,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|grok-4.6": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "grok-4.6",
+  "at": "2026-12-14T05:00:18.379Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.74,
+   "tail": "Reply with exactly: M1-grok-4.6 M1-grok-4.6 Note: requested model \"x-ai/grok-4.6\", but the server answered with \"grok-4.6\" fx \u00b7 grok-4.6 \u00b7 Done in 2.2 s",
+   "answer": "M1-grok-4.6\n\n_Note: requested model \"x-ai/grok-4.6\", but the server answered with \"grok-4.6\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess72b3a1a5eed64e6fa32e2677dfcce82c",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Reply with exactly: M2-grok-4.6 M2-grok-4.6 fx \u00b7 grok-4.6 \u00b7 Done in 1.8 s",
+   "answer": "M2-grok-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.83,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.33,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 grok-4.6 \u00b7 Done in 6.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.21,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-grok-4.6 fx \u00b7 grok-4.6 \u00b7 Done in 4.4 s",
+   "answer": "M1-grok-4.6",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess72b3a1a5eed64e6fa32e2677dfcce82c\",\"checkpoint_sha\":\"942abf14a40d97a77d6ac64f4dfd88fed56308ecc53ca4cac091b867d692a826\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "grok-4.6",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 13009,
+   "cache_read": 32000,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|nemotron-3-super": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "nemotron-3-super",
+  "at": "2026-12-14T05:02:14.531Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.68,
+   "tail": "Reply with exactly: M1-nemotron-3-super M1-nemotron-3-super fx \u00b7 nemotron-3-super \u00b7 Done in 1.8 s",
+   "answer": "M1-nemotron-3-super",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse2e7a059ac9b4837b494d7a6decf8b51",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.9,
+   "tail": "Reply with exactly: M2-nemotron-3-super M2-nemotron-3-super fx \u00b7 nemotron-3-super \u00b7 Done in 1.2 s",
+   "answer": "M2-nemotron-3-super",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.83,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.88,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 nemotron-3-super \u00b7 Done in 1.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.84,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-nemotron-3-super fx \u00b7 nemotron-3-super \u00b7 Done in 1.2 s",
+   "answer": "M1-nemotron-3-super",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse2e7a059ac9b4837b494d7a6decf8b51\",\"checkpoint_sha\":\"4a61a10cfd69bdb4f72ff058094ca31cb949069eaa978e5fedeb408af79d59ac\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "nvidia/nemotron-3-super-120b-a12b",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 43818,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.6-terra": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.6-terra",
+  "at": "2026-12-14T04:44:36.252Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.66,
+   "tail": "Reply with exactly: M1-gpt-5.6-terra M1-gpt-5.6-terra Note: requested model \"openai/gpt-5.6-terra\", but the server answered with \"gpt-5.6-terra\" fx \u00b7 gpt-5.6-terra \u00b7 Done in 2.0 s",
+   "answer": "M1-gpt-5.6-terra\n\n_Note: requested model \"openai/gpt-5.6-terra\", but the server answered with \"gpt-5.6-terra\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessec30be48e1964e459a7d4c5beb9f08a0",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.97,
+   "tail": "Reply with exactly: M2-gpt-5.6-terra M2-gpt-5.6-terra fx \u00b7 gpt-5.6-terra \u00b7 Done in 2.0 s",
+   "answer": "M2-gpt-5.6-terra",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.92,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 3.1 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.78,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.6-terra \u00b7 Done in 2.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.66,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.6-terra fx \u00b7 gpt-5.6-terra \u00b7 Done in 1.8 s",
+   "answer": "M1-gpt-5.6-terra",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessec30be48e1964e459a7d4c5beb9f08a0\",\"checkpoint_sha\":\"2a194a5abc3e40068e04a0db3b5fb5c4fd751aacd330dd978d67530259da027c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.6-terra",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11660,
+   "cache_read": 22183,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.4": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.4",
+  "at": "2026-12-14T04:46:46.355Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.04,
+   "tail": "Reply with exactly: M1-gpt-5.4 M1-gpt-5.4 Note: requested model \"openai/gpt-5.4\", but the server answered with \"gpt-5.4-2026-03-05\" fx \u00b7 gpt-5.4 \u00b7 Done in 1.8 s",
+   "answer": "M1-gpt-5.4\n\n_Note: requested model \"openai/gpt-5.4\", but the server answered with \"gpt-5.4-2026-03-05\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess592a02ba5e95480a8b91525e015d581c",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.11,
+   "tail": "Reply with exactly: M2-gpt-5.4 M2-gpt-5.4 fx \u00b7 gpt-5.4 \u00b7 Done in 1.7 s",
+   "answer": "M2-gpt-5.4",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.83,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.4 \u00b7 Done in 3.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.84,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.4 fx \u00b7 gpt-5.4 \u00b7 Done in 1.7 s",
+   "answer": "M1-gpt-5.4",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess592a02ba5e95480a8b91525e015d581c\",\"checkpoint_sha\":\"e71f4f253ee4579076bc500989f46729cff12307eac464748e803371974b3735\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.4-2026-03-05",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11799,
+   "cache_read": 21760,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-fable-5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-fable-5",
+  "at": "2026-12-14T04:48:57.317Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.9,
+   "tail": "Reply with exactly: M1-claude-fable-5 M1-claude-fable-5 Note: requested model \"anthropic/claude-fable-5\", but the server answered with \"claude-fable-5\" fx \u00b7 claude-fable-5 \u00b7 Done in 3.4 s",
+   "answer": "M1-claude-fable-5\n\n_Note: requested model \"anthropic/claude-fable-5\", but the server answered with \"claude-fable-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc7d76f2f3e0247239cf5eff4555985f5",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.28,
+   "tail": "Reply with exactly: M2-claude-fable-5 M2-claude-fable-5 fx \u00b7 claude-fable-5 \u00b7 Done in 3.6 s",
+   "answer": "M2-claude-fable-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.93,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.73,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, read a file, ran a command DONE txt hello-fx.txt TXT fx \u00b7 claude-fable-5 \u00b7 Done in 12.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.06,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5 fx \u00b7 claude-fable-5 \u00b7 Done in 3.5 s",
+   "answer": "M1-claude-fable-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc7d76f2f3e0247239cf5eff4555985f5\",\"checkpoint_sha\":\"4db4992d3dcdd9e16d8a7c5d008f1be8ba8a4e2afbafef6dc517d00b5752e80c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-fable-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 73567,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-sonnet-5.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-sonnet-5.5",
+  "at": "2026-12-14T04:50:42.450Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.96,
+   "tail": "Reply with exactly: M1-claude-sonnet-5.5 M1-claude-sonnet-5.5 Note: requested model \"anthropic/claude-sonnet-5.5\", but the server answered with \"claude-sonnet-5-5\" fx \u00b7 claude-sonnet-5.5 \u00b7 Done in 4.7 s",
+   "answer": "M1-claude-sonnet-5.5\n\n_Note: requested model \"anthropic/claude-sonnet-5.5\", but the server answered with \"claude-sonnet-5-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess2ab6703b69464d7ea3cd9711cbd63a8a",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.55,
+   "tail": "Reply with exactly: M2-claude-sonnet-5.5 M2-claude-sonnet-5.5 fx \u00b7 claude-sonnet-5.5 \u00b7 Done in 9.4 s",
+   "answer": "M2-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.83,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 33.35,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, ran a command DONE txt hello-fx.txt TXT fx \u00b7 claude-sonnet-5.5 \u00b7 Done in 28.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.15,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5.5 fx \u00b7 claude-sonnet-5.5 \u00b7 Done in 5.9 s",
+   "answer": "M1-claude-sonnet-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess2ab6703b69464d7ea3cd9711cbd63a8a\",\"checkpoint_sha\":\"537b87c5a7ee785ea8887f6a360c680d27ab0d004ef0b230d22a4f3169ad3956\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-sonnet-5-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 63479,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.5-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.5-flash",
+  "at": "2026-12-14T04:52:46.218Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 119.53,
+   "tail": "Reply with exactly: M1-gemini-3.5-flash Found * M1-gemini-3.5-flash Note: requested model \"google/gemini-3.5-flash\", but the server answered with \"gemini-3.5-flash\" fx \u00b7 gemini-3.5-flash \u00b7 Done in 98.3 s",
+   "answer": "M1-gemini-3.5-flash\n\n_Note: requested model \"google/gemini-3.5-flash\", but the server answered with \"gemini-3.5-flash\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6dd24ff7a6034ad89f2946a7e3965390",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.56,
+   "tail": "Reply with exactly: M2-gemini-3.5-flash M2-gemini-3.5-flash fx \u00b7 gemini-3.5-flash \u00b7 Done in 14.4 s",
+   "answer": "M2-gemini-3.5-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.72,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.5-flash \u00b7 Done in 5.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.83,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.5-flash fx \u00b7 gemini-3.5-flash \u00b7 Done in 1.8 s",
+   "answer": "M1-gemini-3.5-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6dd24ff7a6034ad89f2946a7e3965390\",\"checkpoint_sha\":\"77285e0fa8956ca2053bb1ff1a7e14b09e58312d3f9ca411b8e9856710e6876a\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.5-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 40421,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|grok-4.3": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "grok-4.3",
+  "at": "2026-12-14T04:56:13.048Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.93,
+   "tail": "Reply with exactly: M1-grok-4.3 M1-grok-4.3 fx \u00b7 grok-4.3 \u00b7 Done in 3.6 s",
+   "answer": "M1-grok-4.3",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess80b3b39440a84669be2bf68a9408aa4f",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.69,
+   "tail": "Reply with exactly: M2-grok-4.3 M2-grok-4.3 fx \u00b7 grok-4.3 \u00b7 Done in 2.7 s",
+   "answer": "M2-grok-4.3",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.17,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.9 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.3,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 grok-4.3 \u00b7 Done in 7.8 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.79,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-grok-4.3 fx \u00b7 grok-4.3 \u00b7 Done in 2.9 s",
+   "answer": "M1-grok-4.3",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess80b3b39440a84669be2bf68a9408aa4f\",\"checkpoint_sha\":\"644846cea27ee8af1d3d4b186867e6b092922003a72ecf253522752931de6fd8\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "x-ai/grok-4.3",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18171,
+   "cache_read": 19968,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|kimi-k2.7-code": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "kimi-k2.7-code",
+  "at": "2026-12-14T04:57:51.115Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.7,
+   "tail": "Reply with exactly: M1-kimi-k2.7-code M1-kimi-k2.7-code Note: requested model \"moonshotai/kimi-k2.7-code\", but the server answered with \"kimi-k2.7-code\" fx \u00b7 kimi-k2.7-code \u00b7 Done in 2.4 s",
+   "answer": "M1-kimi-k2.7-code\n\n_Note: requested model \"moonshotai/kimi-k2.7-code\", but the server answered with \"kimi-k2.7-code\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessd70b786f5d934b64971583a2c380ed92",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.99,
+   "tail": "Reply with exactly: M2-kimi-k2.7-code M2-kimi-k2.7-code fx \u00b7 kimi-k2.7-code \u00b7 Done in 2.5 s",
+   "answer": "M2-kimi-k2.7-code",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.1,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 kimi-k2.7-code \u00b7 Done in 3.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.92,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-kimi-k2.7-code fx \u00b7 kimi-k2.7-code \u00b7 Done in 2.3 s",
+   "answer": "M1-kimi-k2.7-code",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessd70b786f5d934b64971583a2c380ed92\",\"checkpoint_sha\":\"6b387e67c6b7558e96e2b5645bd5f0e4f40e383ec89218bf5a02e981788fb86e\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "kimi-k2.7-code",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 12438,
+   "cache_read": 22016,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|qwen3.7-max": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "qwen3.7-max",
+  "at": "2026-12-14T04:59:53.210Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.91,
+   "tail": "Reply with exactly: M1-qwen3.7-max M1-qwen3.7-max Note: requested model \"qwen/qwen3.7-max\", but the server answered with \"qwen3.7-max\" fx \u00b7 qwen3.7-max \u00b7 Done in 4.3 s",
+   "answer": "M1-qwen3.7-max\n\n_Note: requested model \"qwen/qwen3.7-max\", but the server answered with \"qwen3.7-max\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6a53fcffc46e47e9ae9503cdc167e304",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.98,
+   "tail": "Reply with exactly: M2-qwen3.7-max M2-qwen3.7-max fx \u00b7 qwen3.7-max \u00b7 Done in 2.5 s",
+   "answer": "M2-qwen3.7-max",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.88,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.08,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE. txt hello-fx.txt TXT fx \u00b7 qwen3.7-max \u00b7 Done in 4.5 s",
+   "answer": "DONE.",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.29,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-qwen3.7-max fx \u00b7 qwen3.7-max \u00b7 Done in 3.7 s",
+   "answer": "M1-qwen3.7-max",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6a53fcffc46e47e9ae9503cdc167e304\",\"checkpoint_sha\":\"a9dd92fae8d2b7af03f46e5105961f9d2f0192cd8b995fdb17d3f4f325760f3c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "qwen3.7-max",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18222,
+   "cache_read": 21760,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|qwen3.7-plus": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "qwen3.7-plus",
+  "at": "2026-12-14T05:01:37.489Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.73,
+   "tail": "Reply with exactly: M1-qwen3.7-plus M1-qwen3.7-plus Note: requested model \"qwen/qwen3.7-plus\", but the server answered with \"qwen3.7-plus\" fx \u00b7 qwen3.7-plus \u00b7 Done in 2.8 s",
+   "answer": "M1-qwen3.7-plus\n\n_Note: requested model \"qwen/qwen3.7-plus\", but the server answered with \"qwen3.7-plus\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess0a9459d412334ab09be0a38e8e9d678b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.14,
+   "tail": "Reply with exactly: M2-qwen3.7-plus M2-qwen3.7-plus fx \u00b7 qwen3.7-plus \u00b7 Done in 3.4 s",
+   "answer": "M2-qwen3.7-plus",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.23,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 qwen3.7-plus \u00b7 Done in 8.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.13,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-qwen3.7-plus fx \u00b7 qwen3.7-plus \u00b7 Done in 4.7 s",
+   "answer": "M1-qwen3.7-plus",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess0a9459d412334ab09be0a38e8e9d678b\",\"checkpoint_sha\":\"76550a2c80b09fa059595dd4caf2ba3729fe8301c2fa040b365fd9d19ffb2901\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "qwen3.7-plus",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14590,
+   "cache_read": 25856,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|mimo-v2.6-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "mimo-v2.6-flash",
+  "at": "2026-12-14T05:03:24.726Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.65,
+   "tail": "Reply with exactly: M1-mimo-v2.6-flash M1-mimo-v2.6-flash fx \u00b7 mimo-v2.6-flash \u00b7 Done in 1.6 s",
+   "answer": "M1-mimo-v2.6-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessaebe1365217c4356b6a65d1d625a0945",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Reply with exactly: M2-mimo-v2.6-flash M2-mimo-v2.6-flash fx \u00b7 mimo-v2.6-flash \u00b7 Done in 2.1 s",
+   "answer": "M2-mimo-v2.6-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.8,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.01,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 mimo-v2.6-flash \u00b7 Done in 2.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.07,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-mimo-v2.6-flash fx \u00b7 mimo-v2.6-flash \u00b7 Done in 2.0 s",
+   "answer": "M1-mimo-v2.6-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessaebe1365217c4356b6a65d1d625a0945\",\"checkpoint_sha\":\"d0e5658a52c4c043faf282b77e13e81af0b68604840b0bdc7301f0827a8f927c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "xiaomi/mimo-v2.6-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 12825,
+   "cache_read": 26304,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|seed-2.0-mini": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "seed-2.0-mini",
+  "at": "2026-12-14T05:05:17.289Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.58,
+   "tail": "Reply with exactly: M1-seed-2.0-mini M1-seed-2.0-mini fx \u00b7 seed-2.0-mini \u00b7 Done in 2.2 s",
+   "answer": "M1-seed-2.0-mini",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess8a4a131bc52041d0a315cf939b60b492",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.44,
+   "tail": "Reply with exactly: M2-seed-2.0-mini M2-seed-2.0-mini fx \u00b7 seed-2.0-mini \u00b7 Done in 2.8 s",
+   "answer": "M2-seed-2.0-mini",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.93,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.9 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.27,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 seed-2.0-mini \u00b7 Done in 3.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.78,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-seed-2.0-mini fx \u00b7 seed-2.0-mini \u00b7 Done in 2.8 s",
+   "answer": "M1-seed-2.0-mini",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess8a4a131bc52041d0a315cf939b60b492\",\"checkpoint_sha\":\"9a7cae11436b594193269c20b0fff8d1812664763550226f2c4c4071ef0a2ebf\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "seed-2-0-mini-260428",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 21203,
+   "cache_read": 19880,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-6-sol": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-6-sol",
+  "at": "2026-12-14T04:44:56.621Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.65,
+   "tail": "Reply with exactly: M1-gpt-6-sol M1-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.9 s",
+   "answer": "M1-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess4e231afe70e34b92b1d99ab685095ba4",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.85,
+   "tail": "Reply with exactly: M2-gpt-6-sol M2-gpt-6-sol fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M2-gpt-6-sol",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-luna",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.84,
+   "tail": "Reply with exactly: M3-gpt-6-luna M3-gpt-6-luna Note: requested model \"openai/gpt-6-luna\", but the server answered with \"gpt-6-luna\" fx \u00b7 gpt-6-luna \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-luna\n\n_Note: requested model \"openai/gpt-6-luna\", but the server answered with \"gpt-6-luna\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Found files, created a file, read a file DONE txt hello-fx.txt TXT fx \u00b7 gpt-6-sol \u00b7 Done in 4.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.7,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-6-sol fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M1-gpt-6-sol",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess4e231afe70e34b92b1d99ab685095ba4\",\"checkpoint_sha\":\"8f2889dd3adbc33267afff599276c0121a04a1b1a4bc69ce5b12df7cc4e1f90a\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-6-sol",
+   "gpt-6-luna"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-luna"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11646,
+   "cache_read": 34002,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.5",
+  "at": "2026-12-14T04:46:58.120Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.64,
+   "tail": "Reply with exactly: M1-gpt-5.5 M1-gpt-5.5 Note: requested model \"openai/gpt-5.5\", but the server answered with \"gpt-5.5-2026-04-23\" fx \u00b7 gpt-5.5 \u00b7 Done in 1.8 s",
+   "answer": "M1-gpt-5.5\n\n_Note: requested model \"openai/gpt-5.5\", but the server answered with \"gpt-5.5-2026-04-23\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess0c62dcc6f5b044e6a56256c6e2a5e217",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.92,
+   "tail": "Reply with exactly: M2-gpt-5.5 M2-gpt-5.5 fx \u00b7 gpt-5.5 \u00b7 Done in 1.4 s",
+   "answer": "M2-gpt-5.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.9,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.13,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, read a file DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.5 \u00b7 Done in 3.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.93,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.5 fx \u00b7 gpt-5.5 \u00b7 Done in 1.9 s",
+   "answer": "M1-gpt-5.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess0c62dcc6f5b044e6a56256c6e2a5e217\",\"checkpoint_sha\":\"e3cf26699ea69114b6500151729e44d45266bc96aed9bddb1441429a74d8e98c\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.5-2026-04-23",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 10504,
+   "cache_read": 29440,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.2": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.2",
+  "at": "2026-12-14T04:48:59.898Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.75,
+   "tail": "Reply with exactly: M1-gpt-5.2 M1-gpt-5.2 Note: requested model \"openai/gpt-5.2\", but the server answered with \"gpt-5.2-2025-12-11\" fx \u00b7 gpt-5.2 \u00b7 Done in 1.6 s",
+   "answer": "M1-gpt-5.2\n\n_Note: requested model \"openai/gpt-5.2\", but the server answered with \"gpt-5.2-2025-12-11\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess9dacea3a164b4ea386c6bbc980764f35",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.99,
+   "tail": "Reply with exactly: M2-gpt-5.2 M2-gpt-5.2 fx \u00b7 gpt-5.2 \u00b7 Done in 1.4 s",
+   "answer": "M2-gpt-5.2",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.87,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.2,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.2 \u00b7 Done in 2.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.49,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.2 fx \u00b7 gpt-5.2 \u00b7 Done in 1.5 s",
+   "answer": "M1-gpt-5.2",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess9dacea3a164b4ea386c6bbc980764f35\",\"checkpoint_sha\":\"dc217f84ba30b154152857a194bebd2608184ded82e18c16e69dc749cb2a4924\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.2-2025-12-11",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 13001,
+   "cache_read": 20480,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-opus-5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-opus-5",
+  "at": "2026-12-14T04:51:11.243Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.99,
+   "tail": "Reply with exactly: M1-claude-opus-5 M1-claude-opus-5 Note: requested model \"anthropic/claude-opus-5\", but the server answered with \"claude-opus-5\" fx \u00b7 claude-opus-5 \u00b7 Done in 3.5 s",
+   "answer": "M1-claude-opus-5\n\n_Note: requested model \"anthropic/claude-opus-5\", but the server answered with \"claude-opus-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6e0c0c878e4441debc45c762db79d12b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.07,
+   "tail": "Reply with exactly: M2-claude-opus-5 M2-claude-opus-5 fx \u00b7 claude-opus-5 \u00b7 Done in 4.2 s",
+   "answer": "M2-claude-opus-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.84,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.38,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Ran printf 'HELLO' > hello-fx.txt && od -c hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-opus-5 \u00b7 Done in 8.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.88,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-5 fx \u00b7 claude-opus-5 \u00b7 Done in 3.3 s",
+   "answer": "M1-claude-opus-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6e0c0c878e4441debc45c762db79d12b\",\"checkpoint_sha\":\"7d37636dacf756ea776ad554637b3f25dc896cac2af89807dd308847157d54ac\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-opus-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 52961,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-opus-4.8": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-opus-4.8",
+  "at": "2026-12-14T04:52:58.581Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.94,
+   "tail": "Reply with exactly: M1-claude-opus-4.8 M1-claude-opus-4.8 Note: requested model \"anthropic/claude-opus-4.8\", but the server answered with \"claude-opus-4-8\" fx \u00b7 claude-opus-4.8 \u00b7 Done in 4.1 s",
+   "answer": "M1-claude-opus-4.8\n\n_Note: requested model \"anthropic/claude-opus-4.8\", but the server answered with \"claude-opus-4-8\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessda5dca7f926a48b08d272464da6a4f93",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.1,
+   "tail": "Reply with exactly: M2-claude-opus-4.8 M2-claude-opus-4.8 fx \u00b7 claude-opus-4.8 \u00b7 Done in 4.1 s",
+   "answer": "M2-claude-opus-4.8",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.01,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.18,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-opus-4.8 \u00b7 Done in 7.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-opus-4.8 fx \u00b7 claude-opus-4.8 \u00b7 Done in 6.4 s",
+   "answer": "M1-claude-opus-4.8",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessda5dca7f926a48b08d272464da6a4f93\",\"checkpoint_sha\":\"630475a424f3a09d41a7d3b32e1d19fa22b9759e9f0110f0911297896ac33092\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-opus-4-8",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 52903,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-4-neon": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-4-neon",
+  "at": "2026-12-14T04:54:37.072Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 41.5,
+   "tail": "Reply with exactly: M1-gemini-4-neon M1-gemini-4-neon Note: requested model \"google/gemini-4-neon\", but the server answered with \"gemini-4-neon\" fx \u00b7 gemini-4-neon \u00b7 Done in 19.5 s",
+   "answer": "M1-gemini-4-neon\n\n_Note: requested model \"google/gemini-4-neon\", but the server answered with \"gemini-4-neon\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessaaf39f59312e4c479b580cdfcd75fd7d",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.26,
+   "tail": "Reply with exactly: M2-gemini-4-neon M2-gemini-4-neon fx \u00b7 gemini-4-neon \u00b7 Done in 8.3 s",
+   "answer": "M2-gemini-4-neon",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.01,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 20.61,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-4-neon \u00b7 Done in 16.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 83.22,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-4-neon fx \u00b7 gemini-4-neon \u00b7 Done in 80.2 s",
+   "answer": "M1-gemini-4-neon",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessaaf39f59312e4c479b580cdfcd75fd7d\",\"checkpoint_sha\":\"0bb060de6637d1c7948abff9d9dab74aa10938975e646a128067287d19deb72a\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-4-neon",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 39055,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.8-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.8-flash",
+  "at": "2026-12-14T04:57:58.609Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 29.1,
+   "tail": "Reply with exactly: M1-gemini-3.8-flash M1-gemini-3.8-flash Note: requested model \"google/gemini-3.8-flash\", but the server answered with \"gemini-3.8-flash\" fx \u00b7 gemini-3.8-flash \u00b7 Done in 8.3 s",
+   "answer": "M1-gemini-3.8-flash\n\n_Note: requested model \"google/gemini-3.8-flash\", but the server answered with \"gemini-3.8-flash\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess9cdd4a66d9e348cca1d3a801d19922b4",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.44,
+   "tail": "Reply with exactly: M2-gemini-3.8-flash M2-gemini-3.8-flash fx \u00b7 gemini-3.8-flash \u00b7 Done in 6.2 s",
+   "answer": "M2-gemini-3.8-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.81,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.26,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.8-flash \u00b7 Done in 9.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.11,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.8-flash fx \u00b7 gemini-3.8-flash \u00b7 Done in 5.4 s",
+   "answer": "M1-gemini-3.8-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess9cdd4a66d9e348cca1d3a801d19922b4\",\"checkpoint_sha\":\"63b9852010fd443b5b803ef9009a5d4dcb732ab22bd03b558d5f950599db02b6\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.8-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 32925,
+   "cache_read": 8318,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.1-pro-preview": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.1-pro-preview",
+  "at": "2026-12-14T04:59:40.346Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 26.01,
+   "tail": "Reply with exactly: M1-gemini-3.1-pro-preview M1-gemini-3.1-pro-preview Note: requested model \"google/gemini-3.1-pro-preview\", but the server answered with \"gemini-3.1-pro-preview\" fx \u00b7 gemini-3.1-pro-preview \u00b7 Done in 4.1 s",
+   "answer": "M1-gemini-3.1-pro-preview\n\n_Note: requested model \"google/gemini-3.1-pro-preview\", but the server answered with \"gemini-3.1-pro-preview\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse3ea70b8894e4da5a195b774895678b0",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.22,
+   "tail": "Reply with exactly: M2-gemini-3.1-pro-preview M2-gemini-3.1-pro-preview fx \u00b7 gemini-3.1-pro-preview \u00b7 Done in 5.2 s",
+   "answer": "M2-gemini-3.1-pro-preview",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.84,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.8 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.43,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.1-pro-preview \u00b7 Done in 6.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 14.43,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.1-pro-preview fx \u00b7 gemini-3.1-pro-preview \u00b7 Done in 11.7 s",
+   "answer": "M1-gemini-3.1-pro-preview",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse3ea70b8894e4da5a195b774895678b0\",\"checkpoint_sha\":\"fedb02ff8631743994b9cfae12828adccdaeda0ebd3297960899a22aafaeabd7\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.1-pro-preview",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 26767,
+   "cache_read": 8287,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|grok-4.7": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "grok-4.7",
+  "at": "2026-12-14T05:01:22.225Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.62,
+   "tail": "Reply with exactly: M1-grok-4.7 M1-grok-4.7 Note: requested model \"x-ai/grok-4.7\", but the server answered with \"grok-4.7\" fx \u00b7 grok-4.7 \u00b7 Done in 1.6 s",
+   "answer": "M1-grok-4.7\n\n_Note: requested model \"x-ai/grok-4.7\", but the server answered with \"grok-4.7\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessd4843cf09a5543d5ad70c34f8d223c64",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.68,
+   "tail": "Reply with exactly: M2-grok-4.7 M2-grok-4.7 fx \u00b7 grok-4.7 \u00b7 Done in 2.4 s",
+   "answer": "M2-grok-4.7",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.85,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.9 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.78,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 grok-4.7 \u00b7 Done in 2.4 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.83,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-grok-4.7 fx \u00b7 grok-4.7 \u00b7 Done in 2.9 s",
+   "answer": "M1-grok-4.7",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessd4843cf09a5543d5ad70c34f8d223c64\",\"checkpoint_sha\":\"fcab045910d25a038b3d8b42e10b7340aa8a2eac09e75f0c0e0a2dc23d6c8f88\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "grok-4.7",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 19067,
+   "cache_read": 25600,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|deepseek-v4.1-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "deepseek-v4.1-flash",
+  "at": "2026-12-14T05:03:32.118Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.87,
+   "tail": "Reply with exactly: M1-deepseek-v4.1-flash M1-deepseek-v4.1-flash Note: requested model \"deepseek/deepseek-v4.1-flash\", but the server answered with \"deepseek-v4-1-flash-260910\" fx \u00b7 deepseek-v4.1-flash \u00b7 Done in 1.9 s",
+   "answer": "M1-deepseek-v4.1-flash\n\n_Note: requested model \"deepseek/deepseek-v4.1-flash\", but the server answered with \"deepseek-v4-1-flash-260910\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessa91f2d0612f54443b80cc28e2a3d1e91",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.84,
+   "tail": "Reply with exactly: M2-deepseek-v4.1-flash M2-deepseek-v4.1-flash fx \u00b7 deepseek-v4.1-flash \u00b7 Done in 1.9 s",
+   "answer": "M2-deepseek-v4.1-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.93,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.13,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, ran a command DONE Created hello-fx.txt in the workspace; od -c confirms exactly HELLO (5 bytes, H E L L O, no trailing newline), exit code 0. txt hello-fx.txt TXT fx \u00b7 deepseek-v4.1-flash \u00b7 Done in 5.5 s",
+   "answer": "DONE\n\nCreated hello-fx.txt in the workspace; od -c confirms exactly HELLO (5 bytes, H E L L O, no trailing newline), exit code 0.",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.82,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-deepseek-v4.1-flash fx \u00b7 deepseek-v4.1-flash \u00b7 Done in 2.8 s",
+   "answer": "M1-deepseek-v4.1-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessa91f2d0612f54443b80cc28e2a3d1e91\",\"checkpoint_sha\":\"02a598fb483a29a7e32e34d7478dc16f23d25c602df856947368956389c3cce5\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "deepseek-v4-1-flash-260910",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 9088,
+   "cache_read": 38016,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|glm-5.4": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "glm-5.4",
+  "at": "2026-12-14T05:05:33.862Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.93,
+   "tail": "Reply with exactly: M1-glm-5.4 M1-glm-5.4 Note: requested model \"z-ai/glm-5.4\", but the server answered with \"glm-5.4\" fx \u00b7 glm-5.4 \u00b7 Done in 3.5 s",
+   "answer": "M1-glm-5.4\n\n_Note: requested model \"z-ai/glm-5.4\", but the server answered with \"glm-5.4\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess6b8bddfc08204ce8b8c60dafaf90fae8",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.81,
+   "tail": "Reply with exactly: M2-glm-5.4 M2-glm-5.4 fx \u00b7 glm-5.4 \u00b7 Done in 2.5 s",
+   "answer": "M2-glm-5.4",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.79,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.34,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 glm-5.4 \u00b7 Done in 8.2 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.89,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-glm-5.4 fx \u00b7 glm-5.4 \u00b7 Done in 2.9 s",
+   "answer": "M1-glm-5.4",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess6b8bddfc08204ce8b8c60dafaf90fae8\",\"checkpoint_sha\":\"50c4d96c971fce8ef4634187c93e6bbc18bd32c70b22bec66e1ff131552a1c9b\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "glm-5.4",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 19165,
+   "cache_read": 19712,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|glm-5.3": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "glm-5.3",
+  "at": "2026-12-14T05:07:29.747Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.71,
+   "tail": "Reply with exactly: M1-glm-5.3 M1-glm-5.3 Note: requested model \"z-ai/glm-5.3\", but the server answered with \"glm-5.3\" fx \u00b7 glm-5.3 \u00b7 Done in 2.5 s",
+   "answer": "M1-glm-5.3\n\n_Note: requested model \"z-ai/glm-5.3\", but the server answered with \"glm-5.3\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessb9bd6f98eb194231a134178e345a652a",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.91,
+   "tail": "Reply with exactly: M2-glm-5.3 M2-glm-5.3 fx \u00b7 glm-5.3 \u00b7 Done in 2.7 s",
+   "answer": "M2-glm-5.3",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.74,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.88,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, read a file DONE txt hello-fx.txt TXT fx \u00b7 glm-5.3 \u00b7 Done in 20.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.11,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-glm-5.3 fx \u00b7 glm-5.3 \u00b7 Done in 3.3 s",
+   "answer": "M1-glm-5.3",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessb9bd6f98eb194231a134178e345a652a\",\"checkpoint_sha\":\"f416217b72e9dc439799c19e33303c35d68a901a1a13f8df8c3fbdd8eb0ea985\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "glm-5.3",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 13634,
+   "cache_read": 31744,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|step-3.7-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "step-3.7-flash",
+  "at": "2026-12-14T05:09:38.167Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8,
+   "tail": "Reply with exactly: M1-step-3.7-flash M1-step-3.7-flash fx \u00b7 step-3.7-flash \u00b7 Done in 3.7 s",
+   "answer": "M1-step-3.7-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess12b8b2c6aa074c5792c82314cb3af677",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.73,
+   "tail": "Reply with exactly: M2-step-3.7-flash M2-step-3.7-flash fx \u00b7 step-3.7-flash \u00b7 Done in 3.2 s",
+   "answer": "M2-step-3.7-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.98,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.25,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 step-3.7-flash \u00b7 Done in 5.5 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-step-3.7-flash fx \u00b7 step-3.7-flash \u00b7 Done in 3.5 s",
+   "answer": "M1-step-3.7-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess12b8b2c6aa074c5792c82314cb3af677\",\"checkpoint_sha\":\"a8cadc046551b69043fd77d6f2c13947a4cff388afd8edfd64f38bbef5bf0bcf\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "stepfun/step-3.7-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14243,
+   "cache_read": 25472,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|nemotron-3.5-lightning": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "nemotron-3.5-lightning",
+  "at": "2026-12-14T05:11:04.371Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Reply with exactly: M1-nemotron-3.5-lightning M1-nemotron-3.5-lightning fx \u00b7 nemotron-3.5-lightning \u00b7 Done in 1.3 s",
+   "answer": "M1-nemotron-3.5-lightning",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessf8fbeb9e01204646b44ef380aa63aaea",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.95,
+   "tail": "Reply with exactly: M2-nemotron-3.5-lightning M2-nemotron-3.5-lightning fx \u00b7 nemotron-3.5-lightning \u00b7 Done in 1.3 s",
+   "answer": "M2-nemotron-3.5-lightning",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.91,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.94,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 nemotron-3.5-lightning \u00b7 Done in 1.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.9,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-nemotron-3.5-lightning fx \u00b7 nemotron-3.5-lightning \u00b7 Done in 1.4 s",
+   "answer": "M1-nemotron-3.5-lightning",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessf8fbeb9e01204646b44ef380aa63aaea\",\"checkpoint_sha\":\"70c445a893ce847795154ff11a8adf47ad80b503a8fa49e6f27a3f7aa54f35e5\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "nvidia/nemotron-3.5-lightning",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 14091,
+   "cache_read": 29568,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|seed-2.0-lite": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "seed-2.0-lite",
+  "at": "2026-12-14T05:12:57.190Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 7.93,
+   "tail": "Reply with exactly: M1-seed-2.0-lite M1-seed-2.0-lite fx \u00b7 seed-2.0-lite \u00b7 Done in 4.4 s",
+   "answer": "M1-seed-2.0-lite",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess41cfc87057684fe699c7c70468fe0530",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.14,
+   "tail": "Reply with exactly: M2-seed-2.0-lite M2-seed-2.0-lite fx \u00b7 seed-2.0-lite \u00b7 Done in 4.7 s",
+   "answer": "M2-seed-2.0-lite",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.08,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.59,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 seed-2.0-lite \u00b7 Done in 7.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.21,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-seed-2.0-lite fx \u00b7 seed-2.0-lite \u00b7 Done in 5.2 s",
+   "answer": "M1-seed-2.0-lite",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess41cfc87057684fe699c7c70468fe0530\",\"checkpoint_sha\":\"36db55292b26d9580ca6ddfebe4fecfd603ad915bc6374f9cfc7646b5bf20002\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "seed-2-0-lite-260428",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 27292,
+   "cache_read": 13680,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.6-sol": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.6-sol",
+  "at": "2026-12-14T04:45:16.326Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.66,
+   "tail": "Reply with exactly: M1-gpt-5.6-sol M1-gpt-5.6-sol Note: requested model \"openai/gpt-5.6-sol\", but the server answered with \"gpt-5.6-sol\" fx \u00b7 gpt-5.6-sol \u00b7 Done in 2.0 s",
+   "answer": "M1-gpt-5.6-sol\n\n_Note: requested model \"openai/gpt-5.6-sol\", but the server answered with \"gpt-5.6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse02479b5dfdd440395f52e1326e340e9",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.09,
+   "tail": "Reply with exactly: M2-gpt-5.6-sol M2-gpt-5.6-sol fx \u00b7 gpt-5.6-sol \u00b7 Done in 2.0 s",
+   "answer": "M2-gpt-5.6-sol",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.03,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.11,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, ran a command DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.6-sol \u00b7 Done in 4.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.82,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.6-sol fx \u00b7 gpt-5.6-sol \u00b7 Done in 1.9 s",
+   "answer": "M1-gpt-5.6-sol",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse02479b5dfdd440395f52e1326e340e9\",\"checkpoint_sha\":\"f98584f3953f7dabdbe492d3781083e59c300d46550200181c288fb59e014f11\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.6-sol",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 11678,
+   "cache_read": 28052,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gpt-5.4-mini": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gpt-5.4-mini",
+  "at": "2026-12-14T04:47:18.075Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.57,
+   "tail": "Reply with exactly: M1-gpt-5.4-mini M1-gpt-5.4-mini Note: requested model \"openai/gpt-5.4-mini\", but the server answered with \"gpt-5.4-mini-2026-03-17\" fx \u00b7 gpt-5.4-mini \u00b7 Done in 1.4 s",
+   "answer": "M1-gpt-5.4-mini\n\n_Note: requested model \"openai/gpt-5.4-mini\", but the server answered with \"gpt-5.4-mini-2026-03-17\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess3da450625ad140b39c540e78d801b149",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.92,
+   "tail": "Reply with exactly: M2-gpt-5.4-mini M2-gpt-5.4-mini fx \u00b7 gpt-5.4-mini \u00b7 Done in 1.3 s",
+   "answer": "M2-gpt-5.4-mini",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.89,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.61,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created a file, read a file DONE txt hello-fx.txt TXT fx \u00b7 gpt-5.4-mini \u00b7 Done in 3.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.93,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gpt-5.4-mini fx \u00b7 gpt-5.4-mini \u00b7 Done in 1.3 s",
+   "answer": "M1-gpt-5.4-mini",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess3da450625ad140b39c540e78d801b149\",\"checkpoint_sha\":\"61952da0b7a17e1e36b2e7c327b8afda3a0ef2a9dfb434180eaa412c301b2d82\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gpt-5.4-mini-2026-03-17",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 12015,
+   "cache_read": 27520,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-fable-5-1": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-fable-5-1",
+  "at": "2026-12-14T04:49:28.142Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.95,
+   "tail": "Reply with exactly: M1-claude-fable-5-1 M1-claude-fable-5-1 Note: requested model \"anthropic/claude-fable-5.1\", but the server answered with \"claude-fable-5-1\" fx \u00b7 claude-fable-5-1 \u00b7 Done in 3.8 s",
+   "answer": "M1-claude-fable-5-1\n\n_Note: requested model \"anthropic/claude-fable-5.1\", but the server answered with \"claude-fable-5-1\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessc518c63951d3448e88ec2c39d02c85cd",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.78,
+   "tail": "Reply with exactly: M2-claude-fable-5-1 M2-claude-fable-5-1 fx \u00b7 claude-fable-5-1 \u00b7 Done in 3.8 s",
+   "answer": "M2-claude-fable-5-1",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.79,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.34,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-fable-5-1 \u00b7 Done in 6.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.18,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-fable-5-1 fx \u00b7 claude-fable-5-1 \u00b7 Done in 3.3 s",
+   "answer": "M1-claude-fable-5-1",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessc518c63951d3448e88ec2c39d02c85cd\",\"checkpoint_sha\":\"3abe2c9da1c775d4f0c5dd39d966fe0080825b0565a34aed2624b634a40c37d5\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-fable-5-1",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 52921,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-sonnet-5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-sonnet-5",
+  "at": "2026-12-14T04:51:07.205Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 26.02,
+   "tail": "Reply with exactly: M1-claude-sonnet-5 M1-claude-sonnet-5 Note: requested model \"anthropic/claude-sonnet-5\", but the server answered with \"claude-sonnet-5\" fx \u00b7 claude-sonnet-5 \u00b7 Done in 4.7 s",
+   "answer": "M1-claude-sonnet-5\n\n_Note: requested model \"anthropic/claude-sonnet-5\", but the server answered with \"claude-sonnet-5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessfd746c01754a403e96e6c7ec6c690f6e",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.32,
+   "tail": "Reply with exactly: M2-claude-sonnet-5 M2-claude-sonnet-5 fx \u00b7 claude-sonnet-5 \u00b7 Done in 3.4 s",
+   "answer": "M2-claude-sonnet-5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.8,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.3,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Ran printf 'HELLO' > hello-fx.txt && od -c hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-sonnet-5 \u00b7 Done in 8.9 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.09,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-5 fx \u00b7 claude-sonnet-5 \u00b7 Done in 4.5 s",
+   "answer": "M1-claude-sonnet-5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessfd746c01754a403e96e6c7ec6c690f6e\",\"checkpoint_sha\":\"1a745e0b3b90972f085e50abac38b9ec0a3f5b8a263eb0ee89b54b93204dd4f0\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-sonnet-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 53480,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|claude-sonnet-4.6": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "claude-sonnet-4.6",
+  "at": "2026-12-14T04:52:45.871Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.97,
+   "tail": "Reply with exactly: M1-claude-sonnet-4.6 M1-claude-sonnet-4.6 Note: requested model \"anthropic/claude-sonnet-4.6\", but the server answered with \"claude-sonnet-4-6\" fx \u00b7 claude-sonnet-4.6 \u00b7 Done in 4.8 s",
+   "answer": "M1-claude-sonnet-4.6\n\n_Note: requested model \"anthropic/claude-sonnet-4.6\", but the server answered with \"claude-sonnet-4-6\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess07636bad28f14e79aad4ac55f84398b6",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.13,
+   "tail": "Reply with exactly: M2-claude-sonnet-4.6 M2-claude-sonnet-4.6 fx \u00b7 claude-sonnet-4.6 \u00b7 Done in 4.8 s",
+   "answer": "M2-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.71,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 claude-sonnet-4.6 \u00b7 Done in 21.7 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.12,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-claude-sonnet-4.6 fx \u00b7 claude-sonnet-4.6 \u00b7 Done in 4.9 s",
+   "answer": "M1-claude-sonnet-4.6",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess07636bad28f14e79aad4ac55f84398b6\",\"checkpoint_sha\":\"c03d284511ba2210a49719c5afddc170ba69f57ca35f0475e90833a552f65357\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "claude-sonnet-4-6",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 52199,
+   "cache_read": 0,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3.6-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3.6-flash",
+  "at": "2026-12-14T04:54:36.875Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.65,
+   "tail": "Reply with exactly: M1-gemini-3.6-flash M1-gemini-3.6-flash Note: requested model \"google/gemini-3.6-flash\", but the server answered with \"gemini-3.6-flash\" fx \u00b7 gemini-3.6-flash \u00b7 Done in 1.9 s",
+   "answer": "M1-gemini-3.6-flash\n\n_Note: requested model \"google/gemini-3.6-flash\", but the server answered with \"gemini-3.6-flash\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess8019a639d4254edbb7ac09f5ad0111eb",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.98,
+   "tail": "Reply with exactly: M2-gemini-3.6-flash M2-gemini-3.6-flash fx \u00b7 gemini-3.6-flash \u00b7 Done in 1.7 s",
+   "answer": "M2-gemini-3.6-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.18,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 2.2 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.18,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3.6-flash \u00b7 Done in 3.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.69,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3.6-flash fx \u00b7 gemini-3.6-flash \u00b7 Done in 1.9 s",
+   "answer": "M1-gemini-3.6-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess8019a639d4254edbb7ac09f5ad0111eb\",\"checkpoint_sha\":\"baec48e8b3b8bd73a04d1688942b7c75b743410b4bb5970002a876a385c5eb0b\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3.6-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 24202,
+   "cache_read": 10616,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|gemini-3-flash-preview": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "gemini-3-flash-preview",
+  "at": "2026-12-14T04:56:38.576Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.7,
+   "tail": "Reply with exactly: M1-gemini-3-flash-preview M1-gemini-3-flash-preview Note: requested model \"google/gemini-3-flash-preview\", but the server answered with \"gemini-3-flash-preview\" fx \u00b7 gemini-3-flash-preview \u00b7 Done in 2.1 s",
+   "answer": "M1-gemini-3-flash-preview\n\n_Note: requested model \"google/gemini-3-flash-preview\", but the server answered with \"gemini-3-flash-preview\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess81cc3f0b429c4a8498a4cf071aa9db55",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.9,
+   "tail": "Reply with exactly: M2-gemini-3-flash-preview M2-gemini-3-flash-preview fx \u00b7 gemini-3-flash-preview \u00b7 Done in 2.2 s",
+   "answer": "M2-gemini-3-flash-preview",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.79,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.8,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 gemini-3-flash-preview \u00b7 Done in 3.1 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.69,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-gemini-3-flash-preview fx \u00b7 gemini-3-flash-preview \u00b7 Done in 1.7 s",
+   "answer": "M1-gemini-3-flash-preview",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess81cc3f0b429c4a8498a4cf071aa9db55\",\"checkpoint_sha\":\"99fd156d00e57c79ef16be26447fa5d191eb8574eca09da90a47c59b73711e55\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "gemini-3-flash-preview",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 18885,
+   "cache_read": 16019,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|grok-4.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "grok-4.5",
+  "at": "2026-12-14T04:58:48.785Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.62,
+   "tail": "Reply with exactly: M1-grok-4.5 M1-grok-4.5 Note: requested model \"x-ai/grok-4.5\", but the server answered with \"grok-4.5\" fx \u00b7 grok-4.5 \u00b7 Done in 1.7 s",
+   "answer": "M1-grok-4.5\n\n_Note: requested model \"x-ai/grok-4.5\", but the server answered with \"grok-4.5\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsesse9ff8c53e5b64fdba5129592472c39a1",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.84,
+   "tail": "Reply with exactly: M2-grok-4.5 M2-grok-4.5 fx \u00b7 grok-4.5 \u00b7 Done in 2.0 s",
+   "answer": "M2-grok-4.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.06,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.7 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.2,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 grok-4.5 \u00b7 Done in 3.4 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.87,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-grok-4.5 fx \u00b7 grok-4.5 \u00b7 Done in 2.4 s",
+   "answer": "M1-grok-4.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsesse9ff8c53e5b64fdba5129592472c39a1\",\"checkpoint_sha\":\"0fe03c86e3abf86302faefbf06da01e8227c8a8dcb54539be6f4b0356482b0b9\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "grok-4.5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 12818,
+   "cache_read": 31744,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|deepseek-v4-pro": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "deepseek-v4-pro",
+  "at": "2026-12-14T05:00:50.407Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.87,
+   "tail": "Reply with exactly: M1-deepseek-v4-pro M1-deepseek-v4-pro Note: requested model \"deepseek/deepseek-v4-pro\", but the server answered with \"deepseek-v4-pro\" fx \u00b7 deepseek-v4-pro \u00b7 Done in 3.4 s",
+   "answer": "M1-deepseek-v4-pro\n\n_Note: requested model \"deepseek/deepseek-v4-pro\", but the server answered with \"deepseek-v4-pro\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess2d5b6c810ab04eb6862ea40b0a68435b",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.11,
+   "tail": "Reply with exactly: M2-deepseek-v4-pro M2-deepseek-v4-pro fx \u00b7 deepseek-v4-pro \u00b7 Done in 3.3 s",
+   "answer": "M2-deepseek-v4-pro",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.83,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 2.5 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.4,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 deepseek-v4-pro \u00b7 Done in 7.3 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.17,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-deepseek-v4-pro fx \u00b7 deepseek-v4-pro \u00b7 Done in 3.5 s",
+   "answer": "M1-deepseek-v4-pro",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess2d5b6c810ab04eb6862ea40b0a68435b\",\"checkpoint_sha\":\"bf4af6d4fcaef4035986213433153e501afbdef9224dd7b71f965c17783c7b50\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "deepseek-v4-pro",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 13511,
+   "cache_read": 25856,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|qwen3.8-flash": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "qwen3.8-flash",
+  "at": "2026-12-14T05:02:28.863Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.69,
+   "tail": "Reply with exactly: M1-qwen3.8-flash M1-qwen3.8-flash Note: requested model \"qwen/qwen3.8-flash\", but the server answered with \"qwen3.8-flash\" fx \u00b7 qwen3.8-flash \u00b7 Done in 2.4 s",
+   "answer": "M1-qwen3.8-flash\n\n_Note: requested model \"qwen/qwen3.8-flash\", but the server answered with \"qwen3.8-flash\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessa35224283b5f4f3fb1f68794cff10639",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.96,
+   "tail": "Reply with exactly: M2-qwen3.8-flash M2-qwen3.8-flash fx \u00b7 qwen3.8-flash \u00b7 Done in 2.4 s",
+   "answer": "M2-qwen3.8-flash",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.86,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.25,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 qwen3.8-flash \u00b7 Done in 4.6 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.14,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-qwen3.8-flash fx \u00b7 qwen3.8-flash \u00b7 Done in 4.0 s",
+   "answer": "M1-qwen3.8-flash",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessa35224283b5f4f3fb1f68794cff10639\",\"checkpoint_sha\":\"dcbe88c5a75952c091be3694ca718a8f8950ef2166348a2fd214b53475ea10b2\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "qwen3.8-flash",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 20727,
+   "cache_read": 19968,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|glm-5.3-flashx": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "glm-5.3-flashx",
+  "at": "2026-12-14T05:04:21.809Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 25.96,
+   "tail": "Reply with exactly: M1-glm-5.3-flashx M1-glm-5.3-flashx Note: requested model \"z-ai/glm-5.3-flashx\", but the server answered with \"glm-5.3-flashx\" fx \u00b7 glm-5.3-flashx \u00b7 Done in 5.1 s",
+   "answer": "M1-glm-5.3-flashx\n\n_Note: requested model \"z-ai/glm-5.3-flashx\", but the server answered with \"glm-5.3-flashx\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessd1bd2af8e1164555b843041165245f16",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.26,
+   "tail": "Reply with exactly: M2-glm-5.3-flashx M2-glm-5.3-flashx fx \u00b7 glm-5.3-flashx \u00b7 Done in 4.7 s",
+   "answer": "M2-glm-5.3-flashx",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 35.12,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 11.22,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 glm-5.3-flashx \u00b7 Done in 8.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.06,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-glm-5.3-flashx fx \u00b7 glm-5.3-flashx \u00b7 Done in 5.2 s",
+   "answer": "M1-glm-5.3-flashx",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessd1bd2af8e1164555b843041165245f16\",\"checkpoint_sha\":\"d296cff934cfd0e71ed665f568e23b94ac74d9305d7bf1cc5727140e44333475\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "glm-5.3-flashx",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 12522,
+   "cache_read": 25344,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|mistral-medium-3.5": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "mistral-medium-3.5",
+  "at": "2026-12-14T05:06:00.560Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.63,
+   "tail": "Reply with exactly: M1-mistral-medium-3.5 M1-mistral-medium-3.5 fx \u00b7 mistral-medium-3.5 \u00b7 Done in 2.5 s",
+   "answer": "M1-mistral-medium-3.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsess4853510cc0a44eb89e34442f17769006",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.85,
+   "tail": "Reply with exactly: M2-mistral-medium-3.5 M2-mistral-medium-3.5 fx \u00b7 mistral-medium-3.5 \u00b7 Done in 2.2 s",
+   "answer": "M2-mistral-medium-3.5",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.91,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.05,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 mistral-medium-3.5 \u00b7 Done in 2.0 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.92,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-mistral-medium-3.5 fx \u00b7 mistral-medium-3.5 \u00b7 Done in 1.3 s",
+   "answer": "M1-mistral-medium-3.5",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsess4853510cc0a44eb89e34442f17769006\",\"checkpoint_sha\":\"209d9b0b0f6f5df2fb1f44f63a7743e00ab2d4cebb3898199d89c681e29da0d5\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "mistralai/mistral-medium-3-5",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 13426,
+   "cache_read": 25728,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
+ },
+ "tokenrouter|fx|mimo-v2.6-pro": {
+  "provider": "tokenrouter",
+  "harness": "fx",
+  "model": "mimo-v2.6-pro",
+  "at": "2026-12-14T05:07:53.041Z",
+  "first": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 16.71,
+   "tail": "Reply with exactly: M1-mimo-v2.6-pro M1-mimo-v2.6-pro fx \u00b7 mimo-v2.6-pro \u00b7 Done in 1.9 s",
+   "answer": "M1-mimo-v2.6-pro",
+   "turn_files": [],
+   "why": ""
+  },
+  "sid": "hsessea2143db9ec440c098feec2e7cf71baf",
+  "followup": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 17.03,
+   "tail": "Reply with exactly: M2-mimo-v2.6-pro M2-mimo-v2.6-pro fx \u00b7 mimo-v2.6-pro \u00b7 Done in 1.7 s",
+   "answer": "M2-mimo-v2.6-pro",
+   "turn_files": [],
+   "why": ""
+  },
+  "switch": {
+   "to": "gpt-6-sol",
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 34.92,
+   "tail": "Reply with exactly: M3-gpt-6-sol M3-gpt-6-sol Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\" fx \u00b7 gpt-6-sol \u00b7 Done in 1.6 s",
+   "answer": "M3-gpt-6-sol\n\n_Note: requested model \"openai/gpt-6-sol\", but the server answered with \"gpt-6-sol\"_",
+   "turn_files": [],
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 23.79,
+   "tail": "Create a file named hello-fx.txt containing exactly the word HELLO, then reply DONE. Created hello-fx.txt DONE txt hello-fx.txt TXT fx \u00b7 mimo-v2.6-pro \u00b7 Done in 21.8 s",
+   "answer": "DONE",
+   "turn_files": [
+    "hello-fx.txt"
+   ],
+   "why": "",
+   "files": [
+    "hello-fx.txt"
+   ],
+   "record_files": [
+    "hello-fx.txt"
+   ],
+   "cards_agree": true
+  },
+  "recycle": {
+   "ok": true,
+   "status": "completed",
+   "pill": "done",
+   "s": 8.1,
+   "tail": "What exact word did I ask you to reply with in my very first message of this task? Reply with just that word. M1-mimo-v2.6-pro fx \u00b7 mimo-v2.6-pro \u00b7 Done in 6.1 s",
+   "answer": "M1-mimo-v2.6-pro",
+   "turn_files": [],
+   "why": "",
+   "recycled": {
+    "code": 200,
+    "body": "{\"session_id\":\"hsessea2143db9ec440c098feec2e7cf71baf\",\"checkpoint_sha\":\"6e3573234f53c44098d25bb79e9f5689f2dbdeb59798872614c04dd115cfe0f1\",\"hydrated\":true,\"hydrate\":{\"ok\":true,\"restored\":true,\"bytes_in"
+   }
+  },
+  "connection": "integration:My TokenRouter",
+  "connections": [
+   "integration:My TokenRouter"
+  ],
+  "served": [
+   "xiaomi/mimo-v2.6-pro",
+   "gpt-6-sol"
+  ],
+  "substituted": [],
+  "switch_served": [
+   "gpt-6-sol"
+  ],
+  "foreign": [],
+  "unlabelled": 0,
+  "tokens": {
+   "input": 25974,
+   "cache_read": 12960,
+   "turns_with_usage": 5
+  },
+  "deleted": 200
  }
 }
