@@ -224,3 +224,95 @@ def test_the_finish_repair_forwards_the_rewrite_and_fx_asks_for_it():
     src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
     fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
     assert "tool_finish_fix=True" in fx
+
+
+# TokenRouter's stream for one Claude tool call that follows text, as measured 2026-12-14 straight at
+# api.tokenrouter.com/v1 (anthropic/claude-fable-5.2, one write_file tool, streamed); fields and order
+# kept, the message and call ids shortened. Every delta of the call says index 1, and there is no 0.
+def _tr(delta: str, finish: str = "null") -> bytes:
+    return ('data: {"id":"msg_01","object":"chat.completion.chunk","created":1797221842,'
+            '"model":"claude-fable-5-2","system_fingerprint":null,"choices":[{"delta":' + delta +
+            ',"logprobs":null,"finish_reason":' + finish + ',"index":0}],"usage":null}').encode()
+
+
+TR_STREAM = [
+    _tr('{"content":"","role":"assistant"}'),
+    _tr('{"content":"I\'ll create hello.txt with the single word HELLO."}'),
+    _tr('{"tool_calls":[{"index":1,"id":"toolu_01","type":"function","function":{"name":"write_file","arguments":""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":"{\\"path\\""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":": \\"hello.txt\\", \\"content\\": \\"H"}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":"ELLO\\"}"}}]}'),
+    _tr('{}', '"tool_calls"'),
+]
+FX_FLAGS = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True, "tool_index_dense": True}
+
+
+def _merged(lines: list) -> dict:
+    """The calls as a client that merges by index sees them: {index: (name, arguments)}."""
+    out: dict = {}
+    for line in lines:
+        delta = json.loads(line.split(b"data:", 1)[1])["choices"][0]["delta"]
+        for tc in delta.get("tool_calls") or []:
+            name, args = out.get(tc["index"], ("", ""))
+            fn = tc.get("function") or {}
+            out[tc["index"]] = (name or fn.get("name") or "", args + (fn.get("arguments") or ""))
+    return out
+
+
+def test_tokenrouters_call_after_text_is_numbered_from_0_on_fxs_route():
+    state: dict = {}
+    got = [_rewrite_stream_line(line, FX_FLAGS, state) for line in TR_STREAM]
+    calls = _merged(got)
+    assert list(calls) == [0], calls                       # one call, numbered 0: no gap for fx to refuse
+    name, args = calls[0]
+    assert name == "write_file" and json.loads(args) == {"path": "hello.txt", "content": "HELLO"}
+    # the text, the opening and the finish go through as they came
+    assert got[0] is TR_STREAM[0] and got[1] is TR_STREAM[1] and got[-1] is TR_STREAM[-1]
+
+
+def test_without_the_repair_the_measured_stream_keeps_its_gap():
+    assert list(_merged(TR_STREAM)) == [1]                 # what fx refused (InvalidToolName)
+    flags = {k: v for k, v in FX_FLAGS.items() if k != "tool_index_dense"}
+    state: dict = {}
+    assert list(_merged([_rewrite_stream_line(line, flags, state) for line in TR_STREAM])) == [1]
+
+
+def test_a_stream_already_numbered_from_0_is_untouched_byte_for_byte():
+    # claude-sonnet-5.5 on the same surface numbered the same call 0 (3 of 3)
+    from server import _tool_index_dense_line
+    state: dict = {}
+    for line in [ln.replace(b'"index":1,', b'"index":0,') for ln in TR_STREAM]:
+        assert _tool_index_dense_line(line, state) is line
+
+
+def test_two_calls_keep_their_order_and_each_its_own_number():
+    from server import _tool_index_dense_line
+    state: dict = {}
+    a = _tr('{"tool_calls":[{"index":1,"id":"toolu_a","type":"function","function":{"name":"ls","arguments":"{}"}}]}')
+    b = _tr('{"tool_calls":[{"index":3,"id":"toolu_b","type":"function","function":{"name":"cat","arguments":""}}]}')
+    b2 = _tr('{"tool_calls":[{"index":3,"type":"function","function":{"arguments":"{}"}}]}')
+    a2 = _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":""}}]}')
+    got = [_tool_index_dense_line(x, state) for x in (a, b, b2, a2)]
+    assert [_calls(x)[0]["index"] for x in got] == [0, 1, 1, 0]
+
+
+def test_each_choice_numbers_its_own_calls():
+    from server import _tool_index_dense_line
+    state: dict = {}
+    for n in (0, 1):
+        line = (b'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"t' + str(n).encode() +
+                b'","function":{"name":"ls","arguments":"{}"}}]},"index":' + str(n).encode() + b'}]}')
+        assert _calls(_tool_index_dense_line(line, state))[0]["index"] == 0
+
+
+def test_the_dense_repair_runs_only_where_asked_and_fx_asks_for_it():
+    assert _rewrite_stream_line(TR_STREAM[2], {}, {}) is TR_STREAM[2]
+    assert _rewrite_stream_line(TR_STREAM[2], {"tool_index_fill": True}, {}) is TR_STREAM[2]
+    assert _rewrites_stream_lines({"tool_index_dense": True}) is True
+    base, tok = _hermes_relay_route("https://up.example/v1", "k", tool_index_dense=True)
+    import server as S
+    assert S._HERMES_RELAY["routes"][tok][2].get("tool_index_dense") is True
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_index_dense=True" in fx

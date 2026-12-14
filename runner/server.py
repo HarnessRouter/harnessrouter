@@ -9092,6 +9092,60 @@ def _tool_call_index_line(line: bytes, state: dict) -> bytes:
     return b"data: " + json.dumps(obj, separators=(",", ":")).encode()
 
 
+def _tool_index_dense_line(line: bytes, state: dict) -> bytes:
+    """One SSE line whose streamed tool calls are numbered from 0, in the order they first appear.
+
+    TokenRouter numbers a Claude tool call by its place among the answer's content blocks, so a call
+    that follows text arrives as `index` 1 and there is no call 0. MEASURED 2026-12-14 straight at
+    api.tokenrouter.com/v1, anthropic/claude-fable-5.2 with one function tool and an answer that
+    opens with a sentence: every delta of the call carried `"index":1`, 3 runs of 3 (its
+    claude-sonnet-5.5 numbered the same call 0, 3 of 3). fx 0.0.20's chat parser holds the calls of
+    an answer to a dense numbering and refuses a skipped index (InvalidToolName, its
+    chat_completions_protocol.zig). On 0.45.0-rc.6 the TokenRouter column's claude-fable-5-2
+    artifact turn failed so after 4 s, with the model's opening sentence the only text shown.
+
+    Each distinct index takes the next number for its choice, and a continuation delta carrying the
+    same index keeps the number its call took. A stream that already numbers from 0 goes through
+    unchanged, byte for byte. A missing index is _tool_call_index_line's job, and it runs first."""
+    raw = line.strip()
+    if not raw.startswith(b"data:") or b'"tool_calls"' not in raw:
+        return line
+    payload = raw[5:].strip()
+    if not payload.startswith(b"{"):
+        return line
+    try:
+        obj = json.loads(payload)
+    except ValueError:
+        return line
+    choices = obj.get("choices") if isinstance(obj, dict) else None
+    if not isinstance(choices, list):
+        return line
+    per = state.setdefault("tool_index_dense", {})
+    changed = False
+    for ch in choices:
+        if not isinstance(ch, dict):
+            continue
+        delta = ch.get("delta") if isinstance(ch.get("delta"), dict) else ch.get("message")
+        calls = (delta or {}).get("tool_calls") if isinstance(delta, dict) else None
+        if not isinstance(calls, list):
+            continue
+        seen = per.setdefault(str(ch.get("index", 0)), {})
+        for tc in calls:
+            if not isinstance(tc, dict):
+                continue
+            i = tc.get("index")
+            if not isinstance(i, int) or isinstance(i, bool):
+                continue
+            if i not in seen:
+                seen[i] = len(seen)
+            if seen[i] != i:
+                tc["index"] = seen[i]
+                changed = True
+    if not changed:
+        return line
+    return b"data: " + json.dumps(obj, separators=(",", ":")).encode()
+
+
 def _tool_finish_reason_line(line: bytes, state: dict) -> bytes:
     """One SSE line whose `stop` finish follows a streamed tool call, finishing as `tool_calls`.
 
@@ -9174,7 +9228,8 @@ def _rewrites_stream_lines(flags: dict) -> bool:
     means a route that rewrites lines never holds back a final line without a newline unsent."""
     return bool(flags.get("usage_no_nulls") or flags.get("plain_stream") or flags.get("tool_index_fill")
                 or flags.get("split_finish_content") or flags.get("tool_call_deltas_no_empty")
-                or flags.get("choiceless_drop") or flags.get("tool_finish_fix"))
+                or flags.get("choiceless_drop") or flags.get("tool_finish_fix")
+                or flags.get("tool_index_dense"))
 
 
 def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
@@ -9184,6 +9239,8 @@ def _rewrite_stream_line(line: bytes, flags: dict, state: dict) -> bytes:
         line = _usage_without_nulls(line)
     if flags.get("tool_index_fill"):
         line = _tool_call_index_line(line, state)
+    if flags.get("tool_index_dense"):
+        line = _tool_index_dense_line(line, state)
     if flags.get("tool_finish_fix"):
         line = _tool_finish_reason_line(line, state)
     if flags.get("plain_stream"):
@@ -9321,7 +9378,8 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         tool_index_fill: bool = False, turn_reasoning_only: bool = False,
                         split_finish_content: bool = False, chat_cache: bool = False,
                         tool_call_deltas_no_empty: bool = False, model_as: str = "",
-                        choiceless_drop: bool = False, tool_finish_fix: bool = False) -> tuple[str, str]:
+                        choiceless_drop: bool = False, tool_finish_fix: bool = False,
+                        tool_index_dense: bool = False) -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9351,6 +9409,9 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     prompt_filter_results), for a client that refuses one before the answer (_choiceless_chunk_line; fx).
     `tool_finish_fix` finishes as `tool_calls` an answer that called a tool and arrived finishing `stop`
     (Google's OpenAI-compatible surface), for a client that holds the two to agree (_tool_finish_reason_line; fx).
+    `tool_index_dense` numbers an answer's streamed tool calls from 0 when the provider skipped one
+    (TokenRouter's Claude after text sends index 1 alone), for a client that refuses a gap
+    (_tool_index_dense_line; fx).
     `model_as` sends every chat/completions and Messages request on this route as that model,
     whatever the client named, for a client whose stored conversation is bound to the model it
     started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
@@ -9375,6 +9436,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
                  "choiceless_drop": bool(choiceless_drop), "tool_finish_fix": bool(tool_finish_fix),
+                 "tool_index_dense": bool(tool_index_dense),
                  **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
@@ -17762,10 +17824,17 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     # surface does not do (it says `stop`); with the index supplied, rc.5's Google artifact turn
     # failed on that instead ("InconsistentFinishReason", 183 s). The relay finishes such an answer
     # as OpenAI's shape says (_tool_finish_reason_line); a plain answer's `stop` is untouched.
+    #
+    # tool_index_dense: the same parser holds an answer's calls to a numbering from 0 and refuses a
+    # gap (InvalidToolName), and TokenRouter numbers a Claude call that follows text by its content
+    # block, so it arrives as index 1 alone (measured straight at api.tokenrouter.com:
+    # claude-fable-5.2, 3 of 3). On 0.45.0-rc.6 the TokenRouter column's claude-fable-5-2 artifact
+    # turn failed so after 4 s. The relay numbers the calls from 0 in the order they came
+    # (_tool_index_dense_line); a stream already numbered so is untouched.
     if auth.api_key:
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key, chat_cache=True,
                                                     tool_index_fill=True, choiceless_drop=True,
-                                                    tool_finish_fix=True)
+                                                    tool_finish_fix=True, tool_index_dense=True)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.
