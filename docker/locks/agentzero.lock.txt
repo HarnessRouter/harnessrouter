@@ -192,9 +192,9 @@ attrs==26.1.0 \
     #   jsonschema
     #   jsonschema-path
     #   referencing
-authlib==1.8.0 \
-    --hash=sha256:88aebbd9af6757e14e912d5dc007ae1dc1f3e27e3b2152ce7c552ee2c3b3c121 \
-    --hash=sha256:f3ecd5f1da737262fb53bf1a4d95c4ea1ad9dd509316587a255c99ab1838a4f0
+authlib==1.9.11 \
+    --hash=sha256:be5949a75d1b6c561098f2d4c79bba58ccfd162efdf94848331378c75de99636 \
+    --hash=sha256:d1948a155562ffe4090ff68f3475d1708f141fc3774ae7d45ccfb3fdaa8fa5b0
     # via
     #   -c runner/agentzero-constraints.txt
     #   fastmcp
@@ -1040,11 +1040,12 @@ gitdb==4.0.12 \
     # via
     #   -c runner/agentzero-constraints.txt
     #   gitpython
-gitpython==3.1.43 \
-    --hash=sha256:35f314a9f878467f5453cc1fee295c3e18e52f1b99f10f6cf5b1682e968a9e7c \
-    --hash=sha256:eec7ec56b92aad751f9912a73404bc02ba212a23adb2c7098ee668417051a1ff
+gitpython==3.2.1 \
+    --hash=sha256:0f1229ec5c057bdabdeeda8bda4f17bda679ab33dbccc00f24e6a480553c8613 \
+    --hash=sha256:d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53
     # via
     #   -c runner/agentzero-constraints.txt
+    #   --override docker/locks/agentzero.overrides
     #   -r docker/locks/agentzero.in
 giturlparse==0.14.0 \
     --hash=sha256:04fd9c262ca9a4db86043d2ef32b2b90bfcbcdefc4f6a260fd9402127880931d \
@@ -1398,11 +1399,12 @@ langchain-community==0.3.19 \
     # via
     #   -c runner/agentzero-constraints.txt
     #   -r docker/locks/agentzero.in
-langchain-core==0.3.49 \
-    --hash=sha256:893ee42c9af13bf2a2d8c2ec15ba00a5c73cccde21a2bd005234ee0e78a2bdf8 \
-    --hash=sha256:d9dbff9bac0021463a986355c13864d6a68c41f8559dbbd399a68e1ebd9b04b9
+langchain-core==0.3.86 \
+    --hash=sha256:671cbc96a325fe47f7dbab421236ada2d437bc4bfad0038102264885d0b462e2 \
+    --hash=sha256:7d2a1c50d2d2a139dbc6465cd339f32d14aa43db5ac9bd232e5b567a238709e8
     # via
     #   -c runner/agentzero-constraints.txt
+    #   --override docker/locks/agentzero.overrides
     #   -r docker/locks/agentzero.in
     #   langchain
     #   langchain-community
@@ -3231,11 +3233,12 @@ stack-data==0.6.3 \
     # via
     #   -c runner/agentzero-constraints.txt
     #   ipython
-starlette==1.0.1 \
-    --hash=sha256:512399c5f1de7fac99c88572212ded9ddeddef2fb32afa82d724000e88b38f4f \
-    --hash=sha256:7c0e69b2ee1c848bd54669d908500117a3ee13de603a21427e5c6fc1adf98dcd
+starlette==1.3.1 \
+    --hash=sha256:05d0213193f2fbaae60e2ecb593b4add4262ad4e46536b54abe36f11a71724e0 \
+    --hash=sha256:c7372aae11c3c3f26a42df7bd626cec2f47d03483d261d369516a615a53714c6
     # via
     #   -c runner/agentzero-constraints.txt
+    #   --override docker/locks/agentzero.overrides
     #   -r docker/locks/agentzero.in
     #   fasta2a
     #   mcp
@@ -3369,6 +3372,67 @@ urllib3==2.8.0 \
     #   -c runner/agentzero-constraints.txt
     #   -r docker/locks/agentzero.in
     #   requests
+uuid-utils==0.20.0 \
+    --hash=sha256:0df152a410874d811c1a959c1e176b5da167f7f8afc0970613776e14b048a3a6 \
+    --hash=sha256:0fe147a2dcd1ebda972093633dc020933ffe9f1670629326b41750b6146cf846 \
+    --hash=sha256:14be3060c8c6331d864a9fc55732c176a2203314d8083b53a0625802b9e029da \
+    --hash=sha256:15a28c2a318e672aee8c9f57c1081f41f04717d8733a3d8ec0effd547943e304 \
+    --hash=sha256:17f16874c2300688050da374d3c6b51fda6db380a5a0e2bf531d26e9e7c2fe1d \
+    --hash=sha256:1a3cdfcf1c1a3ebb23a22bbf44064f7b1d9f5bf7683b90bfd4a0754bf0a79122 \
+    --hash=sha256:1a707355b3eeb0c9d8296b8799ad1539dfdeff2046af4b755f16bfc9122383c7 \
+    --hash=sha256:2dfa3fd63cbd9182a3b791f28b3cd15f3bd1f35fccc89a7eda7bb692ff107900 \
+    --hash=sha256:2f3e2f3c99ead69fd56f278a2fd20f9238625b0f2ff5a1e51d09f443a3269ffa \
+    --hash=sha256:3324b142e77ba84aaa45beaed78cd473fba47ba8a2850912fdb2fc90b8d77dbc \
+    --hash=sha256:385a7b26f5e0528c8fcaf2a8a028cae42e69f8ac54b55dbae5732402e623bf64 \
+    --hash=sha256:3a95aee3abd2772d80688a0a727305d2b0113996ae311e70fd02c49a1ca32465 \
+    --hash=sha256:3dc075c7bc58ff19c9b6740ddabee4fa2ad1f3b59e7f7bcf03f29e220dfa65d7 \
+    --hash=sha256:3dec963204b40330bd39d5ccdbebd50ca45f1e768ebdb97980d72c3ae58f4379 \
+    --hash=sha256:3e0db8f36eff502adbf1c59251033a4c4fa274d89b2679cd8d3414c495883018 \
+    --hash=sha256:4216b9fc8f5080b49d3789a334a0bde75980ee73ebd48a0bbf0d008e208d7366 \
+    --hash=sha256:444010109e61eb55713acf6cea90f7d3e4c52c01818213d137effb230c9bb35b \
+    --hash=sha256:4488cfe9fac0c727443dfa987dd71ea3de3d20382b6e78dadb373d2238ab25c0 \
+    --hash=sha256:45081eacc3be5a6d0a9703a025a33fed82cbbe1ff663fca22b53465223ea7be6 \
+    --hash=sha256:4adf799451ac40e894dd938e8a6f7a1049d10141e509d9296cb9df2ddf709285 \
+    --hash=sha256:530307c239707b9f0a7f3fe0c1f07212c749f5248df9fd3590a4feed622b5cb7 \
+    --hash=sha256:55f93a2dd82808fbb3b1079d4ce5a8bbdcaca6fc1a1df6a084a2e643dc168fa7 \
+    --hash=sha256:5b12d65b6b17d171c582d4e32a30d6bd58caa2525b72839a087c91d7feab03b7 \
+    --hash=sha256:67c03a9e6cb179efc3dcc19d46bbea1fda80ed7c9fa1d96aa64b80205e689a9b \
+    --hash=sha256:754182d6fddcf2fca3ee4c9172c8f36a8b1ea42c0a17528c51cfeb2233afdfc1 \
+    --hash=sha256:7b598789e5a230fc74cd29cb26a3f9686624ed2eb566d7628265a3df16cf5b68 \
+    --hash=sha256:7c5d0b3fea52ecb947de45a536eaae98d5e24bca090f6a90649af209cc3a0a79 \
+    --hash=sha256:8100b3f42749413f0d55bbbbaf2550bf20053e01e557ecb5cd5d24d2e8da28ed \
+    --hash=sha256:8b48c069f5bea4428a107b636f34372b1626b7301a0f11802cc07f39cda23aed \
+    --hash=sha256:9041cab3eed118d53225566c428dc2566383f4a6b70f7fb44104251bcf44ecb4 \
+    --hash=sha256:92e9b04017f943003b35aeffecd7b3212471b14f6543aa172569419671d5d059 \
+    --hash=sha256:96a698dfc6c66893f30dae630b52f333823e92533e9cd0f034a91baaae4b31d0 \
+    --hash=sha256:9e45095e7e1bc2de8d03b106834d432efd08b16de3d3e9d0933dea00066cb16b \
+    --hash=sha256:a0995e5623714e6512ae0459ed6c4381ce8c94c28853253da13bde99a668204e \
+    --hash=sha256:a9b5b90d2e07e18272d94f416c49b5fdc6fef52d9f1cab52605dc4dac2f3e749 \
+    --hash=sha256:aad2016caaa0b5cb3ef23d6630b8b184308d5f2d1988576fa1abb2e1d9bcd7c6 \
+    --hash=sha256:ad0fcf3082434c505ee63c0a382a07c17556cb1f724d47563e2ab011b5d599f5 \
+    --hash=sha256:b36b0b55e4676b60e152bd0d6eb04033c12948771f44785e05f1f32b9076221f \
+    --hash=sha256:b7712e4731d99192a1dfa32124f1eb89c3f71658ae53a218d18d3a2513f493f1 \
+    --hash=sha256:bdca3560117615559f23fe94db81ddb059ab5b4bd1e22e33eebf19ff49986cd2 \
+    --hash=sha256:c38d3fc5e4146a0e661bf9f595e4ea1a174b1058b8c3a99648a7f897001efdaa \
+    --hash=sha256:c55cb37dc21a7335fb096f01ace99a9186fd12cbcadac2bf76cb52a22590f962 \
+    --hash=sha256:c68284b0141920c229a7b7d366a48163595fe525f6a246453fbfa86d6b3597d7 \
+    --hash=sha256:cabee5e3f20a530387566f89275d2e9bfaf12040fc1c92d78ff4c460c9d28887 \
+    --hash=sha256:cb3aecc89aa3a7b34b8c74b6801e3a4fd744ae3bf892e68c5fc73338891558c7 \
+    --hash=sha256:ce38a5ed3e51303d4de4d34c8d562fef7c8045d11e89c35889e1122151fce1d5 \
+    --hash=sha256:ceaed1182b6e9f17805bbb37a8764f1c02b8a84a7b2e2ebccc26ae72965974dd \
+    --hash=sha256:d8f0191192c85d9b81ea54f836944c8215d5afd119c1c5c2450fd56b8f7a27ce \
+    --hash=sha256:d93287f4bdb7276f6e48693dec4cf7332208480d3a42a1ca2713f79a0ff59944 \
+    --hash=sha256:d9ca587aba1b85620c665943661b169c324bf6d5b8ade2560af8814ed6709a03 \
+    --hash=sha256:e2c6597a30c45812f9785f5965c4e71c9b16bc0b4aae24097ce0c69b89d8de0b \
+    --hash=sha256:e65af749144a7b4fac62f6b3bc378431c05120a82bf516effb5b8ac7d4093522 \
+    --hash=sha256:f27638ee3d66e9e4e5241afffbc2419e70e1f6851ffc94fc2d031b694a4d4e0a \
+    --hash=sha256:f5b28e1515f524779e1850d2bfc7990ddf0274332345387e1474523c39b73f80 \
+    --hash=sha256:fa5a802954d2b939d1742817e5f714365622e5894fed863fead678ac69eb1fde \
+    --hash=sha256:fa7156ae675e36b468fa677d96c3d1022a8aea52294d2133f9a1f8c754de8851 \
+    --hash=sha256:fc3350656171e8a1795ed2e8ca640b4994345baf62f90020176b28a12a6db19f \
+    --hash=sha256:fe039dd1e46bc1d4767a973bb6330f5c8b671422664af01c39af90a3decfc253 \
+    --hash=sha256:ffa0842a682f65b565befbfcf792b7b029edfb3cffaeb8dc382c458f49980591
+    # via langchain-core
 uvicorn==0.54.0 \
     --hash=sha256:505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf \
     --hash=sha256:a2e33cbfaa0306f8e6b0c13e0cb89d7d7a2da3e62b90c66e18c33d9807b28620
