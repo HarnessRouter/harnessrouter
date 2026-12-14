@@ -12031,6 +12031,11 @@ def _too_large_note(big: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
+# How many produced files _collect_produced fetches and stores in parallel. Bounded because each
+# file may be up to RESP_MAX_FILE_BYTES (64 MiB default) in memory while streaming to blob storage.
+_PRODUCED_CONCURRENCY = 4
+
+
 async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[dict]:
     exclude = exclude or set()
     try:
@@ -12048,7 +12053,6 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
                                 if (it or {}).get("path")
                                 and _produced_rel(it["path"]) not in exclude
                                 and not _is_internal_output(_produced_rel(it["path"]))])
-    out: list[dict] = []
     # The response carries at most RESP_MAX_FILES of them. Newest first when the runner says when
     # each was written (the item's mtime), so a turn that produced a long series (a game's 1,400
     # archived frames, hosted 2026-09-25) shows its latest and not its first second; a runner
@@ -12063,7 +12067,10 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
         rel = _produced_rel(path) if path else ""
         if rel and rel not in exclude and not _is_internal_output(rel):
             wanted.append((it, rel))
-    for it, rel in wanted[:RESP_MAX_FILES]:
+    selected = wanted[:RESP_MAX_FILES]
+    sem = asyncio.Semaphore(max(1, _PRODUCED_CONCURRENCY))
+
+    async def _capture(it: dict, rel: str) -> dict | None:
         path = it["path"]
         try:
             # Its size before any byte of it: the runner's listing says it (a runner from before the
@@ -12073,29 +12080,45 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
             except (TypeError, ValueError):
                 listed = -1
             if listed > RESP_MAX_FILE_BYTES:
-                status, data, media, size = 200, None, "", listed      # never asked for
-            else:
+                print(f"[produced] sid={sid} file_too_big {listed or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
+                return {"filename": rel, "bytes": listed, "too_large": True}
+            async with sem:
                 status, data, media, size = await _sandbox_file(sid, path, RESP_MAX_FILE_BYTES)
-            if status >= 400:
-                continue
-            if data is None:
-                # No card, but named: the answer says it is too large to attach and where it is
-                # (_too_large_note). Skipped in silence, a person was left looking for a file the
-                # agent had named (hosted, 2026-10-19, nine images of 25.5 to 49.1 MB).
-                print(f"[produced] sid={sid} file_too_big {size or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
-                out.append({"filename": rel, "bytes": size, "too_large": True})
-                continue
-            if not data:
-                continue                    # an empty file: nothing to hand over
-            cfile = _rid("cfile")
-            fname = rel
-            if await _blob_put(f"containers/{sid}/{cfile}", data, kb=RESP_BLOB_KB):
-                await _blob_put(f"containers/{sid}/{cfile}.meta",
-                                json.dumps({"filename": fname, "media_type": media,
-                                            "written_at": time.time()}).encode(), kb=RESP_BLOB_KB)
-                out.append({"container_id": sid, "file_id": cfile, "filename": fname, "bytes": len(data)})
+                if status >= 400:
+                    return None
+                if data is None:
+                    # No card, but named: the answer says it is too large to attach and where it is
+                    # (_too_large_note). Skipped in silence, a person was left looking for a file the
+                    # agent had named (hosted, 2026-10-19, nine images of 25.5 to 49.1 MB).
+                    print(f"[produced] sid={sid} file_too_big {size or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
+                    return {"filename": rel, "bytes": size, "too_large": True}
+                if not data:
+                    return None                    # an empty file: nothing to hand over
+                cfile = _rid("cfile")
+                nbytes = len(data)
+                ok = await _blob_put(f"containers/{sid}/{cfile}", data, kb=RESP_BLOB_KB)
+                del data
+                if ok:
+                    await _blob_put(f"containers/{sid}/{cfile}.meta",
+                                    json.dumps({"filename": rel, "media_type": media,
+                                                "written_at": time.time()}).encode(), kb=RESP_BLOB_KB)
+                    return {"container_id": sid, "file_id": cfile, "filename": rel, "bytes": nbytes}
+                return None
         except Exception:  # noqa: BLE001
-            continue
+            return None
+
+    out: list[dict] = []
+    if selected:
+        tasks = [asyncio.create_task(_capture(it, rel)) for it, rel in selected]
+        try:
+            results = [await t for t in tasks]
+        finally:
+            pending = [t for t in tasks if not t.done()]
+            if pending:
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        out = [item for item in results if item is not None]
     # Advance the runner's collection cursor ONLY now that the files are captured to blobs. This is
     # the other half of the stranded-artifact fix: /produced lists everything since the last ack,
     # so a turn that died before this line leaves the cursor untouched and the next collection
