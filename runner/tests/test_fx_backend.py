@@ -44,7 +44,7 @@ from fastapi import HTTPException
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from server import (ALL_FX_TOOLS, BACKENDS, CHECKPOINT_EXCLUDE, FX_BIN,  # noqa: E402
                     FX_DEFAULT_MODEL, FX_PROVIDERS, _BRIDGE_LOOPBACK_BACKENDS,
-                    _BRIDGED_TRANSPORTS, _agent_doc_path, _build_fx, _fx_eof, _fx_home,
+                    _BRIDGED_TRANSPORTS, _agent_doc_path, _build_fx, _fx_eof, _fx_home, _fx_notices,
                     _fx_permission, _fx_to_claude, _resume_lost, _write_skills, Auth)
 
 UP = "https://up.example/v1"
@@ -564,18 +564,54 @@ def test_a_note_does_not_take_the_answers_place():
     but the server answered with "openai/gpt-6-sol"_` and not a word of the model's reply, while fx
     on the same request said `M1-gpt-6-sol` beside the same warning. The fixture is that shape,
     captured from the recording stand-in with its answer renamed (no provider call), and the order
-    is the assertion: the answer is a text block of its own, ahead of the note."""
-    events = _replay("a-note-beside-the-answer.json", terminal=True)
+    is the assertion: the answer is a text block of its own, ahead of the note.
+
+    That capture's own warning names one model two ways (`gpt-6-sol`, `openai/gpt-6-sol`), which is
+    no longer a note at all (test_a_renamed_id_of_the_same_model_is_not_a_note), so the order is
+    asserted on the same capture with its served id swapped for ANOTHER model's, the case the note
+    is still for; the capture as recorded is asserted beside it."""
+    raw = _terminal("a-note-beside-the-answer.json")
+    events = _norm(raw)[0] + _fx_eof(_norm(raw)[1], 0)
     texts = [b["text"] for e in events if e.get("type") == "assistant"
              for b in ((e.get("message") or {}).get("content") or []) if b.get("type") == "text"]
     assert texts == ["M1-gpt-6-sol"]
+    assert _notices(events) == []
+    assert _result(events)["result"] == "M1-gpt-6-sol"
+
+    swapped = json.loads(json.dumps(raw))
+    swapped[0]["notices"][0]["text"] = 'requested model "gpt-6-sol", but the server answered with "openai/gpt-5.4-mini"'
+    out, state = _norm(swapped)
+    events = out + _fx_eof(state, 0)
     assert _notices(events) == [
-        'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"']
+        'requested model "gpt-6-sol", but the server answered with "openai/gpt-5.4-mini"']
     # The answer comes BEFORE the note, and the result still carries the same string: a reader that
     # takes the result's text when nothing was said is handed the identical answer either way.
     kinds = [(e.get("type"), e.get("subtype") or "") for e in events]
     assert kinds.index(("assistant", "")) < kinds.index(("system", "notice")) < kinds.index(("result", "success"))
     assert _result(events)["result"] == "M1-gpt-6-sol"
+
+
+def test_a_renamed_id_of_the_same_model_is_not_a_note():
+    """fx's renamed-model warning reaches the person only when the provider answered with another model.
+
+    MEASURED on 0.45.0-rc.9 (sslip, 2026-12-14, one task switched through sixteen model families):
+    TokenRouter answers a routed id by its own spelling, and every answer on the four models it
+    served closed with fx's warning as a note. Those four texts are below as fx wrote them. Each pair
+    is one model by the runner's substitution rule (_same_model), the rule that judges every other
+    base's served model, so none is news to the person. A different model under any spelling still is."""
+    measured = [
+        'requested model "anthropic/claude-fable-5.2", but the server answered with "claude-fable-5-2"',
+        'requested model "google/gemini-4-neon", but the server answered with "gemini-4-neon"',
+        'requested model "x-ai/grok-4.7", but the server answered with "grok-4.7"',
+        'requested model "z-ai/glm-5.4", but the server answered with "glm-5.4"',
+    ]
+    notices = [{"topic": "system", "tone": "neutral", "text": t} for t in measured]
+    assert _fx_notices({"notices": notices}) == []
+    other = 'requested model "gemini-3.8-flash", but the server answered with "google/gemini-3-flash-preview"'
+    assert [n["text"] for n in _fx_notices({"notices": [*notices, {"topic": "system", "text": other}]})] == [other]
+    # a retry or any other notice about the turn is untouched
+    retry = "Gateway error · retrying in 1s (try 2)"
+    assert [n["text"] for n in _fx_notices({"notices": [{"topic": "system", "text": retry}]})] == [retry]
 
 
 def test_a_failed_turn_says_nothing_in_the_answers_place():
@@ -590,7 +626,7 @@ def test_a_failed_turn_says_nothing_in_the_answers_place():
 
 
 def test_fxs_own_context_notices_never_reach_the_reply():
-    """fx's prompt-assembly notices stay out of what the person reads; a notice about the turn does not.
+    """fx's prompt-assembly notices stay out of what the person reads.
 
     CAPTURED on 0.0.20 (0.45.0-rc.2, a loopback stand-in model and the product's built-in skills in
     $FX_HOME/skills): the result carried `{"topic": "system", "text": "[context] skill descriptions
@@ -598,7 +634,8 @@ def test_fxs_own_context_notices_never_reach_the_reply():
     line as a note. fx raises it as a context notice that its own interface shows only in its most
     verbose view. The fixture is the earlier capture with that notice added ahead of its own."""
     events = _replay("a-context-notice-every-turn.json", terminal=True)
-    assert _notices(events) == [
-        'requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"']
+    # the capture's other notice is fx's renamed-model warning for one model spelled two ways, which
+    # is left out as well (test_a_renamed_id_of_the_same_model_is_not_a_note)
+    assert _notices(events) == []
     assert not any("[context]" in n or "skill descriptions" in n for n in _notices(events))
     assert _result(events)["result"] == "M1-gpt-6-sol"

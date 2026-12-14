@@ -17589,6 +17589,10 @@ def _fx_unstreamed_calls(state: dict, result: dict) -> list[dict]:
 
 
 _FX_NOTICE_MAX = 5
+# fx's own warning that the provider's answer named a model other than the id it asked for, in fx
+# 0.0.20's words: `requested model "anthropic/claude-fable-5.2", but the server answered with
+# "claude-fable-5-2"`.
+_FX_RENAMED_MODEL = re.compile(r'^requested model "([^"]+)", but the server answered with "([^"]+)"')
 
 
 def _fx_notices(result: dict) -> list[dict]:
@@ -17606,13 +17610,25 @@ def _fx_notices(result: dict) -> list[dict]:
     of 0.45.0: "[context] skill descriptions shortened: 3; source=compiled default" closed EVERY
     reply of every turn (the product's built-in skills carry descriptions longer than fx's per-skill
     budget), which told the person nothing about their task. A notice about the turn itself (a
-    renamed model id, a retry) still reaches them."""
+    retry, a model the provider answered with in place of the one asked for) still reaches them.
+
+    fx's renamed-model warning is left out when the two ids name the SAME model by this runner's own
+    substitution rule (_same_model: a vendor prefix, case, dots against dashes and a snapshot date
+    do not count). Measured on 0.45.0-rc.9 (sslip, 2026-12-14, one task through sixteen model
+    families): TokenRouter answers a routed `anthropic/claude-fable-5.2` as `claude-fable-5-2`, and
+    `google/gemini-4-neon`, `x-ai/grok-4.7` and `z-ai/glm-5.4` by their bare names, so EVERY answer
+    on those four models closed with `_Note: requested model "anthropic/claude-fable-5.2", but the
+    server answered with "claude-fable-5-2"_`, a spelling difference told to the person as news. A
+    different model under any spelling is still a substitution, and its note still reaches them."""
     out, seen = [], set()
     for n in (result.get("notices") or []):
         text = str((n.get("text") if isinstance(n, dict) else n) or "").strip()
         if isinstance(n, dict) and (n.get("topic") == "context" or n.get("visibility") == "full_only"):
             continue
         if text.startswith("[context]"):
+            continue
+        renamed = _FX_RENAMED_MODEL.match(text)
+        if renamed and _same_model(renamed.group(1), renamed.group(2)):
             continue
         if not text or text in seen:
             continue
