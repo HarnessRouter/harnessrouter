@@ -1650,6 +1650,21 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("custom", "jiuwenswarm"): "openai-api",
     ("google", "jiuwenswarm"): "openai-api",
     ("harnessrouter", "jiuwenswarm"): "tokenrouter",
+    # fx drives ONE client of its own, through the runner's relay: a connection named in
+    # $FX_HOME/settings.json with `protocol: "openai-chat-completions"`, so every provider type
+    # that can reach the relay's chat/completions route can drive it. Its `anthropic-messages` and
+    # `openai-responses` protocols exist and no turn of this product's has run on either, which is
+    # where jcode's and jiuwenswarm's Messages clients stand too.
+    ("anthropic", "fx"): "anthropic",
+    ("openai", "fx"): "openai",
+    ("azure-foundry", "fx"): "azure",
+    ("openrouter", "fx"): "openai-api",
+    ("tokenrouter", "fx"): "tokenrouter",
+    ("vercel", "fx"): "tokenrouter",
+    ("llmtr", "fx"): "tokenrouter",
+    ("custom", "fx"): "openai-api",
+    ("google", "fx"): "openai-api",
+    ("harnessrouter", "fx"): "tokenrouter",
     ("anthropic", "fast-agent"): "anthropic",   ("openai", "fast-agent"): "openai",
     ("azure-foundry", "fast-agent"): "azure",
     ("openrouter", "fast-agent"): "openai-api",
@@ -7521,7 +7536,12 @@ _CUSTOM_FORMAT_BACKENDS = {
                # jiuwenswarm: a custom OpenAI endpoint is what its measured client speaks. Its
                # Anthropic dialect exists and is unmeasured here, so it stays off the anthropic set
                # for the reason jcode's and opensquilla's Messages providers do.
-               "jiuwenswarm"},
+               "jiuwenswarm",
+               # fx: its connection's `protocol` takes openai-chat-completions, openai-responses or
+               # anthropic-messages, and the runner writes the first — so a custom integration
+               # declaring the OpenAI chat format is offered the path the runner actually takes for
+               # it, and the other two stay off these sets until a turn has run on one.
+               "fx"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -11045,7 +11065,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -11292,6 +11312,17 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   llama-3.3-70b    answers that recall "DONE" (the artifact turn's reply): the HarnessRouter API 2 of 2 and
     #                    once on OpenRouter; the same reason it is off vibe, goose, hermes and pi
     "zcode": frozenset({"grok-4.5", "muse-spark-1.1", "llama-3.3-70b"}),
+    # fx, its 0.45.0 columns (2026-12-13; docs/support-matrix-notes.md "0.45.0"). Each failed on a first try
+    # and passed its re-run, and a base offers only what runs every time (only-reliable, 2026-10-12):
+    #   muse-spark-1.1   asked to reply with the literal "M1-muse-spark-1.1" (or, after a recycle, to repeat it),
+    #                    answered "M1-claude-sonnet-4.1" / "M1-claude-spark-1.1", a word nowhere in the request:
+    #                    Vercel, OpenRouter and the HarnessRouter API, one try each; #876's own run saw it too.
+    #                    zcode is off it for the same rewrite
+    #   glm-5.3-flash    asked after a recycle for the first message's word, answered the artifact turn's "DONE"
+    #                    (Vercel) with the whole conversation in its input
+    #   grok-4.20        on the artifact turn, narrated the write ("Creating hello-fx.txt … Next: calling write_file
+    #                    tool") and called no tool, so no file (Vercel; #876's first run, the same)
+    "fx": frozenset({"muse-spark-1.1", "glm-5.3-flash", "grok-4.20"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -11349,7 +11380,11 @@ RESPONSES_ONLY_MODELS = frozenset({"gpt-5.3-codex", "gpt-6.3-astra", "gpt-6.2-as
 CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "minimax",
                       "cheetahclaws", "grok", "agentzero",
                       "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
-                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm")
+                      "vibe", "docker-agent", "fast-agent", "jiuwenswarm",
+                      # fx: the runner writes its connection as openai-chat-completions and fx
+                      # appends /chat/completions to the base it is given (measured on 0.0.20), so
+                      # a Responses-API-only id would be a picker row that fails on send here too.
+                      "fx")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11492,6 +11527,13 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "jiuwenswarm")] = (_CHANNEL_REFUSES.get((_p, "jiuwenswarm"), frozenset())
                                              | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "jiuwenswarm")] = _HR_API_SOL_REFUSED
+# fx sends function tools on every request too (eleven of them, captured from the request a
+# recording stand-in received on 0.0.20), so the same channels refuse the same ids for the same
+# reason — the shape of the request, not anything about this base.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "fx")] = (_CHANNEL_REFUSES.get((_p, "fx"), frozenset())
+                                    | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "fx")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -24134,6 +24176,40 @@ _BASE_CATALOG: dict[str, dict] = {
         # documents as removing whole tools for the run. MEASURED both ways on 0.18.3 and 0.18.4: a withheld
         # tool is absent from the request the provider receives, and the same flag removes an MCP
         # tool by its `mcp__<server>__<tool>` name — so this is the one door and it covers MCP.
+        "tool_enforcement": "hard",
+    },
+    "fx": {
+        "label": "fx", "backend": "fx", "status": "ready",
+        "system_prompt": ("You are fx working on a real git workspace with shell and file access. "
+                          "Read and edit the files, run the commands, and carry the task through to "
+                          "a working result."),
+        # The tools fx 0.0.20 offers a turn under the runner's config, CAPTURED from the request a
+        # recording stand-in received rather than asked of the agent (a model's account of its own
+        # tools is a hypothesis; the request is a fact): eleven function declarations, and the
+        # runner withholds none of them. Pinned equal to ALL_FX_TOOLS by its tests.
+        # Three tools fx documents are deliberately absent, each for a measured reason: web_search
+        # is not declared on a custom connection at all (it is the gateway provider's own search),
+        # and install_skill and vision are reachable only THROUGH toolbox — which is why toolbox is
+        # offered here as a switch of its own: it is the one door to skills, MCP servers and those
+        # deferred tools, so switching it off switches all of them off.
+        # ask_user_question is OFFERED rather than withheld, which is the opposite of the choice
+        # made for jiuwenswarm's ask_user and Z Code's AskUserQuestion, and for a measured reason:
+        # fx refuses it by itself on a noninteractive run and the turn carries on, while
+        # withholding anything here costs fx's permission reviewer one extra provider request per
+        # shell call on every turn (runner/server.py _fx_permission).
+        "tools": [("read_file", "Read"), ("write_file", "Write"), ("edit_file", "Edit"),
+                  ("glob_files", "Glob"), ("grep_files", "Grep"), ("shell", "Shell"),
+                  ("web_fetch", "Web Fetch"), ("toolbox", "Toolbox"),
+                  ("subagent", "Subagent"), ("ask_user_question", "Ask User"),
+                  ("read_tool_result", "Read Tool Result")],
+        # "hard", and the measurement is what makes it that rather than the documentation. fx has
+        # two permission modes and only one of them honours a rule: with `--full-access` a
+        # `{"shell": "deny"}` rule is IGNORED (the tool was declared and the command ran), and in
+        # `auto` mode the same rule removed shell from the declared tool list entirely, while a
+        # deny on a tool fx still declares refused the call at the gate
+        # (`reason: "policy_denied"`, nothing run). So the runner sends `--full-access` only on a
+        # turn with nothing switched off, and a turn that withholds anything runs in `auto` with
+        # the rules — which is what lets this say "hard" honestly.
         "tool_enforcement": "hard",
     },
 }

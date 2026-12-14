@@ -360,6 +360,7 @@ backend_bin() {
     docker-agent) echo "$TOOLS/bin/docker-agent" ;;
     fast-agent) echo "$TOOLS/fast-agent-venv/bin/fast-agent-acp" ;;
     jiuwenswarm) echo "$TOOLS/jiuwenswarm-venv/bin/jiuwenswarm-process" ;;
+    fx)     echo "$TOOLS/bin/fx" ;;
     dcode) echo "$TOOLS/dcode-venv/bin/dcode" ;;
     nanobot) echo "$TOOLS/nanobot-venv/bin/nanobot" ;;
     zeroclaw) echo "$TOOLS/bin/zeroclaw" ;;
@@ -455,7 +456,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm fx "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1608,6 +1609,81 @@ JCODE_PIN="${HR_JCODE_VERSION:-0.90.0}"; JCODE_PIN="${JCODE_PIN#v}"
 JCODE_SHA="$(pin_sha JCODE 0.90.0 "$JCODE_PIN" "$(by_arch \
   b963b7cd53ec0dc39c805c4549e9752ab194d4e1bd338b536d587c9bf8851516 \
   8b44b717e1085950cf1fc5b1a5005e087c9e38c1e0293b6009fee1ab0b2c451f)")"
+# fx (Apache-2.0, vercel-labs/fx), pinned to 0.0.20. One static Zig binary per platform in the
+# GitHub release, 6 MB down and 8 MB unpacked — the smallest install of any base here — NOT the
+# vendor's `curl https://fx.sh/setup.sh | bash`, which resolves "latest" and installs a binary that
+# upgrades itself in the background.
+#
+# Upstream publishes a .sha256 sidecar beside each asset, and the digests are pinned HERE for
+# kilo's reason (a checksum from the same origin adds nothing against that origin). The values
+# below were read from the 0.0.20 Linux assets on 2026-12-09 and agree with BOTH upstream's
+# sidecars and GitHub's own asset digests. The archive is flat on both architectures — `fx`,
+# LICENSE and THIRD_PARTY_NOTICES.md — checked on each rather than on one, because a release whose
+# layout differs per platform has already cost this product an install that passed with no binary
+# (install_jcode below).
+#
+# Everything runner/server.py's fx code relies on was measured on THIS version: `ask
+# --stream-events`'s JSON Lines, the terminal result object's fields, the settings.json connection
+# shape, the two permission modes and what each does to a deny rule, the mcp.json rules on
+# Authorization and plain http, the session store at $FX_HOME/sessions/v2/<id>, and the eleven
+# tools a request declares. The project's own banner says "Experimental. Use at your own risk." and
+# it shipped three releases in the four weeks to this pin, so re-measure before bumping it.
+FX_PIN="${HR_FX_VERSION:-0.0.20}"; FX_PIN="${FX_PIN#v}"
+FX_SHA="$(pin_sha FX 0.0.20 "$FX_PIN" "$(by_arch \
+  20bd61ac3d0558344d540f114d05088fc9f9f4cfeacfed394e785c9ac5af684a \
+  cbe0e41a57e031d841f333a83ca18acc3dd0a33943ecbe91a428420a6adb72c8)")"
+install_fx() {
+  case "$HR_ARCH" in
+    amd64) fx_arch="x86_64" ;;
+    arm64) fx_arch="aarch64" ;;
+    *) echo "unsupported architecture $HR_ARCH for fx"; return 1 ;;
+  esac
+  fx_tmp="$(mktemp -d)"
+  curl -fsSL "https://github.com/vercel-labs/fx/releases/download/v${FX_PIN}/fx-linux-$fx_arch.tar.gz" \
+    -o "$fx_tmp/fx.tar.gz" || { rm -rf "$fx_tmp"; return 1; }
+  check_sha "fx $FX_PIN" "$fx_tmp/fx.tar.gz" "$FX_SHA" || { rm -rf "$fx_tmp"; return 1; }
+  fx_x="$(unpack_dir "$fx_tmp")" && iu_untar "$fx_tmp/fx.tar.gz" "$fx_x" || { rm -rf "$fx_tmp"; return 1; }
+  unpacked "$fx_x" fx || { echo "release archive held no fx binary"; rm -rf "$fx_tmp"; return 1; }
+  mkdir -p "$TOOLS/bin"
+  install -m 755 "$fx_x/fx" "$TOOLS/bin/fx" || { rm -rf "$fx_tmp"; return 1; }
+  rm -rf "$fx_tmp"
+  # PROVE IT RUNS, and that it is the version that was pinned: `fx --version` prints the bare
+  # number on one line (measured on the macOS binary of this same release tag), and the leading
+  # field is taken so a future `fx 0.0.21` form still reads.
+  fx_got="$(iu "$TOOLS/bin/fx" --version </dev/null 2>/dev/null | head -1 | tr -d '\r' | awk '{print $NF}')"
+  fx_got="${fx_got#v}"
+  if [ "$fx_got" != "$FX_PIN" ]; then
+    echo "fx installed but reports '${fx_got:-nothing}', wanted $FX_PIN"; rm -f "$TOOLS/bin/fx"; return 1
+  fi
+  # AND PROVE THE SURFACE THE RUNNER DRIVES IS STILL THERE. Every assertion below is one the
+  # runner's code depends on, and each was run against the pinned binary before it was written
+  # here: a guard that imports a name the package never had, or looks for a string that can never
+  # match, refuses every install for a reason that is about itself.
+  #   * the four flags _build_fx puts in argv, read off `fx ask --help` (the CLI's own option
+  #     table), because a renamed flag is a usage error on every turn;
+  #   * `fx status --json`, which needs no provider, no key and no state — it creates nothing, not
+  #     even the FX_HOME it is pointed at (measured) — and whose `fx_home` field is the proof that
+  #     the variable the runner sets is the one this build reads.
+  fx_help="$(iu "$TOOLS/bin/fx" ask --help </dev/null 2>&1 || true)"
+  for fx_flag in --stream-events --resume --full-access --model --provider; do
+    case "$fx_help" in
+      *"$fx_flag"*) ;;
+      *) echo "fx $FX_PIN: \`fx ask\` no longer takes $fx_flag"; rm -f "$TOOLS/bin/fx"; return 1 ;;
+    esac
+  done
+  iu env FX_HOME=/nonexistent/fx-probe FX_AUTO_UPGRADE=0 FX_NO_OPEN_BROWSER=1 \
+     "$TOOLS/bin/fx" status --json </dev/null 2>/dev/null \
+    | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("fx_home") != "/nonexistent/fx-probe":
+    sys.exit("fx status reports fx_home %r: FX_HOME is not what this build reads" % (d.get("fx_home"),))
+if {m.get("id") for m in d.get("modes") or ()} < {"auto", "full-access"}:
+    sys.exit("fx status names permission modes %r: the runner picks between auto and full-access"
+             % (sorted(m.get("id") for m in d.get("modes") or ()),))
+' || { rm -f "$TOOLS/bin/fx"; return 1; }
+}
+
 install_jcode() {
   case "$HR_ARCH" in
     amd64) jc_arch="x86_64" ;;
@@ -2495,6 +2571,16 @@ install_backends() {
     install_base zcode "Z Code" install_zcode || true
   fi
   [ -x "$(backend_bin zcode)" ] && export HR_ZCODE_BIN="$(backend_bin zcode)"
+  # fx is NOT in HR_BACKENDS' default list, and the reason is not its size — it is the smallest
+  # install here. Upstream's own banner reads "Status: Experimental. Use at your own risk.", the
+  # release line is 0.0.x (three releases in the four weeks to this pin), and the surfaces this
+  # product drives are its flags, its event stream and its config files, all of which a 0.0.x
+  # release may move. An operator who wants it names it, as for zcode and jiuwenswarm.
+  if wanted fx && ! current fx "$(ident "$FX_PIN" "$FX_SHA")"; then
+    echo "[harnessrouter] installing fx $FX_PIN (Apache-2.0)…"
+    install_base fx "fx" install_fx || true
+  fi
+  [ -x "$(backend_bin fx)" ] && export HR_FX_BIN="$(backend_bin fx)"
   # Both venv bases are reached by PATH from the runner, so the interpreter and the console script
   # are named explicitly — $TOOLS/bin is what PATH carries, and neither of these lives there.
   [ -x "$TOOLS/opensquilla-venv/bin/opensquilla" ] && export HR_OPENSQUILLA_BIN="$TOOLS/opensquilla-venv/bin/opensquilla"

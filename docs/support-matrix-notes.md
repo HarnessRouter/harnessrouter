@@ -6,6 +6,59 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.45.0: fx, the release matrix (2026-12-13)
+
+fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-ins is "fx qualification" further down) was measured on this release's own candidates, rc.1 to rc.10, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the relay repairs below change only a stream fx was refusing outright, and the notice change only what a reply shows. Google, Azure and the HarnessRouter API were measured with rc.6's runner; rc.7 only takes three models off fx's list (below). TokenRouter was measured last, with rc.9's runner (its two repairs, 7 and 8 below), after the test instance's expired TokenRouter key was replaced; on rc.9 the test instance also ran fx once on each of the ten fx models it routes to TokenRouter, 50 of 50. rc.10 changes only which of fx's own notes a reply shows (9 below).
+
+### Columns
+
+| Provider | fx |
+|---|---|
+| Vercel AI Gateway | 77 pairs, 379 of 381 on the first run; the two rows that failed passed 5 of 5 on their re-run, and both models are off fx's list (below) |
+| OpenRouter | 78 pairs, 385 of 386 on the first run; the one row that failed passed 5 of 5 on its re-run, and the model is off fx's list |
+| HarnessRouter API | 77 pairs, 384 of 385; the one row that failed is muse-spark-1.1's recycle, and the model is off fx's list |
+| OpenAI | 9 pairs, 45 of 45 |
+| Anthropic | 12 pairs, 60 of 60, through Anthropic's OpenAI-compatible surface |
+| Google AI Studio | 9 pairs, 45 of 45, after two relay repairs (below) |
+| Azure OpenAI | 9 pairs, 45 of 45, after a relay repair (below) |
+| TokenRouter | 49 pairs, 245 of 245, after two relay repairs (below). With the expired key the first turn failed with the product's own refusal naming the key, so the column waited for a new key |
+| LLMTR | not run: no LLMTR connection on the test instance |
+
+### The other steps (docs/harness-verification.md)
+
+| Step | fx |
+|---|---|
+| 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass: the script ran, `web_fetch` was withheld and never called, the deepwiki server was called |
+| 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | 5 of 5 |
+| 4. Family tour (one conversation, every family) | 13 of 13 on a Vercel-only instance, each turn served by the family asked for; llama-3.3-70b is not on Vercel |
+| 6. A pass through the console (Playwright, the test instance at four widths) | pass on rc.6, rc.7, rc.9 and rc.10: fx's mark, "Harness default (claude-sonnet-5.5)", every listed model runnable (80 of 80 on rc.6; 77 of 77 from rc.7, the three models below gone from the menu), a file written and its card shown, a switch to gpt-6.2-sol kept the thread. On rc.9 and again on rc.10, one task was switched through all sixteen of fx's model families and back to Claude, and the same one-slide deck was given a new colour theme at every switch. 17 of 17: each turn was served by the family asked for, each deck carried the colours asked for, and its card opened a preview in those colours |
+| Fresh volume (`HR_BACKENDS=fx` only, no seed): install, second start, root boundary, licences, secret-canary gate | holds; clean (1 of 1, not blind) |
+| What a session can read | as its session user: `/run/hr-secrets` and `/data/secrets` denied, `/data/secret-key` absent, the runner's key file root-only, no instance or provider secret among its environment's names |
+
+### What the matrix found and what was done
+
+Product faults, each fixed in this release and pinned by a test built from the measured lines:
+
+1. **Google: every tool call failed.** fx's chat parser refuses a streamed tool-call delta that has no `index`, and Google's OpenAI-compatible surface sends none (measured straight at generativelanguage.googleapis.com: `tool_calls:[{extra_content, function, id, type}]`). The artifact turn, the first that calls a tool, failed after 176 s with "fx ended the run with InvalidChunk" while every plain turn passed. fx's route now asks for the relay's existing repair (`tool_index_fill`, vibe's).
+2. **Google: the same turn then failed on its finish.** Google ends an answer that called a tool with `finish_reason: "stop"`; fx holds an answer with tool calls to finish `tool_calls` ("InconsistentFinishReason", 183 s). A new relay repair, `tool_finish_fix`, rewrites that `stop` on fx's route; a plain answer's `stop` is untouched. After both: 45 of 45, the artifact turn in 8 s.
+3. **Azure: every turn failed, the first included.** Azure opens every chat stream with a chunk that has no choice and no usage (`choices: []` with its `prompt_filter_results`, measured straight at the resource), and fx refuses a choiceless chunk before the answer has finished (InvalidChunk, 157 s). A new relay repair, `choiceless_drop`, drops such a chunk on fx's route; the usage trailer and every chunk with a choice are kept.
+4. **A note about fx's own prompt closed every reply.** "Note: [context] skill descriptions shortened: 3; source=compiled default" — fx's context notice, which its own interface shows only in its most verbose view (captured from the pinned binary). Those notices are no longer shown; a notice about the turn itself, such as a retry, still is.
+5. **A resume id was joined into a path unchecked** (CodeQL): it is now held to the session identifier's token rule before any path is built.
+6. **fx draws its own mark** in the console: the icon fx.sh serves (the repository ships none).
+7. **TokenRouter: a Claude tool call after text failed.** TokenRouter numbers a Claude tool call by its place among the answer's content blocks, so a call that follows a sentence arrives as `index` 1 with no call 0 (measured straight at api.tokenrouter.com: claude-fable-5.2, 3 of 3; claude-sonnet-5.5 numbered the same call 0). fx refuses a gap in an answer's call numbering (InvalidToolName): claude-fable-5-2's artifact turn failed after 4 s, and claude-opus-5.5's the same. A new relay repair, `tool_index_dense`, numbers the calls from 0 in the order they came on fx's route; a stream already numbered so is untouched.
+8. **TokenRouter: every Gemini tool call failed on what follows its finish.** After the chunk that carries the call and finishes `tool_calls`, TokenRouter's Gemini sends a choice with `content: ""` and then one finishing `stop`, both with `usage: null`, before its usage trailer (measured straight at api.tokenrouter.com: gemini-3.7-flash, 2 of 2). fx takes nothing after a finish but a chunk with usage (InconsistentFinishReason): gemini-3.7-flash's artifact turn failed after 188 s, 3.6-flash and 4-neon the same. fx's route now also asks for the relay's existing `plain_stream` repair (opensquilla's): after a finish, a chunk without usage is dropped and one with usage goes as the bare trailer.
+9. **TokenRouter: every answer ended with a note about the model's name.** TokenRouter answers a routed id in its own spelling: `anthropic/claude-fable-5.2` comes back as `claude-fable-5-2`, and gemini-4-neon, grok-4.7 and glm-5.4 come back without their vendor prefix. fx warns about every such difference, so on rc.9 every answer on those four models ended with "Note: requested model "anthropic/claude-fable-5.2", but the server answered with "claude-fable-5-2"". That was measured on the test instance, in one task through every family. The runner now judges the pair by its own substitution rule. One model spelled two ways is not shown; a different model, however it is spelled, still is.
+
+Through TokenRouter, Claude models other than claude-haiku-4.5 read no prompt cache on fx, as on JiuwenSwarm, docker-agent and fast-agent through the same connection: a trait of the provider, listed among the TokenRouter findings in docs/support-matrix.md.
+
+Off fx's list, each failing on a first try (its re-run passed, and a base offers only the models that run every time):
+
+* `muse-spark-1.1`: asked to reply with the literal `M1-muse-spark-1.1`, or after a recycle to repeat it, it answered `M1-claude-sonnet-4.1` or `M1-claude-spark-1.1`, a word nowhere in the request: Vercel, OpenRouter and the HarnessRouter API, once each (#876's own run saw the same). Z Code is off it for the same rewrite.
+* `glm-5.3-flash`: asked after a recycle for the first message's word, it answered the artifact turn's `DONE` (Vercel), with the whole conversation in its input.
+* `grok-4.20`: on the artifact turn it narrated the write ("Creating hello-fx.txt … Next: calling write_file tool") and called no tool, so there was no file, and the console said so (Vercel; #876's first run, the same).
+
+"fx qualification" below is #876's own record of how each driver claim was measured against stand-ins. Its "What this qualification does NOT cover" is superseded by the columns above, except the custom OpenAI connection, which this release did not measure again.
+
 ## GPT-6.3 Astra (2026-12-11, the day OpenAI released it), measured on every base that offers it (24 of 24 turns; full matrix 120 of 120)
 
 **What was read.** On 2026-12-12 (UTC): OpenAI's pricing page, its models page and its announcement, and the aggregators' own lists, OpenRouter's `/api/v1/models` and Vercel's `/v1/models`. `gpt-6.3-astra` is the 6.3 line's only model; there is no 6.3 Sol. OpenAI gives a 1.05M-token context, 128K output tokens and function tools, and says it is available through the Responses API. It publishes no dated snapshot id. OpenRouter's canonical id is `openai/gpt-6.3-astra-20261211`, its dated alias of `openai/gpt-6.3-astra`.
@@ -6609,3 +6662,89 @@ Sonnet and 2 of 4 on `gpt-6.2-sol`, which read the script and answered with the 
 tools grey it for this base, as they do for the other chat bases (measured 2026-12-07; the
 HarnessRouter API served `gpt-6.2-sol` and refused `gpt-6.1-sol`). Each provider column measures the list; a model a column cannot run goes to
 `_NOT_OFFERED` with its reason.
+
+## fx qualification (opt-in, 2026-12-09/10)
+
+fx (`vercel-labs/fx`, Apache-2.0, written in Zig) is installed from its own release tarball,
+pinned at 0.0.20 with a sha256 per architecture. Upstream's README opens with "Status:
+Experimental. Use at your own risk.", so it is **opt-in**: `HR_BACKENDS` must name it, and
+`docker/entrypoint.sh` says that beside the install. Everything below was measured on the image
+built from this branch; everything in the first half of the table was measured against recording
+stand-ins, with no provider key spent.
+
+| What | How | Result |
+|---|---|---|
+| The install on Linux | The image built here, one backend installed, the install stamp waited on | 7.7 MB at `/data/agent-tools/bin/fx`; `fx --version` is 0.0.20 and the stamp carries the aarch64 digest from the pin. The install guard would have deleted the binary had any of three checks failed: the version, the flags `fx ask --help` names, and `fx status --json` listing the permission modes |
+| How a turn's model is routed | The real 0.0.20 binary against a recording chat/completions stand-in | `--provider harnessrouter --model <id>` per turn, with `$FX_HOME/settings.json` written per turn and the relay's placeholder bearer in the **environment** (`HR_FX_RELAY_KEY`), never in the file. That is what lets `_relay_served_model` and `_relay_usage` find the turn's route at all: they scan the turn's environment values |
+| The request fx sends | The same stand-in, request bodies recorded | `POST <base>/v1/chat/completions`, `user-agent: fx/0.0.20`, SSE, **seven** separate `system` messages and **eleven** function tools. No `web_search` tool on a custom connection |
+| Two permission doors, and they are mutually exclusive | Every combination of `--full-access` and a `permission.rules` deny, on the real binary | `--full-access` **ignores** a deny rule (the tool is declared and the command runs); `permission_mode: auto` honours it — eleven declared tools become ten, and a denied `web_fetch` is refused at the gate with `policy_denied`. So a turn with nothing switched off keeps `--full-access`, and a turn that withholds anything moves to `auto`. In `auto`, every shell call pays a **separate safety-review request** to the model, measured with no rules, with `{"*":"allow"}`, with `{"bash":"allow"}` and with `{"echo *":"allow"}` |
+| The third mode | `permission_mode: ask`, headless | Fatal: "permission required for tool execution in noninteractive mode", `tool_end status denied`, `exit_code 1`, nothing written. The runner never writes that mode, and a `denied` that carries it is reported as fx asking for a person, not as the person's switch |
+| MCP | A one-tool stdio server, the same server over streamable HTTP, and over SSE | stdio and streamable HTTP are native; `type: "sse"` is `not_supported`, so the runner bridges SSE (`_BRIDGED_TRANSPORTS`). A bearer written as a literal `Authorization` header makes fx skip the **whole server in silence** (`{"servers":[]}`); with `bearer_token_env` the same server came back `lo ready · 1 tool, authentication: ok`. Plain `http` is accepted for loopback. A stdio server inherits only HOME, LOGNAME, PATH, SHELL, TERM and USER |
+| Skills and AGENTS.md | One turn each | A skill at `$FX_HOME/skills` is discovered and listed in the system prompt under `<toolbox>` **by name and description only** — the body is not in the prompt, the model opens it through `toolbox`. `AGENTS.md` is the instruction file |
+| Continuity | Two processes, the provider's view of each request | `--resume <id>` continues the conversation and **honours `--model`**: turn 1 ran model-alpha, turn 2 with `--resume --model model-beta` sent model-beta. An unknown id exits 1 with `SessionNotFound`, so the runner passes `--resume` only on a hit in its own store |
+| A provider that fails | 401 and a 503 ladder | 401 → `configured provider authentication failed · HTTP 401`; 503 → fifteen requests over 277 s and **28 notices**, the whole retry ladder. The runner keeps five |
+| A live provider column, Vercel, every model the console offers | All five scenarios on 77 models, through the console, on the image built from this branch | **383 of 385 scenario runs pass.** The two that do not are `claude-opus-5`'s artifact and recycle, the provider's own refusal (below). Rule 1: `connection=vercel` on every turn, no foreign turn in any row. Rule 2: no substitution, 0 unlabelled. 76 of the 77 sessions were deleted at the end; the one kept is the failed row |
+| What that column measured besides pass and fail | The same run | **73 of 77 rows read prompt cache** (median 65% of input, highest 81%), and all twelve Claude rows are among them. fx sends no `cache_control` of its own — it is a chat/completions client — so those reads are the relay's own breakpoints (`_with_chat_cache`), which is the first thing this base would have lost silently |
+| Custom-harness (a skill, a withheld tool, an MCP server, on a harness built by hand) | `scripts/support-matrix/custom-harness.mjs` | **PASS**: the skill reached the model and its script ran (8 s, `toolbox` and `shell` in the record, `stamp.txt` written); `web_fetch` was withheld and never attempted; the deepwiki server was called as `mcp_deepwiki_read_wiki_structure` (10 s) — fx's own naming, `mcp_<server>_<tool>` |
+| Plugins, all five columns | `scripts/support-matrix/plugins/run-matrix.py` | **PASS on all five**: skills 1.9 s, MCP 3.4 s, rows 3.1 s (`first=1 second=2`), SSE 4.7 s and HTTP 3.3 s, each with its own probe token in the answer. The SSE column is the bridge's, since fx itself refuses an `sse` server |
+| The family tour, every model family in one conversation | `scripts/support-matrix/family-tour.mjs` | **13 of 13 families passed in one conversation**, each turn served by the family asked for (`gpt-5.4-mini`, `claude-sonnet-5`, `gemini-3.5-flash`, `grok-4.5`, `muse-spark-1.1`, `deepseek-v4-flash`, `kimi-k3`, `qwen3.8-flash`, `glm-5.3-flash`, `mistral-medium-3.5`, `step-3.7-flash`, `hunyuan-4-flash`, `nemotron-3.5-lightning`). `llama-3.3-70b` is not on this instance and was skipped |
+| A second connection | A fresh instance, a fresh volume, holding **one** connection: a custom OpenAI-format endpoint | **45 of 45 scenario runs pass** on the nine models that connection offers. This is a different wiring row (`custom` → `openai-api`) and not a different vendor: the only other live key here is Google's, and it is dead (HTTP 401 `ACCESS_TOKEN_TYPE_UNSUPPORTED`), so the endpoint behind this connection is the same provider reached the other way. It is also the step that found the product defect below |
+| A hand pass through the console | The browser, against the same container | **PASS**: the harness picker lists fx (no logo — the repo ships no brand mark for it), the model menu says "Search 77 models on fx", Capabilities shows the eleven tool switches and Instructions names `AGENTS.md`. A turn asked by hand wrote `hand-check.txt` containing `CONSOLE` (footer `fx · claude-haiku-5.5 · Done in 2.5 s`), its file card opened and showed the word, and the composer's model chip moved from `claude-opus-5` to `claude-haiku-5.5` inside the same conversation. Then `shell` was switched off by hand and saved: the next turn answered "I could not run the command. My tools here are file read/write/edit, search, web fetch, and a toolbox, and none of them can execute shell commands", which is the withheld list as the model sees it, not a refusal after the fact |
+
+### The product defect this base's second connection found
+
+**One note took the answer's place, and the person read the note alone.** On the custom OpenAI
+connection the endpoint answers with a vendor-prefixed id, fx warns about it, and 9 of 9 pairs
+failed their first turn with the whole reply being
+
+```
+_Note: requested model "gpt-6-sol", but the server answered with "openai/gpt-6-sol"_
+```
+
+and not a word of the model's answer. Chased to the cause rather than to the symptom: fx alone, on
+the same request, answered `M1-gpt-6-sol` beside the same warning, so the answer was lost in this
+product. fx streams no text at all — `final_output` arrives only in the terminal result object —
+and the gateway takes a result's text only when nothing has been said in the turn yet
+(`_RespTranslator`: `if not self.any_text`). Its own `_Note:` paragraph counts as something said.
+Every base that streams its answer as assistant text was never exposed to this; fx was the one that
+left its answer to the result. The runner now says the answer where every other base says it, as an
+assistant text block ahead of the notices, and four tests pin it (two of them fail against the code
+they replace). Re-measured on the fixed build: **45 of 45**, with the reply carrying the answer and
+the warning, in that order.
+
+The Vercel column could not have found it: not one of its 385 scenario runs produced a notice.
+
+### Three failures in the column that are not this product's
+
+* **`claude-opus-5`, artifact and recycle.** The provider declines the request
+  (`finish_reason content_filter`) on every turn after the session has held a turn by another
+  model. Reproduced three times across two builds, and chased: fx driven **directly** against the
+  same provider over the same sequence (opus-5 → gpt-6.2-sol → opus-5 asked to write a file)
+  answered and wrote the file, and the relay's own cache breakpoints were A/B'd on the captured
+  request — with and without, both `finish_reason tool_calls`. This is the shape the repo already
+  records for this id (2026-09-12 against Anthropic directly, and kilo's column), so the row is
+  recorded and the id left in the catalog.
+* **`grok-4.20`, artifact, on the first run only.** The turn completed in 6.6 s and the model
+  narrated the write ("Creating hello-fx.txt with exactly \"HELLO\"") without calling a tool. The
+  session's own `/files?changed=true` answered **0 files**, so the product reported the truth, and
+  the console's card and the record agreed. It passed on the re-run.
+* **`muse-spark-1.1`, first turn, on the first run only.** Asked to reply with the literal
+  `M1-muse-spark-1.1`, it answered `M1-claude-sonnet-4.5`, and `M1-claude-spark-1.1` when re-run —
+  the model rewriting `muse` to `claude` in a literal. The response record shows the product sent
+  the literal unchanged. It passed on the re-run, and the family tour's `muse-spark-1.1` turn
+  passed both times.
+
+Read the first as a provider limit and the other two as what each run measured.
+
+### What this qualification does NOT cover
+
+* **Nine of the ten wiring rows.** Only `custom`/`vercel` were exercised; there is no Anthropic,
+  Azure, OpenRouter or Google key here that works (Google's is dead, above). The rows are declared
+  and tested in `gateway/tests/test_fx_tools.py` against `FX_PROVIDERS`, which is not the same as
+  a turn through them.
+* **No aggregator column.** Nothing was measured through OpenRouter or TokenRouter.
+* **The hand pass could not use the console's "New harness" brief step** on this instance: that
+  step builds the setup with a model of the instance's own, and it runs on the `hermes` base
+  (`setup_builder.BASE`), which an instance started with `HR_BACKENDS=fx` does not install. The
+  gate says "Connect a model key first", which is not what stopped it. Same for every base on a
+  one-base instance; nothing in fx's path.
