@@ -146,10 +146,14 @@ just as well; it exists for a box built by a script, where nobody is going to op
 <details>
 <summary>Using Docker Compose instead</summary>
 
-Run these commands from a checkout of the repository root, where `docker-compose.yml` and
-`.env.example` live. Before starting, change the published port in
-[`docker-compose.yml`](../docker-compose.yml) from `3000:3000` to `127.0.0.1:3000:3000`.
-Then copy `.env.example` to `.env` and run `docker compose up -d`.
+The repository's [`docker-compose.yml`](../docker-compose.yml) already publishes port 3000
+on `127.0.0.1` only. From the repository root, copy [`.env.example`](../.env.example) to
+`.env` if you don't have one yet. Replace the sample Anthropic key, or comment out both
+the Anthropic connection and the Claude policy to connect a provider in step 5.
+
+```bash
+docker compose up -d
+```
 
 </details>
 
@@ -177,6 +181,9 @@ connection. That is the first start still working, not a broken container.
 ```bash
 docker logs -f harnessrouter
 ```
+
+If you used Compose, run `docker compose logs -f harnessrouter` from the repository root
+instead. Compose names the container for your project, so use the service name to follow its logs.
 
 Wait for `ready on :3000`, then open the browser:
 
@@ -230,6 +237,9 @@ with the password your instance made at first start:
 ```bash
 docker exec harnessrouter cat /data/selfhost-initial-password
 ```
+
+For Compose, use `docker compose exec harnessrouter` in place of `docker exec harnessrouter`
+here and in the commands below.
 
 ![The sign-in screen](images/01-login.png)
 
