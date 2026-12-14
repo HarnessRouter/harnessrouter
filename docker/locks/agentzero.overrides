@@ -1,3 +1,10 @@
 # Agent Zero v2.13's requirements.txt pins mcp==1.27.0, so runner/agentzero-constraints.txt alone cannot
 # move it. mcp 1.30.0, the last 1.x, fixes the SDK's session-ownership, redirect and token-audience bugs.
 mcp==1.30.0
+# GitPython==3.1.43, langchain-core==0.3.49 and starlette==1.0.1 are pinned upstream too. GitPython 3.2.1 closes
+# its command-injection, file-read and config-rewrite advisories; langchain-core 0.3.86, the last 0.3 (langchain-
+# community 0.3.19 needs <1.0), closes the serialization, template-injection and deserialization ones; starlette
+# 1.3.1 the form-limit and StaticFiles ones.
+GitPython==3.2.1
+langchain-core==0.3.86
+starlette==1.3.1

@@ -4,7 +4,8 @@
 # dependency floats; installed with -c, a fresh volume next month gets this tree and not another.
 # Regenerate with the pin: bump AGENTZERO_PIN, install without -c, measure, then pip freeze.
 # Raised over that freeze for their security fixes: certifi 2026.10.19 and mcp 1.30.0 (mcp also through
-# docker/locks/agentzero.overrides, because upstream's requirements.txt pins it).
+# docker/locks/agentzero.overrides, because upstream's requirements.txt pins it); Authlib 1.9.11, and GitPython
+# 3.2.1, langchain-core 0.3.86 and starlette 1.3.1 (also through the overrides, pinned upstream too).
 a2wsgi==1.10.8
 aiofile==3.12.3
 aiohappyeyeballs==2.7.1
@@ -16,7 +17,7 @@ anyio==4.15.1
 asgiref==3.12.1
 asttokens==3.0.2
 attrs==26.1.0
-Authlib==1.8.0
+Authlib==1.9.11
 bcrypt==5.0.0
 beartype==0.22.9
 beautifulsoup4==4.15.0
@@ -50,7 +51,7 @@ Flask-BasicAuth==0.2.0
 frozenlist==1.8.0
 fsspec==2026.9.0
 gitdb==4.0.12
-GitPython==3.1.43
+GitPython==3.2.1
 giturlparse==0.14.0
 griffelib==2.3.0
 h11==0.16.0
@@ -85,7 +86,7 @@ jsonschema-specifications==2025.9.1
 keyring==25.7.0
 langchain==0.3.22
 langchain-community==0.3.19
-langchain-core==0.3.49
+langchain-core==0.3.86
 langchain-text-splitters==0.3.7
 langsmith==0.3.45
 litellm==1.88.1
@@ -155,7 +156,7 @@ soupsieve==2.10
 SQLAlchemy==2.1.3
 sse-starlette==3.5.0
 stack-data==0.6.3
-starlette==1.0.1
+starlette==1.3.1
 tenacity==9.1.4
 tiktoken==0.8.0
 tokenizers==0.23.2
