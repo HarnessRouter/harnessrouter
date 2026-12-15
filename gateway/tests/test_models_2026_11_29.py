@@ -143,7 +143,9 @@ RETIRING = {
     "kimi-k2.7-code": "closed to new Moonshot users since 2026-10-31, retirement planned for the end of December 2026",
     "mistral-medium-3.5": "deprecated 2026-10-31, retired 2027-04-30, replacement mistral-large-4",
     "gpt-5.3-codex": "deprecated (notice 2026-10-01), shut down 2027-04-01, replacement gpt-6-sol",
-    "deepseek-v4-flash": "retired 2026-09-10; DeepSeek's own API answers the name with V4.1-Flash-1017",
+    # V4.1-Flash-1017 until DeepSeek's 2026-12-14 update; its pricing page names 1214 since (read 2026-12-15)
+    "deepseek-v4-flash": "retired 2026-09-10; DeepSeek's own API runs the name on V4.1-Flash-1214 (its pricing page, "
+                         "read 2026-12-15)",
 }
 # The defaults as they stood before: adding candidates and taking out grok-build-0.1 changes none of them.
 DEFAULTS = {

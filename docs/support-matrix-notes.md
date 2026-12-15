@@ -61,6 +61,7 @@ Not this product's:
 * TODO(0.46.0): the films (see "The other steps").
 * TokenRouter's claude-fable-5-1 and claude-haiku-4.5 were not re-run (the key's credit, above), and OpenRouter's claude-fable-5-1 was not re-run. All three models are off the list, so no re-run would put them back.
 * A custom OpenAI-format connection was not measured.
+* deepseek-v4.1-flash-1214, added in 0.45.3 after these columns ran ("Models added 2026-12-15" below), is not in ViMax's list: no ViMax column has measured it, and ViMax offers only what its own columns measured. Its 28 other bases offer it.
 
 ## 0.45.0: fx, the release matrix (2026-12-13)
 
@@ -813,6 +814,37 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
+
+## Models added 2026-12-15
+
+**What was read.** On 2026-12-15: DeepSeek's own change log, release news and pricing page, and the aggregators' own lists. Those are OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-09: `deepseek-v4.1-flash-1214`, which DeepSeek released on 2026-12-14. OpenRouter and Vercel list tools for it; TokenRouter's price list names no capabilities. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_15.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| deepseek-v4.1-flash-1214 | `deepseek-flash` (DeepSeek-V4.1-Flash-1214) | 2026-12-14 | $0.30 / $1.20, $0.006 (peak; off-peak half of that) | [DeepSeek: models and pricing](https://api-docs.deepseek.com/quick_start/pricing) | OpenRouter, TokenRouter, Vercel (`deepseek/deepseek-v4.1-flash-1214`) |
+
+DeepSeek's [change log](https://api-docs.deepseek.com/updates) has an entry dated 2026-12-14, "DeepSeek-V4.1-Flash-1214 Update", and its [news post](https://api-docs.deepseek.com/news/news261214/) ("More Autonomy, Less Effort") gives:
+- stronger agentic capabilities;
+- parallel tool calls;
+- computer use;
+- a 1M-token context.
+
+DeepSeek's own API serves it as `deepseek-flash`, and "the API calling method and pricing remain unchanged". Peak hours are 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. The list price is the peak price, the same as `deepseek-v4.1-flash`'s.
+
+OpenRouter lists it with tools (canonical `deepseek/deepseek-v4.1-flash-20261214`), and Vercel tags it tool-use. TokenRouter's public list carries `deepseek/deepseek-v4.1-flash-1214`, the shared slug, so it is not held in `_TOKENROUTER_NO_CHANNEL`. A price listing does not prove a channel; the real turns decide. LLMTR's list does not carry it: under `deepseek/` it lists `deepseek-v4.1-flash-1017` and `deepseek-flash`, so LLMTR's table does not name it, as it does not name `deepseek-v4.1-flash`.
+
+**`deepseek-v4.1-flash` stays as it is.** OpenRouter's plain `deepseek/deepseek-v4.1-flash` is the 2026-09-10 snapshot (canonical `deepseek/deepseek-v4.1-flash-20260910`), a different model from 1214.
+
+**Where it is offered.** On 28 bases: the 27 that offer `deepseek-v4.1-flash`, just before it, and vibe. It comes first in the DeepSeek family in the model order. `deepseek-v4.1-flash` is off vibe for its own answer there: it refused its follow-up's word ("I'm Vibe, built by Mistral AI, …"). 1214 is another checkpoint, and a measured exclusion is that model's own answer, so 1214 does not inherit it (the rule of 2026-11-29). No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.**
+- `quiverai/arrow-2.5` and `quiverai/arrow-2.5-telos` (Vercel only): QuiverAI's SVG-generation models, a family not carried here.
+- `klingai/kling-4.0` and `klingai/kling-4.0-flash` (video) and `klingai/kling-image-4.0` (image): media models, not chat.
+- `nace-ai/drex-max-v2` and `subquadratic/subq-snap-1.3`: evaluation models.
+- OpenRouter's `z-ai/glm-5.3:free`: a free variant of a listed model.
+- `deepseek-v4.1-flash-1017`: an earlier dated snapshot that the catalog never carried; 1214 supersedes it.
+
+**Not yet measured.** No live turn has run on it yet.
 
 ## Models changed 2026-12-09
 
