@@ -65,3 +65,17 @@ def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed
 def test_auto_never_picks_it_and_it_speaks_chat_completions_only():
     assert "vimax" in A._SETUP_NOT_AUTO
     assert "vimax" in A.CHAT_ONLY_BACKENDS
+
+
+def test_the_channels_that_refuse_the_sol_line_with_function_tools_grey_it_for_vimax():
+    """ViMax sends function tools on every chat-completions request, so the pass-through channels refuse the Sol line
+    for it, and the HarnessRouter API refuses gpt-6.1-sol alone (0.46.0-rc.1's HarnessRouter API column, 2026-12-15:
+    "'reasoning_effort' does not support 'none'" on the switch to gpt-6.1-sol)."""
+    for p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+        assert A._channel_refuses(p, "vimax", "gpt-6.2-sol"), p
+        assert A._channel_refuses(p, "vimax", "gpt-6.1-sol"), p
+    assert not A._channel_refuses("harnessrouter", "vimax", "gpt-6.2-sol")
+    assert A._channel_refuses("harnessrouter", "vimax", "gpt-6.1-sol")
+    # the aggregators translate to the Responses API upstream and serve it
+    assert not A._channel_refuses("openrouter", "vimax", "gpt-6.1-sol")
+    assert not A._channel_refuses("vercel", "vimax", "gpt-6.1-sol")

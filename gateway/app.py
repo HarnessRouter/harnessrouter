@@ -11597,6 +11597,15 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "fx")] = (_CHANNEL_REFUSES.get((_p, "fx"), frozenset())
                                     | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "fx")] = _HR_API_SOL_REFUSED
+# vimax: ViMax's AgentLoop sends its tool registry with every chat-completions request (the base speaks chat
+# completions only, CHAT_ONLY_BACKENDS), so the pass-through channels refuse the Sol line for it as they do for fx,
+# and the HarnessRouter API refuses 6.1 alone. Measured on 0.46.0-rc.1 (2026-12-15), the matrix's model switch from
+# gpt-6.2-sol on the HarnessRouter API: gpt-6.1-sol answered 400 "'reasoning_effort' does not support 'none' with
+# this model", while Vercel ran the same switch.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "vimax")] = (_CHANNEL_REFUSES.get((_p, "vimax"), frozenset())
+                                       | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "vimax")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
