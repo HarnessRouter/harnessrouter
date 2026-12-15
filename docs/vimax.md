@@ -51,11 +51,12 @@ instance serves. The system prompt says so.
   `'reasoning_effort' does not support 'none'`). The connections that refuse the Sol line with
   function tools (OpenAI, Azure and TokenRouter, and the HarnessRouter API for `gpt-6.1-sol`)
   grey those models in ViMax's menu.
-- **The models it offers** are 63 of the 68 that passed the support matrix's five scenarios on it
+- **The models it offers** are 62 of the 68 that passed the support matrix's five scenarios on it
   first. `hunyuan-4-preview` was shut down by its vendor and left the catalogue, and 0.46.0 took
-  four off: three for one recycle miss each in its matrix (`nemotron-3-super`, `claude-haiku-4.5`,
-  `claude-fable-5-1`), and `gpt-5.4-mini`, which stopped to ask the person on the family tour's
-  second turn. That matrix ran the 67 on every connection: Vercel AI Gateway 67 pairs, OpenRouter 66, the
+  five off: three for one recycle miss each in its matrix (`nemotron-3-super`, `claude-haiku-4.5`,
+  `claude-fable-5-1`), `gpt-5.4-mini`, which stopped to ask the person on the family tour's second
+  turn, and `nemotron-3.5-lightning`, which said a change was saved with no tool called in three
+  tours, the last on the fixed driver. That matrix ran the 67 on every connection: Vercel AI Gateway 67 pairs, OpenRouter 66, the
   HarnessRouter API 64, TokenRouter 46, OpenAI 9, Anthropic 12, Google AI Studio 8 and Azure 9
   (docs/support-matrix-notes.md, "0.46.0: ViMax qualification"). Any of them runs the conversation
   and the planning; the pictures and clips are the media server's choice.

@@ -48,11 +48,11 @@ def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed
     models = entry["models"]
     assert set(entry) == {"default", "models"} and entry["default"] == "gpt-5.5" == vb.DEFAULT_MODEL      # ViMax's own default
     # 68 passed; hunyuan-4-preview left the whole catalog on 2026-12-09 (Tencent shut it down), and the 0.46.0
-    # columns and family tour took four off on a first-try failure each (only-reliable); two the tour first missed
-    # are back, the miss being the driver's (each saved answer now ends with the tools its turn ran)
-    gone = {"claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini"}
-    assert {"mistral-medium-3.5", "nemotron-3.5-lightning"} <= set(models)
-    assert len(models) == 63 == len(set(models)) and entry["default"] in models
+    # columns and family tour took five off (only-reliable); the tour's misses while the driver was at fault were
+    # re-measured on the fixed driver, and only nemotron-3.5-lightning missed again
+    gone = {"claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini", "nemotron-3.5-lightning"}
+    assert {"mistral-medium-3.5", "kimi-k3", "deepseek-v4-flash", "mimo-v2.6-flash", "seed-2.1-turbo"} <= set(models)
+    assert len(models) == 62 == len(set(models)) and entry["default"] in models
     assert not gone & set(models) and gone <= A._NOT_OFFERED["vimax"]
     assert "hunyuan-4-preview" not in models
     # the candidates were cline's list, and the order is cline's
