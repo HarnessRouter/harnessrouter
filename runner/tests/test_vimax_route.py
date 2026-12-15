@@ -168,20 +168,14 @@ def test_a_turn_that_takes_a_question_is_told_so_and_ends_at_the_question(tmp_pa
     assert rs._is_ask_tool(vimax_tools.ASK_SHOWN) and not rs._is_ask_tool(vimax_tools.ASK)
 
 
+# The type is read from the first bytes only (server._IMAGE_MAGIC), so a picture's opening bytes are all these
+# need: built by hand, because the runner's test environment has no imaging library (CI, 2026-12-15).
 def _jpeg_bytes() -> bytes:
-    import io
-    from PIL import Image
-    out = io.BytesIO()
-    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, format="JPEG")
-    return out.getvalue()
+    return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + bytes(64) + b"\xff\xd9"
 
 
 def _png_bytes() -> bytes:
-    import io
-    from PIL import Image
-    out = io.BytesIO()
-    Image.new("RGB", (8, 8), (30, 30, 200)).save(out, format="PNG")
-    return out.getvalue()
+    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x08\x00\x00\x00\x08\x08\x02\x00\x00\x00" + bytes(64)
 
 
 def _data(media: str, raw: bytes) -> str:
