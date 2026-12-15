@@ -237,6 +237,59 @@ def _clear(index, session_id: str, working_dir: pathlib.Path, revisions: int) ->
     _write_state(working_dir, {"revisions": revisions})
 
 
+def _json_list(path: pathlib.Path):
+    """A plan file's list, or None when it is not there or is not a JSON list (then ViMax's own loader decides)."""
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, list) else None
+
+
+def plan_disagreement(working_dir: pathlib.Path) -> str:
+    """How a unit's plan files disagree with each other, in words, or "" when they agree (or cannot be read).
+
+    ViMax reads a unit's shot descriptions by position, in storyboard order, and its camera tree by the shot
+    numbers it names, so a storyboard whose shots are not numbered 0..n-1, or a camera tree that names a shot
+    the storyboard does not have, fails the render with "list index out of range" before anything is asked
+    of the media server. That is what a plan edited by hand looks like: measured 2026-12-15 (0.46.0 matrix,
+    gemini-3.5-flash-lite), the model cut a storyboard to one shot with run_command after the budget check
+    refused its three clips, and the camera tree still named shots 1 and 2."""
+    for mode in MODES:
+        top = working_dir / mode
+        units = [top] if mode == "script2video" else sorted(p for p in top.glob("scene_*") if p.is_dir())
+        for unit in units:
+            board, tree = _json_list(unit / "storyboard.json"), _json_list(unit / "camera_tree.json")
+            if board is None:
+                continue
+            rel = unit.relative_to(working_dir).as_posix()
+            shots = [s.get("idx") for s in board if isinstance(s, dict)]
+            if shots != list(range(len(shots))):
+                return f"{rel}/storyboard.json numbers its shots {shots}, where ViMax reads them by position as 0 to {len(shots) - 1}"
+            if tree is None:
+                continue
+            for cam in tree:
+                if not isinstance(cam, dict):
+                    continue
+                named = [*(cam.get("active_shot_idxs") or []),
+                         *([cam["parent_shot_idx"]] if cam.get("parent_shot_idx") is not None else [])]
+                gone = [i for i in named if i not in shots]
+                if gone:
+                    return (f"{rel}/camera_tree.json names shot{'s' if len(gone) > 1 else ''} {gone}, which "
+                            f"{rel}/storyboard.json does not have (its shots are {shots})")
+    return ""
+
+
+def _disagreement_result(result_type, session_id: str, working_dir: pathlib.Path, why: str):
+    boards = sorted(p.relative_to(working_dir).as_posix() for mode in MODES for p in (working_dir / mode).rglob("storyboard.json"))
+    return result_type(RENDER, False,
+                       f"The film's plan does not hold together, so nothing was rendered: {why}. A plan file changed "
+                       f"outside {PLAN} is not one ViMax can render. Change the plan with {PLAN} and a revision_target "
+                       f"(this session's storyboards: {', '.join(boards) or 'none'}) and a revision_instruction, "
+                       "or plan the film again in a new session.",
+                       {"error_type": "plan_files_disagree", "session_id": session_id, "why": why})
+
+
 async def _call(handler, args: dict, runtime):
     params = inspect.signature(handler).parameters
     got = handler(args, runtime) if len(params) >= 2 else handler(args)
@@ -269,6 +322,9 @@ def connect(registry, index, result_type, cwd) -> bool:
         if not stale:
             if args.get("force") and any((working_dir / mode / FILM).is_file() for mode in MODES):
                 return result_type(RENDER, False, NOTHING_CHANGED, {"error_type": "nothing_to_render_again", "session_id": session_id})
+            why = plan_disagreement(working_dir)
+            if why:
+                return _disagreement_result(result_type, session_id, working_dir, why)
             return await _call(render, args, runtime)
         targets, revisions = pending_targets(index, session_id, working_dir)
         state = _state(working_dir)
@@ -294,6 +350,9 @@ def connect(registry, index, result_type, cwd) -> bool:
                                    {"error_type": "revision_plan_failed", "session_id": session_id, **done})
             started["planned"] = True
             _write_state(working_dir, {**state, "started": started})
+        why = plan_disagreement(working_dir)
+        if why:
+            return _disagreement_result(result_type, session_id, working_dir, why)
         result = await _call(render, args, runtime)
         if not getattr(result, "ok", False):
             return result
@@ -315,9 +374,14 @@ def connect(registry, index, result_type, cwd) -> bool:
         from it, the film in daylight, since the requirement said "Daylight." Whether a change
         contradicts them is the model's to judge, so it is shown both and told how ViMax takes new
         ones (its planning tool stores a user_requirement and a style given with a session_id).
-        Nothing is changed here."""
-        result = await _call(plan, args, runtime)
+        A call that names a revision_target AND an idea or a script is taken by ViMax as a plan of that idea and
+        its revision_target is dropped unread: answered ok, "generated": [], nothing revised (0.46.0 matrix,
+        2026-12-15, a target that did not even exist). So the idea and the script go, and ViMax's own revision
+        path runs: it revises the file, or says the target does not exist."""
         args = args if isinstance(args, dict) else {}
+        if str(args.get("revision_target") or "").strip() and (args.get("idea") or args.get("script")):
+            args = {k: v for k, v in args.items() if k not in ("idea", "script")}
+        result = await _call(plan, args, runtime)
         if not getattr(result, "ok", False) or not str(args.get("revision_target") or "").strip():
             return result
         payload = dict(getattr(result, "metadata", None) or {})

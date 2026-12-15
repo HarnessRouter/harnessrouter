@@ -528,7 +528,9 @@ class Film:
                             + ("No clip was rendered. " if not self.made["clips"] else
                                f"The {self.made['clips']} clip{'' if self.made['clips'] == 1 else 's'} of the "
                                f"scenes before it are kept. ")
-                            + f"A storyboard of {fit} clips or fewer would fit.")
+                            + f"A storyboard of {fit} clips or fewer would fit: change it with vimax_narrative_planning "
+                              "(a revision_target naming that scene's storyboard.json, and a revision_instruction), never by "
+                              "editing the plan's files, which leaves them disagreeing with each other.")
             raise MediaStopped(self.stopped)
 
     async def video(self, prompt: str, reference_image_paths: list | None = None, progress=None) -> bytes:

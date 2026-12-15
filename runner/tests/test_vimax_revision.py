@@ -514,3 +514,65 @@ def test_the_render_tool_vimaxs_loop_is_given_is_the_wrapped_one_and_a_disable_s
     assert "force" in (spec.schema or {})                                # ViMax's own arguments, unchanged
     loop, gone, _added = drv.runtime_for({"cwd": str(tmp_path), "src": SRC, "tools_disabled": [vr.RENDER]}, tmp_path, llm=object())
     assert vr.RENDER in gone and vr.RENDER not in loop.tool_registry._specs
+
+
+# ── a plan changed outside the planning tool (0.46.0 matrix, 2026-12-15) ─────────────────────
+def _scene_plan(wd, scene, shots, cameras):
+    unit = wd / "idea2video" / f"scene_{scene}"
+    (unit / "storyboard.json").write_text(json.dumps([{"idx": i, "cam_idx": 0, "visual_desc": f"shot {i}"} for i in shots]),
+                                          encoding="utf-8")
+    (unit / "camera_tree.json").write_text(json.dumps(cameras), encoding="utf-8")
+
+
+def test_a_plan_edited_by_hand_is_refused_before_vimax_renders(tmp_path):
+    """gemini-3.5-flash-lite, refused by the budget check, cut a storyboard to one shot with run_command; the camera
+    tree still named shots 1 and 2, and ViMax's render failed "list index out of range" in 7 ms. Now the render is
+    answered in words, nothing is asked of ViMax, and the answer names the plan tool and the session's storyboards."""
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=1)
+    _scene_plan(wd, 0, [0], [{"idx": 0, "active_shot_idxs": [0, 1, 2], "parent_cam_idx": None, "parent_shot_idx": None}])
+    render = tools(tmp_path, index, log)
+    got = call(render, session_id=SESSION)
+    assert got.ok is False and got.metadata["error_type"] == "plan_files_disagree" and log == []
+    assert "idea2video/scene_0/camera_tree.json names shots [1, 2]" in got.content
+    assert vr.PLAN in got.content and "idea2video/scene_0/storyboard.json" in got.content
+    # a storyboard numbered from 1 is the same failure in ViMax (it reads shots by position)
+    _scene_plan(wd, 0, [1], [{"idx": 0, "active_shot_idxs": [1], "parent_cam_idx": None, "parent_shot_idx": None}])
+    got = call(render, session_id=SESSION)
+    assert got.ok is False and "numbers its shots [1]" in got.content and log == []
+
+
+def test_a_plan_whose_files_agree_renders_and_one_that_cannot_be_read_is_vimaxs_to_judge(tmp_path):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=1)
+    _scene_plan(wd, 0, [0, 1], [{"idx": 0, "active_shot_idxs": [0], "parent_shot_idx": None},
+                                {"idx": 1, "active_shot_idxs": [1], "parent_cam_idx": 0, "parent_shot_idx": 0}])
+    render = tools(tmp_path, index, log)
+    assert vr.plan_disagreement(wd) == ""
+    got = call(render, session_id=SESSION)
+    assert got.ok and log == [("render", {"session_id": SESSION})]
+    # plan files that are not JSON lists (the stand-in film's "take 1") are not this module's to refuse
+    assert vr.plan_disagreement(film(tmp_path / "other", scenes=1)) == ""
+
+
+def test_a_revision_named_beside_an_idea_reaches_vimaxs_revision_path(tmp_path):
+    """ViMax plans the idea and drops a revision_target sent with one, unread ("generated": [], nothing revised;
+    0.46.0 matrix, a target that did not exist). The idea and script go, so ViMax revises or says the target is not there."""
+    index, log = Index(tmp_path), []
+    film(tmp_path, scenes=1)
+    tools(tmp_path, index, log)
+    seen = []
+
+    async def vimaxs(args, runtime=None):
+        seen.append(dict(args))
+        return Result(vr.PLAN, False, "Revision target does not exist", {})
+
+    registry = Registry(**{vr.RENDER: vimaxs, vr.PLAN: vimaxs})
+    vr.connect(registry, index, Result, tmp_path)
+    plan = registry._specs[vr.PLAN].handler
+    call(plan, session_id=SESSION, idea="a red paper boat", style="cinematic", revision_target="idea2video/scene_001/storyboard.json",
+         revision_instruction="one shot")
+    assert seen == [{"session_id": SESSION, "style": "cinematic", "revision_target": "idea2video/scene_001/storyboard.json",
+                     "revision_instruction": "one shot"}]
+    call(plan, session_id=SESSION, idea="a red paper boat")             # a plan with no revision keeps its idea
+    assert seen[-1] == {"session_id": SESSION, "idea": "a red paper boat"}
