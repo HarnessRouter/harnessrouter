@@ -378,6 +378,19 @@
 #hrui .mm-live .collaboration-cursor__caret{position:relative;margin:0 -1px;border-left:2px solid;pointer-events:none;word-break:normal}
 #hrui .mm-live .collaboration-cursor__label{position:absolute;top:-1.5em;left:-2px;padding:1px 6px;border-radius:4px 4px 4px 0;color:#fff;font-family:var(--sans,inherit);font-size:11px;font-weight:600;line-height:1.5;letter-spacing:0;white-space:nowrap;user-select:none;pointer-events:none}
 #hrui .mm-live .collaboration-cursor__selection{border-radius:2px}
+/* Tables and links take .mm-body's rules above (a table scrolls sideways in its own box). A cell's words sit in a
+   paragraph in the editor, and so does a list item's, so the paragraph's gap is taken out there (the list reads tight,
+   as the record's text does). An image is never loaded, here or in the read view: it is a chip with its description
+   and the site it comes from, in .mm-chip's shape, the same in the text (.mm-body), its stand-in while the editor draws
+   (.mm-ed-wait) and the editor (.mm-live). In the read view the chip links to the picture. */
+#hrui .mm-live .ProseMirror td p,#hrui .mm-live .ProseMirror th p,#hrui .mm-live .ProseMirror li>p{margin:0}
+#hrui .mm-live .ProseMirror .selectedCell{background:var(--surface)}
+#hrui .mm-body .mm-img{display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;vertical-align:baseline;font-size:12px;line-height:1.5;padding:1px 10px;border-radius:999px;background:var(--surface);color:var(--fg);white-space:nowrap;overflow:hidden}
+#hrui .mm-body .mm-img-alt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#hrui .mm-body .mm-img-host{flex:none;color:var(--muted)}
+#hrui .mm-body a.mm-img{color:var(--fg);text-decoration:none}
+#hrui .mm-body a.mm-img:hover{background:var(--surface-2)}
+#hrui .mm-live .ProseMirror-selectednode.mm-img{box-shadow:0 0 0 2px var(--accent-soft)}
 
 /* The Schema tab beside what a provider makes itself (drawn locked, "Built in"): where a person's own types or labels go,
    and the note on a built-in type that says why it can't be changed. */
