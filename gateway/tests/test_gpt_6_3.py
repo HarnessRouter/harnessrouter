@@ -49,6 +49,7 @@ DEFAULTS = {
     "qoder": "ultimate", "jiuwenswarm": "claude-sonnet-5.5", "realtime": "gpt-realtime-2.1", "zcode": "claude-sonnet-5.5",
     # fx (0.45.0) arrived after gpt-6.3-astra, on the chat bases' shared default.
     "fx": "claude-sonnet-5.5",
+    "vimax": "gpt-5.5",
 }
 
 
