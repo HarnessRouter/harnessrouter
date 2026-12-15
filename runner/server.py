@@ -5272,6 +5272,29 @@ class _QuietHTTPServer(http.server.ThreadingHTTPServer):
         return
 
 
+# The most a relay reads of one request's body (CAT 12-15, LOW): both relays took Content-Length at its word, so a
+# process in the sandbox could have its own instance allocate whatever it claimed. A model request with ViMax's eight
+# 200 KB pictures and a long history is a few MB; this is far above any real one, and a request over it is refused 413
+# before a byte of it is read.
+_RELAY_MAX_BODY = 32 * 1024 * 1024
+
+
+class _BodyTooLarge(Exception):
+    """A request body over _RELAY_MAX_BODY, found before it was read."""
+
+
+def _relay_body_length(headers) -> int:
+    """The Content-Length a relay will read, or _BodyTooLarge when it is over the cap (or not a length at all)."""
+    raw = (headers.get("content-length") or "0").strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        raise _BodyTooLarge(raw[:20]) from None
+    if n < 0 or n > _RELAY_MAX_BODY:
+        raise _BodyTooLarge(str(n))
+    return n
+
+
 class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -5290,15 +5313,19 @@ class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
     def _request_body(self) -> bytes | None:
         if "chunked" in (self.headers.get("transfer-encoding") or "").lower():
             parts: list[bytes] = []
+            total = 0
             while True:
                 size = int(self.rfile.readline().split(b";", 1)[0].strip() or b"0", 16)
                 if size == 0:
                     while self.rfile.readline().strip():     # any trailers
                         pass
                     return b"".join(parts)
+                total += size
+                if total > _RELAY_MAX_BODY:
+                    raise _BodyTooLarge(str(total))
                 parts.append(self.rfile.read(size))
                 self.rfile.readline()
-        n = int(self.headers.get("content-length") or 0)
+        n = _relay_body_length(self.headers)
         return self.rfile.read(n) if n > 0 else None
 
     def _open_upstream(self, target: str, route: dict, body: bytes | None):
@@ -5358,7 +5385,12 @@ class _McpRelayHandler(http.server.BaseHTTPRequestHandler):
         else:
             self._refuse(404, "this address is not part of this server")
             return
-        body = self._request_body()
+        try:
+            body = self._request_body()
+        except _BodyTooLarge:
+            self.close_connection = True      # what was not read must not open the next request on this socket
+            self._refuse(413, "this request is larger than the relay takes")
+            return
         try:
             resp, status = self._open_upstream(target, route, body)
         except (OSError, http.client.HTTPException, ValueError):    # the message can name the url: not repeated
@@ -8585,8 +8617,24 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             self.close_connection = True
 
+    def _too_large(self) -> None:
+        data = json.dumps({"error": {"message": "this request is larger than the relay takes", "type": "invalid_request_error",
+                                     "code": "request_too_large"}}).encode()
+        self.close_connection = True          # what was not read must not open the next request on this socket
+        self.send_response(413)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.send_header("connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_POST(self):  # noqa: N802
-        self._forward(self.rfile.read(int(self.headers.get("content-length") or 0)))
+        try:
+            n = _relay_body_length(self.headers)
+        except _BodyTooLarge:
+            self._too_large()
+            return
+        self._forward(self.rfile.read(n))
 
     def do_GET(self):   # noqa: N802 — model listings and the like
         self._forward(None)
@@ -8594,7 +8642,11 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
     def do_DELETE(self):   # noqa: N802 — a remote runtime's objects are deleted through its API
         # A DELETE may carry a body (Qoder's SDK sends `{}`); left unread, those bytes stay on the
         # keep-alive socket and open the NEXT request's line ("{}DELETE", a 501 from the upstream).
-        n = int(self.headers.get("content-length") or 0)
+        try:
+            n = _relay_body_length(self.headers)
+        except _BodyTooLarge:
+            self._too_large()
+            return
         self._forward(self.rfile.read(n) if n else None)
 
     def log_message(self, *a):  # diagnostics belong on stderr, never stdout
