@@ -18,6 +18,18 @@ The file is in the workspace, where ViMax's own tools can write, so it is read a
 message with a role ViMax's history holds and text for its content is put back. Anything else is left
 out and the turn says how many (system/notice).
 
+EACH ANSWER IN IT ENDS WITH WHAT ITS TURN RAN. ViMax keeps a turn as the request and the final sentence
+only (its loop extends `history` with those two and drops the tool calls and results), so a few turns in,
+the next model reads a conversation of requests answered by "Updated tour.pptx: …" with no work behind
+them, and some models answer the next request the same way, with no tool called and nothing changed
+(the 0.46.0 family tour: deepseek-v4-flash and kimi-k3 on rc.7, mistral-medium-3.5 and
+nemotron-3.5-lightning on rc.6). So the driver adds one line to the answer of a turn that ended: the
+tools it ran, with counts ("[This turn ran: run_command ×3, load_skill ×1.]"), or that it ran none
+("[This turn ran no tool: nothing was changed by it.]"). Names only: no arguments, no results. A name
+that is not a plain identifier (a harness's MCP server chooses its tools' names) is written "a tool",
+so no server can put a sentence in the model's own earlier answers. A stopped turn keeps its own line.
+The system prompt says the same thing once (ONLY_TOOLS_CHANGE).
+
 THE EVENTS ARE CLAUDE CODE'S STREAM-JSON, so the runner's passthrough normaliser reads them: one
 `tool_use` and one `tool_result` per tool call, the answer as assistant text, and a `result`.
 ViMax asks its model without streaming, so the answer arrives whole: there are no text deltas.
@@ -81,6 +93,13 @@ _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let
 # The roles ViMax's own history holds: the person, its answers, and the summary its compactor leaves.
 _ROLES = ("user", "assistant", "system")
 STOPPED_NOTE = "[This turn was stopped before it finished.]"
+# What a turn ran, after its answer in the saved conversation (see the top of this file).
+RAN_NONE = "[This turn ran no tool: nothing was changed by it.]"
+RAN_MAX_NAMES = 8
+_PLAIN_TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")      # fullmatch; anything else is "a tool"
+ONLY_TOOLS_CHANGE = ("A file, a plan or a film changes only when a tool changes it in this turn: never say a change "
+                     "was made unless a tool made it in this turn. Each earlier answer in this conversation ends "
+                     "with a note of the tools its turn ran.")
 # Off on this base whatever the harness says: the shell, and the tool whose models have no route here.
 ALWAYS_WITHHELD = ("run_shell", "vimax_novel_planning")
 NO_MEDIA = ("No media tools are connected to this agent, so nothing was rendered "
@@ -134,6 +153,39 @@ def save_history(cwd: pathlib.Path, sid: str, history: list) -> None:
     os.replace(tmp, path)
 
 
+def ran_record(ran: list) -> str:
+    """The line that says what a turn ran: [(tool name, ok)] in the order they ran -> one line. Names that
+    are not plain identifiers are counted as "a tool"; past RAN_MAX_NAMES different names the rest is "…"."""
+    if not ran:
+        return RAN_NONE
+    counts: dict[str, list[int]] = {}
+    for name, ok in ran:
+        shown = name if isinstance(name, str) and _PLAIN_TOOL_NAME.fullmatch(name) else "a tool"
+        c = counts.setdefault(shown, [0, 0])
+        c[0] += 1
+        c[1] += 0 if ok else 1
+    parts = [f"{name} ×{n}" + (f" ({bad} failed)" if bad else "") for name, (n, bad) in counts.items()]
+    if len(parts) > RAN_MAX_NAMES:
+        parts = [*parts[:RAN_MAX_NAMES], "…"]
+    return f"[This turn ran: {', '.join(parts)}.]"
+
+
+def annotate(history: list, request: str, record: str) -> bool:
+    """Add `record` to the answer of the turn that asked `request`: the last two entries, which ViMax
+    appends when a turn ends. Anything else is left as it is -> whether it was added."""
+    if len(history) < 2:
+        return False
+    asked, said = history[-2], history[-1]
+    if not (isinstance(asked, dict) and asked.get("role") == "user" and asked.get("content") == request
+            and isinstance(said, dict) and said.get("role") == "assistant" and isinstance(said.get("content"), str)):
+        return False
+    text = said["content"].rstrip()
+    if text.endswith(record):
+        return False                    # already there: a turn's record is written once
+    history[-1] = {**said, "content": f"{text}\n\n{record}" if text else record}
+    return True
+
+
 # ── ViMax, as it is, with what a turn on this base needs ──────────────────────────────────────
 # ViMax's workflow prompt names three workflows and has the model ask which one. The novel one needs an
 # embedding model and a reranker this base does not have (its tool is in ALWAYS_WITHHELD), so a person
@@ -155,7 +207,8 @@ class Instructions:
         parts = list(self._inner.build_parts(user_input))
         # before the person's request, which ViMax keeps last and leaves out of the system prompt
         at = next((i for i, p in enumerate(parts) if getattr(p, "id", "") == "request.user"), len(parts))
-        new = [self._part("harness.base", "This installation", NO_NOVEL, "stable", "workflow", True)]
+        new = [self._part("harness.base", "This installation", f"{NO_NOVEL}\n\n{ONLY_TOOLS_CHANGE}", "stable",
+                          "workflow", True)]
         if self._text:
             new.append(self._part("harness.instructions", "Instructions from the owner of this agent",
                                   self._text, "stable", "agent", True))
@@ -405,6 +458,7 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
               "text": f"{left_out} entr{'y' if left_out == 1 else 'ies'} of the saved conversation could not "
                       "be read and were left out."})
     loop.history = history
+    before, kept = loop.history, len(loop.history)      # to know that the turn's own two entries are there
 
     stop = asyncio.Event()
     stopped: list[str] = []
@@ -431,8 +485,10 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
                     {"type": "tool_use", "id": str(tool.get("id") or ""), "name": name,
                      "input": args if isinstance(args, dict) else {"arguments": args}}]}})
                 calls.append(str(tool.get("id") or ""))
+                open_names.append(name)
             elif kind == "tool_result":
                 res = ev.get("tool_result") or {}
+                ran.append((open_names.pop(0) if open_names else str(res.get("name") or ""), bool(res.get("ok"))))
                 emit({"type": "user", "message": {"content": [
                     {"type": "tool_result", "tool_use_id": calls.pop(0) if calls else "",
                      "is_error": not bool(res.get("ok")), "content": _result_text(res)}]}})
@@ -459,6 +515,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
     # ViMax runs a turn's tool calls one after another and reports each result after its start, so the
     # result that arrives belongs to the oldest call still open. Its result event carries no call id.
     calls: list[str] = []
+    open_names: list[str] = []          # the names of the calls still open, oldest first, as `calls`
+    ran: list[tuple[str, bool]] = []    # (name, ok) of every call that returned, in order
     timer = aio.call_later(max(started + cap - margin - time.monotonic(), 0.0), halt, "timeout") if cap else None
     try:
         aio.add_signal_handler(signal.SIGTERM, halt, "cancelled")
@@ -506,8 +564,12 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
         # ViMax's own word that the turn failed: its model call was refused, or its tool loop ran out.
         # It has written the request and that sentence into its history itself.
         out.update(subtype="error", is_error=True, reason="provider_error", result=failed[-1])
+        if ran and (loop.history is not before or len(loop.history) >= kept + 2):
+            annotate(loop.history, text, ran_record(ran))
     else:
         out.update(subtype="success", is_error=False, result=answer)
+        if loop.history is not before or len(loop.history) >= kept + 2:
+            annotate(loop.history, text, ran_record(ran))
     save_history(cwd, sid, loop.history)
     account = film.account() if callable(getattr(film, "account", None)) else ""
     if account:

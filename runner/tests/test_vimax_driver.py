@@ -93,9 +93,11 @@ def test_a_second_turn_in_a_new_loop_is_asked_with_the_first(tmp_path):
     _, second = turn(tmp_path, llm, prompt="how long?", resume_session_id=first["session_id"])
     assert second["session_id"] == first["session_id"]
     said = [(m["role"], m["content"]) for m in llm.seen[0]["messages"] if m["role"] != "system"]
-    assert said == [("user", "a film about a fox"), ("assistant", "A fox, then."), ("user", "how long?")]
+    # each answer carries what its turn ran (test_vimax_turn_record.py): these two ran no tool
+    assert said == [("user", "a film about a fox"), ("assistant", f"A fox, then.\n\n{drv.RAN_NONE}"), ("user", "how long?")]
     saved = json.loads(drv.history_path(tmp_path, first["session_id"]).read_text(encoding="utf-8"))
-    assert [m["content"] for m in saved] == ["a film about a fox", "A fox, then.", "how long?", "Ninety seconds."]
+    assert [m["content"] for m in saved] == ["a film about a fox", f"A fox, then.\n\n{drv.RAN_NONE}", "how long?",
+                                             f"Ninety seconds.\n\n{drv.RAN_NONE}"]
 
 
 def test_a_turn_with_no_session_to_continue_starts_one(tmp_path):

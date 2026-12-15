@@ -485,7 +485,7 @@ def test_vimaxs_model_is_offered_an_mcp_servers_tools_and_a_call_reaches_the_ser
     assert "sunny in Oslo" in json.dumps(llm.seen[1]["messages"])
     # the server it runs without is named with the reason, and the one it runs with is not
     assert next(e for e in events if e.get("subtype") == "mcp_unavailable")["servers"] == [
-        {"name": "local", "reason": "it runs as a command, which this base does not start"}]
+        {"name": "local", "reason": "it has neither an address nor a command"}]
 
 
 @vimax
