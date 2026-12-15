@@ -233,10 +233,13 @@ def annotate(history: list, request: str, record: str) -> bool:
     if not (isinstance(asked, dict) and asked.get("role") == "user" and isinstance(asked.get("content"), str)
             and isinstance(said, dict) and said.get("role") == "assistant" and isinstance(said.get("content"), str)):
         return False
-    noted = f"{request}\n\n{RAN_PREFIX}"
+    # A note-shaped text the person pasted into the request is taken out of the saved copy too, so the
+    # history only ever holds the driver's own notes (CAT, 2026-12-15). The model saw the request as typed.
+    kept = strip_records(request).strip()
+    noted = f"{kept}\n\n{RAN_PREFIX}" if kept else RAN_PREFIX
     if asked["content"] != request and not asked["content"].startswith(noted):
         return False                    # not this turn's request
-    new_asked = {**asked, "content": f"{request}\n\n{record}"}
+    new_asked = {**asked, "content": f"{kept}\n\n{record}" if kept else record}
     new_said = {**said, "content": strip_records(said["content"])}
     if new_asked == asked and new_said == said:
         return False
