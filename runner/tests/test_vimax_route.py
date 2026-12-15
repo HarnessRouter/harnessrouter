@@ -95,7 +95,7 @@ def test_a_claude_model_is_sent_the_cache_breakpoints_and_no_other_model_is(tmp_
     the turn that route: a Claude request leaves with one on its system message and one on its last message, and
     another model's leaves as ViMax wrote it."""
     import inspect
-    assert vb.RELAY_FLAGS == {"stream_usage": True, "chat_cache": True}
+    assert vb.RELAY_FLAGS == {"stream_usage": True, "chat_cache": True, "image_media_types": True}
     assert "_hermes_relay_route(base, key, **vimax_backend.RELAY_FLAGS)" in inspect.getsource(rs)
     seen = []
 
@@ -166,3 +166,84 @@ def test_a_turn_that_takes_a_question_is_told_so_and_ends_at_the_question(tmp_pa
     assert "vimax" in rs._ASKING_BASES
     import vimax_tools
     assert rs._is_ask_tool(vimax_tools.ASK_SHOWN) and not rs._is_ask_tool(vimax_tools.ASK)
+
+
+def _jpeg_bytes() -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(out, format="JPEG")
+    return out.getvalue()
+
+
+def _png_bytes() -> bytes:
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (30, 30, 200)).save(out, format="PNG")
+    return out.getvalue()
+
+
+def _data(media: str, raw: bytes) -> str:
+    import base64
+    return f"data:{media};base64," + base64.b64encode(raw).decode()
+
+
+def test_an_inline_picture_is_declared_as_what_its_bytes_are():
+    """ViMax names its frames .png and the driver hands it a JPEG of a large picture (vimax_media.fit_picture), so a
+    request declared a JPEG as image/png and Anthropic refused it (0.46.0-rc.1, 2026-12-15, every Claude film). The
+    relay declares each inline picture as its bytes say, and changes nothing else."""
+    jpg, png = _jpeg_bytes(), _png_bytes()
+    body = {"model": "m", "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "which frame"},
+        {"type": "image_url", "image_url": {"url": _data("image/png", jpg)}},     # the refused case
+        {"type": "image_url", "image_url": {"url": _data("image/png", png)}},     # right already
+        {"type": "image_url", "image_url": {"url": _data("image/png", b"not a picture at all, just bytes")}},
+        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}]}]}
+    out = json.loads(rs._image_media_types(json.dumps(body).encode()))
+    urls = [p["image_url"]["url"] for p in out["messages"][0]["content"] if p["type"] == "image_url"]
+    assert urls[0] == _data("image/jpeg", jpg)
+    assert urls[1] == _data("image/png", png)
+    assert urls[2] == _data("image/png", b"not a picture at all, just bytes")      # bytes we cannot place: as it came
+    assert urls[3] == "https://example.com/a.png"
+    assert out["messages"][0]["content"][0] == {"type": "text", "text": "which frame"}
+    # nothing to change: the very same bytes go on; and a body that is not JSON is left alone
+    right = json.dumps({"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": _data("image/png", png)}}]}]}).encode()
+    assert rs._image_media_types(right) is right
+    assert rs._image_media_types(b"not json") == b"not json"
+    assert rs._image_type_of(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp"
+
+
+def test_the_vimax_route_sends_the_corrected_type_and_another_route_does_not_touch_it(tmp_path):
+    jpg = _jpeg_bytes()
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen.append(json.loads(self.rfile.read(int(self.headers.get("content-length") or 0))))
+            raw = json.dumps({"model": "m", "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+                              "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    msg = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": _data("image/png", jpg)}}]}]
+    try:
+        for flags in (vb.RELAY_FLAGS, {"stream_usage": True}):
+            base, tok = rs._hermes_relay_route(f"http://127.0.0.1:{srv.server_address[1]}/v1", KEY, **flags)
+            req = urllib.request.Request(base + "/chat/completions", method="POST",
+                                         data=json.dumps({"model": "claude-fable-5-2", "messages": msg}).encode(),
+                                         headers={"authorization": f"Bearer {tok}", "content-type": "application/json"})
+            urllib.request.urlopen(req, timeout=20).read()
+    finally:
+        srv.shutdown()
+    vimax_sent, other_sent = (b["messages"][0]["content"][0]["image_url"]["url"] for b in seen)
+    assert vimax_sent == _data("image/jpeg", jpg)
+    assert other_sent == _data("image/png", jpg)

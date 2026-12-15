@@ -60,7 +60,9 @@ OWN_FILES = [".working_dir/", ".vimax/"]
 #     nothing from cache on any of its twelve rows of the support matrix and each call of a turn paid for its whole
 #     prompt. The relay sets the two breakpoints it sets for the other chat bases, for a Claude id only and only
 #     where the upstream was measured to read them back.
-RELAY_FLAGS = {"stream_usage": True, "chat_cache": True}
+# image_media_types: ViMax names its frames .png and the driver hands it a JPEG of a large picture, so the relay
+# declares each inline picture as what its bytes are (Anthropic refuses a mismatch; 0.46.0-rc.1, 2026-12-15).
+RELAY_FLAGS = {"stream_usage": True, "chat_cache": True, "image_media_types": True}
 _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "VIMAX_VIDEO_API_KEY",
             "VIMAX_EMBEDDING_API_KEY", "VIMAX_RERANKER_API_KEY")
 

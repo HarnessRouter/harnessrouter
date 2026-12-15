@@ -6153,6 +6153,67 @@ def _reasoning_effort_unsupported(data: bytes) -> bool:
     return any(w in low for w in _UNKNOWN_FIELD_WORDS)
 
 
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
+_DATA_IMAGE = re.compile(r"^data:(image/[A-Za-z0-9.+-]+);base64,")
+
+
+def _image_type_of(head: bytes) -> str:
+    """The media type a picture's first bytes say it is, or "" when they say none we know."""
+    for magic, media in _IMAGE_MAGIC:
+        if head.startswith(magic):
+            return media
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def _image_media_types(body: bytes) -> bytes:
+    """Every inline picture (`data:image/<type>;base64,…` in a chat-completions image part) declared as
+    the type its bytes are. A client that names a picture's type after its file can declare one the
+    bytes are not, and Anthropic refuses the request for it ("The image was specified using the
+    image/png media type, but the image appears to be a image/jpeg image"; Vercel, OpenRouter,
+    TokenRouter and Bedrock, 0.46.0-rc.1, 2026-12-15): ViMax names its frames .png and the vimax driver
+    hands it a JPEG of any picture over HR_VIMAX_PICTURE_MAX_BYTES (vimax_media.fit_picture). Only a
+    declared type the bytes contradict is changed; a picture whose bytes we cannot place is left as it
+    came, and so is a body we cannot parse."""
+    try:
+        obj = json.loads(body)
+    except Exception:  # noqa: BLE001 — a body we cannot parse is a body we must not alter
+        return body
+    changed = False
+
+    def fix(url):
+        nonlocal changed
+        if not isinstance(url, str):
+            return url
+        m = _DATA_IMAGE.match(url)
+        if not m:
+            return url
+        try:
+            head = base64.b64decode(url[m.end():m.end() + 24] + "==", validate=False)
+        except Exception:  # noqa: BLE001
+            return url
+        real = _image_type_of(head)
+        if not real or real == m.group(1).lower():
+            return url
+        changed = True
+        return f"data:{real};base64," + url[m.end():]
+
+    for msg in (obj.get("messages") or []) if isinstance(obj, dict) else []:
+        parts = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if isinstance(part, dict) and part.get("type") == "image_url":
+                iu = part.get("image_url")
+                if isinstance(iu, dict):
+                    iu["url"] = fix(iu.get("url"))
+                elif isinstance(iu, str):
+                    part["image_url"] = fix(iu)
+    return json.dumps(obj, separators=(",", ":")).encode() if changed else body
+
+
 def _set_reasoning_effort_none(body: bytes) -> bytes:
     """Set `reasoning_effort: "none"` in one chat-completions body.
 
@@ -7596,6 +7657,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 body = _drop_top_level_field(body, "temperature")
             for field in flags.get("drop_fields", ()):
                 body = _drop_top_level_field(body, field)
+            if flags.get("image_media_types"):
+                body = _image_media_types(body)
             headers["content-length"] = str(len(body))
         elif body is not None and self.path.split("?", 1)[0].endswith("/responses"):
             fixed = _with_free_form_objects(body)     # the same repair, in the Responses API's tool shape
@@ -9393,7 +9456,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                         split_finish_content: bool = False, chat_cache: bool = False,
                         tool_call_deltas_no_empty: bool = False, model_as: str = "",
                         choiceless_drop: bool = False, tool_finish_fix: bool = False,
-                        tool_index_dense: bool = False) -> tuple[str, str]:
+                        tool_index_dense: bool = False, image_media_types: bool = False) -> tuple[str, str]:
     """Register one turn's upstream; → (relay base_url, placeholder bearer for the CLI).
 
     `drop_fields` names top-level request fields this route's client sends on its own initiative and
@@ -9426,6 +9489,8 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
     `tool_index_dense` numbers an answer's streamed tool calls from 0 when the provider skipped one
     (TokenRouter's Claude after text sends index 1 alone), for a client that refuses a gap
     (_tool_index_dense_line; fx).
+    `image_media_types` declares every inline picture as the type its bytes are, for a client that names a
+    picture's type after its file (_image_media_types; vimax).
     `model_as` sends every chat/completions and Messages request on this route as that model,
     whatever the client named, for a client whose stored conversation is bound to the model it
     started on and so cannot be resumed under another name (Z Code: _build_zcode). The provider's
@@ -9450,7 +9515,7 @@ def _hermes_relay_route(base_url: str, api_key: str, drop_fields: tuple[str, ...
                  "split_finish_content": bool(split_finish_content), "chat_cache": bool(chat_cache),
                  "tool_call_deltas_no_empty": bool(tool_call_deltas_no_empty),
                  "choiceless_drop": bool(choiceless_drop), "tool_finish_fix": bool(tool_finish_fix),
-                 "tool_index_dense": bool(tool_index_dense),
+                 "tool_index_dense": bool(tool_index_dense), "image_media_types": bool(image_media_types),
                  **({"model_as": str(model_as)} if model_as else {}),
                  **({"aux": True} if aux else _turn_effort())}
         # The turn's trace context (#473), on every route of this turn: the relay reads it when it
