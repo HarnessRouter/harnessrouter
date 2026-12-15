@@ -209,7 +209,9 @@ for an idea is 3 to 5 shots.
       it started, with the turn. It does not inherit the driver's environment. It gets a short
       list of what a program needs to run (`PATH`, `HOME`, the locale, the temporary folder, the
       turn's environment), less anything shaped like a credential, plus the server's own `env`.
-      Every answer is bounded in size and in time.
+      Every answer is bounded in size and in time. As on the other bases, the server can reach
+      the network, and a process it starts that detaches itself into a session of its own
+      outlives the turn.
     - **A server on the older SSE transport.** It reaches the driver through the runner's bridge,
       as for the bases whose client has no SSE.
 
