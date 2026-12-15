@@ -61,6 +61,26 @@ import urllib.parse
 import urllib.request
 
 MAX_REFERENCES = 6                      # generate_image's from_images takes this many
+# The media server's refusal when no image_to_image model can take this many references right now: the two
+# that take several are both standing down after a failure (the gateway quarantines a model that billed and
+# returned nothing, for HR_MEDIA_QUARANTINE_S), and every other candidate takes one. Its own words
+# (gateway/media_plane.py refusal() and can_serve()); a reworded refusal fails test_vimax_media, not a film.
+NO_MODEL_MARK = "No model is available for image_to_image right now"
+NOT_CHARGED_MARK = "Nothing was generated and nothing was charged"
+_TAKES_ONE = re.compile(r"takes 1 input image and (\d+) were sent")
+FIRST_REFERENCE_ONLY = ("A picture was drawn from its first reference only: no model that takes several references "
+                        "was available just then, so what the other references carried may look different in it.")
+
+
+def one_reference_would_do(error: str, sent: int) -> bool:
+    """Whether a refusal of a picture asked with `sent` references is the one a single reference gets past:
+    nothing ran and nothing was charged, and a candidate was skipped only for taking one input image where
+    `sent` were sent. Measured 2026-12-15 (0.46.0 film matrix): with gemini-2.5-flash-image and
+    gemini-3.1-flash-lite-image standing down for 30 minutes, every frame of every film on the instance that
+    named three references was refused, and the films stopped there."""
+    said = " ".join(str(error).split())
+    return (sent > 1 and NO_MODEL_MARK in said and NOT_CHARGED_MARK in said
+            and any(int(n) == sent for n in _TAKES_ONE.findall(said)))
 BUDGET_MARK = "limit for one session"   # the media server's own words when the session budget is reached
 CLIP_SECONDS = 5.0
 ASPECT = "16:9"                         # ViMax draws its frames in this shape
@@ -473,15 +493,25 @@ class Film:
             args["from_image"] = ids[0]
         elif ids:
             args["from_images"] = ids
-        row = Row(self, "generate_image", dict(args))
-        try:
-            job = await self._call("generate_image", args, row=row)
-            med = await self._wait(job, IMAGE_POLL_S, IMAGE_WAIT_S, "this still")
-            data = await asyncio.to_thread(self.server.fetch, med)
-        except Exception as e:  # noqa: BLE001 — said on the row, and raised as it was
-            row.close(str(e), failed=True)
-            raise
-        row.close({**job, "status": "succeeded", "media_id": med})
+        tries = [args]
+        for n, asked in enumerate(tries):
+            row = Row(self, "generate_image", dict(asked))
+            try:
+                job = await self._call("generate_image", asked, row=row)
+                med = await self._wait(job, IMAGE_POLL_S, IMAGE_WAIT_S, "this still")
+                data = await asyncio.to_thread(self.server.fetch, med)
+            except Exception as e:  # noqa: BLE001 — said on the row, and raised as it was
+                row.close(str(e), failed=True)
+                # Asked ONCE more with the first reference alone (ViMax's own first: its reference selector
+                # ranks them), only when the refusal says nothing ran and a single-input model would have taken
+                # it. Any other failure (a render that billed, the budget, another refusal) is raised as it was.
+                if n == 0 and not isinstance(e, MediaStopped) and one_reference_would_do(str(e), len(ids)):
+                    tries.append({**{k: v for k, v in asked.items() if k != "from_images"}, "from_image": ids[0]})
+                    self._say(FIRST_REFERENCE_ONLY)
+                    continue
+                raise
+            row.close({**job, "status": "succeeded", "media_id": med})
+            break
         # What ViMax keeps is the fitted picture, and it is that file's hash the ledger knows the media
         # by: passed on as a reference or a first frame, it is the media server's own that is used.
         data = await asyncio.to_thread(fit_picture, data)

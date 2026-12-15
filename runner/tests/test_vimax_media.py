@@ -291,6 +291,108 @@ def test_several_references_are_named_in_order_and_one_too_many_is_refused_with_
     assert len(fake.requests) == before                   # nothing uploaded, nothing asked
 
 
+# The media server's refusal of a picture asked with three references while the two models that take several
+# were standing down (the gateway's own words; measured 2026-12-15 on the 0.46.0 film matrix).
+I2I_REFUSAL = ("No model is available for image_to_image right now. google/gemini-2.5-flash-image failed 2 minutes "
+               "ago; google/gemini-nano-banana-3 takes 1 input image and 3 were sent; google/gemini-3.1-flash-lite-image "
+               "failed 1 minute ago; openai/gpt-5-image-mini takes 1 input image and 3 were sent.\n"
+               "Nothing was generated and nothing was charged.\n"
+               "Ask the person to connect a provider that can do this \u2014 you cannot connect one yourself.")
+
+
+def refuse_several(name, args):
+    return I2I_REFUSAL if name == "generate_image" and len(args.get("from_images") or []) > 1 else None
+
+
+def test_a_picture_no_model_could_take_several_references_for_is_drawn_once_more_from_the_first(tmp_path):
+    notices: list[str] = []
+    f, fake = film(tmp_path, notices=notices)
+    fake.fails = refuse_several
+    fake.says["generate_image"] = {"model": "an-image-model", "estimated_usd": 0.039}   # what a picture that ran says it cost
+    paths = [saved(tmp_path, f"r{i}.png", png(20 + i)) for i in range(3)]
+    data = run(f.image("her at the window", paths, size="1600x900"))
+    first, second = fake.called("generate_image")
+    assert len(first["from_images"]) == 3
+    assert second == {"prompt": "her at the window", "size": "1600x900", "from_image": first["from_images"][0]}
+    assert fake.files[second["from_image"]] == png(20)                    # ViMax's first reference, not another
+    assert data and f.made["images"] == 1
+    assert notices == [vm.FIRST_REFERENCE_ONLY]
+    # One picture is billed once. The refused attempt ran nothing: no job, no media made, no price added, and it is
+    # counted only as the refusal it was. The retry is the one request that was asked and priced.
+    assert len(fake.jobs) == 1                                            # one job: the retry's
+    made = [m for m in fake.files if m not in first["from_images"]]
+    assert len(made) == 1                                                 # one picture made, by the retry
+    assert f.asked["generate_image"] == 1 and f.failed["generate_image"] == 1
+    assert f.estimate == pytest.approx(0.039) and f.unpriced == 0         # the retry's price, once
+    assert set(f.ledger.values()) == set(first["from_images"]) | set(made)  # the three uploads and the one picture
+
+
+def test_the_first_reference_alone_is_asked_for_once_and_its_refusal_is_raised(tmp_path):
+    f, fake = film(tmp_path, notices=[])
+    fake.fails = lambda name, args: I2I_REFUSAL if name == "generate_image" else None
+    paths = [saved(tmp_path, f"r{i}.png", png(30 + i)) for i in range(3)]
+    with pytest.raises(RuntimeError) as e:
+        run(f.image("her at the window", paths))
+    assert len(fake.called("generate_image")) == 2 and "No model is available" in str(e.value)
+
+
+def test_a_picture_of_one_reference_is_not_asked_for_again(tmp_path):
+    notices: list[str] = []
+    f, fake = film(tmp_path, notices=notices)
+    fake.fails = lambda name, args: I2I_REFUSAL if name == "generate_image" else None
+    with pytest.raises(RuntimeError):
+        run(f.image("her at the window", [saved(tmp_path, "r.png", png(40))]))
+    assert len(fake.called("generate_image")) == 1 and notices == []
+
+
+@pytest.mark.parametrize("error", [
+    "The provider answered with text and no image.",                                   # a render that ran
+    I2I_REFUSAL.replace("takes 1 input image and 3 were sent", "takes 2 input images and 3 were sent"),
+    I2I_REFUSAL.replace("Nothing was generated and nothing was charged.", ""),
+    I2I_REFUSAL.replace("takes 1 input image and 3 were sent", "takes 1 input image and 4 were sent"),
+])
+def test_any_other_failure_of_a_picture_of_several_references_is_raised_as_it_was(tmp_path, error):
+    notices: list[str] = []
+    f, fake = film(tmp_path, notices=notices)
+    fake.fails = lambda name, args: error if name == "generate_image" else None
+    paths = [saved(tmp_path, f"r{i}.png", png(50 + i)) for i in range(3)]
+    with pytest.raises(RuntimeError) as e:
+        run(f.image("her at the window", paths))
+    assert " ".join(str(e.value).split()) == " ".join(error.split())
+    assert len(fake.called("generate_image")) == 1 and notices == []
+
+
+def test_at_the_budget_a_picture_of_several_references_is_not_asked_for_again(tmp_path):
+    notices: list[str] = []
+    f, fake = film(tmp_path, notices=notices)
+    fake.refuse_from = 0
+    paths = [saved(tmp_path, f"r{i}.png", png(60 + i)) for i in range(3)]
+    with pytest.raises(vm.MediaStopped):
+        run(f.image("her at the window", paths))
+    assert len(fake.called("generate_image")) == 1 and notices == []
+
+
+def test_the_retry_is_shown_as_its_own_tool_call_after_the_refused_one(tmp_path):
+    f, fake, rows = traced(tmp_path)
+    fake.fails = refuse_several
+    run(f.image("her at the window", [saved(tmp_path, f"r{i}.png", png(70 + i)) for i in range(3)]))
+    refused_use, refused, use, got = blocks(rows)
+    assert "from_images" in refused_use["input"] and refused["is_error"] is True
+    assert "from_image" in use["input"] and got["is_error"] is False and use["id"] != refused_use["id"]
+    assert not f.open_rows
+
+
+def test_the_refusal_this_looks_for_is_in_the_gateways_own_words():
+    plane = pathlib.Path(__file__).resolve().parents[2] / "gateway" / "media_plane.py"
+    if not plane.is_file():
+        pytest.skip("the gateway's source is not beside the runner here")
+    src = plane.read_text(encoding="utf-8")
+    assert 'f"No model is available for {cap_name} right now. {reason}' in src
+    assert vm.NOT_CHARGED_MARK + "." in src
+    assert "takes {most} input image{'' if most == 1 else 's'} and" in src and '{len(images)} were sent' in src
+    assert vm.one_reference_would_do(I2I_REFUSAL, 3) and not vm.one_reference_would_do(I2I_REFUSAL, 1)
+
+
 def test_what_was_learned_is_there_for_the_next_turn_and_a_damaged_record_is_not_believed(tmp_path):
     f, fake = film(tmp_path)
     frame = saved(tmp_path, "f.png", png(3))

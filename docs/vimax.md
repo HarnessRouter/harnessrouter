@@ -138,6 +138,11 @@ for an idea is 3 to 5 shots.
   window.
 - A clip is started from its first frame only.
 - At most 6 reference pictures go with a picture. More is refused, not dropped.
+- When the media server has no model that takes several references just then (the ones that do
+  are standing down after a failure, and every other one takes one picture), it refuses the
+  picture without charging for it. The driver then asks once more with ViMax's first reference
+  alone, and the turn says the picture was drawn from its first reference only. Any other
+  failure is not asked again.
 
 ## Sessions, tools and skills
 
