@@ -32,7 +32,10 @@ import re
 import vimax_media
 
 # The providers ViMax's client can be pointed at: OpenAI chat completions on a base address.
-PROVIDERS = {"openai", "openai-api", "tokenrouter"}
+# The runner's provider names for the connections it is wired to (gateway _INTEGRATION_WIRING): ViMax's client always
+# talks to the runner's relay, which reaches Anthropic and Azure on their chat-completions routes as it does for kimi,
+# jiuwenswarm and fx (0.46.0 matrix, 2026-12-15); Google's OpenAI-compatible address arrives as openai-api.
+PROVIDERS = {"openai", "openai-api", "tokenrouter", "anthropic", "azure"}
 # gpt-5.5, ViMax's own default (its DEFAULT_LLM_MODEL) and the gateway catalog's for this base, not the
 # newest GPT: ViMax sends function tools over chat completions, and gpt-6.1-sol refused that request on
 # TokenRouter (measured 2026-12-02; the gateway's catalog has the refusal). gpt-5.5 takes it there and

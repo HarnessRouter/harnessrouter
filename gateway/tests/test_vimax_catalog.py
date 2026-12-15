@@ -20,7 +20,10 @@ import vimax_backend as vb  # noqa: E402
 
 def test_every_vendor_wired_to_it_is_a_provider_the_runner_takes():
     rows = {vendor: provider for (vendor, backend), provider in A._INTEGRATION_WIRING.items() if backend == "vimax"}
-    assert set(rows) == {"openai", "openrouter", "custom", "tokenrouter", "vercel", "llmtr", "harnessrouter"}
+    # the rows kimi, jiuwenswarm and fx have: ViMax's client always talks to the runner's relay (0.46.0 matrix)
+    assert set(rows) == {"anthropic", "openai", "azure-foundry", "openrouter", "custom", "google", "tokenrouter",
+                         "vercel", "llmtr", "harnessrouter"}
+    assert rows["anthropic"] == "anthropic" and rows["azure-foundry"] == "azure" and rows["google"] == "openai-api"
     assert set(rows.values()) <= vb.PROVIDERS
     assert set(rows.values()) == vb.PROVIDERS            # and no provider the builder takes is unreachable
 

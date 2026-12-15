@@ -99,7 +99,7 @@ def test_the_media_server_goes_to_the_driver_with_its_credential_and_is_not_one_
     assert "hrs_turn-credential" not in json.dumps(off)
 
 
-@pytest.mark.parametrize("kw", [{"provider": "anthropic"}, {"api_key": ""}, {"base_url": ""}])
+@pytest.mark.parametrize("kw", [{"provider": "bedrock"}, {"api_key": ""}, {"base_url": ""}])
 def test_what_this_base_cannot_run_on_is_refused_before_a_process(kw):
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as e:
@@ -122,3 +122,14 @@ def test_the_session_is_found_by_its_history_file(tmp_path):
 def test_the_driver_and_the_backend_agree_on_where_the_history_is(tmp_path):
     import vimax_driver
     assert vimax_driver.history_path(tmp_path, "s1") == vb.history_path(str(tmp_path), "s1")
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "azure"])
+def test_an_anthropic_or_azure_connection_runs_through_the_relay_like_the_others(provider):
+    """ViMax's client always talks to the runner's relay, which reaches Anthropic's and Azure's chat-completions routes
+    as it does for kimi, jiuwenswarm and fx (0.46.0 matrix, 2026-12-15: a person whose only key was one of these was
+    offered none of the 67 models)."""
+    assert provider in vb.PROVIDERS
+    cmd, env, seen = build(provider=provider)
+    assert cmd and seen["relay"] == ("https://api.example.com/v1", KEY)     # the connection goes to the relay
+    assert KEY not in json.dumps(env) and env["VIMAX_LLM_BASE_URL"] == "http://127.0.0.1:9/v1"

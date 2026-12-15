@@ -26,7 +26,7 @@ KEY = "sk-the-connections-real-key-0123456789"
 def test_the_registration_points(tmp_path):
     b = rs.BACKENDS["vimax"]
     assert b["normalize"] is rs._claude_passthrough          # the driver emits claude's stream-json itself
-    assert b["providers"] == sorted(vb.PROVIDERS) == ["openai", "openai-api", "tokenrouter"]
+    assert b["providers"] == sorted(vb.PROVIDERS) == ["anthropic", "azure", "openai", "openai-api", "tokenrouter"]
     assert b["default_model"] == vb.DEFAULT_MODEL
     assert not b.get("remote")                               # one process per turn on this box
     assert b.get("stop_grace") is True and rs._stops_with_grace("vimax")     # the driver saves the conversation first

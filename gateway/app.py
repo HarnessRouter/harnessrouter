@@ -1729,12 +1729,18 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
     ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
     # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
-    # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. So
-    # its rows are the vendors that serve chat completions on one: OpenAI itself, OpenRouter and a
-    # custom endpoint on `openai-api`, the aggregators on `tokenrouter`. No Azure row (its address
-    # names a deployment, which ViMax's client does not build), and no Anthropic or Google row.
+    # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. That
+    # address is always the runner's relay, which reaches each connection on its own chat-completions
+    # route exactly as it does for kimi, jiuwenswarm and fx, whose clients are the same shape: Anthropic's
+    # and Azure's through the relay, Google's OpenAI-compatible address on `openai-api`. So vimax has the
+    # rows they have. (#815 left out Azure, Anthropic and Google, reading the client as building the
+    # address itself; the 0.46.0 matrix found a person whose only key is one of the three offered none
+    # of its 67 models, 2026-12-15, and measures the three columns.)
+    ("anthropic", "vimax"): "anthropic",
     ("openai", "vimax"): "openai",
+    ("azure-foundry", "vimax"): "azure",
     ("openrouter", "vimax"): "openai-api",     ("custom", "vimax"): "openai-api",
+    ("google", "vimax"): "openai-api",
     ("tokenrouter", "vimax"): "tokenrouter",   ("vercel", "vimax"): "tokenrouter",
     ("llmtr", "vimax"): "tokenrouter",         ("harnessrouter", "vimax"): "tokenrouter",
     # No vtcode rows: VT Code is not in this tree. It was built, measured (a column of 55 green
