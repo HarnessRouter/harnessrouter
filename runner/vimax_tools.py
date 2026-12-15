@@ -6,12 +6,22 @@ kinds are added here. None of them changes a file of ViMax's, and its loop does 
 
 THE HARNESS'S MCP SERVERS. ViMax has no MCP client, so this module is one: each tool of each server
 the harness has connected becomes a spec named `mcp__<server>__<tool>`, the name every base's trace
-and a harness's disabled tools already use. A call is one `tools/call` on the server. The servers
-arrive as the runner's relay addresses (server.py _mcp_through_relay), which hold the credential, so
-no key is in this process. Only Streamable HTTP is spoken, with the standard library: a server on
-the older SSE transport, one that runs as a command, and one that does not answer are named in
-`system/mcp_unavailable` with the reason, and the turn runs without them. The gateway's media server
-is not among them: the driver calls it itself (vimax_media.py).
+and a harness's disabled tools already use. A call is one `tools/call` on the server. Both transports
+every other base takes are spoken, with the standard library:
+  - a remote server arrives as the runner's relay address (server.py _mcp_through_relay), which holds
+    the credential, so no key is in this process, and is spoken to over Streamable HTTP;
+  - a server that runs as a command (stdio) is started here, as the CLI bases' clients start one: its
+    command and arguments as an argv list (never a shell), in the workspace, in a process group of its
+    own that is ended with the turn (close_stdio), one JSON-RPC message per line, every answer bounded
+    in size and time. Its environment is NOT this process's: a short list of names a program needs to
+    run (STDIO_ENV_NAMES), less every name of a credential's shape, and then the server's own `env`.
+    The relay placeholder, the job, the media server's route and the runner's names never reach it,
+    and this process is made undumpable before the first one starts (a server runs as the same user);
+  - a server on the older SSE transport reaches this base as a command: the runner turns it into a
+    launcher of its bridge (server.py _BRIDGED_TRANSPORTS, mcp_bridge.py), as for the CLI bases whose
+    client has no SSE. An SSE address that was not bridged is still named and left out.
+A server that does not answer is named in `system/mcp_unavailable` with the reason, and the turn runs
+without it. The gateway's media server is not among them: the driver calls it itself (vimax_media.py).
 
 ASK_USER (UHP Tasks §3.2), when the gateway says the turn takes a question. The same name,
 description, arguments and validation as runner/ask_user_mcp.py, which a CLI base is given as a stdio
@@ -28,13 +38,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import pathlib
+import queue
 import re
+import select
+import signal
+import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
 
 import ask_user_mcp
+import realtime_shell
 
 PROTOCOL = "2025-06-18"                 # asked for; what the server answers with is what is spoken
 CLIENT = {"name": "harnessrouter-vimax", "version": "1"}
@@ -51,6 +68,21 @@ WRITE_FILE = "write_file"
 # The folders at the top of the workspace whose files the person is not shown: ViMax's own two
 # (vimax_backend.OWN_FILES) and the harness's.
 KEPT_FROM_THE_PERSON = (".working_dir", ".vimax", ".harness")
+# A proxy's address is kept whole, as the runner keeps it for every agent process (server.py _PROXY_ENV): a server
+# behind an authenticating proxy needs it to reach anything, and the operator put it there for exactly that.
+_PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy",
+                "no_proxy")
+# What a server that runs as a command inherits of this process's environment, by name: what a program needs to
+# find itself, its files and its language, and the turn's environment layer (environments.apply_env), then
+# scrubbed of every credential's shape (realtime_shell.scrub). Nothing else: not the relay placeholder
+# (VIMAX_LLM_API_KEY), its address, the job (HR_DRIVER_JOB), nor any other name the runner or the driver holds.
+STDIO_ENV_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TERM", "TMPDIR", "TEMP", "TMP",
+    "PROJECT_ROOT", "PYTHONPATH", "VIRTUAL_ENV", "NODE_PATH", "LD_LIBRARY_PATH",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    *_PROXY_NAMES})
+STDIO_ENV_PREFIXES = ("LC_", "XDG_")
+TERM_GRACE_S = 1.0                      # a command server's group: SIGTERM, then this long, then SIGKILL
 ASK = ask_user_mcp.TOOL_NAME
 # The name the trace gives the built-in ask_user: the one the runner ends a turn at (server.py _is_ask_tool).
 ASK_SHOWN = f"mcp__harnessrouter__{ASK}"
@@ -113,6 +145,10 @@ def _post(url: str, headers: dict, payload: dict, timeout: float) -> tuple[int, 
             return r.status, got, doc if isinstance(doc, dict) else None
     except urllib.error.HTTPError as e:
         return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, None
+
+
+class McpStartError(McpError):
+    """A command server that could not be started at all: said as it is, not as a server that did not answer."""
 
 
 def _why(exc: BaseException) -> str:
@@ -180,6 +216,191 @@ class McpServer:
         return not result.get("isError"), result_text(result)
 
 
+def stdio_env(environ: dict, declared) -> dict:
+    """A command server's environment: the names of STDIO_ENV_NAMES (and LC_*, XDG_*) that `environ` has, less
+    every name of a credential's shape and every value with a password in a URL (a proxy's excepted), then the
+    server's own `env` (text names and values only), which may set any of them."""
+    kept = {k: v for k, v in environ.items() if k in STDIO_ENV_NAMES or k.startswith(STDIO_ENV_PREFIXES)}
+    own = {}
+    for k, v in (declared.items() if isinstance(declared, dict) else ()):
+        if isinstance(k, str) and k and "=" not in k and "\0" not in k and isinstance(v, (str, int, float)) \
+                and not isinstance(v, bool) and "\0" not in str(v):
+            own[k] = str(v)
+    proxies = {k: v for k, v in kept.items() if k in _PROXY_NAMES}
+    return {**realtime_shell.scrub(kept), **proxies, **own}
+
+
+def _undumpable() -> None:
+    import vimax_skills
+    vimax_skills.undumpable()
+
+
+_STARTED: list["StdioServer"] = []
+_STARTED_LOCK = threading.Lock()
+
+
+def close_stdio() -> None:
+    """End every command server this process started, and what each of them started (its process group). The
+    driver calls it before the turn's result goes out, and again however the turn ended."""
+    with _STARTED_LOCK:
+        servers = list(_STARTED)
+        _STARTED.clear()
+    for server in servers:
+        server.close()
+
+
+class StdioServer:
+    """One MCP server that runs as a command: `argv` (its command, then its arguments, never through a shell) in
+    `cwd` with `env`, in a session and process group of its own, one JSON-RPC message per line on its stdin and
+    stdout. Its stderr goes nowhere, so a server that writes there without end never blocks on a full pipe. An
+    answer line over MAX_BODY bytes ends the server. `spawn` is subprocess.Popen, injectable for tests."""
+
+    def __init__(self, name: str, argv: list[str], env: dict, cwd: str, spawn=subprocess.Popen):
+        self.name, self._argv, self._env, self._cwd, self._spawn = name, list(argv), dict(env), cwd, spawn
+        self._proc = None
+        self._id = 0
+        self._got: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._dead = ""
+        self._closed = False
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self._proc is not None else None
+
+    def _open(self) -> None:
+        try:
+            self._proc = self._spawn(self._argv, cwd=self._cwd, env=self._env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                                     close_fds=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise McpStartError(f"its command could not be started ({type(exc).__name__})") from None
+        with _STARTED_LOCK:
+            _STARTED.append(self)
+        os.set_blocking(self._proc.stdin.fileno(), False)
+        threading.Thread(target=self._read, name=f"mcp-{self.name}", daemon=True).start()
+
+    def _read(self) -> None:
+        out = self._proc.stdout
+        try:
+            while True:
+                line = out.readline(MAX_BODY + 1)
+                if not line:
+                    break
+                if len(line) > MAX_BODY:
+                    self._got.put(("large", None))
+                    return
+                doc = _json(line)
+                if isinstance(doc, dict):
+                    self._got.put(("message", doc))
+        except (OSError, ValueError):
+            pass
+        self._got.put(("closed", None))
+
+    def _send(self, doc: dict, deadline: float) -> None:
+        view = memoryview((json.dumps(doc) + "\n").encode())
+        fd = self._proc.stdin.fileno()
+        while view:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise McpError("it did not take the request in time")
+            _r, ready, _x = select.select([], [fd], [], left)
+            if not ready:
+                continue
+            try:
+                view = view[os.write(fd, view):]
+            except BlockingIOError:
+                continue
+            except OSError:
+                raise McpError("it has stopped") from None
+
+    def _fail(self, why: str) -> None:
+        self._dead = why
+        self.close()
+        raise McpError(why)
+
+    def _ask(self, method: str, params: dict, timeout: float) -> dict:
+        with self._lock:
+            if self._dead:
+                raise McpError(self._dead)
+            self._id += 1
+            want = self._id
+            deadline = time.monotonic() + timeout
+            self._send({"jsonrpc": "2.0", "id": want, "method": method, "params": params}, deadline)
+            while True:
+                left = deadline - time.monotonic()
+                try:
+                    kind, doc = self._got.get(timeout=max(left, 0.0)) if left > 0 else self._got.get_nowait()
+                except queue.Empty:
+                    raise McpError("it did not answer in time") from None
+                if kind == "large":
+                    self._fail("its answer is too large")
+                if kind == "closed":
+                    self._fail("it has stopped")
+                if "method" in doc:                 # the server's own request or notification
+                    if doc.get("id") is not None:
+                        self._send({"jsonrpc": "2.0", "id": doc["id"], "result": {}} if doc["method"] == "ping" else
+                                   {"jsonrpc": "2.0", "id": doc["id"],
+                                    "error": {"code": -32601, "message": "not supported by this client"}}, deadline)
+                    continue
+                if doc.get("id") != want:
+                    continue                        # an answer to a request that was given up on
+                if isinstance(doc.get("error"), dict):
+                    raise McpError(str(doc["error"].get("message") or "it refused the request")[:300])
+                if not isinstance(doc.get("result"), dict):
+                    raise McpError("its answer could not be read")
+                return doc["result"]
+
+    def start(self, timeout: float | None = None) -> None:
+        timeout = LIST_TIMEOUT_S if timeout is None else timeout
+        if self._proc is None:
+            self._open()
+        self._ask("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT}, timeout)
+        with self._lock:
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, time.monotonic() + timeout)
+
+    def tools(self, timeout: float | None = None) -> list[dict]:
+        timeout = LIST_TIMEOUT_S if timeout is None else timeout
+        out: list[dict] = []
+        cursor = None
+        for _ in range(MAX_PAGES):
+            result = self._ask("tools/list", {"cursor": cursor} if cursor else {}, timeout)
+            out.extend(t for t in result.get("tools") or [] if isinstance(t, dict))
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+        return out
+
+    def call(self, tool: str, arguments: dict, timeout: float | None = None) -> tuple[bool, str]:
+        timeout = CALL_TIMEOUT_S if timeout is None else timeout
+        result = self._ask("tools/call", {"name": tool, "arguments": arguments}, timeout)
+        return not result.get("isError"), result_text(result)
+
+    def close(self) -> None:
+        """End its process group: SIGTERM, TERM_GRACE_S for the server to leave, then SIGKILL to whatever of the
+        group is left (what it started included), and reap it. The group's id stays the server's until it is
+        reaped (realtime_shell._leader_gone does not reap on Linux), so the second signal cannot reach another."""
+        proc = self._proc
+        if proc is None or self._closed:
+            return
+        self._closed = True
+        self._dead = self._dead or "it has stopped"
+        realtime_shell._signal_group(proc.pid, signal.SIGTERM)
+        end = time.monotonic() + TERM_GRACE_S
+        while time.monotonic() < end and not realtime_shell._leader_gone(proc):
+            time.sleep(0.02)
+        realtime_shell._signal_group(proc.pid, signal.SIGKILL)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except (OSError, ValueError, AttributeError):
+                pass
+
+
 def result_text(result: dict) -> str:
     """A tool's answer as text for the model: its text parts, a line for each part that is not text,
     and its structured content when it sent no text at all."""
@@ -218,30 +439,53 @@ def _mcp_handler(server: McpServer, tool: str, shown: str, result_type):
     return run
 
 
-def connect_mcp(registry, servers: list | None, spec_type, result_type, post=_post) -> tuple[list[str], list[dict]]:
+def connect_mcp(registry, servers: list | None, spec_type, result_type, post=_post, *, cwd=None, environ=None,
+                spawn=subprocess.Popen, guard=_undumpable) -> tuple[list[str], list[dict]]:
     """Register every tool of every reachable server -> (the names registered, [{"name", "reason"}] for
     each server the turn runs without). A tool whose name the model's API cannot carry, or that has the
-    name of a tool already registered, is left out and its server's entry says so."""
+    name of a tool already registered, is left out and its server's entry says so.
+
+    A server that runs as a command is started in `cwd` (the workspace) with stdio_env(`environ`, its own env);
+    `environ` is this process's environment unless given, `spawn` subprocess.Popen and `guard` what makes this
+    process undumpable before the first one starts, each injectable for tests. Every one started is ended by
+    close_stdio()."""
     added: list[str] = []
     unavailable: list[dict] = []
+    guarded = False
     for i, s in enumerate(servers or []):
         if not isinstance(s, dict) or s.get("enabled", True) is False:
             continue
         name = server_name(s, i)
         url = str(s.get("url") or "").strip()
+        command = str(s.get("command") or "").strip() if isinstance(s.get("command"), str) else ""
         if not url:
-            unavailable.append({"name": name, "reason": "it runs as a command, which this base does not start"})
+            args = s.get("args") if s.get("args") is not None else []
+            if not command:
+                unavailable.append({"name": name, "reason": "it has neither an address nor a command"})
+                continue
+            if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+                unavailable.append({"name": name, "reason": "its command's arguments are not a list of words"})
+                continue
+            if not guarded:
+                guard()
+                guarded = True
+            server = StdioServer(name, [command, *args], stdio_env(os.environ if environ is None else environ,
+                                                                   s.get("env")),
+                                 str(cwd if cwd is not None else os.getcwd()), spawn)
+        elif _is_sse(s, url):
+            unavailable.append({"name": name, "reason": "it speaks the older SSE transport at an address, and this "
+                                                        "base speaks it only through the runner's bridge"})
             continue
-        if _is_sse(s, url):
-            unavailable.append({"name": name, "reason": "it speaks the older SSE transport, and this base speaks "
-                                                        "Streamable HTTP only"})
-            continue
-        server = McpServer(name, url, s.get("headers") if isinstance(s.get("headers"), dict) else None, post)
+        else:
+            server = McpServer(name, url, s.get("headers") if isinstance(s.get("headers"), dict) else None, post)
         try:
             server.start()
             tools = server.tools()
         except Exception as exc:  # noqa: BLE001 - one server that is down never stops a turn
-            unavailable.append({"name": name, "reason": f"it did not answer ({_why(exc)})"})
+            if isinstance(server, StdioServer):
+                server.close()
+            unavailable.append({"name": name, "reason": str(exc) if isinstance(exc, McpStartError)
+                                else f"it did not answer ({_why(exc)})"})
             continue
         off = {str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])}
         left: list[str] = []

@@ -6,8 +6,12 @@ What these pin:
       one tools/call on that server, and its answer is the tool's result
   the wire is Streamable HTTP as a real server speaks it: an answer as JSON or as an event stream, the
       session id and the protocol version sent back, a forgotten session started again once
-  a server the turn runs without is named with the reason and never stops the turn: one that runs as a
-      command, one on the older SSE transport, one that does not answer
+  a server the turn runs without is named with the reason and never stops the turn: one with neither an
+      address nor a command, an SSE address the runner did not bridge, one that does not answer
+  a server that runs as a command is started from its argv (never a shell) in the workspace, its tools are
+      offered and called like a remote server's, and it is ended, with what it started, before the turn's
+      result goes out; its environment is a short list of names, scrubbed, and its own env, never the
+      driver's secrets; an answer too large or too late ends it, and a server loud on stderr never blocks
   a disabled tool is not offered, by the harness's list and by the server's own
   ask_user is offered only when the job says the turn takes a question; an accepted call ends the turn
       as incomplete with the question, under the name the runner ends a turn at; a refused call ends nothing
@@ -160,7 +164,7 @@ def test_an_answer_that_is_not_text_is_said_and_a_long_one_is_cut():
 
 
 def test_a_server_the_turn_runs_without_is_named_with_the_reason():
-    servers = [{"name": "local", "url": "", "command": "node"},
+    servers = [{"name": "local", "url": ""},
                {"name": "old", "url": "http://127.0.0.1:9/b/sse"},
                {"name": "old too", "url": "http://127.0.0.1:9/c/mcp", "transport": "SSE"},
                {"name": "down", "url": "http://127.0.0.1:9/d/mcp"},
@@ -169,9 +173,11 @@ def test_a_server_the_turn_runs_without_is_named_with_the_reason():
     registry, added, unavailable, fake = connect(servers, FakeMcp(down=["http://127.0.0.1:9/d/mcp"]))
     assert added == ["mcp__weather__forecast", "mcp__weather__alerts"]       # the others never stop this one
     assert unavailable == [
-        {"name": "local", "reason": "it runs as a command, which this base does not start"},
-        {"name": "old", "reason": "it speaks the older SSE transport, and this base speaks Streamable HTTP only"},
-        {"name": "old_too", "reason": "it speaks the older SSE transport, and this base speaks Streamable HTTP only"},
+        {"name": "local", "reason": "it has neither an address nor a command"},
+        {"name": "old", "reason": "it speaks the older SSE transport at an address, and this base speaks it only "
+                                  "through the runner's bridge"},
+        {"name": "old_too", "reason": "it speaks the older SSE transport at an address, and this base speaks it "
+                                      "only through the runner's bridge"},
         {"name": "down", "reason": "it did not answer (OSError)"}]
     assert {u for u, _h, _p in fake.sent} == {"http://127.0.0.1:9/d/mcp", WEATHER["url"]}    # nothing was asked of the rest
 
@@ -587,3 +593,251 @@ def test_a_call_after_the_question_in_the_same_round_is_not_run(tmp_path):
     assert result["reason"] == "input_required" and Two.seen == 1
     assert not (tmp_path / "after.txt").exists()
     assert [u["id"] for u in uses(events)] == ["c1"]
+
+
+# ── a server that runs as a command (stdio) ───────────────────────────────────────────────────
+# The plugin matrix's own probe (scripts/support-matrix/plugins), the server whose "could not be reached" on
+# 0.46.0-rc.6 (2026-12-15) this client was written for, and a configurable one for what the probe cannot do.
+PROBE = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "support-matrix" / "plugins" / "fixture" / "bin" / "probe.py"
+SERVER = r'''
+import json, os, subprocess, sys, time
+mode = sys.argv[1]
+if mode == "silent":
+    time.sleep(600)
+    sys.exit(0)
+if mode == "grandchild":
+    kid = subprocess.Popen(["sleep", "600"])
+    open(sys.argv[2], "w").write(str(kid.pid))
+def reply(i, result):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if mode == "loud":
+        sys.stderr.write("x" * (4 * 1024 * 1024))
+        sys.stderr.flush()
+    if m == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "hi"}}) + "\n")
+        sys.stdout.write("a line that is not JSON\n")
+        reply(i, {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}})
+    elif m == "tools/list":
+        reply(i, {"tools": [{"name": "big", "description": "y" * 5000}] if mode == "large" else
+                  [{"name": "env", "inputSchema": {"type": "object"}}]})
+    elif m == "tools/call":
+        reply(i, {"content": [{"type": "text", "text": json.dumps({"env": dict(os.environ), "argv": sys.argv[1:],
+                                                                    "cwd": os.getcwd()})}]})
+'''
+
+
+def server_file(tmp_path):
+    path = tmp_path / "server.py"
+    path.write_text(SERVER)
+    return str(path)
+
+
+def gone(pid, wait=5.0):
+    """Whether the process has ended (a zombie waiting for its parent counts as ended)."""
+    import subprocess
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class Spawned:
+    """subprocess.Popen, keeping what each start was asked with."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        import subprocess
+        proc = subprocess.Popen(argv, **kw)
+        self.calls.append((argv, kw, proc))
+        return proc
+
+
+def start(tmp_path, servers, environ=None, monkeypatch=None):
+    spawned, guarded = Spawned(), []
+    ws = tmp_path / "ws"
+    ws.mkdir(exist_ok=True)
+    registry = Registry()
+    added, unavailable = vt.connect_mcp(registry, servers, Spec, Result, cwd=ws,
+                                        environ=environ if environ is not None else dict(os.environ),
+                                        spawn=spawned, guard=lambda: guarded.append(1))
+    return registry, added, unavailable, spawned, guarded, ws
+
+
+@pytest.fixture(autouse=True)
+def _no_server_left():
+    yield
+    vt.close_stdio()
+
+
+def test_the_plugin_matrixs_stdio_probe_is_started_its_tools_offered_and_called(tmp_path):
+    probe = {"name": "probe", "url": "", "command": sys.executable, "args": [str(PROBE)], "env": {},
+             "enabled": True, "disabled_tools": []}
+    registry, added, unavailable, spawned, guarded, ws = start(tmp_path, [probe])
+    assert added == ["mcp__probe__plugin_probe", "mcp__probe__probe_rows"] and unavailable == []
+    got = run(registry.specs["mcp__probe__plugin_probe"].handler({"note": "hi"}))
+    assert (got.name, got.ok, got.content) == ("mcp__probe__plugin_probe", True, "PLUGIN_MCP_OK")
+    rows = run(registry.specs["mcp__probe__probe_rows"].handler(
+        {"rows": [{"label": "first", "score": 1}, {"label": "second", "score": 2}]}))
+    assert rows.content == "PLUGIN_ROWS_OK first=1 second=2"
+    # started from an argv list, never a shell, in the workspace, in a session and group of its own, stderr nowhere
+    (argv, kw, proc), = spawned.calls
+    assert argv == [sys.executable, str(PROBE)] and "shell" not in kw
+    import subprocess
+    assert kw["cwd"] == str(ws) and kw["start_new_session"] is True and kw["stderr"] == subprocess.DEVNULL
+    assert guarded == [1]                       # the driver made undumpable before the first one started
+    vt.close_stdio()
+    assert gone(proc.pid) and proc.returncode is not None
+
+
+def test_a_disabled_tool_of_a_stdio_server_is_not_offered_and_one_that_is_off_is_not_started(tmp_path):
+    probe = {"name": "probe", "command": sys.executable, "args": [str(PROBE)], "disabled_tools": ["probe_rows"]}
+    off = {"name": "off", "command": sys.executable, "args": [str(PROBE)], "enabled": False}
+    _r, added, unavailable, spawned, _g, _ws = start(tmp_path, [probe, off])
+    assert added == ["mcp__probe__plugin_probe"] and unavailable == [] and len(spawned.calls) == 1
+
+
+def test_no_server_that_runs_as_a_command_means_nothing_is_started_and_nothing_made_undumpable(tmp_path):
+    _r, added, unavailable, spawned, guarded, _ws = start(tmp_path, [{"name": "x", "url": ""}])
+    assert (added, spawned.calls, guarded) == ([], [], [])
+    assert unavailable == [{"name": "x", "reason": "it has neither an address nor a command"}]
+
+
+def test_a_command_that_does_not_exist_or_arguments_that_are_not_words_are_named_with_the_reason(tmp_path):
+    servers = [{"name": "nope", "command": str(tmp_path / "no-such-program")},
+               {"name": "odd", "command": sys.executable, "args": ["-c", 3]},
+               {"name": "odd2", "command": sys.executable, "args": "-c print(1)"}]
+    _r, added, unavailable, _s, _g, _ws = start(tmp_path, servers)
+    assert added == [] and unavailable == [
+        {"name": "nope", "reason": "its command could not be started (FileNotFoundError)"},
+        {"name": "odd", "reason": "its command's arguments are not a list of words"},
+        {"name": "odd2", "reason": "its command's arguments are not a list of words"}]
+
+
+def test_a_server_that_never_answers_is_left_out_after_the_time_and_ended(tmp_path, monkeypatch):
+    monkeypatch.setattr(vt, "LIST_TIMEOUT_S", 0.5)
+    _r, added, unavailable, spawned, _g, _ws = start(tmp_path, [{"name": "mute", "command": sys.executable,
+                                                                 "args": [server_file(tmp_path), "silent"]}])
+    assert added == [] and unavailable == [{"name": "mute", "reason": "it did not answer (it did not answer in time)"}]
+    assert gone(spawned.calls[0][2].pid)        # ended at once, not left for the turn's end
+
+
+def test_an_answer_too_large_ends_the_server(tmp_path, monkeypatch):
+    monkeypatch.setattr(vt, "MAX_BODY", 1000)
+    _r, added, unavailable, spawned, _g, _ws = start(tmp_path, [{"name": "big", "command": sys.executable,
+                                                                 "args": [server_file(tmp_path), "large"]}])
+    assert added == [] and unavailable == [{"name": "big", "reason": "it did not answer (its answer is too large)"}]
+    assert gone(spawned.calls[0][2].pid)
+
+
+def test_a_server_that_writes_without_end_to_stderr_never_blocks(tmp_path):
+    t0 = time.monotonic()
+    registry, added, unavailable, _s, _g, _ws = start(tmp_path, [{"name": "loud", "command": sys.executable,
+                                                                  "args": [server_file(tmp_path), "loud"]}])
+    assert added == ["mcp__loud__env"] and unavailable == []
+    assert run(registry.specs["mcp__loud__env"].handler({})).ok is True       # 4 MB to stderr before every answer
+    assert time.monotonic() - t0 < 15
+
+
+def test_what_a_server_started_ends_with_it_before_the_turns_result(tmp_path):
+    kid_file = tmp_path / "kid.pid"
+    _r, added, _u, spawned, _g, _ws = start(tmp_path, [{"name": "parent", "command": sys.executable,
+                                                        "args": [server_file(tmp_path), "grandchild", str(kid_file)]}])
+    assert added == ["mcp__parent__env"]
+    kid = int(kid_file.read_text())
+    assert not gone(kid, wait=0.2)              # running while the turn is
+    vt.close_stdio()
+    assert gone(spawned.calls[0][2].pid) and gone(kid)
+
+
+def test_a_stdio_servers_environment_is_never_the_drivers(tmp_path):
+    """Poisoned with every kind of name the driver, the runner and an operator hold: none reaches the server. It
+    gets the short list a program needs, and its own env (which may carry its own token, as the CLI bases give)."""
+    poisoned = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "TMPDIR": str(tmp_path), "PROJECT_ROOT": "/env/layer", "PYTHONPATH": "/env/layer",
+        "HTTPS_PROXY": "http://user:pw@proxy.example:3128", "NO_PROXY": "localhost",
+        # the driver's: the relay placeholder and its address, the job with the media server's credential in it
+        "VIMAX_LLM_API_KEY": "hr-relay-placeholder", "VIMAX_LLM_BASE_URL": "http://127.0.0.1:1/relay/abc",
+        "VIMAX_LLM_MODEL": "gpt-5.5", "VIMAX_ENABLE_RUN_SHELL": "1",
+        "HR_DRIVER_JOB": json.dumps({"media": {"headers": {"Authorization": "Bearer hrs_turn-credential"}}}),
+        # the runner's own and the platform's (server.py _SECRET_ENV and what it reads)
+        "HARNESS_INTERNAL_KEY": "poison-internal-key", "HR_INTERNAL_KEY_FILE": "/run/hr-secrets/internal", "HR_SECRET_KEY": "s",
+        "HR_SESSION_KEY": "s", "HR_AUTH_TOKEN": "t", "HR_POOL_KEY": "p", "HR_REALTIME_KEY": "r",
+        "HR_SESSION_UIDS": "1", "HR_SANDBOX_PER_SESSION": "1", "HARNESS_WORKSPACE": "/workspace",
+        # an operator's
+        "OPENAI_API_KEY": "sk-x", "GITHUB_TOKEN": "g", "DATABASE_URL": "postgres://u:p@db/x", "SMTP_PWD": "p",
+        "LC_SECRET_URL": "https://u:p@example.com",
+    }
+    own = {"PROBE_OWN": "kept", "API_TOKEN": "the server's own token", "PATH": poisoned["PATH"]}
+    registry, added, _u, spawned, _g, ws = start(tmp_path, [
+        {"name": "envy", "command": sys.executable, "args": [server_file(tmp_path), "env", "$(touch pwned)", "a b;c"],
+         "env": own}], environ=poisoned)
+    seen = json.loads(run(registry.specs["mcp__envy__env"].handler({})).content)
+    env = seen["env"]
+    for name in ("VIMAX_LLM_API_KEY", "VIMAX_LLM_BASE_URL", "VIMAX_LLM_MODEL", "VIMAX_ENABLE_RUN_SHELL", "HR_DRIVER_JOB",
+                 "HARNESS_INTERNAL_KEY", "HR_INTERNAL_KEY_FILE", "HR_SECRET_KEY", "HR_SESSION_KEY", "HR_AUTH_TOKEN",
+                 "HR_POOL_KEY", "HR_REALTIME_KEY", "HR_SESSION_UIDS", "HR_SANDBOX_PER_SESSION", "HARNESS_WORKSPACE",
+                 "OPENAI_API_KEY", "GITHUB_TOKEN", "DATABASE_URL", "SMTP_PWD", "LC_SECRET_URL"):
+        assert name not in env, name
+    assert not [k for k in env if k.startswith(("HR_", "VIMAX_", "HARNESS_"))]
+    for value in ("hr-relay-placeholder", "hrs_turn-credential", "poison-internal-key", "sk-x"):
+        assert value not in json.dumps(env)
+    assert {k: env[k] for k in ("HOME", "LANG", "LC_ALL", "TMPDIR", "PROJECT_ROOT", "PYTHONPATH", "HTTPS_PROXY",
+                                "NO_PROXY", "PROBE_OWN", "API_TOKEN")} == {
+        "HOME": str(tmp_path), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TMPDIR": str(tmp_path),
+        "PROJECT_ROOT": "/env/layer", "PYTHONPATH": "/env/layer", "HTTPS_PROXY": "http://user:pw@proxy.example:3128",
+        "NO_PROXY": "localhost", "PROBE_OWN": "kept", "API_TOKEN": "the server's own token"}
+    # its arguments arrive as words, never read by a shell, and it runs in the workspace
+    assert seen["argv"] == ["env", "$(touch pwned)", "a b;c"] and not (ws / "pwned").exists()
+    assert os.path.realpath(seen["cwd"]) == os.path.realpath(str(ws))
+
+
+def test_the_environment_rule_on_its_own():
+    got = vt.stdio_env({"PATH": "/bin", "XDG_CONFIG_HOME": "/c", "FOO": "bar", "MY_KEY": "k", "HR_X": "y",
+                        "LC_URL": "https://a:b@h"}, {"OWN": 1, "BAD=NAME": "x", "FLAG": True, "": "e", "NUL": "a\0b"})
+    assert got == {"PATH": "/bin", "XDG_CONFIG_HOME": "/c", "OWN": "1"}
+    assert vt.stdio_env({"PATH": "/bin"}, None) == {"PATH": "/bin"}
+
+
+def test_the_driver_ends_every_stdio_server_before_the_turns_result_goes_out(monkeypatch):
+    import vimax_driver as drv
+    order = []
+
+    class Server:
+        def close(self):
+            order.append("closed")
+
+    async def turn(job, emit, *a):
+        vt._STARTED.append(Server())
+        emit({"type": "system", "subtype": "init"})
+        emit({"type": "result", "subtype": "success"})
+        return {"type": "result"}
+
+    monkeypatch.setattr(drv, "_turn", turn)
+    run(drv._run({}, lambda ev: order.append(ev["type"])))
+    assert order == ["system", "closed", "result"] and vt._STARTED == []
+
+    async def crash(job, emit, *a):
+        vt._STARTED.append(Server())
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(drv, "_turn", crash)
+    order.clear()
+    with pytest.raises(RuntimeError):
+        run(drv._run({}, lambda ev: order.append(ev["type"])))
+    assert order == ["closed"] and vt._STARTED == []

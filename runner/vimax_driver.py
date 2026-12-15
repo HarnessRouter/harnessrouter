@@ -321,7 +321,7 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None, le
     vimax_revision.connect(registry, loop.session_index, models.ToolResult, cwd)
     registry.register(vimax_tools.write_spec(tools.ToolSpec, tools.ToolArgumentSchema, models.ToolResult, cwd))
     _added, unavailable = vimax_tools.connect_mcp(registry, job.get("mcp_servers"), tools.ToolSpec, models.ToolResult,
-                                                  *([post] if post else []))
+                                                  *([post] if post else []), cwd=cwd)
     asked = None
     if job.get("input_requests"):
         spec, asked = vimax_tools.ask_spec(tools.ToolSpec, models.ToolResult)
@@ -355,6 +355,23 @@ def _result_text(result: dict) -> str:
 
 
 async def _run(job: dict, emit, llm=None, started: float | None = None, send=None, post=None) -> dict:
+    """The turn (_turn), with every MCP server it started as a command ended before its result goes out, and
+    again however it ended: a server runs in a process group of its own, so the runner ending this process
+    would not end it (vimax_tools.close_stdio)."""
+    import vimax_tools
+
+    def emit_last(ev) -> None:
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            vimax_tools.close_stdio()
+        emit(ev)
+
+    try:
+        return await _turn(job, emit_last, llm, started, send, post)
+    finally:
+        vimax_tools.close_stdio()
+
+
+async def _turn(job: dict, emit, llm=None, started: float | None = None, send=None, post=None) -> dict:
     import vimax_tools
     cwd = pathlib.Path(str(job.get("cwd") or ".")).resolve()
     os.chdir(cwd)          # ViMax's configuration and its tools resolve paths against the current directory

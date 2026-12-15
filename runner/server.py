@@ -2342,7 +2342,12 @@ _BRIDGED_TRANSPORTS = {"codex": ("sse",), "dsh": ("sse",), "goose": ("sse",), "g
                        "docker-agent": ("sse",),
                        # opensquilla's MCPServerEntry takes transport "stdio" | "sse" only, so a
                        # streamable-HTTP server has no client here either.
-                       "opensquilla": ("http",)}
+                       "opensquilla": ("http",),
+                       # vimax's driver (vimax_tools.py) speaks Streamable HTTP and starts stdio
+                       # servers; it has no SSE client, and the plugin matrix's sse row said the
+                       # server "could not be reached" (0.46.0-rc.6, 2026-12-15). Bridged, an SSE
+                       # server reaches it as a stdio launcher, as for the CLI bases above.
+                       "vimax": ("sse",)}
 _MCP_BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_bridge.py")
 
 

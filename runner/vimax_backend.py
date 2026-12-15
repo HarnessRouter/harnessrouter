@@ -104,11 +104,9 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            "media": media,
            # The harness's other servers, whose tools the driver adds to ViMax's own (vimax_tools.py). The
            # address is the runner's relay, which holds the credential, so `auth` and `headers` stay here.
-           # A server that runs as a command has no address: the driver names it in system/mcp_unavailable.
-           "mcp_servers": [{"name": str(s.get("name") or s.get("id") or "mcp"), "url": str(s.get("url") or ""),
-                            "transport": str(s.get("transport") or ""), "enabled": s.get("enabled", True) is not False,
-                            "disabled_tools": [str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])]}
-                           for s in others],
+           # A server that runs as a command has no address: its command, its arguments and its own env go
+           # in the job, and the driver starts it (an SSE server arrives as one: server.py _BRIDGED_TRANSPORTS).
+           "mcp_servers": [_job_server(s) for s in others],
            # whether the turn takes a question for the person (ask_user, built into the driver)
            "input_requests": bool(input_requests),
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
@@ -124,6 +122,21 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
         job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
                         "withhold": [str(n) for n in shell.get("withhold") or [] if n]}
     return driver_cmd(PYTHON, DRIVER, job, env)
+
+
+def _job_server(s: dict) -> dict:
+    """One of the harness's servers as the driver reads it: its name, address, transport, whether it is on and
+    its disabled tools; and, for one with no address, its command, arguments and env as given."""
+    out = {"name": str(s.get("name") or s.get("id") or "mcp"), "url": str(s.get("url") or ""),
+           "transport": str(s.get("transport") or ""), "enabled": s.get("enabled", True) is not False,
+           "disabled_tools": [str(t) for t in (s.get("disabled_tools") or s.get("disabledTools") or [])]}
+    if not out["url"]:
+        args = s.get("args")
+        env = s.get("env")
+        out.update(command=str(s.get("command") or ""),
+                   args=list(args) if isinstance(args, list) else [],
+                   env={str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {})
+    return out
 
 
 def history_path(cwd: str, sid: str) -> pathlib.Path:

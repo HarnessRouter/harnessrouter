@@ -76,7 +76,13 @@ def test_the_job_carries_an_mcp_servers_address_and_never_its_credential():
     # a server that runs as a command has no address; one that is off, and a server's own disabled tools, are said
     local = build(mcp_servers=[{"name": "local", "command": "node", "args": ["x.js"], "enabled": False,
                                 "disabledTools": ["drop"]}])[2]["job"]["mcp_servers"]
-    assert local == [{"name": "local", "url": "", "transport": "", "enabled": False, "disabled_tools": ["drop"]}]
+    assert local == [{"name": "local", "url": "", "transport": "", "enabled": False, "disabled_tools": ["drop"],
+                      "command": "node", "args": ["x.js"], "env": {}}]
+    # its command, its arguments and its own env travel as given; the driver starts it (vimax_tools.StdioServer)
+    probe = build(mcp_servers=[{"name": "probe", "command": "python3", "args": ["/p/bin/probe.py", "--x"],
+                                "env": {"PROBE_KEY": "own", "N": 3}}])[2]["job"]["mcp_servers"]
+    assert probe == [{"name": "probe", "url": "", "transport": "", "enabled": True, "disabled_tools": [],
+                      "command": "python3", "args": ["/p/bin/probe.py", "--x"], "env": {"PROBE_KEY": "own", "N": "3"}}]
     assert build(mcp_servers=[{"name": "old", "url": "http://127.0.0.1:1/t/sse", "transport": "sse"}])[2]["job"][
         "mcp_servers"][0]["transport"] == "sse"
     assert (job["resume_session_id"], job["timeout_seconds"], job["agent_doc"]) == ("s1", 600, "Be brief.")
@@ -133,3 +139,23 @@ def test_an_anthropic_or_azure_connection_runs_through_the_relay_like_the_others
     cmd, env, seen = build(provider=provider)
     assert cmd and seen["relay"] == ("https://api.example.com/v1", KEY)     # the connection goes to the relay
     assert KEY not in json.dumps(env) and env["VIMAX_LLM_BASE_URL"] == "http://127.0.0.1:9/v1"
+
+
+def test_an_sse_server_reaches_the_driver_as_the_runners_bridge_and_a_streamable_one_as_its_address(tmp_path):
+    """The plugin matrix's sse row said the server "could not be reached" (0.46.0-rc.6, 2026-12-15): the driver has
+    no SSE client. The runner's bridge table turns the relayed SSE address into a launcher of mcp_bridge.py, the one
+    the CLI bases without SSE get, and the driver starts it as a command (vimax_tools.StdioServer). The address in
+    the launcher is the relay's, from the harness's config, never one a model gave."""
+    server = pytest.importorskip("server")
+    assert server._BRIDGED_TRANSPORTS["vimax"] == ("sse",)
+    relayed = [{"name": "probe", "url": "http://127.0.0.1:5555/hr-mcp-abc/sse", "transport": "sse", "enabled": True},
+               {"name": "weather", "url": "http://127.0.0.1:5555/hr-mcp-def/mcp", "enabled": True}]
+    out = server._sse_bridges(str(tmp_path), relayed, "vimax")
+    assert out[1] == relayed[1]                                 # streamable HTTP: the driver's own client
+    bridged = vb._job_server(out[0])
+    assert bridged["url"] == "" and bridged["args"] == [] and bridged["env"] == {}
+    launcher = pathlib.Path(bridged["command"])
+    assert launcher.parent == tmp_path / ".harness" / "mcp-bridge"
+    text = launcher.read_text()
+    assert "export HR_MCP_URL=http://127.0.0.1:5555/hr-mcp-abc/sse" in text and "HR_MCP_TRANSPORT=sse" in text
+    assert text.rstrip().endswith(f"exec python3 {server._MCP_BRIDGE}")
