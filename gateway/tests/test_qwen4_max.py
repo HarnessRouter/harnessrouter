@@ -31,6 +31,9 @@ DEFAULTS = {
     # zcode and jiuwenswarm (0.44.0): claude-sonnet-5.5, measured (never gpt-5.4)
     "zcode": "claude-sonnet-5.5",
     "jiuwenswarm": "claude-sonnet-5.5",
+    # fx (2026-12-09): claude-sonnet-5.5 as well — _CHAT_BASE_DEFAULT, the same default every
+    # chat-completions base here starts on; no column has compared models on it yet.
+    "fx": "claude-sonnet-5.5",
 }
 
 
@@ -79,9 +82,9 @@ def test_it_is_offered_where_qwen3_8_max_is_and_on_fast_agent():
     for base in pred_bases:
         models = gw._MODEL_CATALOG[base]["models"]
         assert models.index(NEW) + 1 == models.index(PRED), base   # directly before its predecessor
-    # the 25 measured on 2026-11-22, + zcode and jiuwenswarm (0.44.0), which take kimi's list, and vimax, whose own
-    # column ran it (2026-12-08, Vercel)
-    assert len(new_bases) == 28 and "vimax" in new_bases
+    # the 25 measured on 2026-11-22, + zcode and jiuwenswarm (0.44.0) and fx (2026-12-09), which take kimi's list, and
+    # vimax, whose own column ran it (2026-12-08, Vercel)
+    assert len(new_bases) == 29 and "vimax" in new_bases
     # still-qualifying bases and the vendor-locked ones are left alone
     for base in ("roder", "codex", "claude", "gemini", "systemone", "qoder"):
         assert NEW not in gw._MODEL_CATALOG[base]["models"], base

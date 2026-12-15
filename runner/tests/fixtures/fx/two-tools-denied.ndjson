@@ -1,0 +1,6 @@
+{"type":"turn_start","session_id":"p4ryQHoKC2Jd","model":"probe-model","provider":"hrrelay"}
+{"type":"tool_start","call_id":"call_0","name":"shell","target":"echo DENIED-SHELL-RAN > shell_ran.txt"}
+{"type":"tool_end","call_id":"call_0","name":"shell","status":"denied","error":"Denied: Running echo DENIED-SHELL-RAN > shell_ran.txt"}
+{"type":"tool_start","call_id":"call_1","name":"web_fetch","target":"https://example.com/"}
+{"type":"tool_end","call_id":"call_1","name":"web_fetch","status":"denied","error":"Denied: Fetching https://example.com/"}
+{"type":"result","output":"FX-PROBE-OK","final_output":"FX-PROBE-OK","exit_code":0,"model":"probe-model","resolved_provider":null,"session_id":"p4ryQHoKC2Jd","steps":2,"tool_calls":[{"name":"shell","status":"error","action":"run","error":{"category":"rejected","code":"rejected"}},{"name":"web_fetch","status":"error"}],"usage":{"input_tokens":3003,"output_tokens":33,"cache_read_tokens":15},"notices":[]}

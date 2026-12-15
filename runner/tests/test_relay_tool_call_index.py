@@ -154,3 +154,215 @@ def test_every_rewrite_flag_is_named_in_the_gate_THAT_FORWARDS_THE_REWRITE():
     assert "_rewrites_stream_lines(flags)" in tail, tail   # the last line goes through the same gate
     missing = sorted(f for f in read if not _rewrites_stream_lines({f: True}))
     assert not missing, f"the rewriter acts on {missing}, which the gate never turns on"
+
+
+# Azure OpenAI's opening chunk, as measured 2026-12-13 straight at <resource>.openai.azure.com/openai/v1
+# (gpt-6-sol, streamed): no choice, the prompt filter's results, no usage. fx 0.0.20 refuses a chunk with
+# no choice before the answer has finished (InvalidChunk); every Azure turn of fx's column failed so.
+AZURE_OPENING = (b'data: {"choices":[],"created":0,"id":"","model":"","object":"",'
+                 b'"prompt_filter_results":[{"prompt_index":0,"content_filter_results":{}}]}')
+AZURE_TRAILER = (b'data: {"choices":[],"created":1,"id":"c1","model":"gpt-6-sol","object":"chat.completion.chunk",'
+                 b'"usage":{"completion_tokens":4,"prompt_tokens":11,"total_tokens":15}}')
+AZURE_TEXT = (b'data: {"choices":[{"content_filter_results":{},"delta":{"content":"OK"},"finish_reason":null,'
+              b'"index":0}],"id":"c1","model":"gpt-6-sol","object":"chat.completion.chunk","usage":null}')
+
+
+def test_the_choiceless_opening_chunk_is_dropped_and_nothing_else_is():
+    flags = {"choiceless_drop": True}
+    assert _rewrite_stream_line(AZURE_OPENING, flags, {}) == b""
+    assert _rewrite_stream_line(AZURE_TRAILER, flags, {}) == AZURE_TRAILER     # usage kept
+    assert _rewrite_stream_line(AZURE_TEXT, flags, {}) == AZURE_TEXT           # a choice never touched
+    assert _rewrite_stream_line(AZURE_OPENING, {}, {}) is AZURE_OPENING         # only where asked
+
+
+def test_a_route_that_drops_choiceless_chunks_forwards_the_rewrite():
+    from server import _rewrites_stream_lines
+    assert _rewrites_stream_lines({"choiceless_drop": True}) is True
+
+
+def test_fxs_own_route_asks_for_both_repairs():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_index_fill=True" in fx and "choiceless_drop=True" in fx
+
+
+# Google's two chunks for one tool call, as measured 2026-12-13 straight at
+# generativelanguage.googleapis.com/v1beta/openai (gemini-4-neon, one function tool, streamed).
+GOOGLE_CALL = (b'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":'
+               b'{"thought_signature":"sig"}},"function":{"arguments":"{\\"path\\":\\"hello.txt\\",\\"content\\":'
+               b'\\"HELLO\\"}","name":"write_file"},"id":"call_1","type":"function"}]},"index":0}],"created":1,'
+               b'"id":"g1","model":"gemini-4-neon","object":"chat.completion.chunk","usage":{"completion_tokens":27,'
+               b'"prompt_tokens":111,"total_tokens":190}}')
+GOOGLE_STOP = (b'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],"created":1,'
+               b'"id":"g1","model":"gemini-4-neon","object":"chat.completion.chunk","usage":{"completion_tokens":27,'
+               b'"prompt_tokens":111,"total_tokens":190}}')
+PLAIN_STOP = (b'data: {"choices":[{"delta":{"role":"assistant"},"finish_reason":"stop","index":0}],'
+              b'"id":"g2","model":"gemini-4-neon","object":"chat.completion.chunk"}')
+
+
+def _finish(line: bytes) -> str:
+    return json.loads(line[5:])["choices"][0]["finish_reason"]
+
+
+def test_a_stop_after_a_streamed_tool_call_finishes_as_tool_calls():
+    flags, state = {"tool_index_fill": True, "tool_finish_fix": True}, {}
+    first = _rewrite_stream_line(GOOGLE_CALL, flags, state)
+    assert _calls(first)[0]["index"] == 0
+    assert _finish(_rewrite_stream_line(GOOGLE_STOP, flags, state)) == "tool_calls"
+
+
+def test_a_plain_answers_stop_and_routes_that_did_not_ask_are_untouched():
+    assert _rewrite_stream_line(PLAIN_STOP, {"tool_finish_fix": True}, {}) == PLAIN_STOP
+    state = {}
+    _rewrite_stream_line(GOOGLE_CALL, {"tool_index_fill": True}, state)
+    assert _finish(_rewrite_stream_line(GOOGLE_STOP, {"tool_index_fill": True}, state)) == "stop"
+
+
+def test_the_finish_repair_forwards_the_rewrite_and_fx_asks_for_it():
+    from server import _rewrites_stream_lines
+    assert _rewrites_stream_lines({"tool_finish_fix": True}) is True
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_finish_fix=True" in fx
+
+
+# TokenRouter's stream for one Claude tool call that follows text, as measured 2026-12-14 straight at
+# api.tokenrouter.com/v1 (anthropic/claude-fable-5.2, one write_file tool, streamed); fields and order
+# kept, the message and call ids shortened. Every delta of the call says index 1, and there is no 0.
+def _tr(delta: str, finish: str = "null") -> bytes:
+    return ('data: {"id":"msg_01","object":"chat.completion.chunk","created":1797221842,'
+            '"model":"claude-fable-5-2","system_fingerprint":null,"choices":[{"delta":' + delta +
+            ',"logprobs":null,"finish_reason":' + finish + ',"index":0}],"usage":null}').encode()
+
+
+TR_STREAM = [
+    _tr('{"content":"","role":"assistant"}'),
+    _tr('{"content":"I\'ll create hello.txt with the single word HELLO."}'),
+    _tr('{"tool_calls":[{"index":1,"id":"toolu_01","type":"function","function":{"name":"write_file","arguments":""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":"{\\"path\\""}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":": \\"hello.txt\\", \\"content\\": \\"H"}}]}'),
+    _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":"ELLO\\"}"}}]}'),
+    _tr('{}', '"tool_calls"'),
+]
+FX_FLAGS = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True, "tool_index_dense": True}
+
+
+def _merged(lines: list) -> dict:
+    """The calls as a client that merges by index sees them: {index: (name, arguments)}."""
+    out: dict = {}
+    for line in lines:
+        delta = json.loads(line.split(b"data:", 1)[1])["choices"][0]["delta"]
+        for tc in delta.get("tool_calls") or []:
+            name, args = out.get(tc["index"], ("", ""))
+            fn = tc.get("function") or {}
+            out[tc["index"]] = (name or fn.get("name") or "", args + (fn.get("arguments") or ""))
+    return out
+
+
+def test_tokenrouters_call_after_text_is_numbered_from_0_on_fxs_route():
+    state: dict = {}
+    got = [_rewrite_stream_line(line, FX_FLAGS, state) for line in TR_STREAM]
+    calls = _merged(got)
+    assert list(calls) == [0], calls                       # one call, numbered 0: no gap for fx to refuse
+    name, args = calls[0]
+    assert name == "write_file" and json.loads(args) == {"path": "hello.txt", "content": "HELLO"}
+    # the text, the opening and the finish go through as they came
+    assert got[0] is TR_STREAM[0] and got[1] is TR_STREAM[1] and got[-1] is TR_STREAM[-1]
+
+
+def test_without_the_repair_the_measured_stream_keeps_its_gap():
+    assert list(_merged(TR_STREAM)) == [1]                 # what fx refused (InvalidToolName)
+    flags = {k: v for k, v in FX_FLAGS.items() if k != "tool_index_dense"}
+    state: dict = {}
+    assert list(_merged([_rewrite_stream_line(line, flags, state) for line in TR_STREAM])) == [1]
+
+
+def test_a_stream_already_numbered_from_0_is_untouched_byte_for_byte():
+    # claude-sonnet-5.5 on the same surface numbered the same call 0 (3 of 3)
+    from server import _tool_index_dense_line
+    state: dict = {}
+    for line in [ln.replace(b'"index":1,', b'"index":0,') for ln in TR_STREAM]:
+        assert _tool_index_dense_line(line, state) is line
+
+
+def test_two_calls_keep_their_order_and_each_its_own_number():
+    from server import _tool_index_dense_line
+    state: dict = {}
+    a = _tr('{"tool_calls":[{"index":1,"id":"toolu_a","type":"function","function":{"name":"ls","arguments":"{}"}}]}')
+    b = _tr('{"tool_calls":[{"index":3,"id":"toolu_b","type":"function","function":{"name":"cat","arguments":""}}]}')
+    b2 = _tr('{"tool_calls":[{"index":3,"type":"function","function":{"arguments":"{}"}}]}')
+    a2 = _tr('{"tool_calls":[{"index":1,"type":"function","function":{"arguments":""}}]}')
+    got = [_tool_index_dense_line(x, state) for x in (a, b, b2, a2)]
+    assert [_calls(x)[0]["index"] for x in got] == [0, 1, 1, 0]
+
+
+def test_each_choice_numbers_its_own_calls():
+    from server import _tool_index_dense_line
+    state: dict = {}
+    for n in (0, 1):
+        line = (b'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"t' + str(n).encode() +
+                b'","function":{"name":"ls","arguments":"{}"}}]},"index":' + str(n).encode() + b'}]}')
+        assert _calls(_tool_index_dense_line(line, state))[0]["index"] == 0
+
+
+def test_the_dense_repair_runs_only_where_asked_and_fx_asks_for_it():
+    assert _rewrite_stream_line(TR_STREAM[2], {}, {}) is TR_STREAM[2]
+    assert _rewrite_stream_line(TR_STREAM[2], {"tool_index_fill": True}, {}) is TR_STREAM[2]
+    assert _rewrites_stream_lines({"tool_index_dense": True}) is True
+    base, tok = _hermes_relay_route("https://up.example/v1", "k", tool_index_dense=True)
+    import server as S
+    assert S._HERMES_RELAY["routes"][tok][2].get("tool_index_dense") is True
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "tool_index_dense=True" in fx
+
+
+# TokenRouter's Gemini stream for one tool call, as measured 2026-12-14 straight at api.tokenrouter.com/v1
+# (google/gemini-3.7-flash, one write_file tool, streamed, 2 of 2); fields and order kept, ids and the
+# usage details shortened. The call finishes `tool_calls`, and then come a choice with `content: ""` and
+# one finishing `stop`, both with `usage: null`: fx 0.0.20 takes nothing after a finish but a chunk with
+# usage (InconsistentFinishReason), so every Gemini artifact turn of fx's TokenRouter column failed.
+def _trg(choices: str, usage: str = "null", fp: str = "null") -> bytes:
+    return ('data: {"id":"chatcmpl-01","object":"chat.completion.chunk","created":1797223150,'
+            '"model":"gemini-3.7-flash","system_fingerprint":' + fp + ',"choices":' + choices +
+            ',"usage":' + usage + '}').encode()
+
+
+TRG_STREAM = [
+    _trg('[{"delta":{"content":"","role":"assistant"},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{"content":"I will create a file named hello.txt containing the text HELLO."},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{"content":"","tool_calls":[{"index":0,"id":"call_01","type":"function","function":{"name":"write_file",'
+         '"arguments":"{\\"content\\":\\"HELLO\\",\\"path\\":\\"hello.txt\\"}"}}]},"logprobs":null,"finish_reason":"tool_calls","index":0}]'),
+    _trg('[{"delta":{"content":""},"logprobs":null,"finish_reason":null,"index":0}]'),
+    _trg('[{"delta":{},"logprobs":null,"finish_reason":"stop","index":0}]'),
+    _trg('[]', '{"prompt_tokens":54,"completion_tokens":94,"total_tokens":148}', '""'),
+    b'data: [DONE]',
+]
+
+
+def test_after_tokenrouters_gemini_finish_only_the_usage_trailer_reaches_fx():
+    flags = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True,
+             "tool_index_dense": True, "plain_stream": True}
+    state: dict = {}
+    got = [_rewrite_stream_line(line, flags, state) for line in TRG_STREAM]
+    assert got[:3] == TRG_STREAM[:3]                       # the answer and its call, as they came
+    assert got[3] == b"" and got[4] == b""                 # the two usage-less chunks after the finish
+    trailer = json.loads(got[5][5:])
+    assert trailer["choices"] == [] and trailer["usage"]["total_tokens"] == 148
+    assert got[6] == b"data: [DONE]"
+    # what fx keeps of it: one call, finishing tool_calls
+    assert _merged([x for x in got[:3]]) == {0: ("write_file", '{"content":"HELLO","path":"hello.txt"}')}
+
+
+def test_without_plain_stream_the_usage_less_chunks_reach_fx_after_the_finish():
+    flags = {"tool_index_fill": True, "choiceless_drop": True, "tool_finish_fix": True, "tool_index_dense": True}
+    state: dict = {}
+    got = [_rewrite_stream_line(line, flags, state) for line in TRG_STREAM]
+    assert got[3] == TRG_STREAM[3]                         # what fx refused (InconsistentFinishReason)
+
+
+def test_fxs_route_asks_for_plain_stream():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "server.py").read_text()
+    fx = src.split("def _build_fx(", 1)[1].split("\ndef ", 1)[0]
+    assert "plain_stream=True" in fx

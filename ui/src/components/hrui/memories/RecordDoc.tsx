@@ -27,6 +27,7 @@ import {
   recordTypeOfSchemaKind, relText, schemaGuides, sentenceFirst, standingOf,
 } from './caps';
 import { DOTS, HISTORY, Dot, shownName, whenOf } from './parts';
+import { RECORD_MARKDOWN } from './recordMarkdown';
 import { LiveTitle } from './editor/LiveTitle';
 import { useLiveRecord, useLiveText } from './editor/liveRecord';
 import { peerColor } from './editor/presence';
@@ -289,12 +290,12 @@ export function RecordDoc({ memory, above, provider, record, schema, setups, lin
       // the record's own words until the editor is drawn (its code and its first paint take a moment on a phone),
       // never "Opening…" over a record that is already here
       <div className={`mm-live mm-body${sentence ? ' mm-sentence' : ''}`}>
-        {edReady ? null : body ? <div className="mm-ed-wait"><ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown></div> : null}
+        {edReady ? null : body ? <div className="mm-ed-wait"><ReactMarkdown remarkPlugins={[remarkGfm]} components={RECORD_MARKDOWN}>{body}</ReactMarkdown></div> : null}
         <div className="mm-ed-box" hidden={!edReady}>
           <DocEditor doc={live.doc} provider={live} currentUser={me} readOnly={!writable} placeholder={writable ? 'Write it down. Harnesses read all of it.' : ''} onReady={() => setEdReady(true)} />
         </div>
       </div>
-    ) : state?.denied ? <p className="mm-err" role="alert">{state.denied}</p> : <div className={`mm-body${sentence ? ' mm-sentence' : ''}`}>{body ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown> : null}</div>
+    ) : state?.denied ? <p className="mm-err" role="alert">{state.denied}</p> : <div className={`mm-body${sentence ? ' mm-sentence' : ''}`}>{body ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={RECORD_MARKDOWN}>{body}</ReactMarkdown> : null}</div>
   ) : open ? (
     editing ? (
       <textarea ref={bodyEl} className={`mm-bodyed${sentence ? ' mm-sentence' : ''}`} aria-label="Text" autoFocus value={body} placeholder="Write it down. Harnesses read all of it."
@@ -302,11 +303,11 @@ export function RecordDoc({ memory, above, provider, record, schema, setups, lin
     ) : (
       <div className={`mm-body mm-bodyro${sentence ? ' mm-sentence' : ''}`} role="textbox" aria-label="Text" tabIndex={0} data-ph="Write it down. Harnesses read all of it."
         onFocus={() => setEditing(true)} onClick={() => setEditing(true)}>
-        {body ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown> : null}
+        {body ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={RECORD_MARKDOWN}>{body}</ReactMarkdown> : null}
       </div>
     )
   ) : (
-    <div className={`mm-body${sentence ? ' mm-sentence' : ''}`}>{body ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{body}</ReactMarkdown> : null}</div>
+    <div className={`mm-body${sentence ? ' mm-sentence' : ''}`}>{body ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={RECORD_MARKDOWN}>{body}</ReactMarkdown> : null}</div>
   );
 
   return (

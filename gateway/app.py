@@ -1650,6 +1650,21 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("custom", "jiuwenswarm"): "openai-api",
     ("google", "jiuwenswarm"): "openai-api",
     ("harnessrouter", "jiuwenswarm"): "tokenrouter",
+    # fx drives ONE client of its own, through the runner's relay: a connection named in
+    # $FX_HOME/settings.json with `protocol: "openai-chat-completions"`, so every provider type
+    # that can reach the relay's chat/completions route can drive it. Its `anthropic-messages` and
+    # `openai-responses` protocols exist and no turn of this product's has run on either, which is
+    # where jcode's and jiuwenswarm's Messages clients stand too.
+    ("anthropic", "fx"): "anthropic",
+    ("openai", "fx"): "openai",
+    ("azure-foundry", "fx"): "azure",
+    ("openrouter", "fx"): "openai-api",
+    ("tokenrouter", "fx"): "tokenrouter",
+    ("vercel", "fx"): "tokenrouter",
+    ("llmtr", "fx"): "tokenrouter",
+    ("custom", "fx"): "openai-api",
+    ("google", "fx"): "openai-api",
+    ("harnessrouter", "fx"): "tokenrouter",
     ("anthropic", "fast-agent"): "anthropic",   ("openai", "fast-agent"): "openai",
     ("azure-foundry", "fast-agent"): "azure",
     ("openrouter", "fast-agent"): "openai-api",
@@ -7539,7 +7554,12 @@ _CUSTOM_FORMAT_BACKENDS = {
                # for the reason jcode's and opensquilla's Messages providers do.
                "jiuwenswarm",
                # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
-               "vimax"},
+               "vimax",
+               # fx: its connection's `protocol` takes openai-chat-completions, openai-responses or
+               # anthropic-messages, and the runner writes the first — so a custom integration
+               # declaring the OpenAI chat format is offered the path the runner actually takes for
+               # it, and the other two stay off these sets until a turn has run on one.
+               "fx"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -11063,7 +11083,7 @@ _MODEL_CATALOG["mimo"] = {"default": "gpt-6.1-sol", "models": list(_MODEL_CATALO
 # person configured. Sonnet also reaches more of these bases' channels: TokenRouter refuses
 # gpt-6.2-sol with function tools on chat completions (_CHANNEL_REFUSES below) and serves Sonnet.
 for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
-           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm"):
+           "vibe", "docker-agent", "fast-agent", "dcode", "zcode", "jiuwenswarm", "fx"):
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
@@ -11353,6 +11373,17 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   grok-4.6         declines the FIRST turn, twice: ViMax's own instructions make the model a video
     #                    assistant, and it will not repeat a word on those grounds
     "vimax": frozenset({"grok-4.6"}),
+    # fx, its 0.45.0 columns (2026-12-13; docs/support-matrix-notes.md "0.45.0"). Each failed on a first try
+    # and passed its re-run, and a base offers only what runs every time (only-reliable, 2026-10-12):
+    #   muse-spark-1.1   asked to reply with the literal "M1-muse-spark-1.1" (or, after a recycle, to repeat it),
+    #                    answered "M1-claude-sonnet-4.1" / "M1-claude-spark-1.1", a word nowhere in the request:
+    #                    Vercel, OpenRouter and the HarnessRouter API, one try each; #876's own run saw it too.
+    #                    zcode is off it for the same rewrite
+    #   glm-5.3-flash    asked after a recycle for the first message's word, answered the artifact turn's "DONE"
+    #                    (Vercel) with the whole conversation in its input
+    #   grok-4.20        on the artifact turn, narrated the write ("Creating hello-fx.txt … Next: calling write_file
+    #                    tool") and called no tool, so no file (Vercel; #876's first run, the same)
+    "fx": frozenset({"muse-spark-1.1", "glm-5.3-flash", "grok-4.20"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -11412,7 +11443,11 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       "jcode", "opensquilla", "nanobot", "zeroclaw", "zcode",
                       "vibe", "docker-agent", "fast-agent", "jiuwenswarm",
                       # vimax: ViMax's client calls chat.completions and has no Responses path
-                      "vimax")
+                      "vimax",
+                      # fx: the runner writes its connection as openai-chat-completions and fx
+                      # appends /chat/completions to the base it is given (measured on 0.0.20), so
+                      # a Responses-API-only id would be a picker row that fails on send here too.
+                      "fx")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11555,6 +11590,13 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "jiuwenswarm")] = (_CHANNEL_REFUSES.get((_p, "jiuwenswarm"), frozenset())
                                              | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "jiuwenswarm")] = _HR_API_SOL_REFUSED
+# fx sends function tools on every request too (eleven of them, captured from the request a
+# recording stand-in received on 0.0.20), so the same channels refuse the same ids for the same
+# reason — the shape of the request, not anything about this base.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "fx")] = (_CHANNEL_REFUSES.get((_p, "fx"), frozenset())
+                                    | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "fx")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -12094,6 +12136,11 @@ def _too_large_note(big: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
+# How many produced files _collect_produced fetches and stores in parallel. Bounded because each
+# file may be up to RESP_MAX_FILE_BYTES (64 MiB default) in memory while streaming to blob storage.
+_PRODUCED_CONCURRENCY = 4
+
+
 async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[dict]:
     exclude = exclude or set()
     try:
@@ -12111,7 +12158,6 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
                                 if (it or {}).get("path")
                                 and _produced_rel(it["path"]) not in exclude
                                 and not _is_internal_output(_produced_rel(it["path"]))])
-    out: list[dict] = []
     # The response carries at most RESP_MAX_FILES of them. Newest first when the runner says when
     # each was written (the item's mtime), so a turn that produced a long series (a game's 1,400
     # archived frames, hosted 2026-09-25) shows its latest and not its first second; a runner
@@ -12126,7 +12172,10 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
         rel = _produced_rel(path) if path else ""
         if rel and rel not in exclude and not _is_internal_output(rel):
             wanted.append((it, rel))
-    for it, rel in wanted[:RESP_MAX_FILES]:
+    selected = wanted[:RESP_MAX_FILES]
+    sem = asyncio.Semaphore(max(1, _PRODUCED_CONCURRENCY))
+
+    async def _capture(it: dict, rel: str) -> dict | None:
         path = it["path"]
         try:
             # Its size before any byte of it: the runner's listing says it (a runner from before the
@@ -12136,29 +12185,45 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
             except (TypeError, ValueError):
                 listed = -1
             if listed > RESP_MAX_FILE_BYTES:
-                status, data, media, size = 200, None, "", listed      # never asked for
-            else:
+                print(f"[produced] sid={sid} file_too_big {listed or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
+                return {"filename": rel, "bytes": listed, "too_large": True}
+            async with sem:
                 status, data, media, size = await _sandbox_file(sid, path, RESP_MAX_FILE_BYTES)
-            if status >= 400:
-                continue
-            if data is None:
-                # No card, but named: the answer says it is too large to attach and where it is
-                # (_too_large_note). Skipped in silence, a person was left looking for a file the
-                # agent had named (hosted, 2026-10-19, nine images of 25.5 to 49.1 MB).
-                print(f"[produced] sid={sid} file_too_big {size or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
-                out.append({"filename": rel, "bytes": size, "too_large": True})
-                continue
-            if not data:
-                continue                    # an empty file: nothing to hand over
-            cfile = _rid("cfile")
-            fname = rel
-            if await _blob_put(f"containers/{sid}/{cfile}", data, kb=RESP_BLOB_KB):
-                await _blob_put(f"containers/{sid}/{cfile}.meta",
-                                json.dumps({"filename": fname, "media_type": media,
-                                            "written_at": time.time()}).encode(), kb=RESP_BLOB_KB)
-                out.append({"container_id": sid, "file_id": cfile, "filename": fname, "bytes": len(data)})
+                if status >= 400:
+                    return None
+                if data is None:
+                    # No card, but named: the answer says it is too large to attach and where it is
+                    # (_too_large_note). Skipped in silence, a person was left looking for a file the
+                    # agent had named (hosted, 2026-10-19, nine images of 25.5 to 49.1 MB).
+                    print(f"[produced] sid={sid} file_too_big {size or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
+                    return {"filename": rel, "bytes": size, "too_large": True}
+                if not data:
+                    return None                    # an empty file: nothing to hand over
+                cfile = _rid("cfile")
+                nbytes = len(data)
+                ok = await _blob_put(f"containers/{sid}/{cfile}", data, kb=RESP_BLOB_KB)
+                del data
+                if ok:
+                    await _blob_put(f"containers/{sid}/{cfile}.meta",
+                                    json.dumps({"filename": rel, "media_type": media,
+                                                "written_at": time.time()}).encode(), kb=RESP_BLOB_KB)
+                    return {"container_id": sid, "file_id": cfile, "filename": rel, "bytes": nbytes}
+                return None
         except Exception:  # noqa: BLE001
-            continue
+            return None
+
+    out: list[dict] = []
+    if selected:
+        tasks = [asyncio.create_task(_capture(it, rel)) for it, rel in selected]
+        try:
+            results = [await t for t in tasks]
+        finally:
+            pending = [t for t in tasks if not t.done()]
+            if pending:
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        out = [item for item in results if item is not None]
     # Advance the runner's collection cursor ONLY now that the files are captured to blobs. This is
     # the other half of the stranded-artifact fix: /produced lists everything since the last ack,
     # so a turn that died before this line leaves the cursor untouched and the next collection
@@ -24244,6 +24309,40 @@ _BASE_CATALOG: dict[str, dict] = {
         # documents as removing whole tools for the run. MEASURED both ways on 0.18.3 and 0.18.4: a withheld
         # tool is absent from the request the provider receives, and the same flag removes an MCP
         # tool by its `mcp__<server>__<tool>` name — so this is the one door and it covers MCP.
+        "tool_enforcement": "hard",
+    },
+    "fx": {
+        "label": "fx", "backend": "fx", "status": "ready",
+        "system_prompt": ("You are fx working on a real git workspace with shell and file access. "
+                          "Read and edit the files, run the commands, and carry the task through to "
+                          "a working result."),
+        # The tools fx 0.0.20 offers a turn under the runner's config, CAPTURED from the request a
+        # recording stand-in received rather than asked of the agent (a model's account of its own
+        # tools is a hypothesis; the request is a fact): eleven function declarations, and the
+        # runner withholds none of them. Pinned equal to ALL_FX_TOOLS by its tests.
+        # Three tools fx documents are deliberately absent, each for a measured reason: web_search
+        # is not declared on a custom connection at all (it is the gateway provider's own search),
+        # and install_skill and vision are reachable only THROUGH toolbox — which is why toolbox is
+        # offered here as a switch of its own: it is the one door to skills, MCP servers and those
+        # deferred tools, so switching it off switches all of them off.
+        # ask_user_question is OFFERED rather than withheld, which is the opposite of the choice
+        # made for jiuwenswarm's ask_user and Z Code's AskUserQuestion, and for a measured reason:
+        # fx refuses it by itself on a noninteractive run and the turn carries on, while
+        # withholding anything here costs fx's permission reviewer one extra provider request per
+        # shell call on every turn (runner/server.py _fx_permission).
+        "tools": [("read_file", "Read"), ("write_file", "Write"), ("edit_file", "Edit"),
+                  ("glob_files", "Glob"), ("grep_files", "Grep"), ("shell", "Shell"),
+                  ("web_fetch", "Web Fetch"), ("toolbox", "Toolbox"),
+                  ("subagent", "Subagent"), ("ask_user_question", "Ask User"),
+                  ("read_tool_result", "Read Tool Result")],
+        # "hard", and the measurement is what makes it that rather than the documentation. fx has
+        # two permission modes and only one of them honours a rule: with `--full-access` a
+        # `{"shell": "deny"}` rule is IGNORED (the tool was declared and the command ran), and in
+        # `auto` mode the same rule removed shell from the declared tool list entirely, while a
+        # deny on a tool fx still declares refused the call at the gate
+        # (`reason: "policy_denied"`, nothing run). So the runner sends `--full-access` only on a
+        # turn with nothing switched off, and a turn that withholds anything runs in `auto` with
+        # the rules — which is what lets this say "hard" honestly.
         "tool_enforcement": "hard",
     },
 }

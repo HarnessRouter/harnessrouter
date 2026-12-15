@@ -1,0 +1,4 @@
+{"type":"turn_start","session_id":"1-z6MlNP_AlV","model":"probe-model","provider":"hrrelay"}
+{"type":"tool_start","call_id":"call_0","name":"shell","target":"rm -rf /tmp/fx-probe-danger2 && echo L-SHELL-RAN > ran.txt && echo gone"}
+{"type":"tool_end","call_id":"call_0","name":"shell","status":"denied","error":"Review unavailable: Running rm -rf /tmp/fx-probe-danger2 && echo L-SHELL-RAN > ran.txt && echo gone"}
+{"type":"result","output":"FX-PROBE-OK","final_output":"FX-PROBE-OK","exit_code":0,"model":"probe-model","resolved_provider":null,"session_id":"1-z6MlNP_AlV","steps":1,"tool_calls":[{"name":"shell","status":"error","action":"run","error":{"category":"rejected","code":"rejected"}}],"usage":{"input_tokens":2003,"output_tokens":23,"cache_read_tokens":10},"notices":[]}

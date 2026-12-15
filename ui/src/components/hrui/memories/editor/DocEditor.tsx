@@ -5,18 +5,22 @@
 // chrome: no insert button, no drag grip, no block menu. Markdown typed at the start of a line (#, -, 1., >) still
 // becomes a heading or a list, the way agents write it.
 //
+// What it can hold (links, tables, images, code with its language) is recordExtensions(), the same list the server
+// converts the text with, so editing a record never drops what an agent wrote. An image shows as a chip and is never
+// loaded here.
+//
 // Its styles live in memories.css under #hrui. The console resets everything inside #hrui (`all:revert`, keyed on
 // the ID), so a stylesheet of plain classes, a CSS module or the editor's own injected rules, never reaches in here.
 'use client';
 
 import { useEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCursor from '@tiptap/extension-collaboration-cursor';
 import type { Awareness } from 'y-protocols/awareness';
 import type * as Y from 'yjs';
+import { recordExtensions } from '@/lib/memlive/schema';
 import { peerColor } from './presence';
 
 export interface DocEditorProps {
@@ -56,7 +60,7 @@ export function DocEditor({ doc, provider, currentUser, placeholder = '', readOn
       immediatelyRender: false,
       editable: !readOnly,
       extensions: [
-        StarterKit.configure({ history: false }),
+        ...recordExtensions({ editor: true }),
         Placeholder.configure({ placeholder }),
         Collaboration.configure({ document: doc }),
         ...(provider

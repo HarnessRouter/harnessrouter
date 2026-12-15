@@ -55,6 +55,11 @@ const LOGO: Record<string, string> = {
   // umbrella project's blue mark, and not docs/assets/images/logo.svg, whose mask names an element
   // the file does not define and renders clipped.
   jiuwenswarm: '/logos/jiuwenswarm.png',
+  // fx's own mark, the icon its site serves (fx.sh/icon.svg, read 2026-12-13; the same glyph as
+  // fx.sh/favicon.png and the og image): a white "fx" on a black rounded square, so it carries on a
+  // light surface and on a dark one, as Z Code's does. The Apache-2.0 vercel-labs/fx repository itself
+  // ships no brand mark, so the site's icon is the project's own, the way grok's and qoder's are.
+  fx: '/logos/fx.svg',
 };
 // No entry for vtcode: that base is not in this tree at all (its headless mode drops a harness's
 // MCP servers — docs/support-matrix-notes.md), so neither its mark nor its row is carried here.
