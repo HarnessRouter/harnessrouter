@@ -6,6 +6,62 @@ The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/s
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).
 
+## 0.46.0: ViMax qualification (opt-in), the release matrix (2026-12-15)
+
+ViMax (1.2.0, MIT, opt-in: `HR_BACKENDS` must name `vimax`) was measured on this release's own candidates, rc.1 to rc.6, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Every scenario is a text turn; ViMax's films are measured on their own (below). Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the fixes after rc.2 change which connections offer ViMax (4 below), how a picture is declared and asked for (2 and 6), the largest request the relay takes (3) and a plan's check before a render (5), and no text turn sends a picture or renders. Vercel AI Gateway and OpenRouter were measured on rc.1; the HarnessRouter API, TokenRouter and OpenAI on rc.2; Anthropic and Azure on rc.4; Google AI Studio on rc.4 and rc.5.
+
+These columns replace #815's Vercel column ("vimax: the first provider column, Vercel (2026-12-08)" further down). Its 67 pairs that were in ViMax's list when this matrix ran were measured again; its five other records stay, as the record of why those models are off the list.
+
+### Columns
+
+| Provider | ViMax |
+|---|---|
+| Vercel AI Gateway | 67 pairs, 334 of 335 on the first run; the one row that failed, nemotron-3-super's recycle, answered a garbled sentence, and its re-run passed 5 of 5 |
+| OpenRouter | 66 pairs, 329 of 330; claude-fable-5-1's recycle answered about the artifact turn ("The file `hello-vimax.txt` now actually exists …") instead of the first message's word. Not re-run |
+| HarnessRouter API | 64 pairs, 317 of 320 on the first run. claude-haiku-4.5's recycle answered the artifact turn's `HELLO`, and its re-run passed 5 of 5. gpt-6.2-sol's first run, on rc.1, switched to gpt-6.1-sol, which this connection refuses with function tools (a 400 on the turn, fix 1), and its recycle then found that turn still running; re-run after fix 1, its switch went to gpt-6-sol and it passed 5 of 5 |
+| OpenAI | 9 pairs, 45 of 45 |
+| Anthropic | 12 pairs, 60 of 60, after fix 4, through Anthropic's OpenAI-compatible surface |
+| Google AI Studio | 8 pairs. Seven pass 5 of 5 (35 of 35), after fix 4. gemini-4-hydrogen's artifact turn failed on Google's own 503 on three runs (below) |
+| Azure OpenAI | 9 pairs, 45 of 45, after fix 4 |
+| TokenRouter | 46 pairs, 228 of 230: claude-fable-5-1's and claude-haiku-4.5's recycle answered about the artifact turn. Their re-run stopped on its first turn because the test instance's TokenRouter key had no credit left (403 `insufficient_user_quota`); it measured nothing and is not recorded |
+| LLMTR | not run: no LLMTR connection on the test instance |
+
+### The other steps (docs/harness-verification.md)
+
+| Step | ViMax |
+|---|---|
+| 2. Custom harness (own skill whose script must run, own MCP server, a tool switched off) | pass on 0.46.0-rc.6 (16 s): the setup's own skill reached the model and its script ran (`load_skill matrix-stamp`, then `run_command`; `stamp.txt` written), `todo_write` was switched off and never called, and the deepwiki MCP server was called (`mcp__deepwiki__read_wiki_structure`, 12 s) |
+| 3. Plugin matrix (skill, stdio MCP, rows, SSE, HTTP) | on 0.46.0-rc.6, skills and HTTP pass (7.1 s each, each with its own probe token). stdio MCP, rows and SSE could not reach their server (`the MCP server "probe" could not be reached`): ViMax's driver spoke Streamable HTTP only. Being fixed: a stdio client in the driver, and SSE through the runner's bridge. TODO(0.46.0): the re-run on rc.7 |
+| 4. Family tour (one conversation, every family) | on 0.46.0-rc.6, 9 of 12 families in one conversation, each turn served by the family asked for: claude-sonnet-5, gemini-3.5-flash, grok-4.5, deepseek-v4-flash, kimi-k3, qwen3.8-flash, glm-5.3-flash, step-3.7-flash and hunyuan-4-flash. mistral-medium-3.5 and nemotron-3.5-lightning said the deck was saved and called no tool; gpt-5.4-mini stopped to ask the person. All three are off ViMax's list (below). muse-spark-1.1 and llama-3.3-70b were skipped: not offered on this base. TODO(0.46.0): the re-run on rc.7 with the remaining families |
+| 6. A pass through the console (Playwright, four widths) | pass on 0.46.0-rc.6: ViMax's mark, the chip "Harness default (gpt-5.5)", 67 of 67 listed models runnable (before the six removals below), `haiku.md` written and its card shown, and a switch to gpt-6.2-sol kept the thread: it named the file and said it could not verify the first line without opening it. Clean at 1024, 768 and 390 |
+| Fresh volume (`HR_BACKENDS=vimax` only, no seed): install, second start, root boundary, licences, secret-canary gate | holds on rc.5 and rc.6: ViMax's venv is 656 MB on disk, installed in 41 to 58 s on the first start; the second start installs nothing; clean (1 of 1, not blind; the model and the MCP server reached) |
+| Films: one very short film per model in ViMax's list, and one longer film changed round by round by a different model family | TODO(0.46.0): film results are written here after the film runs finish. No film number is stated until then |
+
+### What the matrix found and what was done
+
+Product faults, each fixed in this release and pinned by a test built from the measured lines:
+
+1. **The Sol line failed on the channels that refuse it with function tools.** ViMax sends its tool list with every request, and OpenAI direct, Azure and TokenRouter refuse gpt-6.1-sol and gpt-6.2-sol in that shape; the HarnessRouter API refuses gpt-6.1-sol. ViMax's model menu still offered those pairs, so the turn failed on send: the HarnessRouter API's switch from gpt-6.2-sol to gpt-6.1-sol answered 400 "'reasoning_effort' does not support 'none' with this model", while the same switch ran on Vercel. Those pairs are now greyed for ViMax, as they are for fx (`gateway/tests/test_vimax_catalog.py`).
+2. **Claude refused ViMax's frames.** ViMax names its frames `.png`, and a frame large enough to be sent as a JPEG went out declared `image/png`. Every Claude model refused it ("The image was specified using the image/png media type, but the image appears to be a image/jpeg image"), so a film stopped at its first frame. Found by the film runs. The relay now declares an inline picture as the type its first bytes say (PNG, JPEG, GIF, WebP) when the two disagree, on ViMax's route only (`runner/tests/test_vimax_route.py`).
+3. **A request body is capped before it is read.** Both of the runner's relays took a request's stated length at its word. A body over 32 MiB is now refused with 413 before a byte is read, far above a real request (ViMax's pictures and a long history are a few MB). Found in review, not by a turn (`runner/tests/test_relay_body_cap.py`).
+4. **An Anthropic, Azure or Google AI Studio connection offered no ViMax model.** On an instance holding only one of them, the menu showed 0 of ViMax's 67 models, so a person with only one of those keys could not use the base at all. ViMax is now wired to all three, as kimi, JiuwenSwarm and fx are; the three columns above are the measurement (`gateway/tests/test_vimax_catalog.py`, `runner/tests/test_vimax_backend.py`).
+5. **A plan edited by hand crashed the render.** Asked to fit the session's spending limit, gemini-3.5-flash-lite cut a storyboard to one shot with a shell command, leaving the camera tree and the shot descriptions naming the shots it had cut, and ViMax's render failed with "list index out of range". A plan whose files disagree is now refused in words before the render, naming the file and how to change a plan, and a revision call that also carries an idea now revises instead of planning afresh. Found by the film runs (`runner/tests/test_vimax_revision.py`).
+6. **One failed picture could stop every film on an instance for 30 minutes.** ViMax draws a frame from several reference pictures (three in the films measured). Only two picture models take several, and the media server stands a model down for 30 minutes after a picture it charged for and did not return; every other model takes one. So once each of the two had failed, every frame with several references was refused until they came back. ViMax now asks once more with its first reference alone, and only on that refusal (nothing ran, nothing was charged); the reply says the picture was drawn from its first reference only. Any other failure, and the session's spending limit, end the picture as before (`runner/tests/test_vimax_media.py`).
+
+Not this product's:
+
+* **gemini-4-hydrogen, Google AI Studio, artifact.** Google answered 503 UNAVAILABLE, "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", on the long artifact turn of three runs (08:13, 08:23 and 08:43 UTC). The first turn, the follow-up and the switch passed on each run, gemini-4-neon's switch to it passed, and it passed 5 of 5 through Vercel, OpenRouter and the HarnessRouter API. Read as Google's capacity for that model on that day.
+* **The recycle misses.** Asked after a recycle for the first message's word, nemotron-3-super answered a garbled sentence (Vercel), claude-haiku-4.5 answered the artifact turn's `HELLO` (the HarnessRouter API and TokenRouter; #815's Vercel column saw the same on its first try), and claude-fable-5-1 answered about the file it had written (OpenRouter and TokenRouter). Each passed 5 of 5 on another connection, and the re-runs that could run passed. The saved conversation was not lost: the misses are the models' answers. A base offers only what runs every time, and a later pass does not erase a measured miss, so all three are off ViMax's list (`_NOT_OFFERED["vimax"]`, with each miss written beside it), as fx's three were. Three more are off it after the family tour (step 4): mistral-medium-3.5 and nemotron-3.5-lightning, which said the deck was saved and called no tool, and gpt-5.4-mini, which stopped to ask the person. ViMax offers 61 models.
+* **TokenRouter's last re-runs.** The test instance's TokenRouter key ran out of credit during them; the provider answered 403 `insufficient_user_quota`.
+
+**Prompt cache, Claude.** Through Vercel AI Gateway and OpenRouter all twelve Claude rows read prompt cache: the relay's breakpoints that ViMax's route now asks for (`vimax_backend.RELAY_FLAGS`) work there, which #815's column found missing. Through Anthropic (12 of 12), the HarnessRouter API (12 of 12) and TokenRouter (10 of 11, all but claude-haiku-4.5) they read none, the same as fx on those three connections; listed among each column's findings in docs/support-matrix.md.
+
+### What this qualification does NOT cover
+
+* TODO(0.46.0): the films (see "The other steps").
+* TokenRouter's claude-fable-5-1 and claude-haiku-4.5 were not re-run (the key's credit, above), and OpenRouter's claude-fable-5-1 was not re-run. All three models are off the list, so no re-run would put them back.
+* A custom OpenAI-format connection was not measured.
+
 ## 0.45.0: fx, the release matrix (2026-12-13)
 
 fx (`vercel-labs/fx` 0.0.20, opt-in; its qualification against recording stand-ins is "fx qualification" further down) was measured on this release's own candidates, rc.1 to rc.10, on instances seeded with the test instance's connections and holding one connection each (isolation by deletion), five scenarios per harness × model pair, setups made with no memory. Rows recorded on an earlier candidate stand where nothing that changed since could touch them: the relay repairs below change only a stream fx was refusing outright, and the notice change only what a reply shows. Google, Azure and the HarnessRouter API were measured with rc.6's runner; rc.7 only takes three models off fx's list (below). TokenRouter was measured last, with rc.9's runner (its two repairs, 7 and 8 below), after the test instance's expired TokenRouter key was replaced; on rc.9 the test instance also ran fx once on each of the ten fx models it routes to TokenRouter, 50 of 50. rc.10 changes only which of fx's own notes a reply shows (9 below).
@@ -6558,6 +6614,8 @@ The harness's reports are in its repository (`docs/reports/realtime-checks-gemin
 `…-token-2026-11-30.json`), and the measurements behind its design in its design §1.8.
 
 ## vimax: the first provider column, Vercel (2026-12-08)
+
+**Superseded by the 0.46.0 columns** (top of this file) for every pair measured again. This record stands for the five models off ViMax's list and for the findings below; the prompt-cache finding is closed on Vercel and OpenRouter there.
 
 Step 1 of the order for a new base (docs/harness-verification.md): the five scenarios on one provider.
 The steps after it (the custom-harness dimension, the plugin matrix, the family tour, a second

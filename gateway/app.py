@@ -11098,8 +11098,9 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
-# (_STILL_QUALIFYING): one provider column has run on it (Vercel, 2026-12-08, the five scenarios), and
-# the steps after it have not. It offers the 68 models that passed all five there, in cline's order
+# (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
+# release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the six models a first try
+# failed there or on its family tour are in _NOT_OFFERED. It offered the 68 models that passed all five on Vercel, in cline's order
 # (the candidates were cline's list: the measured base that speaks chat completions as this one
 # does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
 # twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
@@ -11122,20 +11123,21 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # the column.
 _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
-    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2",
-    "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.2", "claude-fable-5-2",
+    "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
     "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
-    "claude-haiku-5.5", "claude-haiku-4.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "claude-haiku-5.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
     "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7",
     "grok-4.5", "grok-4.3", "grok-4.20", "deepseek-v4.1-flash", "deepseek-v4-pro",
     "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
     "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
     "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
-    "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
-    "nemotron-3-super", "mimo-v2.6-flash", "seed-2.1-turbo"
-]}   # 67: the column's 68 less hunyuan-4-preview, out of the catalog since 2026-12-09
+    "mistral-large-4", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash",
+    "mimo-v2.6-flash", "seed-2.1-turbo"
+]}   # 61: the first column's 68 less hunyuan-4-preview (out of the catalog since 2026-12-09) and the six the
+     # 0.46.0 columns and family tour took off (_NOT_OFFERED["vimax"])
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
@@ -11389,7 +11391,23 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     # vimax, its Vercel column (2026-12-08; docs/support-matrix-notes.md, "vimax: the first provider column"):
     #   grok-4.6         declines the FIRST turn, twice: ViMax's own instructions make the model a video
     #                    assistant, and it will not repeat a word on those grounds
-    "vimax": frozenset({"grok-4.6"}),
+    # and its 0.46.0 columns (2026-12-15; docs/support-matrix-notes.md "0.46.0"). Each failed on a first try, and
+    # a base offers only what runs every time (only-reliable, 2026-10-12); a later pass does not erase it:
+    #   claude-fable-5-1 asked after a recycle for the first message's word, answered "Apologies for the earlier
+    #                    false DONE" and wrote the artifact turn's file then: it had said DONE without making it
+    #                    (OpenRouter and TokenRouter, one try each)
+    #   claude-haiku-4.5 asked after a recycle for the first message's word, answered "HELLO" (the artifact turn's
+    #                    content): TokenRouter and the HarnessRouter API, one try each; its re-run passed
+    #   nemotron-3-super asked after a recycle for the first message's word, answered garbled text in two scripts
+    #                    (Vercel); its re-run passed
+    # and its 0.46.0 family tour (one conversation, a family a turn, each asked for one change to a deck; Vercel):
+    #   mistral-medium-3.5      answered "Added … and set the footer text … saved in tour.pptx" with no tool
+    #                           called, so nothing was saved
+    #   nemotron-3.5-lightning  the same: "Added a soft shadow … saved in tour.pptx", no tool called
+    #   gpt-5.4-mini            changed the title, then stopped to ask the person which way to add the footer
+    #                           where every other family finished the change
+    "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super",
+                        "mistral-medium-3.5", "nemotron-3.5-lightning", "gpt-5.4-mini"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;

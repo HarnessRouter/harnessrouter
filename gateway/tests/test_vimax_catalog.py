@@ -47,8 +47,12 @@ def test_it_is_still_qualifying_and_offers_the_models_its_measured_column_passed
     entry = A._MODEL_CATALOG["vimax"]
     models = entry["models"]
     assert set(entry) == {"default", "models"} and entry["default"] == "gpt-5.5" == vb.DEFAULT_MODEL      # ViMax's own default
-    # 68 passed; hunyuan-4-preview left the whole catalog on 2026-12-09 (Tencent shut it down)
-    assert len(models) == 67 == len(set(models)) and entry["default"] in models
+    # 68 passed; hunyuan-4-preview left the whole catalog on 2026-12-09 (Tencent shut it down), and the 0.46.0
+    # columns and family tour took six off on a first-try failure each (only-reliable)
+    gone = {"claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "mistral-medium-3.5", "nemotron-3.5-lightning",
+            "gpt-5.4-mini"}
+    assert len(models) == 61 == len(set(models)) and entry["default"] in models
+    assert not gone & set(models) and gone <= A._NOT_OFFERED["vimax"]
     assert "hunyuan-4-preview" not in models
     # the candidates were cline's list, and the order is cline's
     cline = A._MODEL_CATALOG["cline"]["models"]

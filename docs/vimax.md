@@ -35,11 +35,18 @@ instance serves. The system prompt says so.
   scenarios, skills and `run_command` on two providers, and one film with its follow-up turns.
   The other films and follow-up turns below were made on `gpt-5.4`, the default until 2026-12-09.
   `gpt-6.1-sol` refused ViMax's request on the provider the first live runs used (400,
-  `'reasoning_effort' does not support 'none'`).
-- **The models it offers** are 67 of the 68 that passed the support matrix's five scenarios on it
-  (the other, `hunyuan-4-preview`, was shut down by its vendor and left the catalogue), on one
-  provider so far (docs/support-matrix-notes.md, "vimax: the first provider column"). Any of them
-  runs the conversation and the planning; the pictures and clips are the media server's choice.
+  `'reasoning_effort' does not support 'none'`). The connections that refuse the Sol line with
+  function tools (OpenAI, Azure and TokenRouter, and the HarnessRouter API for `gpt-6.1-sol`)
+  grey those models in ViMax's menu.
+- **The models it offers** are 61 of the 68 that passed the support matrix's five scenarios on it
+  first. `hunyuan-4-preview` was shut down by its vendor and left the catalogue, and 0.46.0 took
+  six off: three for one recycle miss each in its matrix (`nemotron-3-super`, `claude-haiku-4.5`,
+  `claude-fable-5-1`), and three that failed the family tour (`mistral-medium-3.5` and
+  `nemotron-3.5-lightning` said a deck was saved and called no tool; `gpt-5.4-mini` stopped to ask
+  the person). That matrix ran the 67 on every connection: Vercel AI Gateway 67 pairs, OpenRouter 66, the
+  HarnessRouter API 64, TokenRouter 46, OpenAI 9, Anthropic 12, Google AI Studio 8 and Azure 9
+  (docs/support-matrix-notes.md, "0.46.0: ViMax qualification"). Any of them runs the conversation
+  and the planning; the pictures and clips are the media server's choice.
 - **Changing a finished film.** The person asks for a change; the model revises the part of the
   film's plan that should change (ViMax's planning tool, with a revision target) and renders.
   ViMax marks what the revision makes stale and its own render does not look at the marks: it
@@ -74,8 +81,8 @@ instance serves. The system prompt says so.
 
 ViMax is opt-in. Add `vimax` to `HR_BACKENDS`; `HR_BACKENDS=vimax` alone gives a ViMax-only
 installation. It is not in the default set because its tree is 73 distributions (numpy, OpenCV,
-FAISS, LangChain and MoviePy among them): 447 MB, installed in 41 to 65 seconds in the measured
-runs.
+FAISS, LangChain and MoviePy among them): 656 MB on disk, installed in 41 to 65 seconds in the
+measured runs (0.46.0's fresh installs: 656 MB, 41 and 58 seconds).
 
 - It is installed into a venv of its own from `docker/locks/vimax.lock.txt`: the PyPI release by
   version and sha256, and every other distribution by hash, at the versions ViMax's own lock
@@ -194,9 +201,19 @@ for an idea is 3 to 5 shots.
 - **Three kinds of tool are added**, through the registry's own `register`
   (`runner/vimax_tools.py`):
   - **MCP tools.** Every tool of every MCP server on the harness is offered as
-    `mcp__<server>__<tool>`. The driver speaks Streamable HTTP to the runner's relay address,
-    so a server's credential stays in the runner. A server that runs as a command (stdio),
-    speaks the older SSE transport or does not answer is named in the turn with the reason
+    `mcp__<server>__<tool>`, over each of the transports the other bases take:
+    - **A remote server (Streamable HTTP).** The driver speaks to the runner's relay address,
+      so the server's credential stays in the runner.
+    - **A server that runs as a command (stdio).** The driver starts it in the workspace, with
+      its command and arguments as given and never through a shell, and ends it, and anything
+      it started, with the turn. It does not inherit the driver's environment. It gets a short
+      list of what a program needs to run (`PATH`, `HOME`, the locale, the temporary folder, the
+      turn's environment), less anything shaped like a credential, plus the server's own `env`.
+      Every answer is bounded in size and in time.
+    - **A server on the older SSE transport.** It reaches the driver through the runner's bridge,
+      as for the bases whose client has no SSE.
+
+    A server that does not answer is named in the turn with the reason
     (`system/mcp_unavailable`), and the turn runs without it.
   - **`ask_user`.** A question for the person ends the turn as `incomplete` with the reason
     `input_required`; the answer is the next turn's message. It is shown in the trace as
@@ -283,9 +300,11 @@ The driver's own tests import ViMax, so they run with the base's venv:
 
 The relay and route tests import the runner and run on Linux only. `test_vimax_tools.py` runs
 its MCP client against a real local HTTP server, in both forms a server answers in (JSON and
-SSE). None of these needs a provider credential or pays for anything.
+SSE), and starts real stdio servers: the plugin matrix's probe, one that never answers, one
+that writes without end to stderr, one whose answer is too large, and one that leaves a child
+running. None of these needs a provider credential or pays for anything.
 
-Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
+Measured on a self-hosted instance (2026-12-02 to 2026-12-15):
 
 - Text turns: the instructions reach ViMax's prompt, usage is reported, and a second turn
   remembers the first.
@@ -327,6 +346,16 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
     film and 0.63 for the change. It called no skill and no command in any of the four turns.
 - The support matrix's five scenarios on one provider, 72 models run and 68 passing
   (docs/support-matrix-notes.md).
+- The support matrix's five scenarios on every connection (0.46.0, 2026-12-15): Vercel AI Gateway
+  67 pairs, OpenRouter 66, the HarnessRouter API 64, TokenRouter 46, OpenAI 9, Anthropic 12, Google
+  AI Studio 8 and Azure 9. Every pair passed all five on its first run except seven: five recycle
+  answers about the artifact turn or garbled (three models: `nemotron-3-super`, `claude-haiku-4.5`,
+  `claude-fable-5-1`; the two re-runs that could run passed, and all three are off the list),
+  `gpt-6.2-sol` on the HarnessRouter API on rc.1, whose switch went to a Sol model that connection
+  refuses (re-run after the Sol line was greyed: 5 of 5), and Google's own 503 on one model's
+  artifact turn. The columns found the
+  three connections that offered no ViMax model and the Sol pairs offered where they fail
+  (docs/support-matrix-notes.md, "0.46.0: ViMax qualification").
 - Before that film, five console turns stopped part way, and each cause is fixed here or in the
   media server's catalogue: the rows ViMax's redirected output swallowed, the account's count,
   the size of the pictures in one model request, and image models that were sent one input
@@ -441,13 +470,15 @@ Measured on a self-hosted instance (2026-12-02 to 2026-12-09):
 
 ## What is not measured yet
 
-- A plan a model has rewritten with `run_command`, outside ViMax's own revision: it rendered here,
-  and ViMax's stale marks know nothing of such an edit.
+- A plan a model has rewritten with `run_command`, outside ViMax's own revision, whose files still
+  agree with each other: it renders, and ViMax's stale marks know nothing of such an edit. One whose
+  storyboard and camera tree disagree is refused in words before the render (since 0.46.0).
 - A plan asked for without naming which of ViMax's two workflows to use. Asked that way once,
   `gpt-5.5` asked the person which one, and the turn ended there, waiting for the answer.
 - This base's row of the memories matrix (`scripts/support-matrix/memories`): an agent on the
   base remembering and recalling on a real engine.
-- A second provider column of the support matrix, the family tour and the benchmark dimension.
+- The family tour and the benchmark dimension. (The support matrix now has a column on every
+  connection: 0.46.0, above.)
 - A render after a revision that failed part way and was asked for again. Covered by tests with
   stand-ins for ViMax's pipelines, not run on them.
 - A finished film of more than three shots (the one asked for on 2026-12-12 was stopped by the
