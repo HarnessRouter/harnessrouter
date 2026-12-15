@@ -18,17 +18,23 @@ The file is in the workspace, where ViMax's own tools can write, so it is read a
 message with a role ViMax's history holds and text for its content is put back. Anything else is left
 out and the turn says how many (system/notice).
 
-EACH ANSWER IN IT ENDS WITH WHAT ITS TURN RAN. ViMax keeps a turn as the request and the final sentence
+EACH REQUEST IN IT CARRIES WHAT ITS REPLY RAN. ViMax keeps a turn as the request and the final sentence
 only (its loop extends `history` with those two and drops the tool calls and results), so a few turns in,
 the next model reads a conversation of requests answered by "Updated tour.pptx: …" with no work behind
 them, and some models answer the next request the same way, with no tool called and nothing changed
 (the 0.46.0 family tour: deepseek-v4-flash and kimi-k3 on rc.7, mistral-medium-3.5 and
-nemotron-3.5-lightning on rc.6). So the driver adds one line to the answer of a turn that ended: the
-tools it ran, with counts ("[This turn ran: run_command ×3, load_skill ×1.]"), or that it ran none
-("[This turn ran no tool: nothing was changed by it.]"). Names only: no arguments, no results. A name
-that is not a plain identifier (a harness's MCP server chooses its tools' names) is written "a tool",
-so no server can put a sentence in the model's own earlier answers. A stopped turn keeps its own line.
-The system prompt says the same thing once (ONLY_TOOLS_CHANGE).
+nemotron-3.5-lightning on rc.6). So when a turn ends the driver adds a note to that turn's REQUEST in the
+saved conversation: the tools its reply ran, with counts ("[System note: the reply to this message ran:
+run_command ×3, load_skill ×1.]"), or that it ran none. Names only: no arguments, no results. A name that
+is not a plain identifier (a harness's MCP server chooses its tools' names) is written "a tool", so no
+server can put a sentence in the conversation. The note is on the person's side, not in the model's own
+answers: models write in the style of their own earlier answers, and with the note there (rc.8) they
+wrote one of their own, claude-sonnet-5 with a wrong count and gemini-3.5-flash a copy of the turn
+before's. The person never sees the saved conversation. A stopped turn keeps its own line.
+
+THE NOTE IS NEVER THE MODEL'S. Anything in the model's answer that looks like one, anywhere in it, is
+taken out before the answer is shown or saved (strip_records), and the system prompt says never to write
+one (ONLY_TOOLS_CHANGE).
 
 THE EVENTS ARE CLAUDE CODE'S STREAM-JSON, so the runner's passthrough normaliser reads them: one
 `tool_use` and one `tool_result` per tool call, the answer as assistant text, and a `result`.
@@ -81,6 +87,7 @@ import re
 import signal
 import sys
 import time
+import unicodedata
 import uuid
 
 # The turn's clock. The runner's starts at the spawn, a moment before this line.
@@ -93,13 +100,22 @@ _SID_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")          # fullmatch: `$` would let
 # The roles ViMax's own history holds: the person, its answers, and the summary its compactor leaves.
 _ROLES = ("user", "assistant", "system")
 STOPPED_NOTE = "[This turn was stopped before it finished.]"
-# What a turn ran, after its answer in the saved conversation (see the top of this file).
-RAN_NONE = "[This turn ran no tool: nothing was changed by it.]"
+# What a turn's reply ran, on its request in the saved conversation (see the top of this file).
+RAN_PREFIX = "[System note: the reply to this message ran"
+RAN_NONE = f"{RAN_PREFIX} no tool, so it changed nothing.]"
 RAN_MAX_NAMES = 8
 _PLAIN_TOOL_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")      # fullmatch; anything else is "a tool"
 ONLY_TOOLS_CHANGE = ("A file, a plan or a film changes only when a tool changes it in this turn: never say a change "
-                     "was made unless a tool made it in this turn. Each earlier answer in this conversation ends "
-                     "with a note of the tools its turn ran.")
+                     "was made unless a tool made it in this turn. The system notes on each earlier request which "
+                     "tools the reply to it ran; never write such a note yourself.")
+# A note in a model's answer, whoever it copied: matched on an NFKC copy of each line (fullwidth brackets
+# are brackets), in any case, anywhere on the line. A bracket opened round text that has "turn ran" (the
+# older "[This turn ran …]") or that starts "System note" and has "ran", closed by "]" or by the line's end;
+# or the same text from the line's start to a "]" whose "[" is missing. Emphasis or code marks round it go
+# with it. A sentence with no bracket is never a note.
+_NOTE_BODY = r"(?:[^\[\]\n]*?\bturn\s+ran\b|\s*system\s+note\b[^\[\]\n]*?\bran\b)[^\[\]\n]*?"
+_NOTE = re.compile(r"[*_`]*\[" + _NOTE_BODY + r"(?:\]\.?|$)[*_`]*"
+                   r"|^[ \t]*[*_`]*" + _NOTE_BODY + r"\]\.?[*_`]*", re.IGNORECASE)
 # Off on this base whatever the harness says: the shell, and the tool whose models have no route here.
 ALWAYS_WITHHELD = ("run_shell", "vimax_novel_planning")
 NO_MEDIA = ("No media tools are connected to this agent, so nothing was rendered "
@@ -154,7 +170,7 @@ def save_history(cwd: pathlib.Path, sid: str, history: list) -> None:
 
 
 def ran_record(ran: list) -> str:
-    """The line that says what a turn ran: [(tool name, ok)] in the order they ran -> one line. Names that
+    """The note of what a turn's reply ran: [(tool name, ok)] in the order they ran -> one line. Names that
     are not plain identifiers are counted as "a tool"; past RAN_MAX_NAMES different names the rest is "…"."""
     if not ran:
         return RAN_NONE
@@ -167,22 +183,64 @@ def ran_record(ran: list) -> str:
     parts = [f"{name} ×{n}" + (f" ({bad} failed)" if bad else "") for name, (n, bad) in counts.items()]
     if len(parts) > RAN_MAX_NAMES:
         parts = [*parts[:RAN_MAX_NAMES], "…"]
-    return f"[This turn ran: {', '.join(parts)}.]"
+    return f"{RAN_PREFIX}: {', '.join(parts)}.]"
+
+
+def _nfkc_with_map(line: str) -> tuple[str, list[int]]:
+    """An NFKC copy of `line` and, for each of its characters, the index of the character it came from."""
+    out: list[str] = []
+    where: list[int] = []
+    for i, ch in enumerate(line):
+        for n in unicodedata.normalize("NFKC", ch):
+            out.append(n)
+            where.append(i)
+    return "".join(out), where
+
+
+def strip_records(text: str) -> str:
+    """`text` without any note of what a turn ran (_NOTE), wherever it is; unchanged when it has none. A
+    line left empty goes, and so do the spaces a note leaves behind."""
+    lines = text.split("\n")
+    out: list[str] = []
+    changed = False
+    for line in lines:
+        norm, where = _nfkc_with_map(line)
+        spans = [(where[m.start()], where[m.end() - 1] + 1) for m in _NOTE.finditer(norm) if m.end() > m.start()]
+        if not spans:
+            out.append(line)
+            continue
+        changed = True
+        kept, at = [], 0
+        for a, b in spans:
+            kept.append(line[at:a])
+            at = max(at, b)
+        kept.append(line[at:])
+        rest = re.sub(r"[ \t]{2,}", " ", "".join(kept)).strip()
+        if rest:
+            out.append(rest)
+    if not changed:
+        return text
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def annotate(history: list, request: str, record: str) -> bool:
-    """Add `record` to the answer of the turn that asked `request`: the last two entries, which ViMax
-    appends when a turn ends. Anything else is left as it is -> whether it was added."""
+    """Put `record`, the driver's own note, on the request of the turn that asked `request` (the last two
+    entries, which ViMax appends when a turn ends), and take any note the model wrote out of its answer.
+    Anything else is left as it is. Written again it is the same: one note, the true one -> whether it changed."""
     if len(history) < 2:
         return False
     asked, said = history[-2], history[-1]
-    if not (isinstance(asked, dict) and asked.get("role") == "user" and asked.get("content") == request
+    if not (isinstance(asked, dict) and asked.get("role") == "user" and isinstance(asked.get("content"), str)
             and isinstance(said, dict) and said.get("role") == "assistant" and isinstance(said.get("content"), str)):
         return False
-    text = said["content"].rstrip()
-    if text.endswith(record):
-        return False                    # already there: a turn's record is written once
-    history[-1] = {**said, "content": f"{text}\n\n{record}" if text else record}
+    noted = f"{request}\n\n{RAN_PREFIX}"
+    if asked["content"] != request and not asked["content"].startswith(noted):
+        return False                    # not this turn's request
+    new_asked = {**asked, "content": f"{request}\n\n{record}"}
+    new_said = {**said, "content": strip_records(said["content"])}
+    if new_asked == asked and new_said == said:
+        return False
+    history[-2], history[-1] = new_asked, new_said
     return True
 
 
@@ -498,7 +556,8 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
                     halt("input_required")
                     return
             elif kind == "token":
-                said = str(ev.get("delta") or "")
+                # The whole answer (ViMax asks without streaming); a note of what ran is the driver's to write.
+                said = strip_records(str(ev.get("delta") or ""))
                 if said:
                     final.append(said)
                     emit({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})

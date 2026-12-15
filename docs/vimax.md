@@ -18,11 +18,15 @@ its model without streaming, so an answer arrives whole and there are no text de
 Between turns the conversation is kept as ViMax keeps it: each request and the answer to it, without
 the tool calls in between. On its own that teaches the next model that a change is made by saying it
 is: on the 0.46.0 family tour, four models answered "Updated tour.pptx …" with no tool called and
-nothing changed. So each saved answer ends with one line saying what its turn ran, for example
-`[This turn ran: run_command ×3, load_skill ×1.]`, or `[This turn ran no tool: nothing was changed by
-it.]`. The line has tool names and counts only. A name that is not a plain identifier is written as
-"a tool", so an MCP server cannot put words there. The system prompt says once that only a tool
-changes a file, a plan or a film. A turn that was stopped keeps its own line instead.
+nothing changed. So each saved request carries a note of what its reply ran, for example
+`[System note: the reply to this message ran: run_command ×3, load_skill ×1.]`, or that it ran no
+tool and changed nothing. The note has tool names and counts only. A name that is not a plain
+identifier is written as "a tool", so an MCP server cannot put words there. The note is on the
+request rather than the answer: on 0.46.0-rc.8, with it after each answer, models wrote one of their
+own, one with a wrong count and one copied from the turn before. The system prompt says once that
+only a tool changes a file, a plan or a film, and never to write such a note. Anything in an answer
+that looks like one, anywhere in it, is taken out before the person sees it. The person never sees
+the saved conversation. A turn that was stopped keeps its own line instead.
 
 A film is one tool call of that loop. Inside it ViMax runs a fixed pipeline: a script, a
 storyboard, a first frame for each shot, a clip for each shot, and the cut. The loop does not
