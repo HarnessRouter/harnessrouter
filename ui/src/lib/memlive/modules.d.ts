@@ -1,6 +1,15 @@
 declare module 'turndown' {
   interface Options { headingStyle?: string; codeBlockStyle?: string; bulletListMarker?: string; emDelimiter?: string; strongDelimiter?: string; hr?: string }
-  interface RuleNode { nodeName: string; firstChild: { nodeName: string } | null }
+  export interface RuleNode {
+    nodeName: string;
+    firstChild: RuleNode | null;
+    parentNode: RuleNode | null;
+    nextSibling: RuleNode | null;
+    childNodes: ArrayLike<RuleNode>;
+    children: ArrayLike<RuleNode>;
+    textContent: string | null;
+    getAttribute(name: string): string | null;
+  }
   export default class TurndownService {
     constructor(options?: Options);
     addRule(name: string, rule: { filter: (node: RuleNode) => boolean; replacement: (content: string, node: RuleNode) => string }): void;
