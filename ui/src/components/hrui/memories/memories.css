@@ -299,7 +299,9 @@
 #hrui .mm-body pre{overflow:auto;padding:10px 12px;border-radius:8px;background:var(--surface);font-family:var(--mono);font-size:13px}
 #hrui .mm-body code{font-family:var(--mono);font-size:.92em}
 #hrui .mm-body table{display:block;overflow:auto;border-collapse:collapse;margin:0 0 12px}
-#hrui .mm-body td,#hrui .mm-body th{border:1px solid var(--line);padding:4px 8px}
+/* a table keeps its shape on a narrow screen and scrolls in its own box (above), instead of crushing its columns
+   until words break */
+#hrui .mm-body td,#hrui .mm-body th{border:1px solid var(--line);padding:4px 8px;white-space:nowrap}
 #hrui .mm-body a{color:var(--accent)}
 /* a fact leads with its sentence; the word it was filed under comes second */
 #hrui .mm-sentence,#hrui .mm-bodyed.mm-sentence{font-family:var(--display);font-size:24px;font-weight:650;line-height:1.35;letter-spacing:-.2px;min-height:0}
@@ -384,6 +386,7 @@
    and the site it comes from, in .mm-chip's shape, the same in the text (.mm-body), its stand-in while the editor draws
    (.mm-ed-wait) and the editor (.mm-live). In the read view the chip links to the picture. */
 #hrui .mm-live .ProseMirror td p,#hrui .mm-live .ProseMirror th p,#hrui .mm-live .ProseMirror li>p{margin:0}
+#hrui .mm-live .ProseMirror td p,#hrui .mm-live .ProseMirror th p{white-space:nowrap}
 #hrui .mm-live .ProseMirror .selectedCell{background:var(--surface)}
 #hrui .mm-body .mm-img{display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;vertical-align:baseline;font-size:12px;line-height:1.5;padding:1px 10px;border-radius:999px;background:var(--surface);color:var(--fg);white-space:nowrap;overflow:hidden}
 #hrui .mm-body .mm-img-alt{min-width:0;overflow:hidden;text-overflow:ellipsis}

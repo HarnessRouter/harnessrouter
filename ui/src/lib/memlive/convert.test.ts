@@ -113,4 +113,11 @@ describe('record text and live document', () => {
     expect(allowedSrc('http://x.y/a.png')).toBe(true);
     expect(allowedSrc('data:image/png;base64,AA')).toBe(false);
   });
+
+  it('keeps backslashes and pipes in a table cell (turndown escapes a backslash before the cell rule escapes a pipe)', () => {
+    const head = '| h1 | h2 |\n| --- | --- |\n';
+    for (const row of ['| a\\\\b | c |', '| a\\\\\\| b | c |', '| ends with \\\\ | c |', '| a \\| b | c |']) {
+      expect(normal(head + row)).toBe(head + row);
+    }
+  });
 });
