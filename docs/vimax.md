@@ -15,6 +15,15 @@ The conversation is an agent loop: the model reads the message, calls a tool, re
 and decides what comes next. Each turn is one process, which ends when the turn does. ViMax asks
 its model without streaming, so an answer arrives whole and there are no text deltas.
 
+Between turns the conversation is kept as ViMax keeps it: each request and the answer to it, without
+the tool calls in between. On its own that teaches the next model that a change is made by saying it
+is: on the 0.46.0 family tour, four models answered "Updated tour.pptx …" with no tool called and
+nothing changed. So each saved answer ends with one line saying what its turn ran, for example
+`[This turn ran: run_command ×3, load_skill ×1.]`, or `[This turn ran no tool: nothing was changed by
+it.]`. The line has tool names and counts only. A name that is not a plain identifier is written as
+"a tool", so an MCP server cannot put words there. The system prompt says once that only a tool
+changes a file, a plan or a film. A turn that was stopped keeps its own line instead.
+
 A film is one tool call of that loop. Inside it ViMax runs a fixed pipeline: a script, a
 storyboard, a first frame for each shot, a clip for each shot, and the cut. The loop does not
 decide the order of those steps.
@@ -38,12 +47,11 @@ instance serves. The system prompt says so.
   `'reasoning_effort' does not support 'none'`). The connections that refuse the Sol line with
   function tools (OpenAI, Azure and TokenRouter, and the HarnessRouter API for `gpt-6.1-sol`)
   grey those models in ViMax's menu.
-- **The models it offers** are 61 of the 68 that passed the support matrix's five scenarios on it
+- **The models it offers** are 63 of the 68 that passed the support matrix's five scenarios on it
   first. `hunyuan-4-preview` was shut down by its vendor and left the catalogue, and 0.46.0 took
-  six off: three for one recycle miss each in its matrix (`nemotron-3-super`, `claude-haiku-4.5`,
-  `claude-fable-5-1`), and three that failed the family tour (`mistral-medium-3.5` and
-  `nemotron-3.5-lightning` said a deck was saved and called no tool; `gpt-5.4-mini` stopped to ask
-  the person). That matrix ran the 67 on every connection: Vercel AI Gateway 67 pairs, OpenRouter 66, the
+  four off: three for one recycle miss each in its matrix (`nemotron-3-super`, `claude-haiku-4.5`,
+  `claude-fable-5-1`), and `gpt-5.4-mini`, which stopped to ask the person on the family tour's
+  second turn. That matrix ran the 67 on every connection: Vercel AI Gateway 67 pairs, OpenRouter 66, the
   HarnessRouter API 64, TokenRouter 46, OpenAI 9, Anthropic 12, Google AI Studio 8 and Azure 9
   (docs/support-matrix-notes.md, "0.46.0: ViMax qualification"). Any of them runs the conversation
   and the planning; the pictures and clips are the media server's choice.

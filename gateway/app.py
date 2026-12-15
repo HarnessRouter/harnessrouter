@@ -11099,7 +11099,7 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
 # (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
-# release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the six models a first try
+# release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the four models a first try
 # failed there or on its family tour are in _NOT_OFFERED. It offered the 68 models that passed all five on Vercel, in cline's order
 # (the candidates were cline's list: the measured base that speaks chat completions as this one
 # does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
@@ -11133,10 +11133,10 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
     "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
     "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
     "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
-    "mistral-large-4", "step-5", "step-5-preview", "step-3.7-flash",
-    "hunyuan-4", "hunyuan-4-flash",
+    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
     "mimo-v2.6-flash", "seed-2.1-turbo"
-]}   # 61: the first column's 68 less hunyuan-4-preview (out of the catalog since 2026-12-09) and the six the
+]}   # 63: the first column's 68 less hunyuan-4-preview (out of the catalog since 2026-12-09) and the four the
      # 0.46.0 columns and family tour took off (_NOT_OFFERED["vimax"])
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
@@ -11401,13 +11401,14 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   nemotron-3-super asked after a recycle for the first message's word, answered garbled text in two scripts
     #                    (Vercel); its re-run passed
     # and its 0.46.0 family tour (one conversation, a family a turn, each asked for one change to a deck; Vercel):
-    #   mistral-medium-3.5      answered "Added … and set the footer text … saved in tour.pptx" with no tool
-    #                           called, so nothing was saved
-    #   nemotron-3.5-lightning  the same: "Added a soft shadow … saved in tour.pptx", no tool called
     #   gpt-5.4-mini            changed the title, then stopped to ask the person which way to add the footer
-    #                           where every other family finished the change
-    "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super",
-                        "mistral-medium-3.5", "nemotron-3.5-lightning", "gpt-5.4-mini"}),
+    #                           where every other family finished the change (turn 2)
+    # mistral-medium-3.5 and nemotron-3.5-lightning answered late in that tour that a change was saved with no
+    # tool called. So did deepseek-v4-flash and kimi-k3 on the next rc, which had passed: the driver kept each
+    # earlier turn as its final sentence alone, so a model saw answers with no work behind them (fixed: each
+    # saved answer ends with the tools its turn ran). A product bug is fixed and re-measured, never a reason to
+    # drop a model, so they stay offered and the tour on the fixed rc measures them.
+    "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
