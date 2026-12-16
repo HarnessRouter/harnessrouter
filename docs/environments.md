@@ -50,6 +50,68 @@ Routes: `/v1/environments`, `…/{id}`, `…/{id}/files[/{path}]`, `…/{id}/imp
 `…/{id}/builds/{n}`, `…/{id}/versions[/{n}/activate]`, `…/{id}/harnesses`; `environment` on the
 harness object and on `POST /v1/responses`; `environment` on the session object.
 
+## Pinning a Node or Python version
+
+A task runs on the image's Node and `python3`, unless the
+environment its harness names says otherwise. A project whose tests need an older Node, or a
+particular Python minor, pins it in the environment. The two are pinned differently, because the
+build chooses the Python interpreter and does not choose Node.
+
+**Python.** Set `runtime.python` to a minor the box has. `GET /v1/environments/runtimes` lists them
+(`"python": ["3.11", "3.12", …]`); a minor that is not there falls back to the image's `python3`. The
+build makes `.venv` with that interpreter, and `.venv/bin` is first on a task's `PATH`, so `python3`
+in a task is the pinned one. The virtualenv is only made when the environment declares a `pip`
+package or has a `requirements.txt` or `pyproject.toml`; with none of those there is no `.venv` and
+the image's `python3` runs.
+
+**Node.** Declare the `node` package from npm with an exact version. It puts that Node binary in
+`node_modules/.bin`, which is first on a task's `PATH` (after `.venv/bin`), so `node` in a task is the
+pinned one. Use an exact version such as `node@20.18.0`, so the build is the same next month; the console checks
+a pin against the npm registry when you add it. `GET /v1/environments/runtimes` reports the image's
+Node major under `"node"`, which is what a task gets without a pin.
+
+Both in one environment, then a task that reports what it got:
+
+```bash
+export HARNESSROUTER_BASE_URL=http://localhost:3000/api/harness
+AUTH="Authorization: Bearer ${HARNESSROUTER_API_KEY:?}"
+
+# 1. Create it: Python 3.11 and Node 20.18.0.
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/environments" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name":"node20-py311",
+       "runtime":{"python":"3.11"},
+       "packages":{"pip":["six==1.16.0"],"npm":["node@20.18.0"]}}'
+# → {"id":"henv_…", "mount":"/env/node20-py311", "status":"empty", …}
+
+# 2. Build it, and wait until the build's status is "ready".
+curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/environments/$ENV_ID/build" -H "$AUTH"
+curl -sS "$HARNESSROUTER_BASE_URL/v1/environments/$ENV_ID/builds/1" -H "$AUTH"
+
+# 3. Run a task on it and ask for the versions.
+curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"input":"Run `node --version` and `python3 --version` and reply with their output.",
+       "metadata":{"harness_id":"<your harness>","environment":"'"$ENV_ID"'"},
+       "stream":false}'
+```
+
+To use the environment for every task of a harness, name it in the harness's **Project environment**
+setting instead of in `metadata.environment`. The `pip` package in step 1 is only there so that the
+build makes the virtualenv; a project with its own `requirements.txt` needs nothing extra.
+
+**Checking what a build pinned.** The build's `packages` lists `node` with the version it installed
+(`npm`, `node`, `20.18.0`) and `runtime.python` the interpreter the virtualenv was made with (for
+example `3.11.18`). `runtime.node` in the same record is the Node the build itself ran on, the
+image's, whatever you pinned; read the pin from `packages`, or from `node --version` in a task.
+
+Things to know:
+
+- The pinned `node` only changes what a task's `node` resolves to through `PATH`. A command that
+  starts Node by an absolute path (`/usr/bin/node`) still runs the image's.
+- The `node` package downloads the binary at build time, so the build needs the network, as every
+  npm install does. A task never needs it.
+- Python has no equivalent of the npm route here: the build can use only the minors
+  `/v1/environments/runtimes` lists. A minor the image does not have is not available.
+
 ## Self-hosted implementation (this repository)
 
 - **Record**: the gateway (`gateway/app.py`, "Environments" section): an `Environment` vertex
