@@ -50,6 +50,7 @@ the [protocol README](../../README.md).
 | `POST` | `/v1/harnesses/{id}/realtime/sessions` | Full, optional (`voiceCalls`) | [Tasks](tasks.md#8-voice-calls) |
 | `POST` | `/v1/harnesses` | Full | [Harnesses](harnesses.md) |
 | `PUT` | `/v1/harnesses/{id}` | Full | [Harnesses](harnesses.md) |
+| `PATCH` | `/v1/harnesses/{id}` | Full, optional (`harness_patch`) | [Harnesses](harnesses.md#52-update) |
 | `DELETE` | `/v1/harnesses/{id}` | Full | [Harnesses](harnesses.md) |
 | `GET` | `/v1/harnesses/{id}/skills/{name}/files` | Full | [Harnesses](harnesses.md) |
 | `GET` | `/v1/harnesses/{id}/plugins/{name}/files` | Full, `plugins` | [Plugins](plugins.md) |
