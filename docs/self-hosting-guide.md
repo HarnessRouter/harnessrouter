@@ -8,6 +8,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 - [Restarts, upgrades, and backups](#restarts-upgrades-and-backups)
 - [What a delete removes, and when](#what-a-delete-removes-and-when)
 - [What an agent can read](#what-an-agent-can-read)
+- [What a task's sandbox includes](#what-a-tasks-sandbox-includes)
 - [Starter kits](#starter-kits)
 - [Plugins](#plugins)
 - [Memories](#memories)
@@ -633,6 +634,59 @@ Some things can't be hidden from it:
 - **An MCP server's address, and a plugin package's own files, are stored as you wrote them.** Keep tokens out of the url where the server allows it, and out of a package's files. Use the server's token field instead, which is encrypted at rest.
 
 Every release is checked for this: a planted value in each kind of credential, one task per base, and the release fails if one reaches a session or a response.
+
+## What a task's sandbox includes
+
+A task runs inside the HarnessRouter container, as its session's own operating-system user, in that session's
+workspace under `/data/workspaces`. It is not a separate container or virtual machine per task (see
+[Architecture](#architecture)), so the machine a task sees is the container's. Everything below was read from the
+image and checked from inside a running instance (0.46.0-rc.10, `linux/amd64`).
+
+**Software.** The image is Debian 13, built for `linux/amd64` and `linux/arm64`.
+
+| | |
+|---|---|
+| Languages | Python 3.12 with `pip`, Node.js 22 with `npm` |
+| Tools | `git`, `curl`, `bash`, `tmux`, `ffmpeg` and `ffprobe` (with the DejaVu and Noto CJK fonts), and LibreOffice Writer, Calc and Impress, run headless |
+| Not included | a web browser, Bun, Deno, Go, Java, a C compiler, `make`, `jq` |
+
+To add what is missing, give the harness an [environment](#environments): Python, Node and system packages, and a
+`setup.sh`, built once and read by its tasks. A browser comes from the Browser plugin ([Plugins](#plugins)) or your own
+through `HR_BROWSER_CDP_URL`. The agent CLIs themselves are installed onto the volume on the first start, and
+`HR_BACKENDS` chooses which.
+
+**CPU, memory and disk.** HarnessRouter sets no CPU or memory limit of its own. Every task shares what the container
+is given, and a container gets the whole machine unless `docker run` limits it (`--cpus`, `--memory`). Disk is the
+`/data` volume's. Tasks run one per CPU core at once (at least two), and the rest wait their turn; set
+`HARNESS_GLOBAL_CONCURRENCY` to change the number. A process may hold 1,024 open files.
+
+**Time.**
+- **A task's own limit:** a task stops after 2 hours unless the request or the harness sets `timeout_seconds`
+  (`HARNESS_DEFAULT_TIMEOUT_S`, default `7200`). No task runs past 6 hours (`MAX_TURN_SECONDS`, default `21600`).
+- **A silent model call:** a call that sends nothing for 10 minutes ends as the provider not answering
+  (`HR_RELAY_UPSTREAM_TIMEOUT_S`, default `600`).
+- **A synchronous request:** one with `"stream": false` is held for at most about an hour (3,700 s) by the console,
+  which is the only published port. A task that may run longer uses `"background": true`
+  ([Run a task](#run-a-task)).
+- **An idle workspace:** removed after 72 idle hours, and restored from its checkpoint when the session is used again
+  (`HR_WORKSPACE_TTL_HOURS`).
+
+**Network.** A task can reach the internet; outbound connections are not restricted. It cannot read the instance's
+secrets or another session's files ([What an agent can read](#what-an-agent-can-read)).
+
+**Files.**
+- **An upload** is at most 25 MiB (`HARNESS_UPLOAD_MAX_BYTES`).
+- **A task's answer** carries up to 25 of the files it made (`HARNESS_RESP_MAX_FILES`), each at most 64 MiB
+  (`HARNESS_RESP_MAX_FILE_BYTES`). A larger file stays in the workspace, and the answer names it.
+
+**Check your own instance.** Your settings and your machine decide the numbers above. A task given this prompt
+reports them:
+
+```text
+Run these commands and reply with their output only:
+python3 --version; node --version; ffmpeg -version | head -1; nproc; free -m; df -h /data;
+curl -s -o /dev/null -w "%{http_code}\n" https://example.com
+```
 
 ## Starter kits
 
@@ -1418,8 +1472,8 @@ authenticate with the key alone: your backend does not need to log in with a pas
 a Console session cookie. Your application's own user authentication and authorization remain
 your responsibility.
 
-**Long tasks.** A request with `"stream": false` holds its connection until the task ends, for up
-to the task's `timeout_seconds` (an hour by default); the console's own proxy allows the same.
+**Long tasks.** A request with `"stream": false` holds its connection until the task ends, for at
+most about an hour (3,700 s, the console proxy's limit), while a task's own limit is two hours by default.
 A task you would rather not hold a connection for takes `"background": true`: the response comes
 back at once with the task's id and `status: in_progress`, and `GET /v1/responses/{id}` reports
 it until it ends. Attached files land in the task's working directory under the name you give;
