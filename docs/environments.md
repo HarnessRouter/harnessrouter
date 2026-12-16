@@ -57,10 +57,12 @@ environment its harness names says otherwise. A project whose tests need an olde
 particular Python minor, pins it in the environment. The two are pinned differently, because the
 build chooses the Python interpreter and does not choose Node.
 
-**Python.** Set `runtime.python` to a minor the box has. `GET /v1/environments/runtimes` lists them
-(`"python": ["3.11", "3.12", …]`); a minor that is not there falls back to the image's `python3`. The
-build makes `.venv` with that interpreter, and `.venv/bin` is first on a task's `PATH`, so `python3`
-in a task is the pinned one. The virtualenv is only made when the environment declares a `pip`
+**Python.** Set `runtime.python` to a minor the box has. `GET /v1/environments/runtimes` lists them;
+on the image that is `"python": ["3.12", "3.13"]`, where 3.12 is the `python3` a task gets by default,
+so `"3.13"` is a real pin and `"3.12"` is not a change. A minor the box does not have is not an
+error: the build quietly falls back to the image's `python3`, so check `runtime.python` in the build
+record (below) for what was really used. The build makes `.venv` with the interpreter it found, and
+`.venv/bin` is first on a task's `PATH`, so `python3` in a task is the pinned one. The virtualenv is only made when the environment declares a `pip`
 package or has a `requirements.txt` or `pyproject.toml`; with none of those there is no `.venv` and
 the image's `python3` runs.
 
@@ -76,12 +78,12 @@ Both in one environment, then a task that reports what it got:
 export HARNESSROUTER_BASE_URL=http://localhost:3000/api/harness
 AUTH="Authorization: Bearer ${HARNESSROUTER_API_KEY:?}"
 
-# 1. Create it: Python 3.11 and Node 20.18.0.
-curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/environments" -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"name":"node20-py311",
-       "runtime":{"python":"3.11"},
-       "packages":{"pip":["six==1.16.0"],"npm":["node@20.18.0"]}}'
-# → {"id":"henv_…", "mount":"/env/node20-py311", "status":"empty", …}
+# 1. Create it: Python 3.13 and Node 20.18.0, and keep its id.
+ENV_ID=$(curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/environments" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name":"node20-py313",
+       "runtime":{"python":"3.13"},
+       "packages":{"pip":["six==1.16.0"],"npm":["node@20.18.0"]}}' | jq -r .id)
+# the answer is {"id":"henv_…", "mount":"/env/node20-py313", "status":"empty", …}
 
 # 2. Build it, and wait until the build's status is "ready".
 curl -sS -X POST "$HARNESSROUTER_BASE_URL/v1/environments/$ENV_ID/build" -H "$AUTH"
@@ -94,13 +96,13 @@ curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" -H "$AUTH" -H "Content-Type: app
        "stream":false}'
 ```
 
-To use the environment for every task of a harness, name it in the harness's **Project environment**
-setting instead of in `metadata.environment`. The `pip` package in step 1 is only there so that the
+To use the environment for every task of a harness, set the harness's `environment` to its id
+(`PUT /v1/harnesses/{id}` with `{"environment": "<henv_…>"}`) instead of passing `metadata.environment`. The `pip` package in step 1 is only there so that the
 build makes the virtualenv; a project with its own `requirements.txt` needs nothing extra.
 
 **Checking what a build pinned.** The build's `packages` lists `node` with the version it installed
 (`npm`, `node`, `20.18.0`) and `runtime.python` the interpreter the virtualenv was made with (for
-example `3.11.18`). `runtime.node` in the same record is the Node the build itself ran on, the
+example `3.13.5`; the patch number is whatever the image has). `runtime.node` in the same record is the Node the build itself ran on, the
 image's, whatever you pinned; read the pin from `packages`, or from `node --version` in a task.
 
 Things to know:
@@ -110,7 +112,8 @@ Things to know:
 - The `node` package downloads the binary at build time, so the build needs the network, as every
   npm install does. A task never needs it.
 - Python has no equivalent of the npm route here: the build can use only the minors
-  `/v1/environments/runtimes` lists. A minor the image does not have is not available.
+  `/v1/environments/runtimes` lists (3.12 and 3.13 on the image). A minor the image does not have is
+  not available, and asking for it falls back to `python3` without an error.
 
 ## Self-hosted implementation (this repository)
 
