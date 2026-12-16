@@ -90,6 +90,8 @@ jest.mock('@/lib/workspace', () => ({
   useWorkspace: () => ({ known: true, defaultId: 'default', current: { id: 'default', name: 'Default Workspace', description: '', site: '' },
     workspaces: [{ id: 'default', name: 'Default Workspace', description: '', site: '' }], setCurrent: () => {} }),
 }));
+t: () => {} }),
+}));
 
 import SetupPage from './page';
 
