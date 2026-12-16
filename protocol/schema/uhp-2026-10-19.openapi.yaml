@@ -158,10 +158,71 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Harness' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`harness_mismatch`: the update attempted to change the base.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
         '412':
           description: |
             `precondition_failed`: the harness changed since the read whose `ETag` the `If-Match`
             names. Nothing was written; read it again and redo the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    patch:
+      tags: [Harnesses]
+      operationId: patchHarness
+      summary: Partially update a harness configuration
+      description: |
+        Requires `harness_patch: true` in `GET /v1/uhp`. Applies RFC 7396 to the harness returned
+        by GET. Objects merge recursively, arrays replace whole, and null clears optional members.
+        Scope and the precondition are checked before the request body.
+      parameters:
+        - name: If-Match
+          in: header
+          description: |
+            The ETag from a read, a comma-separated list of ETags, or `*`. Servers that return
+            ETags honour this precondition. Clients should send it when replacing an array.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/HarnessMergePatch' }
+          application/json:
+            schema: { $ref: '#/components/schemas/HarnessMergePatch' }
+      responses:
+        '200':
+          description: The updated harness. An empty patch returns the current harness and ETag without a write.
+          headers:
+            ETag: { $ref: '#/components/headers/HarnessVersion' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Harness' }
+        '400':
+          description: |
+            `invalid_input`: the body is not a JSON object in a supported media type, names a
+            read-only member, or removes a required member.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '405':
+          description: The server may return this status when it does not advertise `harness_patch`.
+        '409':
+          description: '`harness_mismatch`: the patch changes or removes the base.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '412':
+          description: '`precondition_failed`: no supplied ETag matches the current harness. Nothing was written.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '422':
+          description: The merged configuration failed the same validation as a replacement.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorEnvelope' }
@@ -1866,6 +1927,9 @@ components:
         files_output: { type: boolean }
         session_listing: { type: boolean }
         harness_management: { type: boolean }
+        harness_patch:
+          type: boolean
+          description: Supports JSON Merge Patch at `PATCH /v1/harnesses/{id}` (Harnesses §5.2).
         harness_retirement:
           type: boolean
           description: |
@@ -2252,6 +2316,29 @@ components:
             One of the harness model's `voices` (its `default_model`, else its base's default), any case;
             empty for the model's default. Any other, or one on a harness whose model does not speak, is
             `422 voice_unavailable` (Harnesses §5.1).
+      additionalProperties: true
+
+    HarnessMergePatch:
+      type: object
+      description: |
+        Only supplied members are edited. An empty object makes no changes. A supplied base
+        must equal the current base. The server can also declare extension members read-only.
+      propertyNames:
+        not: { enum: [id, object, createdAt] }
+      properties:
+        name: { type: string }
+        base: { type: string }
+        baseLabel: { type: [string, 'null'] }
+        defaultModel: { type: [string, 'null'] }
+        systemPrompt: { type: [string, 'null'] }
+        mcpServers: { type: [array, 'null'], items: { $ref: '#/components/schemas/McpServer' } }
+        skills: { type: [array, 'null'], items: { $ref: '#/components/schemas/Skill' } }
+        plugins: { type: [array, 'null'], items: { $ref: '#/components/schemas/PluginWrite' } }
+        disabledTools: { type: [array, 'null'], items: { type: string } }
+        maxStep: { type: [integer, 'null'] }
+        timeoutSeconds: { type: [integer, 'null'] }
+        voice: { type: [string, 'null'] }
+        environment: { type: [string, 'null'] }
       additionalProperties: true
 
     ModelCatalog:

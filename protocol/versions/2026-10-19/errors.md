@@ -69,7 +69,7 @@ Rules:
 | `plugin_not_found` | 404 | The harness has no plugin of that name. |
 | `file_not_found` | 404 | No such file in the caller's scope. |
 | `session_expired` | 404 | The session existed but is past its retention. |
-| `harness_mismatch` | 409 | The task named a different harness than the session it continues. |
+| `harness_mismatch` | 409 | The task named a different harness than the session it continues, or a harness update tried to change its base ([Harnesses §5.2](harnesses.md#52-update)). |
 | `session_busy` | 409 | A task is already running in this session. |
 | `branch_unavailable` | 409 | The response named for a branch can't be one: it is still running, its checkpoint position was never recorded, or its commit is no longer in its session's history ([Sessions §1.1](sessions.md#11-branching-from-an-earlier-response), capability `session_branching`). No session is created. |
 | `harness_busy` | 409 | A harness that retires its sessions with it has a task in progress; it is not retired mid-task ([Harnesses §5.3](harnesses.md#53-delete)). |

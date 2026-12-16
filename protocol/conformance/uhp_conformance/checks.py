@@ -797,6 +797,11 @@ def f01(ctx):
                                                            "base": base})
         assert upd.status == 200, f"update returned HTTP {upd.status}"
         assert (upd.json or {}).get("base") == base, "update changed the harness base, which is immutable"
+        mismatch = ctx.client.put(f"/v1/harnesses/{hid}", body={"name": "uhp-conformance-renamed",
+                                                                "base": base + "-different"})
+        assert mismatch.status == 409 and _error_code(mismatch) == "harness_mismatch", (
+            f"changing base on PUT returned HTTP {mismatch.status} {_error_code(mismatch)!r}, "
+            "expected 409 harness_mismatch")
     finally:
         gone = ctx.client.delete(f"/v1/harnesses/{hid}")
         assert gone.status in (200, 204), f"delete returned HTTP {gone.status}"
@@ -1431,6 +1436,84 @@ def f10(ctx):
         for h in {m for m in made if m}:
             ctx.client.delete(f"/v1/harnesses/{h}")
     return f"{hid} returned for both attempts, a changed request refused with 409, made again after its delete"
+
+
+@check("F-11", "A harness merge patch preserves unnamed members and honours update preconditions", "full",
+       f"{SPEC}/harnesses.md#52-update")
+def f11(ctx):
+    caps = (ctx.state.get("discovery") or {}).get("capabilities") or {}
+    if not caps.get("harness_patch"):
+        raise Skip("this server does not report the harness_patch capability")
+
+    created = ctx.client.post("/v1/harnesses", body={
+        "name": f"uhp-conformance-patch-{uuid.uuid4().hex[:6]}", "base": _supported_base(ctx),
+        "system_prompt": "Original prompt", "max_step": 17, "disabled_tools": ["shell", "web_search"],
+    })
+    assert created.status == 200, f"create returned HTTP {created.status}: {created.body[:200]!r}"
+    hid = (created.json or {}).get("id")
+    assert hid, "create did not return an id"
+    path = f"/v1/harnesses/{hid}"
+
+    def send_patch(body, tag=""):
+        headers = {"If-Match": tag} if tag else {}
+        return ctx.client.request("PATCH", path, raw=json.dumps(body).encode(), headers=headers,
+                                  content_type="application/merge-patch+json")
+
+    def read_harness():
+        response = ctx.client.get(path)
+        assert response.status == 200, f"read returned HTTP {response.status}"
+        ctx.validate(response.json, "Harness")
+        return response
+
+    try:
+        before = read_harness()
+        assert before.json.get("systemPrompt") == "Original prompt", "create did not store the initial system prompt"
+        assert before.json.get("maxStep") == 17, "create did not store the initial step budget"
+        assert before.json.get("disabledTools") == ["shell", "web_search"], "create did not store both disabled tools"
+        tag = before.header("etag")
+        updated = send_patch({"systemPrompt": "Edited prompt"}, tag)
+        assert updated.status == 200, f"PATCH returned HTTP {updated.status}: {updated.body[:200]!r}"
+        assert updated.json == {**before.json, "systemPrompt": "Edited prompt"}
+        saved = read_harness()
+        assert saved.json == updated.json, "the partial edit was not stored"
+        if tag:
+            assert updated.header("etag") and updated.header("etag") != tag, "the edit did not change the ETag"
+            assert saved.header("etag") == updated.header("etag")
+            stale = send_patch({"base": None}, tag)
+            assert stale.status == 412 and _error_code(stale) == "precondition_failed"
+            after_stale = read_harness()
+            assert after_stale.json == updated.json and after_stale.header("etag") == updated.header("etag")
+
+        replaced = send_patch({"disabledTools": ["web_search"], "maxStep": None}, updated.header("etag"))
+        assert replaced.status == 200, f"PATCH returned HTTP {replaced.status}: {replaced.body[:200]!r}"
+        current = read_harness()
+        assert current.json == replaced.json
+        assert current.json.get("disabledTools") == ["web_search"], "an array patch must replace the whole array"
+        assert current.json.get("maxStep") is None, "null did not clear the optional override"
+
+        for body, status, code, param in [
+            ({"id": hid}, 400, "invalid_input", "id"),
+            ({"object": "harness"}, 400, "invalid_input", "object"),
+            ({"createdAt": before.json.get("createdAt")}, 400, "invalid_input", "createdAt"),
+            ({"name": None}, 400, "invalid_input", "name"),
+            ([], 400, "invalid_input", "body"),
+            ({"base": None}, 409, "harness_mismatch", "base"),
+            ({"base": before.json["base"] + "-different"}, 409, "harness_mismatch", "base"),
+        ]:
+            refused = send_patch(body)
+            assert refused.status == status and _error_code(refused) == code, (
+                f"PATCH {body!r} returned HTTP {refused.status} {_error_code(refused)!r}, expected {status} {code}")
+            named = (refused.json or {}).get("error", {}).get("param")
+            assert named and (param == "body" or named == param), f"PATCH {body!r} named {named!r}"
+
+        empty = send_patch({}, current.header("etag"))
+        assert empty.status == 200 and empty.json == current.json, "an empty patch must return the current harness"
+        assert empty.header("etag") == current.header("etag"), "an empty patch changed the ETag"
+        after = read_harness()
+        assert after.json == current.json and after.header("etag") == current.header("etag")
+    finally:
+        ctx.client.delete(path)
+    return f"partial edit, replacement, refusals and empty patch checked on {hid}"
 
 
 @check("F-02", "Creating a harness with an unsupported base is refused", "full",
