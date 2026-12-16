@@ -96,9 +96,7 @@ curl -sS "$HARNESSROUTER_BASE_URL/v1/responses" -H "$AUTH" -H "Content-Type: app
        "stream":false}'
 ```
 
-To use the environment for every task of a harness, set the harness's `environment` to its id
-(`PUT /v1/harnesses/{id}` with `{"environment": "<henv_…>"}`) instead of passing `metadata.environment`. The `pip` package in step 1 is only there so that the
-build makes the virtualenv; a project with its own `requirements.txt` needs nothing extra.
+To use the environment for every task of a harness, set it in the harness's settings in the console, or pass `metadata.environment` on each request as in step 3. To do it through the API, read the harness, add `environment` to the object, and `PUT` the whole object back. Do not `PUT` only `{"environment": "<henv_…>"}`: `PUT /v1/harnesses/{id}` replaces the whole harness, so every setting the body leaves out (instructions, model, tools and so on) is cleared. The `pip` package in step 1 is only there so that the build makes the virtualenv; a project with its own `requirements.txt` needs nothing extra.
 
 **Checking what a build pinned.** The build's `packages` lists `node` with the version it installed
 (`npm`, `node`, `20.18.0`) and `runtime.python` the interpreter the virtualenv was made with (for
