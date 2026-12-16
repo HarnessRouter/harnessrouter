@@ -43,6 +43,16 @@ Additive. A client that knows only §3.2 reads a form's `kind`, `prompt` and the
 turn's last message, and can answer it with a plain string. `answer: null`, an array answer and
 `answers` were refused before. Accepting them widens what a server takes, which a version allows.
 
+## 2026-10-19, addition: harness merge patches (UEP #921)
+
+- Servers that advertise `harness_patch` accept `PATCH /v1/harnesses/{id}` with a JSON Merge
+  Patch. Clients can change individual settings, remove optional values, and use the existing
+  `ETag` and `If-Match` preconditions. An empty patch returns the current harness without writing
+  it. See [Harnesses §5.2](versions/2026-10-19/harnesses.md#52-update).
+- Harnesses §5.2 now specifies `409 harness_mismatch` for a base change on PUT as well as on
+  PATCH. Existing gateway clients already receive this error on PUT. Servers that previously
+  returned another status or code for a base change face a stricter conformance requirement.
+
 ## Conformance suite 2026.10.19.post13 (2026-12-06)
 
 P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require

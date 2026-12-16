@@ -57,6 +57,7 @@ credentials. The document MUST NOT contain anything principal-specific.
     "files_output": true,
     "session_listing": true,
     "harness_management": true,
+    "harness_patch": true,
     "harness_retirement": false,
     "input_history": false,
     "input_requests": true,
