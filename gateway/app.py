@@ -29582,7 +29582,7 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
         await _memories_ensure(org, hid, await _vertex_get(hid) or v)
     saved = await _vertex_get(hid) or {"id": hid}
     _harness_etag(response, saved)
-    return _harness_out(saved, await memory_plane.grant_counts(org))
+    return {**_harness_out(saved, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, saved)}
 
 
 @app.delete("/v1/harnesses/{hid}")
