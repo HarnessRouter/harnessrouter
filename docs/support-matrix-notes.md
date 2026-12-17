@@ -785,7 +785,16 @@ Vercel charges Mistral's list price. OpenRouter listed half of it on the day, an
 - `google/gemini-live-1` and `google/gemini-live-duplex-1` (realtime voice), `google/lyria-4` (music), `meta/muse-image-2.0` and `meta/muse-video-2.0` (media): not chat models.
 - `typesafe-ai/jev-1.16.0` and `google/gemini-decision-2`: evaluation models.
 
-**Not yet measured.** No live turn has run on them yet.
+**Measured on 2026-12-17,** on a test instance running 0.45.4-rc.1. Each turn asked for a hash the model could only get by running a command in its shell. A pass needed the right hash, a tool call and the model asked for, read back from the turn's own record.
+
+| Model | Route | Hermes | Pi | OpenCode | Served as |
+|---|---|---|---|---|---|
+| mistral-5-flash | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `mistralai/mistral-5-flash` |
+| mistral-5-flash | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `mistral/mistral-5-flash` |
+| mistral-5-nano | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `mistralai/mistral-5-nano` |
+| mistral-5-nano | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `mistral/mistral-5-nano` |
+
+Each pair of turns is a first turn and a follow-up in the same conversation. The other 25 bases, image input and reasoning levels have not been measured.
 
 ## Models added 2026-12-15
 

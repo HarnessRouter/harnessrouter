@@ -10635,9 +10635,11 @@ _MODEL_CATALOG: dict[str, dict] = {
     #     price; OpenRouter lists half of it that day, and no page of Mistral's names a promotion, so the list price
     #     is Mistral's own. Both always reason: OpenRouter's list gives the efforts low, high and max and calls
     #     reasoning mandatory. TokenRouter's and LLMTR's lists carry neither.
-    # NOT YET MEASURED. They are offered beside mistral-large-4, just before it, newest first in the Mistral family, on
-    # the 28 bases that offer it. No default changed; _VISION_CAPABLE, _TEXT_ONLY_INPUT and runner/reasoning.py wait for
-    # a measurement (an unmeasured model is sent no level). Also read and not added: juice/juice-1 (no tool calling);
+    # They are offered beside mistral-large-4, just before it, newest first in the Mistral family, on the 28 bases that
+    # offer it. Measured 2026-12-17 on hermes, pi and opencode through openrouter and vercel (24 of 24 turns: a tool call
+    # each, served as asked; docs/support-matrix-notes.md); the other 25 bases are not measured. No default changed;
+    # _VISION_CAPABLE, _TEXT_ONLY_INPUT and runner/reasoning.py wait for a measurement of their own (an unmeasured model
+    # is sent no level). Also read and not added: juice/juice-1 (no tool calling);
     # scaledown/toolcall-fast:free, a free model on OpenRouter only; google/gemini-live-1 and gemini-live-duplex-1
     # (realtime voice), google/lyria-4 (music), meta/muse-image-2.0 and meta/muse-video-2.0 (media), none of them chat
     # models; and typesafe-ai/jev-1.16.0 and google/gemini-decision-2, evaluation models.
