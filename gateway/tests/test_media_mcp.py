@@ -840,7 +840,9 @@ def test_video_discovery_lists_models_and_parameter_specific_refusals(client, ha
     assert video["checked_parameters"] == {"seconds": 1, "aspect": "9:16"}
     assert not video["available"]
     models = {m["model"]: m for m in video["models"]}
-    assert set(models) == {"kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3"}
+    assert set(models) == {"kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3",
+                           "alibaba/wan-v3.0-video", "klingai/kling-v3.0-i2v", "google/veo-3.1-fast-generate-001",
+                           "spacexai/grok-imagine-video-1.5"}
     for name in ("kling-v3", "kling-v2-6"):
         row = models[name]
         assert not row["available"] and "refuses a 1 s render" in row["reason"]
@@ -1785,10 +1787,12 @@ def test_the_model_that_rejects_an_input_image_is_not_in_the_image_chain():
 
     Both seedance entries are checked, not just the top one: the Vercel model that now leads
     text_to_video is text-only too, so the rule has two subjects rather than one. Its image-to-video
-    entry is a separate one (last in the chain), which takes the picture as a link.
+    entry is a separate one, which takes the picture as a link.
     """
     assert [c["model"] for c in media_plane.capability("image_to_video")["candidates"]] == [
-        "kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3"]
+        "kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3",
+        "alibaba/wan-v3.0-video", "klingai/kling-v3.0-i2v",
+        "google/veo-3.1-fast-generate-001", "spacexai/grok-imagine-video-1.5"]
     t2v = media_plane.capability("text_to_video")["candidates"]
     textonly = [c for c in t2v if c["model"] in ("dreamina-seedance-2-5-hc",
                                                  "bytedance/seedance-2.5")]

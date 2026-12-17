@@ -52,6 +52,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -247,6 +248,17 @@ def scope_of(progress) -> dict:
     return out
 
 
+def no_clip_model(row: dict) -> str:
+    """Why no model can make a clip, from the media server's own answer: one sentence for each reason."""
+    said = [str(m.get("reason") or "") for m in row.get("models") or [] if isinstance(m, dict)]
+    said = [s for s in said if s] or [str(row.get("reason") or "")]
+    unconnected = [s for s in said if "nobody has connected" in s]
+    if unconnected and len(unconnected) == len(said):
+        return "No provider that makes video is connected. "
+    said = list(dict.fromkeys(s.rstrip(".") for s in said if s and s not in unconnected))
+    return f"What each one that is connected answered: {'; '.join(said[:4])}. " if said else ""
+
+
 def clip_seconds(limits: dict, wanted: float = CLIP_SECONDS) -> float:
     """The length to ask for, from what the model that would run says it renders: the shortest it
     offers that is at least `wanted`, else its longest; inside its range when it gives one."""
@@ -310,6 +322,7 @@ class Film:
         self.sound = sound_wanted()     # whether the film's clips are to have sound (VIMAX_SOUND)
         self._said: set[str] = set()
         self._caps: dict[tuple, dict] = {}
+        self._clip_model_checked = False    # whether a model for the clips was looked for, before the first picture
         self._checked = False
         self._checked_scene = None      # the scene the budget was last held against (None: a film of one)
         self._check_lock: asyncio.Lock | None = None
@@ -479,12 +492,39 @@ class Film:
                 raise RuntimeError(f"The media server could not make {what}: {row.get('error') or 'the render failed'}")
         raise RuntimeError(f"{what.capitalize()} was not ready after {int(limit)} s (job {jid}); it may still land.")
 
+    async def _has_a_clip_model(self) -> None:
+        """Before a turn's first picture: whether any model here can make a clip from one. A film is its
+        clips, and one that had none to make them paid for every picture first and then stopped at the
+        first clip (measured 2026-12-17: 11 pictures, then "No model is available for image_to_video").
+        A server that says nothing of it, or cannot be asked now, is taken to have one."""
+        if self._check_lock is None:
+            self._check_lock = asyncio.Lock()
+        async with self._check_lock:
+            if self.stopped:
+                raise MediaStopped(f"Not sent. {self.stopped}")
+            if self._clip_model_checked:
+                return
+            try:
+                _caps, row, _secs, audio = await self._clip_offer("image_to_video")
+            except MediaStopped:
+                raise
+            except Exception:  # noqa: BLE001 — the picture is asked for, and says what is wrong if it is
+                self._clip_model_checked = True
+                return
+            self._clip_model_checked = True
+            if row.get("available") is False:
+                why = no_clip_model(row)
+                self.stopped = (f"The film was not started: no model here can make a clip from a picture"
+                                f"{' with sound' if audio else ''}. {why}Nothing was generated and nothing was charged.")
+                raise MediaStopped(self.stopped)
+
     # ── a still ──
     async def image(self, prompt: str, reference_image_paths: list | None = None, size: str | None = None) -> bytes:
         refs = [str(p) for p in (reference_image_paths or []) if p]
         if len(refs) > MAX_REFERENCES:
             raise RuntimeError(f"ViMax chose {len(refs)} reference pictures for this still and the media server "
                                f"takes {MAX_REFERENCES}. It was not made with fewer.")
+        await self._has_a_clip_model()
         args: dict = {"prompt": str(prompt or "")}
         if size and _SIZE_RE.fullmatch(str(size)):
             args["size"] = str(size)
@@ -768,6 +808,67 @@ def _video_wait() -> float:
         return VIDEO_WAIT_S
 
 
+# ── the clips of a film, in one size ─────────────────────────────────────────────────────────
+# The models of a film do not give one size: asked for 16:9 from one picture, Kling gave 1268x724, Wan
+# 1270x724, Veo 1280x720 and Grok 720x416 (measured 2026-12-17). ViMax joins its clips with moviepy's
+# "chain", which hands each frame on as it is to one encoder set to one size, so a film cut from two
+# models came out as noise from the first clip of the other size. Every clip is brought to the film's
+# size before they are joined.
+_CROP_WITHIN = 0.06         # a shape this close to the film's is cropped to it; a farther one is put on black
+
+
+def film_size(sizes: list[tuple[int, int]]) -> tuple[int, int]:
+    """The size most of the clips have, the larger one where as many have each, in even numbers (H.264)."""
+    seen: dict[tuple[int, int], int] = {}
+    for w, h in sizes:
+        seen[(int(w), int(h))] = seen.get((int(w), int(h)), 0) + 1
+    w, h = max(seen, key=lambda s: (seen[s], s[0] * s[1]))
+    return max(2, w - w % 2), max(2, h - h % 2)
+
+
+def to_size(clip, w: int, h: int):
+    """A moviepy clip at exactly w x h: never stretched."""
+    cw, ch = (int(v) for v in clip.size)
+    if (cw, ch) == (w, h):
+        return clip
+    near = abs((cw / ch) / (w / h) - 1) <= _CROP_WITHIN
+    k = (max if near else min)(w / cw, h / ch)
+    grow = math.ceil if near else math.floor
+    nw, nh = max(1, grow(round(cw * k, 3))), max(1, grow(round(ch * k, 3)))
+    out = clip.resized(new_size=(nw, nh))
+    if near:
+        x, y = (nw - w) // 2, (nh - h) // 2
+        return out if (nw, nh) == (w, h) else out.cropped(x1=x, y1=y, width=w, height=h)
+    return out.with_background_color(size=(w, h), color=(0, 0, 0), pos="center")
+
+
+def in_one_size(concatenate):
+    """moviepy's concatenate_videoclips, given clips of one size."""
+    def joined(clips, *args, **kwargs):
+        clips = list(clips)
+        if len({tuple(c.size) for c in clips}) > 1:
+            w, h = film_size([tuple(c.size) for c in clips])
+            clips = [to_size(c, w, h) for c in clips]
+        return concatenate(clips, *args, **kwargs)
+    joined.one_size = True
+    return joined
+
+
+# where ViMax joins clips: a scene from its shots, and a film from its scenes
+JOINS = ("pipelines.script2video_pipeline", "utils.video")
+
+
+def join_in_one_size() -> None:
+    import importlib
+    for name in JOINS:
+        module = importlib.import_module(name)
+        known = getattr(module, "concatenate_videoclips", None)
+        if not callable(known):
+            raise RuntimeError(f"ViMax's {name} has no concatenate_videoclips: this driver was written for another version")
+        if not getattr(known, "one_size", False):
+            module.concatenate_videoclips = in_one_size(known)
+
+
 def connect(adapters, film: Film, image_output, video_output) -> None:
     """Replace the two functions ViMax's render tool builds its generators from with ones that return
     these. `image_output` and `video_output` are ViMax's own result classes."""
@@ -790,3 +891,8 @@ def connect(adapters, film: Film, image_output, video_output) -> None:
         if not callable(getattr(adapters, name, None)):
             raise RuntimeError(f"ViMax's adapter module has no {name}: this driver was written for another version")
         setattr(adapters, name, lambda made=made: made())
+    # Put in place when a render builds its clip generator, and not on every turn: it loads moviepy.
+    def video_generator():
+        join_in_one_size()
+        return VideoGenerator()
+    adapters._build_video_generator = video_generator

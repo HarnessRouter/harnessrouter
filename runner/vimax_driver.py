@@ -342,6 +342,13 @@ def check(src: str = "") -> str:
         stages = pipeline.read_text(encoding="utf-8")
     except OSError:
         stages = ""
+    joins = []
+    for name in vimax_media.JOINS:
+        try:
+            joins.append("concatenate_videoclips(" in pathlib.Path(
+                agent_runtime.__file__).resolve().parents[1].joinpath(*name.split(".")).with_suffix(".py").read_text(encoding="utf-8"))
+        except OSError:
+            joins.append(False)
     try:
         image_output, video_output = media_classes()
         outputs = (callable(getattr(image_output, "save_b64", None)) and callable(getattr(video_output, "save_bytes", None)))
@@ -359,6 +366,8 @@ def check(src: str = "") -> str:
             ("ImageOutput.save_b64 and VideoOutput.save_bytes", outputs),
             ("the render pipeline's video_clips_start and video_clip_exists stages",
              '"video_clips_start"' in stages and '"video_clip_exists"' in stages),
+            # what vimax_media.join_in_one_size puts its own join in place of
+            ("the two places clips are joined (moviepy's concatenate_videoclips)", all(joins)),
             # what vimax_media.scope_of reads a call's scene and kind from
             ("the render pipeline's scoped progress (_scoped_progress, with a transition video's artifact)",
              "def _scoped_progress(progress, **scope):" in stages and "payload = dict(scope)" in stages

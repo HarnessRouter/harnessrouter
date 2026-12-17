@@ -17,9 +17,27 @@ Where they differ, the offer is narrower, and only what is offered is listed by 
 | `kling-v2-6` | TokenRouter | not on Kling's current price list | up to 15 s (1 s refused) | none known | request accepted |
 | `minimax/minimax-h3-max`, text or image to video | Vercel AI Gateway | 5-15 s; 480p, 768p; 16:9, 4:3, 1:1, 3:4, 9:16, 21:9; starting picture as a link | 5-15 s at 768p; 16:9, 9:16, 1:1, or the picture's own shape | $0.08 per second | live render, 2026-12-04 (about 27 s a clip) |
 | `minimax/minimax-h3`, text or image to video | Vercel AI Gateway | 4-15 s; 768p, 2k; the same shapes; starting picture as a link | 4-15 s at 768p; 16:9, 9:16, 1:1, or the picture's own shape | $0.08 per second | live render, 2026-12-04 (about 2 min a clip) |
+| `alibaba/wan-v3.0-video`, text or image to video | Vercel AI Gateway | 2-30 s; 480p, 720p, 1080p | 2-15 s at 720p; 16:9, 9:16, or the picture's own shape | $0.10 per second | live render, 2026-12-17 (about 80 s a clip) |
+| `klingai/kling-v3.0-t2v`, `klingai/kling-v3.0-i2v` | Vercel AI Gateway | 3-15 s; 16:9, 9:16, 1:1 | 3-15 s at 720p; 16:9, 9:16, or the picture's own shape | $0.168 per second silent, $0.252 with sound | live render, 2026-12-17 (about 80 s a clip) |
+| `google/veo-3.1-fast-generate-001`, text or image to video | Vercel AI Gateway | 4, 6 or 8 s; 720p, 1080p; 16:9, 9:16 | 4, 6 or 8 s at 720p; 16:9, 9:16 (a starting picture of another shape is cropped) | $0.15 per second with sound, $0.10 silent | live render, 2026-12-17 (about 1 min a clip) |
+| `spacexai/grok-imagine-video-1.5`, text or image to video | Vercel AI Gateway | 1-15 s; 480p, 720p | 1-15 s at 480p; 16:9, 9:16, or the picture's own shape | $0.08 per second, and $0.01 for a starting picture | live render, 2026-12-17 (about 45 s a clip) |
 | `happyhorse-1.0-t2v` | TokenRouter | 3-15 s; 720P, 1080P | 3-15 s at 1920x1080; watermarked, so only with `allow_watermark` | $0.2375 per second | live render |
 | `dreamina-seedance-2-5-hc` | TokenRouter | the Seedance 2.5 family | text only; returns about 6 s at 1280x720 whatever length is asked | none known | live render |
 | `kling-v3-omni`, `kling-3.0-turbo` | TokenRouter | Kling 3.0 Omni / Turbo | listed but failing at the relay | none known | failing |
+
+## Making a clip from a picture, with or without a public address
+
+Two kinds of model start a clip from a picture:
+
+- **The picture is sent in the request:** Wan 3.0, Kling 3.0, Veo 3.1 Fast and Grok Imagine Video 1.5. Nothing needs to
+  reach this server, so they work on a laptop. A picture over 200 KB is sent as a JPEG of the same picture that is smaller,
+  since the vendor takes at most 300 KiB for a request. The picture kept in the task is not changed.
+- **The vendor fetches the picture from a link:** Seedance 2.5 and MiniMax H3. They need `HARNESS_PUBLIC_BASE_URL` set to an
+  `https://` address ([below](#seedance-image-to-video)). Without one, `list_capabilities` shows them as not available and says why.
+
+A clip made from a picture keeps the picture's shape, so its frame size is not always the one in the table: the same 16:9
+picture came back 1270x724 from Wan, 1268x724 from Kling, 1280x720 from Veo and 720x416 from Grok. `export_timeline` and
+ViMax bring every clip to one size when they join them.
 
 ## Prices
 
@@ -29,8 +47,8 @@ connected with. The estimates are what an agent plans with (`list_capabilities`)
 
 ## Sound
 
-Asked the same way, the models differ: a Kling clip is silent and a Seedance clip has a sound track the model makes with
-the picture (measured 2026-12-06). `generate_video` takes `audio` to say which is wanted:
+Asked the same way, the models differ: a Kling clip is silent, and a clip from any other model in the table below has a
+sound track the model makes with the picture. `generate_video` takes `audio` to say which is wanted:
 
 - **Left out:** each model does what it does by itself, as before. A film cut from clips of two models can have sound in
   some shots and none in others.
@@ -45,6 +63,11 @@ the picture (measured 2026-12-06). `generate_video` takes `audio` to say which i
 | `kling-v3`, image to video | silent | sound, with `audio: true` | $0.112 per second silent; $0.168 per second with sound |
 | `bytedance/seedance-2.5`, text to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (the two were charged the same) |
 | `bytedance/seedance-2.5`, image to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (measured 2026-12-11) |
+| `alibaba/wan-v3.0-video` | sound | silent, with `audio: false` | $0.10 per second either way |
+| `klingai/kling-v3.0-t2v`, `klingai/kling-v3.0-i2v` | silent | sound, with `audio: true` | $0.168 per second silent; $0.252 with sound |
+| `google/veo-3.1-fast-generate-001` | sound | silent, with `audio: false` | $0.15 per second with sound; $0.10 silent |
+| `spacexai/grok-imagine-video-1.5` | sound (quiet) | silent, with `audio: false` | $0.08 per second either way |
+| `minimax/minimax-h3-max`, `minimax/minimax-h3` | sound | none: it makes a sound track whatever it is told, so a request for a silent clip is not sent to it (`limits.sound.can_be_set` is false) | $0.08 per second |
 
 The provider is told about sound only when the state asked for is not the one the model gives by itself, in the field
 measured for it. Not measured, so skipped when `audio` is given: `kling-v3` from text, `kling-v2-6`,

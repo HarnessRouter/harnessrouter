@@ -47,14 +47,19 @@ LINKED = {"prompt": "the boat drifts", "seconds": 4, "image": B64, "image_mime":
 
 
 # ── the catalogue ───────────────────────────────────────────────────────────────────────────
-def test_the_three_measured_entries_say_what_their_clip_has_by_itself_and_no_other_entry_does():
+WAN, VEO, GROK = "alibaba/wan-v3.0-video", "google/veo-3.1-fast-generate-001", "spacexai/grok-imagine-video-1.5"
+
+
+def test_the_measured_entries_say_what_their_clip_has_by_itself_and_no_other_entry_does():
     assert media_plane.sound_default(KLING) is False and media_plane.sound_default(SEEDANCE) is True
     declared = {(cap, c["model"], c["provider"])
                 for cap in ("text_to_video", "image_to_video")
                 for c in media_plane.capability(cap)["candidates"] if media_plane.sound_default(c) is not None}
     assert declared == {("image_to_video", "kling-v3", "tokenrouter"),
-                        ("text_to_video", "bytedance/seedance-2.5", "vercel"),
-                        ("image_to_video", "bytedance/seedance-2.5", "vercel")}
+                        ("text_to_video", "klingai/kling-v3.0-t2v", "vercel"),
+                        ("image_to_video", "klingai/kling-v3.0-i2v", "vercel"),
+                        *((cap, m, "vercel") for cap in ("text_to_video", "image_to_video")
+                          for m in ("bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3", WAN, VEO, GROK))}
     for c in (KLING, SEEDANCE, SEEDANCE_FRAME):
         assert "audio" in media_plane.declared_params(c) and c["sound"]["measured"]
     assert media_plane.sound_default(SEEDANCE_FRAME) is True
@@ -151,7 +156,7 @@ def test_from_a_first_frame_the_walk_asks_kling_and_carries_the_word(monkeypatch
     assert calls[0][1]["audio"] is audio
 
 
-def test_when_kling_fails_a_clip_that_was_to_have_sound_is_refused_not_made_by_an_unmeasured_model(monkeypatch):
+def test_when_kling_fails_a_clip_that_was_to_have_sound_goes_only_to_models_measured_for_it(monkeypatch):
     asked: list = []
 
     async def call(cand, prov, params, budget):
@@ -161,7 +166,8 @@ def test_when_kling_fails_a_clip_that_was_to_have_sound_is_refused_not_made_by_a
     app._media_quarantine.clear()
     with pytest.raises(app._MediaNoModel) as e:
         asyncio.run(app._media_chain("image_to_video", {**FRAME, "audio": True}, PROVIDERS, app._MediaBudget()))
-    assert asked == ["kling-v3"]
+    # no link can be made in this test, so Seedance and MiniMax H3 are passed over before a call; Veo makes no 5 s clip
+    assert asked == ["kling-v3", WAN, "klingai/kling-v3.0-i2v", GROK]
     assert "kling-v2-6 was never measured for sound" in e.value.text
 
 

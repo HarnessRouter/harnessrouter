@@ -262,9 +262,11 @@ MEDIA = {"url": "https://gateway.example/v1/mcp/media", "headers": {"Authorizati
 
 def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(tmp_path):
     sent: list[tuple] = []
+    asked: list[str] = []
 
     def send(method, url, headers, body, timeout):
         sent.append((method, url, headers.get("Authorization")))
+        asked.append(json.loads(body)["params"]["name"] if method == "POST" else "file")
         return 200, {}, json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [
             {"type": "text", "text": json.dumps({"job_id": "mjob_1", "status": "succeeded", "media_id": "med_" + "0" * 16})}]}}).encode() \
             if method == "POST" else b"\x89PNG picture"
@@ -282,7 +284,9 @@ def test_with_the_media_server_connected_vimax_is_handed_generators_that_ask_it(
     finally:
         drv.refuse_media(vimax_adapters)
     assert (tmp_path / "still.png").read_bytes() == b"\x89PNG picture"
-    assert sent[0] == ("POST", MEDIA["url"], "Bearer hrs_turn") and sent[1][:2] == ("GET", MEDIA["url"] + "/files/med_" + "0" * 16)
+    # whether anything there can make the film's clips is asked before the first picture is
+    assert asked == ["list_capabilities", "generate_image", "file"]
+    assert sent[1] == ("POST", MEDIA["url"], "Bearer hrs_turn") and sent[2][:2] == ("GET", MEDIA["url"] + "/files/med_" + "0" * 16)
     assert "hrs_turn" not in json.dumps(events)
     # the request is a tool call of the turn, in the stream the runner reads, named as the media server's tools are
     rows = [e["message"]["content"][0] for e in events if e["type"] in ("assistant", "user")

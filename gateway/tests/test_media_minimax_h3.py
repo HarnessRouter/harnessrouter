@@ -41,7 +41,7 @@ def test_both_h3_models_are_listed_where_hailuo_stood_and_after_seedance():
     t2v = _models("text_to_video")
     assert t2v[:2] == ["bytedance/seedance-2.5", "dreamina-seedance-2-5-hc"], "automatic selection is unchanged"
     assert t2v[2:4] == [MAX, H3]
-    assert _models("image_to_video") == ["kling-v3", "kling-v2-6", "bytedance/seedance-2.5", MAX, H3]
+    assert _models("image_to_video")[:5] == ["kling-v3", "kling-v2-6", "bytedance/seedance-2.5", MAX, H3]
 
 
 def test_only_the_newest_minimax_video_models_are_offered():
@@ -82,6 +82,23 @@ def test_the_text_entries_do_not_take_a_picture_and_the_picture_entries_do(model
     assert "ignores an input image" in media_plane.can_serve(_c("text_to_video", model), {"seconds": 5, "image": B64})
     assert media_plane.can_serve(_c("image_to_video", model), {"seconds": 5, "image": B64, "aspect": "9:16"}) == ""
     assert media_plane.can_serve(_c("text_to_video", model), {"seconds": 5, "aspect": "9:16"}) == ""
+
+
+# ── its sound ─
+@pytest.mark.parametrize("cap", ["text_to_video", "image_to_video"])
+@pytest.mark.parametrize("model", [MAX, H3])
+def test_it_always_has_sound_so_a_silent_clip_is_refused_before_anything_is_bought(cap, model):
+    """Measured 2026-12-17, from text and from a picture: told generateAudio false, each clip came back with a sound
+    track all the same, charged as any other."""
+    c = _c(cap, model)
+    ask = {"prompt": "p", "seconds": 5, **({"image": B64, "image_url": LINK} if cap == "image_to_video" else {})}
+    assert media_plane.limits_of(c)["sound"] == {"default": True, "can_be_set": False}
+    assert media_plane.can_serve(c, {**ask, "audio": True}) == "" and media_plane.can_serve(c, dict(ask)) == ""
+    assert media_plane.can_serve(c, {**ask, "audio": False}) == (
+        f"{model} always makes a sound track and cannot be asked for a silent clip")
+    told = media_plane.build_submit(c, VERCEL, {**ask, "audio": True})
+    assert "generateAudio" not in told.body and told.body == media_plane.build_submit(c, VERCEL, dict(ask)).body
+    assert media_plane.estimated_usd(c, {**ask, "audio": True}) == pytest.approx(0.40)
 
 
 # ── the start ──────────────────────────────────────────────────────────────────────────────────────────────────────────

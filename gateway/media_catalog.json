@@ -141,6 +141,11 @@
           "latency_s": 27,
           "quota_measured": true,
           "usd_per_second": 0.08,
+          "sound": {
+            "default": true,
+            "fixed": true,
+            "measured": "2026-12-17. Told generateAudio false, the clip came back with a sound track all the same (AAC, -23.1 dB mean), charged as any other. So a silent clip is not to be had from it."
+          },
           "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3 Max: $0.08/s ($0.05/s at 480p is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
           "note": "Vercel's model card: text, image, first-last-frame; 480p and 768p; 5-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects.",
           "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s 16:9 -> 1344x768 in 27 s, $0.40. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
@@ -174,9 +179,167 @@
           "latency_s": 118,
           "quota_measured": true,
           "usd_per_second": 0.08,
+          "sound": {
+            "default": true,
+            "fixed": true,
+            "measured": "2026-12-17. Told generateAudio false, the clip came back with a sound track all the same (AAC, -27.1 dB mean), charged as any other. So a silent clip is not to be had from it."
+          },
           "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3: $0.08/s ($0.13/s at 2k is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
           "note": "Vercel's model card: text, image, reference, first-last-frame; 768p and 2k; 4-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects.",
           "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s 16:9 -> 1344x768 in 118 s, $0.40; 4 s 9:16 -> 768x1344, 4.458 s (MiniMax billed outputSeconds 4) in 113 s, $0.32. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
+          "verification": "verified"
+        },
+        {
+          "model": "alibaba/wan-v3.0-video",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": false,
+          "aspects": [
+            "16:9",
+            "9:16"
+          ],
+          "tier": "720p",
+          "duration_min_s": 2,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.1,
+          "price": "Per second at 720p, Vercel's list for Wan 3.0 ($0.05 at 480p and $0.20 at 1080p are not offered here). Four 3 s clips were charged $0.30 each, with sound and without, from text and from a picture.",
+          "latency_s": 77,
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.1,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -14.2 dB mean). Told generateAudio false, a clip with none. Both were charged $0.30 for 3 s."
+          },
+          "note": "Vercel's model card: 2-30 s; 480p, 720p, 1080p. This entry renders 720p, 2 to 15 s (the tool's own maximum), 16:9 and 9:16.",
+          "measured": "verified 2026-12-17: 3 s at 16:9 without sound -> 1280x720, 30 fps, 77 s; 3 s at 9:16 with sound -> 720x1280, 77 s.",
+          "verification": "verified"
+        },
+        {
+          "model": "klingai/kling-v3.0-t2v",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": false,
+          "aspects": [
+            "16:9",
+            "9:16"
+          ],
+          "tier": "720p",
+          "tier_told": false,
+          "duration_min_s": 3,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.168,
+          "price": "Per second in Kling's standard mode, Vercel's list for Kling 3.0: $0.168 silent, $0.252 with sound. Kling bills the seconds it renders: a 3 s ask came back 3.04 s and was charged $0.510888 silent and $0.766332 with sound, the same from text and from a picture.",
+          "latency_s": 78,
+          "sound": {
+            "default": false,
+            "other_usd_per_second": 0.252,
+            "measured": "2026-12-17. Told nothing, a clip with no sound track. Told generateAudio true, a clip with one (AAC, -33.3 dB mean)."
+          },
+          "note": "Vercel's model card: 3-15 s; 16:9, 9:16, 1:1. Told no resolution it renders 720p (its standard mode). 1:1 was not measured and is not offered.",
+          "measured": "verified 2026-12-17: 3 s at 9:16 silent -> 720x1280, 24 fps, 78 s; 3 s at 16:9 with sound -> 1280x720, 46 s.",
+          "verification": "verified"
+        },
+        {
+          "model": "google/veo-3.1-fast-generate-001",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": false,
+          "aspects": [
+            "16:9",
+            "9:16"
+          ],
+          "tier": "720p",
+          "tier_told": false,
+          "durations_s": [
+            4,
+            6,
+            8
+          ],
+          "quota_measured": true,
+          "usd_per_second": 0.15,
+          "price": "Per second at 720p, Vercel's list for Veo 3.1 Fast: $0.15 with sound, $0.10 silent. 4 s clips were charged $0.60 with sound and $0.40 silent, from text and from a picture.",
+          "latency_s": 80,
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.1,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -23.4 dB mean). Told generateAudio false, a clip with none, at two thirds of the price."
+          },
+          "note": "Vercel's model card: 4, 6 or 8 s; 720p, 1080p; 16:9, 9:16. Told no resolution it renders 720p. The answer carries the file itself and not a link to it.",
+          "measured": "verified 2026-12-17: 4 s at 16:9 silent -> 1280x720, 24 fps, 76 s; 4 s at 9:16 with sound -> 720x1280, 80 s.",
+          "verification": "verified"
+        },
+        {
+          "model": "spacexai/grok-imagine-video-1.5",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": false,
+          "aspects": [
+            "16:9",
+            "9:16"
+          ],
+          "tier": "480p",
+          "duration_min_s": 1,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.08,
+          "latency_s": 44,
+          "price": "Per second at 480p, Vercel's list for Grok Imagine Video 1.5: $0.08 ($0.14 at 720p is not offered here). 3 s clips were charged $0.24, with sound and without.",
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.08,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -41.9 dB mean: quiet). Told generateAudio false, a clip with none. Both were charged $0.24 for 3 s."
+          },
+          "note": "Vercel's model card: 1-15 s; 480p, 720p. This entry renders 480p.",
+          "measured": "verified 2026-12-17: 3 s at 16:9 silent -> 848x480, 24 fps, 44 s; 3 s at 9:16 with sound -> 480x848, 44 s.",
           "verification": "verified"
         },
         {
@@ -317,7 +480,7 @@
     },
     "image_to_video": {
       "unit": "clip",
-      "no_fallback_note": "Only kling accepts an input image. MiniMax and happyhorse IGNORE image/image_url and bill for a text-only clip \u2014 verified. dreamina REJECTS one outright and is not listed here at all. If both kling models are down this capability has NO substitute and must refuse.",
+      "no_fallback_note": "Every model here was measured starting its clip on the picture. A model that ignores one and bills for a text-only clip (happyhorse) is not listed, nor is one that rejects a picture (dreamina).",
       "candidates": [
         {
           "model": "kling-v3",
@@ -463,6 +626,11 @@
           "latency_s": 27,
           "quota_measured": true,
           "usd_per_second": 0.08,
+          "sound": {
+            "default": true,
+            "fixed": true,
+            "measured": "2026-12-17. Told generateAudio false, the clip came back with a sound track all the same (AAC, -27.5 dB mean), charged as any other. So a silent clip is not to be had from it."
+          },
           "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3 Max: $0.08/s ($0.05/s at 480p is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
           "note": "Vercel's model card: text, image, first-last-frame; 480p and 768p; 5-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects. From a picture it sends aspectRatio adaptive, and the clip keeps the picture's own shape (a 2.24:1 photo came back 1504x672). The picture goes as a short-lived signed link this server makes for the render (_media_input_link), as for Seedance; with no public https address there is no link and the candidate is skipped before any paid call.",
           "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s from a 2.24:1 photo by link, aspectRatio adaptive and none -> 1504x672 in 27 s each, $0.40. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
@@ -500,9 +668,195 @@
           "latency_s": 142,
           "quota_measured": true,
           "usd_per_second": 0.08,
+          "sound": {
+            "default": true,
+            "fixed": true,
+            "measured": "2026-12-17. Told generateAudio false, the clip came back with a sound track all the same (AAC, -29.1 dB mean), charged as any other. So a silent clip is not to be had from it."
+          },
           "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3: $0.08/s ($0.13/s at 2k is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
           "note": "Vercel's model card: text, image, reference, first-last-frame; 768p and 2k; 4-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects. From a picture it sends aspectRatio adaptive, and the clip keeps the picture's own shape (a 2.24:1 photo came back 1504x672). The picture goes as a short-lived signed link this server makes for the render (_media_input_link), as for Seedance; with no public https address there is no link and the candidate is skipped before any paid call.",
           "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s from a 2.24:1 photo by link, aspectRatio adaptive -> 1504x672 in 142 s, $0.40; no extra charge for the picture. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
+          "verification": "verified"
+        },
+        {
+          "model": "alibaba/wan-v3.0-video",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "file",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "tier": "720p",
+          "duration_min_s": 2,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.1,
+          "price": "Per second at 720p, Vercel's list for Wan 3.0 ($0.05 at 480p and $0.20 at 1080p are not offered here). Four 3 s clips were charged $0.30 each, with sound and without, from text and from a picture.",
+          "latency_s": 86,
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.1,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -18.7 dB mean). Told generateAudio false, a clip with none. Both were charged $0.30 for 3 s; nothing for the picture."
+          },
+          "note": "The picture itself goes in the start request ({type: file, mediaType, data}), as a PNG or JPEG of at most 200 KB that this server makes of it, so no public https address is needed. The clip keeps the picture's own shape (aspectRatio adaptive).",
+          "measured": "verified 2026-12-17: 3 s from an 846x484 JPEG -> 1270x724, 30 fps, 80 to 86 s; the clip opens on the picture.",
+          "verification": "verified"
+        },
+        {
+          "model": "klingai/kling-v3.0-i2v",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "file",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "image_aspect": "picture",
+          "tier": "720p",
+          "tier_told": false,
+          "duration_min_s": 3,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.168,
+          "price": "Per second in Kling's standard mode, Vercel's list for Kling 3.0: $0.168 silent, $0.252 with sound. Kling bills the seconds it renders: a 3 s ask came back 3.04 s and was charged $0.510888 silent and $0.766332 with sound, the same from text and from a picture.",
+          "latency_s": 85,
+          "sound": {
+            "default": false,
+            "other_usd_per_second": 0.252,
+            "measured": "2026-12-17. Told nothing, a clip with no sound track. Told generateAudio true, a clip with one (AAC, -25.1 dB mean)."
+          },
+          "note": "The picture itself goes in the start request ({type: file, mediaType, data}), as a PNG or JPEG of at most 200 KB that this server makes of it, so no public https address is needed. The clip keeps the picture's own shape, told no aspect ratio. Kling takes a picture of at least 300 pixels a side and no wider than 2.5:1.",
+          "measured": "verified 2026-12-17: 3 s from an 846x484 JPEG, silent and with sound -> 1268x724, 24 fps, 84 to 85 s; both open on the picture.",
+          "verification": "verified"
+        },
+        {
+          "model": "google/veo-3.1-fast-generate-001",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "file",
+          "aspects": [
+            "16:9",
+            "9:16"
+          ],
+          "image_aspect": "nearest",
+          "provider_options": {
+            "vertex": {
+              "resizeMode": "crop"
+            }
+          },
+          "tier": "720p",
+          "tier_told": false,
+          "durations_s": [
+            4,
+            6,
+            8
+          ],
+          "quota_measured": true,
+          "usd_per_second": 0.15,
+          "price": "Per second at 720p, Vercel's list for Veo 3.1 Fast: $0.15 with sound, $0.10 silent. 4 s clips were charged $0.60 with sound and $0.40 silent, from text and from a picture.",
+          "latency_s": 54,
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.1,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -30.7 dB mean). Told generateAudio false, a clip with none, at two thirds of the price."
+          },
+          "note": "The picture itself goes in the start request ({type: file, mediaType, data}), as a PNG or JPEG of at most 200 KB that this server makes of it, so no public https address is needed. Veo makes 16:9 or 9:16 only: the clip has the one asked for, else the one nearest to the picture's shape, and the picture is cropped to it. Left to its own default it puts black bars beside a picture of another shape.",
+          "measured": "verified 2026-12-17: 4 s from an 846x484 JPEG -> 1280x720, 24 fps, 46 to 54 s; from a 9:16 one -> 720x1280, 45 s; with resizeMode crop neither has bars.",
+          "verification": "verified"
+        },
+        {
+          "model": "spacexai/grok-imagine-video-1.5",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect",
+            "audio"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "file",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "image_aspect": "picture",
+          "tier": "480p",
+          "duration_min_s": 1,
+          "duration_max_s": 15,
+          "quota_measured": true,
+          "usd_per_second": 0.08,
+          "usd_per_image": 0.01,
+          "latency_s": 47,
+          "price": "Per second at 480p, Vercel's list for Grok Imagine Video 1.5: $0.08 ($0.14 at 720p is not offered here), and $0.01 for the starting picture. 3 s clips were charged $0.25, with sound and without.",
+          "sound": {
+            "default": true,
+            "other_usd_per_second": 0.08,
+            "measured": "2026-12-17. Told nothing, a clip with a sound track (AAC, -37.8 dB mean: quiet). Told generateAudio false, a clip with none. Both were charged $0.25 for 3 s."
+          },
+          "note": "The picture itself goes in the start request ({type: file, mediaType, data}), as a PNG or JPEG of at most 200 KB that this server makes of it, so no public https address is needed. The clip keeps the picture's own shape, told no aspect ratio.",
+          "measured": "verified 2026-12-17: 3 s from an 846x484 JPEG -> 720x416, 24 fps, 34 to 47 s; the clip opens on the picture.",
           "verification": "verified"
         }
       ]

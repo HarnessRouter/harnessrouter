@@ -147,6 +147,53 @@ _SHAPE_TUNABLES = {
     "elevenlabs-speech": ("prompt", "voice"),
 }
 
+# A starting picture sent inside the request: Vercel keeps a video's start request, and 300 KiB is the most it may be,
+# base64, prompt and its own 8 KiB allowance included. 200 KB of picture is 267 KB of base64.
+PICTURE_BYTES_MAX = 200_000
+_PICTURE_PIXELS_MAX = 40_000_000
+_PICTURE_QUALITIES = (90, 80, 70, 60)
+
+
+def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
+    """{data (base64), mime, width, height}: `data` as it is when it is a PNG or JPEG within the limit, else a JPEG of the
+    same picture that is, at a lower quality first and at fewer pixels only when no quality fits. Raises MediaRefused for
+    what is not one still picture: nothing is sent then, so nothing is bought."""
+    import io
+    import warnings
+
+    from PIL import Image
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as opened:
+                w, h = opened.size
+                if getattr(opened, "is_animated", False) or w * h > _PICTURE_PIXELS_MAX:
+                    raise MediaRefused("the starting picture must be one still picture of at most 40 megapixels")
+                if len(data) <= limit and opened.format in ("PNG", "JPEG"):
+                    return {"data": base64.b64encode(data).decode(), "mime": f"image/{opened.format.lower()}",
+                            "width": w, "height": h}
+                if opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info:
+                    rgba = opened.convert("RGBA")
+                    still = Image.new("RGB", rgba.size, (255, 255, 255))       # JPEG has no transparency: on white
+                    still.paste(rgba, mask=rgba.getchannel("A"))
+                else:
+                    still = opened.convert("RGB")
+        while True:
+            for quality in _PICTURE_QUALITIES:
+                out = io.BytesIO()
+                still.save(out, format="JPEG", quality=quality, optimize=True)
+                if out.tell() <= limit:
+                    return {"data": base64.b64encode(out.getvalue()).decode(), "mime": "image/jpeg",
+                            "width": still.width, "height": still.height}
+            if min(still.size) <= 300:                  # the least Kling takes; nothing here asks for a smaller one
+                raise MediaRefused("the starting picture could not be made small enough to send")
+            still = still.resize((max(1, int(still.width * 0.7071)), max(1, int(still.height * 0.7071))), Image.LANCZOS)
+    except MediaRefused:
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever a decoder says of bytes that are no picture, it is a refusal
+        raise MediaRefused("the starting picture could not be read") from e
+
+
 # The shapes whose 200 IS THE MEDIA. Every other shape answers with a document that says where the
 # media is or carries it base64'd inside; these answer with the file. See `response_doc`.
 _RAW_SHAPES = frozenset({"elevenlabs-music", "elevenlabs-speech"})
@@ -316,13 +363,19 @@ def sound_default(cand: dict) -> bool | None:
     return d if isinstance(d, bool) else None
 
 
+def sound_fixed(cand: dict) -> bool:
+    """Whether this candidate's clip always has what it has by itself: asked for the other state, it was given the same
+    (MiniMax H3 told generateAudio false still came back with a sound track, measured 2026-12-17)."""
+    return sound_default(cand) is not None and cand["sound"].get("fixed") is True
+
+
 def sound_told(cand: dict, params: dict | None) -> bool | None:
     """What the provider must be TOLD about sound for this request: True or False where the caller
     asked for the state this candidate does not give by itself, else None. A request for the state it
     already gives is the request it was measured with, and carries no word about sound."""
     asked = (params or {}).get("audio")
     default = sound_default(cand)
-    if not isinstance(asked, bool) or default is None or asked == default:
+    if not isinstance(asked, bool) or default is None or asked == default or sound_fixed(cand):
         return None
     return asked
 
@@ -338,6 +391,8 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     if not cand.get("quota_measured"):
         return None
     secs = (params or {}).get("seconds")
+    # what the starting picture costs beside the seconds (Grok: a cent)
+    per_image = float(cand.get("usd_per_image") or 0) if (params or {}).get("image") is not None else 0.0
     if sound_told(cand, params) is not None:
         # A clip in the state this candidate does not give by itself has a price of its own (Kling
         # with sound is 1.5 times Kling without), or none where that state was delivered and its
@@ -345,7 +400,7 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
         other = cand["sound"].get("other_usd_per_second")
         ok = (isinstance(other, (int, float)) and not isinstance(other, bool)
               and isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0)
-        return round(float(other) * float(secs), 6) if ok else None
+        return round(float(other) * float(secs) + per_image, 6) if ok else None
     by_len = cand.get("usd_by_duration")
     if isinstance(by_len, dict):
         hit = by_len.get(_fmt_s(float(secs))) if isinstance(secs, (int, float)) and not isinstance(secs, bool) else None
@@ -353,7 +408,7 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     per_s = cand.get("usd_per_second")
     if isinstance(per_s, (int, float)):
         ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0
-        return round(float(per_s) * float(secs), 6) if ok else None
+        return round(float(per_s) * float(secs) + per_image, 6) if ok else None
     by_size = cand.get("usd_by_size")
     if isinstance(by_size, dict) and params is not None:
         # A picture measured per size costs the figure for the size it will be ASKED for (size_for, the one place that is
@@ -446,9 +501,9 @@ def limits_of(cand: dict) -> dict:
         out["accepts_input_image"] = bool(cand["accepts_input_image"])
     if cand.get("watermark"):
         out["watermark"] = True
-    if sound_default(cand) is not None and "audio" in declared_params(cand):
-        # Only where it was measured: what a clip has when nothing is said, and that `audio` is obeyed.
-        out["sound"] = {"default": sound_default(cand), "can_be_set": True}
+    if sound_default(cand) is not None and (sound_fixed(cand) or "audio" in declared_params(cand)):
+        # Only where it was measured: what a clip has when nothing is said, and whether `audio` is obeyed.
+        out["sound"] = {"default": sound_default(cand), "can_be_set": not sound_fixed(cand)}
     served = aspects_of(cand)
     if served:
         # Derived, never declared: the shapes fall out of the frame and the floor this entry
@@ -530,6 +585,12 @@ def can_serve(cand: dict, params: dict) -> str:
         # Skipping them here is what stops image_to_video quietly becoming text_to_video.
         return f"{model} ignores an input image and would bill for a text-only render"
 
+    if params.get("image") is not None and params.get("no_link") and cand.get("input_image_encoding") == "url":
+        # Said by a deployment with no public https address (app: list_capabilities), so that a model which fetches its
+        # starting picture is not listed as one this deployment can use.
+        return (f"{model} fetches its starting picture from a link, and this deployment has no public https address "
+                f"to give it one")
+
     images = params.get("images")
     if images is not None:
         # SEVERAL INPUT IMAGES ARE ALL SENT OR THE CANDIDATE IS SKIPPED. A candidate that takes
@@ -571,7 +632,11 @@ def can_serve(cand: dict, params: dict) -> str:
         return f"{model} watermarks its output"
 
     audio = params.get("audio")
-    if isinstance(audio, bool) and (sound_default(cand) is None or "audio" not in declared_params(cand)):
+    if isinstance(audio, bool) and sound_fixed(cand):
+        if audio != sound_default(cand):
+            return (f"{model} always makes a sound track and cannot be asked for a silent clip" if sound_default(cand)
+                    else f"{model} always makes a silent clip and cannot be asked for sound")
+    elif isinstance(audio, bool) and (sound_default(cand) is None or "audio" not in declared_params(cand)):
         # A CALLER THAT SAID WHICH IT WANTS GETS THAT OR A REFUSAL. What an unmeasured model returns
         # is not known either way: a silent clip for a film that was to have sound, or a sound track
         # (and, on some models, its price) on one that was to have none.
@@ -714,6 +779,14 @@ def sizes_of(cand: dict) -> list[str]:
     size checks are the floor and the verified sizes, as before."""
     v = cand.get("sizes")
     return [str(x) for x in v] if isinstance(v, list) else []
+
+
+def nearest_aspect(cand: dict, width, height) -> str | None:
+    """The one of this candidate's own shapes a picture of these dimensions is nearest to, by ratio."""
+    if not width or not height:
+        return None
+    shapes = [a for a in cand.get("aspects") or [] if a in _ASPECTS]
+    return min(shapes, key=lambda a: abs(math.log((width / height) / (_ASPECTS[a][0] / _ASPECTS[a][1]))), default=None)
 
 
 def aspect_size(cand: dict, aspect: str) -> str:
@@ -965,7 +1038,8 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             asked = take("size", asked_size)          # only when the entry declares `size`
             if asked is not None:
                 tier = _VERCEL_RES.get(asked, tier)
-            if tier:
+            if tier and cand.get("tier_told") is not False:
+                # `tier_told: false`: it renders at this tier told nothing, and that is the request that was measured.
                 body["resolution"] = tier
             img = take("image", params.get("image"))
             if img is not None:
@@ -981,6 +1055,13 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
                     body["image"] = {"type": "url", "url": url,
                                      **({"mediaType": str(params["image_mime"])}
                                         if params.get("image_mime") else {})}
+                elif cand.get("input_image_encoding") == "file":
+                    # The picture ITSELF, small enough for the start request (small_picture, made by the caller), in the
+                    # form Vercel's own SDK sends it. No link is needed, so this works with no public address.
+                    small = params.get("image_small")
+                    if not isinstance(small, dict) or not small.get("data"):
+                        raise MediaRefused(f"{model} needs a starting picture small enough to send, and none was made")
+                    body["image"] = {"type": "file", "mediaType": str(small["mime"]), "data": str(small["data"])}
                 else:
                     body["image"] = img
             # The frame's SHAPE, as the provider's own aspectRatio, only for an entry that declares
@@ -988,11 +1069,26 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             # whatever was asked: "adaptive", which is what a first frame means. Seedance refuses
             # any other ratio for a first frame ("the output ratio follows the first-frame image"):
             # three renders asked 9:16 from a picture all failed upstream.
-            asp = "adaptive" if img is not None else params.get("aspect")
+            # Two more ways to say it. `image_aspect: "picture"` (Kling, Grok): it keeps the picture's shape told
+            # nothing, so nothing is said. `"nearest"` (Veo, which has no "adaptive"): the one of its own shapes that was
+            # asked for, or else the one the picture is nearest to.
+            if img is None:
+                asp = params.get("aspect")
+            elif cand.get("image_aspect") == "nearest":
+                small = params.get("image_small") or {}
+                asp = params.get("aspect") or nearest_aspect(cand, small.get("width"), small.get("height"))
+            elif cand.get("image_aspect") == "picture":
+                asp = None
+            else:
+                asp = "adaptive"
             if asp is not None and (asp == "adaptive" or asp in (cand.get("aspects") or [])):
                 asp = take("aspect", asp)
                 if asp is not None:
                     body["aspectRatio"] = asp
+            if isinstance(cand.get("provider_options"), dict):
+                # STRUCTURAL, not a tunable: what the entry was measured with (Veo: crop the picture to the clip's shape,
+                # where its own default pads it with black bars).
+                body["providerOptions"] = cand["provider_options"]
             sound = take("audio", sound_told(cand, params))
             if sound is not None:
                 # At the top of the body, beside the prompt. Measured 2026-12-06 on seedance-2.5 from

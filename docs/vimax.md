@@ -147,6 +147,13 @@ for an idea is 3 to 5 shots.
     whatever a setup says: that is how an operator keeps films silent, or gives every film sound.
   - To a media server whose model for the clip does not say what its clip has by itself, the
     driver says nothing about sound, as before, and says so in the turn when sound was asked for.
+- **A film is not started when nothing can make its clips.** Before the first picture is asked for, the
+  driver asks the media server whether any model there can make a clip from one. When none can, the
+  turn stops with the reason each connected model gave, and nothing has been bought.
+- **Clips of two models are joined in one size.** The models do not give the same frame for the same
+  picture ([Video models](video-models.md)). The film has the size most of its clips have, the larger
+  one where as many have each. A clip of nearly that shape is cropped to it by a few pixels; a clip of
+  another shape is put whole on black. None is stretched.
 - The look before the start is by the scene. ViMax renders a film of several scenes one after
   another and counts a scene's shots when it reaches it, so each scene is held against what is left
   then. A later scene that does not fit is not started, and the scenes before it are kept.

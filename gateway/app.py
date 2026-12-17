@@ -18827,6 +18827,14 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             except media_plane.MediaError as e:
                 tally["attempts"].append({"model": model, "error": str(e)})
                 continue
+        if cand.get("input_image_encoding") == "file" and params.get("image") is not None and not params.get("image_small"):
+            # The starting picture inside the request, made small enough once per walk. One that cannot be: nothing is
+            # sent, as above.
+            try:
+                params["image_small"] = await asyncio.to_thread(media_plane.small_picture, base64.b64decode(str(params["image"])))
+            except (media_plane.MediaError, ValueError) as e:
+                tally["attempts"].append({"model": model, "error": str(e) or "the starting picture could not be read"})
+                continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                       budget)
@@ -19612,7 +19620,7 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
     return {k: v for k, v in params.items()
-            if k not in ("image", "image_mime", "images", "image_mimes", "image_url")}
+            if k not in ("image", "image_mime", "images", "image_mimes", "image_url", "image_small")}
 
 
 # Several input images travel in one request body, base64. The limit on all of them together.
@@ -20461,6 +20469,8 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 probe["audio"] = args["audio"]
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
+                if not PUBLIC_BASE_URL.startswith("https://"):
+                    probe["no_link"] = True         # a model that fetches its picture from a link cannot have one here
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
                                                 _media_quarantine)
             row = {"name": cap_name, "available": bool(cand),
@@ -20468,7 +20478,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                    "limits": media_plane.limits_of(cand) if cand else {}}
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
-                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k not in ("image", "no_link")}
             elif cap_name in ("text_to_image", "image_to_image"):
                 # THE IMAGE MODELS AS generate_image's `model` CAN NAME THEM, each checked by the same resolver at the
                 # tool's own default size, the one a call that names none is sent
