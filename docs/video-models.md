@@ -27,6 +27,30 @@ per listed length (MiniMax: 6 s or 10 s). A length a model has no listed price f
 model with no known price. This server bills nothing itself: the vendor bills the owner of the key the deployment is
 connected with. The estimates are what an agent plans with (`list_capabilities`) and what a job records.
 
+## Sound
+
+Asked the same way, the models differ: a Kling clip is silent and a Seedance clip has a sound track the model makes with
+the picture (measured 2026-12-06). `generate_video` takes `audio` to say which is wanted:
+
+- **Left out:** each model does what it does by itself, as before. A film cut from clips of two models can have sound in
+  some shots and none in others.
+- **`audio: true` or `audio: false`:** the clip has sound, or has none, or the request is refused. Only a model measured
+  for sound is used. Another is skipped, as a model that cannot hold an asked shape is.
+
+`list_capabilities` takes `audio` too, and answers with the model and the estimate for that request. A measured model's
+`limits.sound` says what its clip has by itself (`default`).
+
+| Model | By itself | The other state | Price |
+|---|---|---|---|
+| `kling-v3`, image to video | silent | sound, with `audio: true` | $0.112 per second silent; $0.168 per second with sound |
+| `bytedance/seedance-2.5`, text to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (the two were charged the same) |
+| `bytedance/seedance-2.5`, image to video | sound | silent, with `audio: false` | $0.102508 per second, with sound or silent (measured 2026-12-11) |
+
+The provider is told about sound only when the state asked for is not the one the model gives by itself, in the field
+measured for it. Not measured, so skipped when `audio` is given: `kling-v3` from text, `kling-v2-6`,
+and every other video model. A silent Seedance clip costs what one with sound costs: neither
+answer carried a cost, and the provider's record of the two generations shows the same charge for both.
+
 ## Seedance image to video
 
 `bytedance/seedance-2.5` (through Vercel AI Gateway) is listed for both `text_to_video` and `image_to_video`. They are
@@ -46,6 +70,12 @@ copy is deleted with the task.
 `HARNESS_PUBLIC_BASE_URL` to an `https://` address Vercel can reach for Seedance image-to-video to work. Without one,
 Seedance is skipped for image-to-video before anything is sent, so nothing is bought, and a request that names it is
 refused in words.
+
+Behind the console (`HARNESS_PUBLIC_BASE_URL=https://<your host>/api/harness`), the console's sign-in gate lets
+`GET` and `HEAD` of `/api/harness/v1/media-input/` through without a session: the vendor has none, and the link is the
+credential. Every other route still needs a session or a key. Measured 2026-12-11 on an instance behind the console:
+the vendor fetched two first frames this way and both clips came out; asked with no session, a `POST` to the same
+address and the harness list were refused (401).
 
 The starting picture is handed to the vendor as a link that works for 30 minutes. The gateway's own access log masks it
 (it keeps only a digest of the link), but a reverse proxy in front of the gateway (Caddy, nginx) keeps its own access log:
