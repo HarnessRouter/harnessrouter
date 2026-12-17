@@ -8754,10 +8754,10 @@ class _RespTranslator:
     def served_model_reason(self, status: str) -> str | None:
         """Why `served_model` is null (see _served_model_reason); the model asked for is never put in its place.
         A model call is shown by a usage count or by anything a model produced (a tool's own output is not)."""
-        before_dispatch = (self.live and not self.connection and not self.usage
-                           and not any(isinstance(i, dict) and i.get("type") in ("message", "reasoning", "function_call")
-                                       for i in self.output))
-        return _served_model_reason(self.served_model, status, before_dispatch)
+        call = realtime_plane.call_evidence(self.usage, self.output)
+        if call is None and self.live and not self.connection:
+            call = False          # live and never dispatched: no model call, and the one case that is known
+        return _served_model_reason(self.served_model, status, call)
 
     def _response_obj(self, status: str) -> dict:
         meta: dict = {}
@@ -30237,11 +30237,10 @@ def _realtime_said(content, kinds: tuple[str, ...]) -> str:
 
 SERVED_MODEL_NOT_REPORTED = realtime_plane.SERVED_MODEL_NOT_REPORTED
 SERVED_MODEL_NO_CALL = realtime_plane.SERVED_MODEL_NO_CALL
+SERVED_MODEL_UNCONFIRMED = realtime_plane.SERVED_MODEL_UNCONFIRMED
 _served_model_reason = realtime_plane.served_model_reason
 
 _VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")     # -20251001, -001, -v2; never -lite or -mini
-_SERVED_VENDORS: dict[str, frozenset[str]] | None = None
-_SERVED_VENDORS_KEY: tuple = ()
 
 
 def _served_key(name: str) -> str:
@@ -30256,23 +30255,18 @@ def _served_tables() -> list[dict]:
 
 def _served_vendors() -> dict[str, frozenset[str]]:
     """Every bare model name the vendor tables know -> the vendors they put it under: lowercase, from the
-    `vendor/name` ids of every table (and the catalog's own canonical names for them). The hosted table is filled
-    after start-up (_hosted_models_refresh) and replaces its dict, so the map is rebuilt whenever a table was
-    replaced or changed size; a map built before the refresh would miss its models, and worse, keep a name unique
-    that the refresh gave a second vendor, which is how a prefix would come to be guessed."""
-    global _SERVED_VENDORS, _SERVED_VENDORS_KEY
-    tables = _served_tables()
-    key = tuple((id(t), len(t)) for t in tables)
-    if _SERVED_VENDORS is None or key != _SERVED_VENDORS_KEY:
-        found: dict[str, set[str]] = {}
-        for table in tables:
-            for canonical, pid in table.items():
-                vendor, sep, name = str(pid).partition("/")
-                if sep and vendor and name and not vendor.startswith("~"):
-                    for bare in (name, canonical):
-                        found.setdefault(_served_key(bare), set()).add(vendor.lower())
-        _SERVED_VENDORS, _SERVED_VENDORS_KEY = {k: frozenset(v) for k, v in found.items()}, key
-    return _SERVED_VENDORS
+    `vendor/name` ids of every table (and the catalog's own canonical names for them). Built on each call, from
+    the tables as they are now: the hosted table is replaced after start-up (_hosted_models_refresh), and a map
+    kept from before would miss its models or keep a name unique that the refresh gave a second vendor, which is
+    how a prefix would come to be guessed. It is read once per finished turn, so there is nothing to cache."""
+    found: dict[str, set[str]] = {}
+    for table in _served_tables():
+        for canonical, pid in table.items():
+            vendor, sep, name = str(pid).partition("/")
+            if sep and vendor and name and not vendor.startswith("~"):
+                for bare in (name, canonical):
+                    found.setdefault(_served_key(bare), set()).add(vendor.lower())
+    return {k: frozenset(v) for k, v in found.items()}
 
 
 def _qualify_served_model(served: str) -> str:
@@ -30469,7 +30463,7 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
         served = _qualify_served_model(str(turn.get("model") or ""))    # what the harness says it ran, never the call's model
         stored = {"id": rid, "object": "response", "created_at": int(at), "status": status, "error": None,
                   "served_model": served or None,
-                  "served_model_reason": _served_model_reason(served, status, False), "reasoning": None,
+                  "served_model_reason": _served_model_reason(served, status, realtime_plane.call_evidence(usage, out)), "reasoning": None,
                   "incomplete_details": None, "previous_response_id": prev, "model": model, "store": True, "output": out,
                   # the provider's own count for the turn, or none: never a zero it did not report
                   "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}

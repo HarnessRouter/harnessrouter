@@ -69,7 +69,7 @@ def test_what_the_relay_reads_off_the_providers_answer_is_qualified_the_same_way
 
 
 def test_a_base_whose_cli_and_relay_both_stay_silent_is_null_with_a_reason_not_a_guess():
-    for silent in (None, ""):                                          # OpenCode today: no `model` on the result
+    for silent in (None, ""):                                          # a CLI with no `model` on its result, and a relay that saw none
         served, reason, asked = _served(silent)
         assert served is None and reason == "not_reported" and asked == "gpt-5.4"
 
@@ -120,3 +120,25 @@ def test_a_hosted_table_filled_after_start_up_is_seen_and_cannot_leave_a_stale_u
     assert q("gpt-5.4") == "gpt-5.4"                        # now two vendors carry it: left as reported, not guessed
     monkeypatch.undo()
     assert q("gpt-5.4") == "openai/gpt-5.4" and q("zeta-1") == "zeta-1"
+
+
+def test_an_edit_inside_a_table_that_keeps_its_size_is_seen_because_nothing_is_cached(monkeypatch):
+    """The lookup is built from the tables on every call, so a same-size in-place edit (which a cache keyed on
+    the tables' ids and lengths would miss) takes effect at once."""
+    q = gw._qualify_served_model
+    hosted = {"acme/zeta-1": "acme/zeta-1"}
+    monkeypatch.setitem(gw._VENDOR_MODELS, "harnessrouter", hosted)
+    assert q("zeta-1") == "acme/zeta-1"
+    del hosted["acme/zeta-1"]
+    hosted["acme/zeta-2"] = "acme/zeta-2"                   # same length, different content
+    assert q("zeta-1") == "zeta-1" and q("zeta-2") == "acme/zeta-2"
+    assert not hasattr(gw, "_SERVED_VENDORS") and not hasattr(gw, "_SERVED_VENDORS_KEY")
+
+
+def test_building_the_lookup_on_each_call_is_cheap_enough_for_once_per_finished_turn():
+    import time
+    t0 = time.perf_counter()
+    for _ in range(20):
+        gw._served_vendors()
+    per_call_ms = (time.perf_counter() - t0) / 20 * 1000
+    assert per_call_ms < 50, per_call_ms

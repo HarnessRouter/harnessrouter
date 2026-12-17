@@ -66,13 +66,16 @@ model id or nothing: never the model the turn asked for (that would claim it ran
 such as `"unknown"`, which a client that prints or routes on the field would take for an id.
 `served_model_reason` is `null` while the turn runs and whenever a model is named, then one of:
 
-- `not_reported`: neither the CLI nor the relay identified the model. This includes a turn that was dispatched and
-  failed or was cancelled with no output and no usage, since that turn can still have reached a model.
-- `no_model_call`: the turn is known to have ended before it was dispatched to a harness, and so before any model
-  call (a failure or a cancel at the start), and the earlier turns a task imports.
+- `no_model_call`: we know no call was made. The turn is known to have ended before it was dispatched to a harness
+  (a failure or a cancel at the start), and the earlier turns a task imports.
+- `not_reported`: we know a call was made, and neither the CLI nor the relay identified the model. The turn has a
+  usage count or something a model produced (a message, reasoning or a function call; a tool's own output is not
+  that).
+- `unconfirmed`: the turn was dispatched, then failed or was cancelled with no usage and no output, so nothing
+  shows whether a provider was reached.
 
 A realtime call's turns follow the same rule: the call's own model is what it asked for, so a turn the harness
-named no model for is `not_reported`, not that model. Pinned by `gateway/tests/test_served_model_reason.py` and
+named no model for is `not_reported` or `unconfirmed`, never that model. Pinned by `gateway/tests/test_served_model_reason.py` and
 `gateway/tests/test_served_model_format.py`.
 
 **3. What the reader sees is what was stored.** The artifact row requires the rendered file cards to

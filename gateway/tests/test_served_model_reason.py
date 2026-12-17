@@ -43,15 +43,46 @@ def test_a_turn_known_to_have_ended_before_dispatch_says_no_model_call():
     assert _live()._response_obj("cancelled")["served_model_reason"] == "no_model_call"
 
 
-def test_a_failure_or_cancel_after_dispatch_is_never_claimed_to_be_a_missing_call():
+def test_a_failure_or_cancel_after_dispatch_with_no_evidence_is_unconfirmed_not_a_missing_call():
     """After dispatch a turn can fail or be cancelled with no output and no usage and still have reached a model
-    (a provider error, a timeout before the first token). Without evidence it is not_reported, not no_model_call."""
+    (a provider error, a timeout before the first token). Nothing shows whether a provider was reached, so it
+    is `unconfirmed`: not `no_model_call` (we do not know none was made) and not `not_reported` (we do not know
+    one was)."""
     for status in ("failed", "cancelled", "incomplete"):
         tr = _live(connection="integration:openai")                              # stamped when the sandbox is dispatched
         assert not tr.output and not tr.usage
-        assert tr._response_obj(status)["served_model_reason"] == "not_reported", status
+        assert tr._response_obj(status)["served_model_reason"] == "unconfirmed", status
     rebuilt = gw._RespTranslator("resp_6", "gpt-5.4", None, True, 0.0)           # from a trace or record: no evidence either way
-    assert rebuilt.live is False and rebuilt._response_obj("failed")["served_model_reason"] == "not_reported"
+    assert rebuilt.live is False and rebuilt._response_obj("failed")["served_model_reason"] == "unconfirmed"
+
+
+def test_a_failed_dispatched_turn_whose_usage_record_is_all_zeros_is_unconfirmed():
+    """_RespTranslator writes output_tokens_details={"reasoning_tokens": 0} beside zero counts, a non-empty dict
+    that must not read as a call (Codex's #930 finding)."""
+    tr = _live(connection="integration:openai")
+    tr._handle("result", {"text": "", "usage": {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0},
+                          "is_error": True})
+    assert tr.usage["output_tokens_details"] == {"reasoning_tokens": 0} and not tr.output
+    assert tr._response_obj("failed")["served_model_reason"] == "unconfirmed"
+    ran = _live(connection="integration:openai")
+    ran._handle("result", {"text": "", "usage": {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 9},
+                           "is_error": True})
+    assert ran._response_obj("failed")["served_model_reason"] == "not_reported"
+
+
+def test_the_evidence_that_a_call_was_made_is_usage_or_something_a_model_produced():
+    msg, fcall, tool_out = ({"type": "message"}, {"type": "function_call"}, {"type": "function_call_output"})
+    assert rp.call_evidence({"input_tokens": 1}, []) is True
+    assert rp.call_evidence(None, [msg]) is True and rp.call_evidence(None, [{"type": "reasoning"}]) is True
+    assert rp.call_evidence(None, [fcall]) is True
+    assert rp.call_evidence(None, [tool_out]) is None                              # a tool's own output is not a model's
+    assert rp.call_evidence({"input_tokens": 0, "output_tokens": 0}, []) is None   # a zero count shows no call
+    zeros = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "output_tokens_details": {"reasoning_tokens": 0}}
+    assert rp.call_evidence(zeros, []) is None                                     # the gateway's own all-zero record
+    assert rp.call_evidence({**zeros, "output_tokens_details": {"reasoning_tokens": 7}}, []) is True   # nested, positive
+    assert rp.call_evidence({**zeros, "cache_read_tokens": 3}, []) is True
+    assert rp.call_evidence({**zeros, "total_tokens": 5}, []) is True
+    assert rp.call_evidence(None, []) is None and rp.call_evidence(None, None) is None
 
 
 def test_a_turn_that_failed_after_the_model_answered_is_not_reported():
@@ -66,10 +97,11 @@ def test_a_turn_that_failed_after_the_model_answered_is_not_reported():
 def test_a_running_turn_has_no_reason_yet_and_a_named_model_never_has_one():
     tr = gw._RespTranslator("resp_5", "gpt-5.4", None, True, 0.0)
     assert tr._response_obj("in_progress")["served_model_reason"] is None
-    assert gw._served_model_reason("openai/gpt-5.4", "failed", False) is None
-    assert gw._served_model_reason("", "completed", False) == "not_reported"
-    assert gw._served_model_reason(None, "incomplete", True) == "no_model_call"
-    assert gw._served_model_reason(None, "incomplete", False) == "not_reported"
+    assert gw._served_model_reason("openai/gpt-5.4", "failed", None) is None
+    assert gw._served_model_reason("", "completed", True) == "not_reported"      # a call is known, the model unnamed
+    assert gw._served_model_reason(None, "incomplete", False) == "no_model_call"  # known not to have been made
+    assert gw._served_model_reason(None, "incomplete", None) == "unconfirmed"     # dispatched, no way to tell
+    assert gw._served_model_reason(None, "in_progress", None) is None             # still running
 
 
 def test_the_imported_earlier_turns_of_a_task_never_ran_a_model():
