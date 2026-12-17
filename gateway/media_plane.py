@@ -182,6 +182,23 @@ def _upright(im):
         return im
 
 
+def _in_srgb(im):
+    """`im` with its colours as every viewer takes them when a file names no profile (sRGB). An iPhone's photo is in
+    Display P3: the same numbers without its profile are duller colours. A profile that cannot be read changes nothing."""
+    import io
+
+    from PIL import Image, ImageCms
+    icc = im.info.get("icc_profile")
+    if not icc:
+        return im
+    try:
+        rgb = ImageCms.profileToProfile(im.convert("RGB"), ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                        ImageCms.createProfile("sRGB"))
+    except Exception:  # noqa: BLE001 - a broken profile, or one of another kind of colour (CMYK, grey)
+        return im
+    return Image.merge("RGBA", (*rgb.split(), im.getchannel("A"))) if im.mode == "RGBA" else rgb
+
+
 def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
     """{data (base64), mime, width, height}: a JPEG of the picture as a person sees it, within `limit`: at a lower
     quality first, and at fewer pixels only when no quality fits. It is always drawn again, so what a file carries beside
@@ -209,9 +226,12 @@ def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
                 opened.draft(None, (max(1, int(w * part)), max(1, int(h * part))))
                 opened.thumbnail((2 * _PICTURE_SIDE_MAX, 2 * _PICTURE_SIDE_MAX), Image.NEAREST)
                 clear = opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info
-                still = opened.convert("RGBA" if clear else "RGB")
+                if opened.mode.startswith("I"):         # 16-bit grey: its top 8 bits, where a plain convert is all white
+                    still, clear = opened.convert("I").point(lambda v: v * (1 / 256)).convert("L").convert("RGB"), False
+                else:
+                    still = opened.convert("RGBA" if clear else "RGB")
         still.thumbnail((_PICTURE_SIDE_MAX, _PICTURE_SIDE_MAX), Image.LANCZOS)
-        still = _upright(still)
+        still = _in_srgb(_upright(still))
         if clear:                                       # JPEG has no transparency: on white
             white = Image.new("RGB", still.size, (255, 255, 255))
             white.paste(still, mask=still.getchannel("A"))

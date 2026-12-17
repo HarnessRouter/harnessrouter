@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -170,6 +170,37 @@ def test_a_phones_portrait_photo_is_sent_upright_and_without_where_it_was_taken(
     assert b"Exif" not in sent and b"PHONEMAKER" not in sent and b"SECRETNOTE" not in sent
     body = media_plane.build_submit(_c("image_to_video", VEO), VERCEL, _ask(data)).body
     assert body["aspectRatio"] == "9:16", "the clip is the shape a person sees"
+
+
+def _swapped_profile() -> bytes:
+    """A colour profile whose red is green and whose green is red: sRGB's own, with the two names exchanged. What a file
+    with it stores as red, a person sees as green."""
+    icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    assert icc.count(b"rXYZ") == icc.count(b"gXYZ") == 1
+    return icc.replace(b"rXYZ", b"!XYZ").replace(b"gXYZ", b"rXYZ").replace(b"!XYZ", b"gXYZ")
+
+
+@pytest.mark.parametrize("fmt,mode", [("JPEG", "RGB"), ("PNG", "RGB"), ("PNG", "RGBA"), ("WEBP", "RGB")])
+def test_the_colours_sent_are_the_ones_a_person_sees(fmt, mode):
+    """An iPhone's photo names a wider set of colours (Display P3); without its profile its reds are dull."""
+    def sent(icc):
+        out = io.BytesIO()
+        Image.new("RGB", (400, 300), (230, 20, 20)).convert(mode).save(out, format=fmt, **({"icc_profile": icc} if icc else {}))
+        return _read(media_plane.small_picture(out.getvalue())).getpixel((200, 150))
+    r, g, b = sent(_swapped_profile())
+    assert g > 200 and r < 60 and b < 60, "read through its profile"
+    for icc in (None, b"not a profile"):
+        r, g, b = sent(icc)
+        assert r > 200 and g < 60 and b < 60, "no profile, or one that cannot be read, changes nothing"
+
+
+def test_a_16_bit_grey_picture_keeps_its_greys():
+    im = Image.new("I;16", (256, 64))
+    im.putdata([(i % 256) * 257 for i in range(256 * 64)])
+    out = io.BytesIO()
+    im.save(out, format="PNG")
+    got = _read(media_plane.small_picture(out.getvalue()))
+    assert all(abs(got.getpixel((x, 30))[0] - x) < 6 for x in (5, 60, 128, 200, 250))
 
 
 def test_a_mark_that_cannot_be_read_turns_nothing_and_refuses_nothing():
