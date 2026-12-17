@@ -758,6 +758,35 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
 
+## Models added 2026-12-17
+
+**What was read.** On 2026-12-17: Mistral's announcement, model pages and pricing page, and the aggregators' own lists (OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models` and TokenRouter's public `/api/pricing`). Two models users can call are new since 2026-12-15, both released by Mistral that day in public preview. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_17.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| mistral-5-flash | `mistral-5-flash` | 2026-12-17 | $0.21 / $0.60, $0.025 | [Mistral pricing](https://docs.mistral.ai/inference/pricing) | OpenRouter (`mistralai/mistral-5-flash`), Vercel (`mistral/mistral-5-flash`) |
+| mistral-5-nano | `mistral-5-nano` | 2026-12-17 | $0.105 / $0.30, $0.0125 | [Mistral pricing](https://docs.mistral.ai/inference/pricing) | OpenRouter (`mistralai/mistral-5-nano`), Vercel (`mistral/mistral-5-nano`) |
+
+[Mistral's announcement](https://mistral.ai/news/mistral-5/) and model pages give, for both:
+- open weights, as a mixture of experts: 422B parameters with 24B active (Flash), 95B with 7B active (Nano);
+- a 1M-token context and up to 256K tokens of output;
+- text and image input;
+- function calling.
+
+Vercel charges Mistral's list price. OpenRouter listed half of it on the day, and none of Mistral's pages names a promotion, so the list price here is Mistral's own.
+
+**Both always reason.** OpenRouter's list calls reasoning mandatory for them and gives the efforts `low`, `high` and `max`. No level has been measured on them here, so a turn that asks for one gets the model's default, and says so.
+
+**Where they are offered.** On the 28 bases that offer `mistral-large-4`, just before it: the newest first in the Mistral family. TokenRouter's and LLMTR's lists carry neither, so both are held in `_TOKENROUTER_NO_CHANNEL` and LLMTR's table does not name them. No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.**
+- `juice/juice-1`: no tool calling.
+- `scaledown/toolcall-fast:free`: a free model on OpenRouter only.
+- `google/gemini-live-1` and `google/gemini-live-duplex-1` (realtime voice), `google/lyria-4` (music), `meta/muse-image-2.0` and `meta/muse-video-2.0` (media): not chat models.
+- `typesafe-ai/jev-1.16.0` and `google/gemini-decision-2`: evaluation models.
+
+**Not yet measured.** No live turn has run on them yet.
+
 ## Models added 2026-12-15
 
 **What was read.** On 2026-12-15: DeepSeek's own change log, release news and pricing page, and the aggregators' own lists. Those are OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models`, and TokenRouter's public `/api/pricing` (its `/v1/models` needs a key). One model users can call is new since 2026-12-09: `deepseek-v4.1-flash-1214`, which DeepSeek released on 2026-12-14. OpenRouter and Vercel list tools for it; TokenRouter's price list names no capabilities. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_15.py`.

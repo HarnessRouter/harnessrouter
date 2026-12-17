@@ -9709,6 +9709,11 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "qwen3.8-omni-flash": "qwen/qwen3.8-omni-flash",
         "glm-5.3-flashx":     "z-ai/glm-5.3-flashx",
         "mistral-large-4":    "mistralai/mistral-large-4-0",
+        # mistral-5-flash and mistral-5-nano added 2026-12-17, the day Mistral released them: mistralai/<id> on
+        # OpenRouter's /api/v1/models (canonical mistralai/<id>-20261217), mistral/<id> on Vercel's /v1/models
+        # (_VERCEL_RESLUG), both read that day.
+        "mistral-5-flash":    "mistralai/mistral-5-flash",
+        "mistral-5-nano":     "mistralai/mistral-5-nano",
         # step-5 added 2026-12-01: StepFun's general release of step-5-preview, the same slug on OpenRouter
         # and Vercel (their /v1/models, read 2026-12-01); TokenRouter's public /api/pricing lists neither.
         "step-5":             "stepfun/step-5",
@@ -9917,6 +9922,8 @@ _TOKENROUTER_NO_CHANNEL = {
     "gpt-6.3-astra",
     # 2026-12-15: its public /api/pricing lists deepseek/deepseek-v4.1-flash-1214, the shared slug, so it is not held
     # here; a price listing does not prove a channel, the real turns decide.
+    # 2026-12-17: its public /api/pricing lists neither Mistral 5 model; OpenRouter and Vercel list both.
+    "mistral-5-flash", "mistral-5-nano",
 }
 # Image models, kept OUT of _VENDOR_MODELS on purpose: those tables feed the chat model pickers
 # and the per-backend catalogs, and an image model offered as a chat model is a broken choice a
@@ -10150,6 +10157,8 @@ _VERCEL_RESLUG = {
     "qwen3.8-omni-flash": "alibaba/qwen3.8-omni-flash",
     "glm-5.3-flashx":     "zai/glm-5.3-flashx",
     "mistral-large-4":    "mistral/mistral-large-4",
+    "mistral-5-flash":    "mistral/mistral-5-flash",    # 2026-12-17, its /v1/models read that day
+    "mistral-5-nano":     "mistral/mistral-5-nano",
     "seed-2.1-turbo":     "bytedance/seed-2.1-turbo",
     # Vercel publishes Llama under `meta/` without the -instruct suffix.
     "llama-4-maverick": "meta/llama-4-maverick",
@@ -10229,7 +10238,7 @@ _MODEL_ORDER: tuple[str, ...] = (
     # Zhipu
     "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
     # Mistral
-    "mistral-large-4", "mistral-medium-3.5",
+    "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5",
     # StepFun
     "step-5", "step-5-preview", "step-3.7-flash",
     # Tencent
@@ -10613,6 +10622,26 @@ _MODEL_CATALOG: dict[str, dict] = {
     # free variant of a listed model; and deepseek-v4.1-flash-1017, an earlier dated snapshot the catalog never
     # carried, which 1214 supersedes.
     #
+    # The 2026-12-17 additions, read that day from Mistral's own announcement, model and pricing pages and from the
+    # aggregators' own lists (OpenRouter's /api/v1/models, Vercel's /v1/models, TokenRouter's public /api/pricing,
+    # LLMTR's /v1/models):
+    #   mistral-5-flash (Mistral, released 2026-12-17 in public preview, open weights: a mixture of experts, 422B
+    #     parameters, 24B active): $0.21 in / $0.60 out, cached $0.025.
+    #   mistral-5-nano (the same day and preview, open weights: 95B parameters, 7B active): $0.105 in / $0.30 out,
+    #     cached $0.0125.
+    #     Both: 1M-token context, 256K output, text and image in, function calling
+    #     (https://mistral.ai/news/mistral-5/ and https://docs.mistral.ai/inference/pricing, read 2026-12-17).
+    #     openrouter (mistralai/<id>, tools) and vercel (mistral/<id>, tool-use). Vercel charges Mistral's list
+    #     price; OpenRouter lists half of it that day, and no page of Mistral's names a promotion, so the list price
+    #     is Mistral's own. Both always reason: OpenRouter's list gives the efforts low, high and max and calls
+    #     reasoning mandatory. TokenRouter's and LLMTR's lists carry neither.
+    # NOT YET MEASURED. They are offered beside mistral-large-4, just before it, newest first in the Mistral family, on
+    # the 28 bases that offer it. No default changed; _VISION_CAPABLE, _TEXT_ONLY_INPUT and runner/reasoning.py wait for
+    # a measurement (an unmeasured model is sent no level). Also read and not added: juice/juice-1 (no tool calling);
+    # scaledown/toolcall-fast:free, a free model on OpenRouter only; google/gemini-live-1 and gemini-live-duplex-1
+    # (realtime voice), google/lyria-4 (music), meta/muse-image-2.0 and meta/muse-video-2.0 (media), none of them chat
+    # models; and typesafe-ai/jev-1.16.0 and google/gemini-decision-2, evaluation models.
+    #
     # Retiring, still served and left in place, each with its vendor's announced date and replacement
     # (read 2026-11-29):
     #   gemini-3.5-flash: deprecated on the Gemini API 2026-10-08, where Google answers it with
@@ -10679,7 +10708,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                           # CLI on the TokenRouter connection)
                           "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           "qwen3.7-max", "qwen4-max", "qwen3.8-max", "kimi-k2.7-code",
-                          "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m4", "minimax-m3",
+                          "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "minimax-m4", "minimax-m3",
                           "nemotron-3-ultra", "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash",
                           "qwen3.7-flash",
                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10709,7 +10738,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                       "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                       "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # opencode reaches every model the same way pi does: one OpenAI-compatible (or Messages, or
     # Responses) client pointed at our relay, with the package chosen per turn from the model
@@ -10725,7 +10754,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                             "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                            "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                            "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10764,7 +10793,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                   "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
                   "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
                   "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus",
-                  "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                  "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                   "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super"]},
     # kimi (Kimi Code CLI): the same relay reach as qwen and cline (OpenAI chat/completions through the
     # loopback relay), so the list is qwen's, reordered to put the kimi family first as its home family.
@@ -10790,7 +10819,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # minimax (MiniMax Code): the same relay reach as kimi — OpenAI chat/completions through the
     # loopback relay, the id sent to the provider verbatim (captured at a stub: the config's model key
@@ -10823,7 +10852,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                     "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
                     "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                     "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                    "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
                     "nemotron-3.5-lightning", "nemotron-3-super"]},
     # grok (Grok Build): the same relay reach as kimi (one custom chat/completions model through the
     # loopback relay), so the list is kimi's, xAI's own family (its default) included. The id
@@ -10843,7 +10872,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                  "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
                  "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                  "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                 "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
                  "nemotron-3.5-lightning", "nemotron-3-super"]},
     # openhands: the same relay reach as kimi and qwen (litellm's openai provider through the
     # loopback relay), so the list is theirs. Measured 2026-09-18/19: the Vercel column ran 49 of
@@ -10866,7 +10895,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash",
                       "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
                       "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3",
-                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
+                      "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash",
                       "nemotron-3.5-lightning", "nemotron-3-super"]},
     # cheetahclaws: the same relay reach as kimi and openhands (OpenAI chat/completions through the
     # loopback relay), so the list is theirs. OFFERED, NOT YET MEASURED on these connections: the
@@ -10892,7 +10921,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "muse-glimmer-30b",
                          "llama-3.3-70b", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b",
-                         "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-large-4", "mistral-medium-3.5",
+                         "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5",
                          "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning",
                          "nemotron-3-super"]},
     # agentzero (Agent Zero v2.13): the same relay reach as openhands (chat/completions through the
@@ -10912,7 +10941,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                         "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                         "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
-                        "kimi-k2.7-code", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                        "kimi-k2.7-code", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # cline: same relay reach as opencode/qwen (openai-compatible through the loopback relay,
     # shape repair in flight). Every row below completed a real turn through the gateway against
@@ -10934,7 +10963,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                         "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                         "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                           # the Gemini family beyond 3.6-flash, offered so the matrix can measure it here
                           "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview",
                           "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
@@ -10945,7 +10974,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
-                      "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+                      "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
     # gemini backend only speaks the native Google API (Path A: Gemini API Key), so unlike every
     # row above it cannot serve the whole cross-vendor catalogue through a relay — only Google's
@@ -11017,7 +11046,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
                          "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code",
-                         "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
+                         "qwen3.7-max", "qwen4-max", "qwen3.8-max", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini",
                          "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                          "hunyuan-3", "ling-3.2-flash", "ling-3.0-flash", "minimax-m4", "minimax-m3", "nemotron-3-ultra", "qwen3.7-flash",
                          "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-27b", "qwen3.7-plus", "hunyuan-4", "hunyuan-4-flash", "nemotron-3.5-lightning", "nemotron-3-super", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b", "llama-4-maverick", "llama-3.3-70b"]},
