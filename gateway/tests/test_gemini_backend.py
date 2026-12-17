@@ -38,7 +38,7 @@ def test_the_served_model_rides_the_result_onto_the_record():
     assert ("result", {"text": "ok", "usage": None, "is_error": False, "model": ""}) in gw._blocks_from_canonical(plain)
     tr = gw._RespTranslator("resp_1", "gemini-3.6-flash", None, True, 0.0)
     tr._handle("result", {"text": "PONG", "usage": {"input_tokens": 1, "output_tokens": 1}, "is_error": False, "model": "gemini-3.5-flash"})
-    assert tr.served_model == "gemini-3.5-flash"
+    assert tr.served_model == "google/gemini-3.5-flash"       # Gemini CLI reports it bare; the vendor is added, the id kept
     assert tr.record()["served_model"] == "gemini-3.5-flash" if hasattr(tr, "record") else True
 
 

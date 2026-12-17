@@ -1035,6 +1035,28 @@ def turn_id(call_id: str, harness_turn: str) -> str:
 
 
 # ── a call's events as a streamed text turn's ────────────────────────────────────────────────────
+SERVED_MODEL_NOT_REPORTED = "not_reported"
+SERVED_MODEL_NO_CALL = "no_model_call"
+_SETTLED = frozenset({"completed", "failed", "cancelled", "incomplete"})
+
+# Gives a served model id its vendor prefix where it has none and the vendor is known (the gateway sets this to
+# its own table lookup; a stream built without it keeps ids as they came).
+qualify_served_model = lambda served: served  # noqa: E731
+
+
+def served_model_reason(served: str | None, status: str, before_dispatch: bool) -> str | None:
+    """Why `served_model` is null, as a code a client can branch on; None when a model is named or the turn
+    is still running (nothing is known to be missing yet).
+
+    The field is a model id or nothing: the model a turn asked for is never put in its place, since that would
+    say the requested model ran. `no_model_call` needs evidence: the turn is known to have ended before it was
+    dispatched to a harness (`before_dispatch`). A failure or a cancel after dispatch can leave no output and no
+    usage and still have reached a model, so it is `not_reported`: neither the CLI nor the relay named the model."""
+    if served or status not in _SETTLED:
+        return None
+    return SERVED_MODEL_NO_CALL if before_dispatch else SERVED_MODEL_NOT_REPORTED
+
+
 class CallStream:
     """The harness's events for one call, as the events this gateway streams for a text turn (POST /v1/responses
     with stream: true), so a client draws a call with what draws a typed task.
@@ -1080,6 +1102,7 @@ class CallStream:
 
     def _response(self, t: dict, status: str, src: dict | None = None) -> dict:
         src = src or {}
+        served = qualify_served_model(str(src.get("model") or ""))   # what the harness says it ran, never the model the call asked for
         out = [self._item(i) for i in src.get("output") or [] if isinstance(i, dict)] if src else []
         u = src.get("usage") if isinstance(src.get("usage"), dict) else None
         return {"id": t["gid"], "object": "response", "created_at": int(t["created"]), "status": status,
@@ -1088,7 +1111,8 @@ class CallStream:
                 "incomplete_details": None, "previous_response_id": t["prev"], "model": self.model,
                 "output": [i for i in out if i], "store": True,
                 "usage": ({k: int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")} if u else None),
-                "connection": "", "served_model": self.model, "reasoning": None,
+                "connection": "", "served_model": served or None,
+                "served_model_reason": served_model_reason(served, status, False), "reasoning": None,
                 "metadata": {"session_id": self.session_id, "realtime": True, **({"voice": self.voice} if self.voice else {})}}
 
     @staticmethod

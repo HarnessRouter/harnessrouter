@@ -1334,6 +1334,29 @@ def _spoken(w, out, rid, said, answer, model):
     w.harness_call(out)["responses"].append({**_turn_events(rid, said=said, answer=answer, with_tool=False)[1], "model": model})
 
 
+def test_a_relayed_turn_the_harness_did_not_name_a_model_for_keeps_a_null_served_model_with_the_reason(w):
+    """The call's own model is what the call ASKED for. Falling back to it said the requested model ran (#910)."""
+    call, rec = rp.SID_PREFIX + "8" * 32, _call_rec()
+    sid = rec["session_id"]
+    unnamed = [{k: v for k, v in CALL_TURNS[0].items() if k != "model"}, CALL_TURNS[1]]
+    asyncio.run(gw._realtime_turns(call, rec, unnamed))
+    first, second = w.turns(sid)
+    assert first["model"] == "gpt-realtime-2.1"                                     # what the call asked for stays as asked
+    assert first["served_model"] is None and first["served_model_reason"] == "not_reported"
+    assert second["served_model"] is None and second["served_model_reason"] == "not_reported"   # said words, then cut off
+    stored = {json.loads(b)["id"]: json.loads(b) for k, b in w.blobs.items() if k.startswith("responses/")}
+    assert all(r["served_model"] is None and r["served_model_reason"] == "not_reported" for r in stored.values())
+
+
+def test_a_turn_the_harness_named_a_model_for_keeps_it_as_reported_with_no_reason(w):
+    call, rec = rp.SID_PREFIX + "7" * 32, _call_rec()
+    sid = rec["session_id"]
+    turns = [{**CALL_TURNS[0], "model": "gpt-realtime-2.1-2026-11-03"}]
+    asyncio.run(gw._realtime_turns(call, rec, turns))
+    (first,) = w.turns(sid)
+    assert first["served_model"] == "gpt-realtime-2.1-2026-11-03" and first["served_model_reason"] is None
+
+
 def test_each_call_of_a_task_runs_on_the_model_it_asks_for_and_hears_what_was_said_on_another(w):
     _with_gemini(w)
     first = w.create()                                # no model asked: the setup's own (it names none: the instance's)
