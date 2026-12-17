@@ -5,8 +5,12 @@ import http.server
 import io
 import os
 import pathlib
+import re
+import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -231,7 +235,7 @@ def _odf(kind: str, href: str) -> bytes:
 
 @pytest.mark.skipif(not gw._SOFFICE, reason="the document converter is not installed here; the image has it")
 @pytest.mark.parametrize("kind,ext", [("text", "odt"), ("presentation", "odp")])
-def test_a_linked_picture_is_not_asked_for(monkeypatch, kind, ext):
+def test_a_linked_picture_is_not_asked_for(monkeypatch, tmp_path, kind, ext):
     asked = []
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -247,7 +251,14 @@ def test_a_linked_picture_is_not_asked_for(monkeypatch, kind, ext):
     try:
         doc = _odf(kind, f"http://127.0.0.1:{srv.server_port}/linked.png")
         assert gw._convert_to_pdf(doc, ext) and asked == []
-        monkeypatch.setattr(gw, "_SOFFICE_PROFILE", gw._SOFFICE_PROFILE.split("<item", 1)[0] + "</oor:items>")
-        assert gw._convert_to_pdf(doc, ext) and asked           # the control: without the setting it is asked for
+        version = subprocess.run([gw._SOFFICE, "--version"], capture_output=True, text=True, timeout=60, env={**os.environ, "HOME": str(tmp_path)})
+        if tuple(int(n) for n in re.search(r"LibreOffice (\d+)\.(\d+)", version.stdout).groups()) < (26, 8):
+            # the control: without the setting, 25.2.3 asks for it. 26.8.3 asks for none either way (both measured)
+            monkeypatch.setattr(gw, "_SOFFICE_PROFILE", gw._SOFFICE_PROFILE.split("<item", 1)[0] + "</oor:items>")
+            assert gw._convert_to_pdf(doc, ext) and asked
+        else:
+            with pytest.raises(urllib.error.HTTPError):         # the control: the address does answer, and is counted
+                urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/linked.png", timeout=10)
+            assert asked == ["/linked.png"]
     finally:
         srv.shutdown()
