@@ -4,6 +4,9 @@ An agent with media tools makes video with `generate_video`. `list_capabilities`
 each capability (`text_to_video`, `image_to_video`), with each model's limits and an estimated price for the length it was
 asked about. A request that names a model runs on that model or is refused; it never becomes another model.
 
+`MiniMax-Hailuo-2.3` is no longer offered since 0.46.0. `minimax/minimax-h3-max` and `minimax/minimax-h3` take its place. A
+request that still names it is refused, and nothing is charged.
+
 ## What each model can do, and what is offered here
 
 What a model can do is its vendor's own documentation. What is offered is what this server asks of it and was checked.

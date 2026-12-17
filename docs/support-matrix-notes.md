@@ -62,6 +62,7 @@ Not this product's:
 * TokenRouter's claude-fable-5-1 and claude-haiku-4.5 were not re-run (the key's credit, above), and OpenRouter's claude-fable-5-1 was not re-run. All three models are off the list, so no re-run would put them back.
 * A custom OpenAI-format connection was not measured.
 * deepseek-v4.1-flash-1214, added in 0.45.3 after these columns ran ("Models added 2026-12-15" below), is not in ViMax's list: no ViMax column has measured it, and ViMax offers only what its own columns measured. Its 28 other bases offer it.
+* mistral-5-flash and mistral-5-nano, added in 0.45.4 ("Models added 2026-12-17" below), are not in ViMax's list for the same reason. Their 28 bases offer them.
 
 ## 0.45.0: fx, the release matrix (2026-12-13)
 
@@ -814,6 +815,44 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
+
+## Models added 2026-12-17
+
+**What was read.** On 2026-12-17: Mistral's announcement, model pages and pricing page, and the aggregators' own lists (OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models` and TokenRouter's public `/api/pricing`). Two models users can call are new since 2026-12-15, both released by Mistral that day in public preview. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_17.py`.
+
+| Model | Vendor's id | Released | List price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| mistral-5-flash | `mistral-5-flash` | 2026-12-17 | $0.21 / $0.60, $0.025 | [Mistral pricing](https://docs.mistral.ai/inference/pricing) | OpenRouter (`mistralai/mistral-5-flash`), Vercel (`mistral/mistral-5-flash`) |
+| mistral-5-nano | `mistral-5-nano` | 2026-12-17 | $0.105 / $0.30, $0.0125 | [Mistral pricing](https://docs.mistral.ai/inference/pricing) | OpenRouter (`mistralai/mistral-5-nano`), Vercel (`mistral/mistral-5-nano`) |
+
+[Mistral's announcement](https://mistral.ai/news/mistral-5/) and model pages give, for both:
+- open weights, as a mixture of experts: 422B parameters with 24B active (Flash), 95B with 7B active (Nano);
+- a 1M-token context and up to 256K tokens of output;
+- text and image input;
+- function calling.
+
+Vercel charges Mistral's list price. OpenRouter listed half of it on the day, and none of Mistral's pages names a promotion, so the list price here is Mistral's own.
+
+**Both always reason.** OpenRouter's list calls reasoning mandatory for them and gives the efforts `low`, `high` and `max`. No level has been measured on them here, so a turn that asks for one gets the model's default, and says so.
+
+**Where they are offered.** On the 28 bases that offer `mistral-large-4`, just before it: the newest first in the Mistral family. TokenRouter's and LLMTR's lists carry neither, so both are held in `_TOKENROUTER_NO_CHANNEL` and LLMTR's table does not name them. No default changed, and the vision and text-only sets wait for a measurement.
+
+**Not added.**
+- `juice/juice-1`: no tool calling.
+- `scaledown/toolcall-fast:free`: a free model on OpenRouter only.
+- `google/gemini-live-1` and `google/gemini-live-duplex-1` (realtime voice), `google/lyria-4` (music), `meta/muse-image-2.0` and `meta/muse-video-2.0` (media): not chat models.
+- `typesafe-ai/jev-1.16.0` and `google/gemini-decision-2`: evaluation models.
+
+**Measured on 2026-12-17,** on a test instance running 0.45.4-rc.1. Each turn asked for a hash the model could only get by running a command in its shell. A pass needed the right hash, a tool call and the model asked for, read back from the turn's own record.
+
+| Model | Route | Hermes | Pi | OpenCode | Served as |
+|---|---|---|---|---|---|
+| mistral-5-flash | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `mistralai/mistral-5-flash` |
+| mistral-5-flash | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `mistral/mistral-5-flash` |
+| mistral-5-nano | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `mistralai/mistral-5-nano` |
+| mistral-5-nano | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `mistral/mistral-5-nano` |
+
+Each pair of turns is a first turn and a follow-up in the same conversation. The other 25 bases, image input and reasoning levels have not been measured.
 
 ## Models added 2026-12-15
 

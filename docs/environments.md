@@ -146,7 +146,7 @@ contract is built like this:
 
 ## What is not in this slice
 
-- Environment-level system packages (apt): the image provides `ffmpeg`, LibreOffice, Playwright;
+- Environment-level system packages (apt): the image provides `ffmpeg` and LibreOffice, and no browser;
   a project that needs more says so in `setup.sh`, which runs with the build's privileges.
 - Cross-workspace sharing beyond the org's workspaces; a marketplace of environments.
 - Controlled updates from inside a session (SPI-006): a session cannot write the environment; a
