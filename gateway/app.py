@@ -39,6 +39,7 @@ import mimetypes
 import pathlib
 import shutil
 import socket
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -16857,6 +16858,22 @@ _SOFFICE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+_SOFFICE_SECONDS = 120
+
+
+def _run_group(argv: list[str], env: dict, seconds: float) -> None:
+    """Run a command that starts others, and stop all of them when its time is up. `soffice` is a launcher: the
+    timeout of subprocess.run kills it alone, and soffice.bin goes on."""
+    p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    try:
+        p.wait(timeout=seconds)
+    except BaseException:
+        os.killpg(p.pid, signal.SIGKILL)        # not waited for yet, so the number is still this group's
+        p.wait()
+        raise
+
+
 def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
     """Blocking: run LibreOffice headless to convert one office file (bytes) to PDF bytes."""
     if not _SOFFICE:
@@ -16872,9 +16889,9 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
             with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
                 f.write(_SOFFICE_PROFILE)
             # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
-            subprocess.run([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
-                            "--headless", "--norestore", "--convert-to", "pdf",
-                            "--outdir", td, src], env=env, capture_output=True, timeout=120, check=False)
+            _run_group([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
+                        "--headless", "--norestore", "--convert-to", "pdf",
+                        "--outdir", td, src], env, _SOFFICE_SECONDS)
         except Exception:  # noqa: BLE001
             return None
         out = os.path.join(td, "in.pdf")

@@ -3,8 +3,10 @@ import asyncio
 import hashlib
 import http.server
 import io
+import os
 import pathlib
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -147,7 +149,7 @@ async def test_concurrent_versions_never_overwrite_each_others_cache(monkeypatch
 def test_the_converter_is_given_its_own_small_environment(monkeypatch):
     seen = {}
 
-    def run(argv, env=None, **kw):
+    def run(argv, env, _seconds):
         seen.update(argv=argv, env=env)
         out = argv[argv.index("--outdir") + 1]
         with open(f"{out}/in.pdf", "wb") as f:
@@ -155,22 +157,43 @@ def test_the_converter_is_given_its_own_small_environment(monkeypatch):
     monkeypatch.setenv("SOME_PROVIDER_API_KEY", "made-up")
     monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw.subprocess, "run", run)
+    monkeypatch.setattr(gw, "_run_group", run)
     assert gw._convert_to_pdf(b"an office file", "pptx") == b"%PDF-1.7"
     assert seen["env"]["HOME"] == seen["argv"][seen["argv"].index("--outdir") + 1]      # a home of its own
     assert seen["env"]["LANG"] == "C.UTF-8" and seen["env"]["PATH"]
     assert set(seen["env"]) <= {*gw.media_plane._HELPER_ENV} and "SOME_PROVIDER_API_KEY" not in seen["env"]
 
 
+def test_a_conversion_that_runs_out_of_time_leaves_nothing_running(monkeypatch, tmp_path):
+    launcher, pid_file = tmp_path / "soffice", tmp_path / "pid"
+    launcher.write_text(f"#!/bin/sh\nsleep 60 &\necho $! > {pid_file}\nwait\n")       # a launcher, as soffice is
+    launcher.chmod(0o755)
+    monkeypatch.setattr(gw, "_SOFFICE", str(launcher))
+    monkeypatch.setattr(gw, "_SOFFICE_SECONDS", 2)
+    began = time.monotonic()
+    assert gw._convert_to_pdf(b"an office file", "docx") is None
+    assert time.monotonic() - began < 20                        # it did not wait for the one it started
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        state = pathlib.Path(f"/proc/{child}/stat")             # in a container nobody may collect it: dead is enough
+        assert state.exists() and state.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+
 def test_each_conversion_gets_a_profile_that_fetches_nothing_a_document_links_to(monkeypatch):
     seen = {}
 
-    def run(argv, **kw):
+    def run(argv, _env, _seconds):
         at = next(a for a in argv if a.startswith("-env:UserInstallation=file:///")).split("file://", 1)[1]
         seen["profile"] = (pathlib.Path(at) / "user" / "registrymodifications.xcu").read_text(encoding="utf-8")
         seen["inside"] = at.startswith(str(pathlib.Path(argv[argv.index("--outdir") + 1]).as_uri())[7:])
     monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
-    monkeypatch.setattr(gw.subprocess, "run", run)
+    monkeypatch.setattr(gw, "_run_group", run)
     assert gw._convert_to_pdf(b"an office file", "docx") is None            # this converter made nothing
     assert seen["inside"]
     ET.fromstring(seen["profile"].encode())                     # LibreOffice drops a profile it cannot read, without a word
