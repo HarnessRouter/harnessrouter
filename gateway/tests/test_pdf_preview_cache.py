@@ -1,7 +1,12 @@
 """PDF previews follow the current source when stable file IDs are replaced."""
 import asyncio
 import hashlib
+import http.server
+import io
+import pathlib
 import threading
+import xml.etree.ElementTree as ET
+import zipfile
 
 import pytest
 from fastapi import HTTPException
@@ -155,3 +160,71 @@ def test_the_converter_is_given_its_own_small_environment(monkeypatch):
     assert seen["env"]["HOME"] == seen["argv"][seen["argv"].index("--outdir") + 1]      # a home of its own
     assert seen["env"]["LANG"] == "C.UTF-8" and seen["env"]["PATH"]
     assert set(seen["env"]) <= {*gw.media_plane._HELPER_ENV} and "SOME_PROVIDER_API_KEY" not in seen["env"]
+
+
+def test_each_conversion_gets_a_profile_that_fetches_nothing_a_document_links_to(monkeypatch):
+    seen = {}
+
+    def run(argv, **kw):
+        at = next(a for a in argv if a.startswith("-env:UserInstallation=file:///")).split("file://", 1)[1]
+        seen["profile"] = (pathlib.Path(at) / "user" / "registrymodifications.xcu").read_text(encoding="utf-8")
+        seen["inside"] = at.startswith(str(pathlib.Path(argv[argv.index("--outdir") + 1]).as_uri())[7:])
+    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.subprocess, "run", run)
+    assert gw._convert_to_pdf(b"an office file", "docx") is None            # this converter made nothing
+    assert seen["inside"]
+    ET.fromstring(seen["profile"].encode())                     # LibreOffice drops a profile it cannot read, without a word
+    for name, value in (("BlockUntrustedRefererLinks", "true"), ("ooInetProxyType", "2"), ("ooInetHTTPProxyName", "127.0.0.1"),
+                        ("ooInetHTTPProxyPort", "9"), ("ooInetHTTPSProxyName", "127.0.0.1"), ("ooInetHTTPSProxyPort", "9"),
+                        ("ooInetNoProxy", "")):
+        assert f'"{name}" oor:op="fuse"><value>{value}</value>' in seen["profile"], name
+    assert "DisableActiveContent" not in seen["profile"]        # it takes the charts out of a preview
+
+
+NS = {"office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0", "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+      "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0", "xlink": "http://www.w3.org/1999/xlink",
+      "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+      "presentation": "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"}
+
+
+def _odf(kind: str, href: str) -> bytes:
+    """A document (odt) or a slide (odp) with one linked picture."""
+    mime = "application/vnd.oasis.opendocument." + kind
+    pic = (f'<draw:frame svg:width="2cm" svg:height="2cm"><draw:image xlink:href="{href}" xlink:type="simple" '
+           'xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>')
+    body = (f"<office:text><text:p>Hello {pic}</text:p></office:text>" if kind == "text" else
+            f'<office:presentation><draw:page draw:name="p1">{pic}</draw:page></office:presentation>')
+    ns = " ".join(f'xmlns:{k}="{v}"' for k, v in NS.items())
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("mimetype", mime)
+        z.writestr("META-INF/manifest.xml", '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">'
+                   f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>'
+                   '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>')
+        z.writestr("content.xml", f'<?xml version="1.0"?><office:document-content {ns} office:version="1.2">'
+                   f"<office:body>{body}</office:body></office:document-content>")
+    return out.getvalue()
+
+
+@pytest.mark.skipif(not gw._SOFFICE, reason="the document converter is not installed here; the image has it")
+@pytest.mark.parametrize("kind,ext", [("text", "odt"), ("presentation", "odp")])
+def test_a_linked_picture_is_not_asked_for(monkeypatch, kind, ext):
+    asked = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_error(404)
+        do_HEAD = do_OPTIONS = do_GET
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        doc = _odf(kind, f"http://127.0.0.1:{srv.server_port}/linked.png")
+        assert gw._convert_to_pdf(doc, ext) and asked == []
+        monkeypatch.setattr(gw, "_SOFFICE_PROFILE", gw._SOFFICE_PROFILE.split("<item", 1)[0] + "</oor:items>")
+        assert gw._convert_to_pdf(doc, ext) and asked           # the control: without the setting it is asked for
+    finally:
+        srv.shutdown()

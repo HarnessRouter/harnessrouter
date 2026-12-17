@@ -16839,6 +16839,22 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
 # UI can preview them inline. docx/xlsx render client-side; this covers pptx/ppt/odp (+ doc/xls).
 _PDF_CONVERTIBLE = {"pptx", "ppt", "pptm", "odp", "doc", "docx", "odt", "rtf", "xls", "xlsx", "xlsm", "ods"}
 _SOFFICE = shutil.which("soffice") or shutil.which("libreoffice")
+# The profile each conversion gets, so that a preview fetches nothing a document links to. A picture inside the document is
+# shown as ever. Measured on LibreOffice 25.2.3 (2026-12-17), with linked pictures in odt, docx, pptx, odp, ods and rtf:
+#   BlockUntrustedRefererLinks   "Block any links from documents not among the trusted locations": linked pictures are left out
+#   a proxy nothing listens on   for every web address, this machine's own included: no format reaches one
+# DisableActiveContent is not used: it takes every chart out of a preview.
+_SOFFICE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
+</oor:items>
+"""
 
 
 def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
@@ -16851,7 +16867,13 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
             f.write(data)
         env = {**media_plane.helper_env(), "HOME": td}      # it opens files other people made, as ffmpeg does
         try:
-            subprocess.run([_SOFFICE, "--headless", "--norestore", "--convert-to", "pdf",
+            profile = os.path.join(td, "profile")
+            os.makedirs(os.path.join(profile, "user"))
+            with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
+                f.write(_SOFFICE_PROFILE)
+            # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
+            subprocess.run([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
+                            "--headless", "--norestore", "--convert-to", "pdf",
                             "--outdir", td, src], env=env, capture_output=True, timeout=120, check=False)
         except Exception:  # noqa: BLE001
             return None
