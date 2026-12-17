@@ -3637,6 +3637,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     rec["status"] = "done" if terminal == "completed" else terminal
     if translator.usage:
         rec["usage"] = translator.usage
+    _stamp_served_model(rec, translator)
     if translator.charge:
         rec["charge"] = translator.charge
     await _vertex_upsert(sid, {"status": rec["status"], "turn_status": rec["status"]})
@@ -3844,6 +3845,14 @@ async def _reconcile_session(v: dict) -> bool:
 _RESP_STATUS_MAP = {"done": "completed", "completed": "completed", "failed": "failed",
                     "cancelled": "cancelled", "max_turns": "incomplete", "timeout": "incomplete",
                     "incomplete": "incomplete", "error": "failed"}
+
+
+def _stamp_served_model(rec: dict, translator: "_RespTranslator") -> None:
+    """Put the turn's served model and the reason it has none on the record the trace card is written from
+    (`_trace_finalize` reads both). Set wherever a turn settles, outside any `if` on usage: a turn with no usage is
+    exactly the one that has a reason. The status is the one the response record is stored with."""
+    rec["served_model"] = translator.served_model or None
+    rec["served_model_reason"] = translator.served_model_reason(_RESP_STATUS_MAP.get(rec.get("status"), "failed"))
 
 
 def _hb_seconds(v: dict) -> float:
@@ -8754,7 +8763,11 @@ class _RespTranslator:
     def served_model_reason(self, status: str) -> str | None:
         """Why `served_model` is null (see _served_model_reason); the model asked for is never put in its place.
         A model call is shown by a usage count or by anything a model produced (a tool's own output is not)."""
-        call = realtime_plane.call_evidence(self.usage, self.output)
+        # an item still being written (the answer's last message, reasoning cut off) is not in `output` until
+        # complete() closes it, and it is a model's work all the same: counted here, so the card's reason, stamped
+        # before complete(), is the one the stored response carries after it
+        open_item = [{"type": self.cur["kind"]}] if self.cur else []
+        call = realtime_plane.call_evidence(self.usage, [*self.output, *open_item])
         if call is None and self.live and not self.connection:
             call = False          # live and never dispatched: no model call, and the one case that is known
         return _served_model_reason(self.served_model, status, call)
@@ -13239,6 +13252,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # finalize record — it's what the per-model llm.* metering bills.
     if translator.usage:
         rec["usage"] = translator.usage
+    _stamp_served_model(rec, translator)     # beside the usage, outside its `if`: a turn with none still has its reason
     if translator.charge:
         rec["charge"] = translator.charge      # a remote runtime's own bill for the turn, beside the tokens
     _cancel_req.pop(sid, None)           # turn settled — a leftover Stop must not hit the next turn
@@ -15078,7 +15092,7 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       "model": rec.get("model") or None,
                       # the model the CLI reported it ran, when it reported one
                       "served_model": rec.get("served_model") or None,
-                      # why it is null, when it is: "not_reported" | "no_model_call" (a client branches on it)
+                      # why it is null, when it is: "not_reported" | "no_model_call" | "unconfirmed" (a client branches on it)
                       "served_model_reason": rec.get("served_model_reason") or None,
                       # the thinking level the turn asked for and the one the model was given
                       "reasoning": rec.get("reasoning") or None,
@@ -30269,12 +30283,8 @@ def _served_vendors() -> dict[str, frozenset[str]]:
     return {k: frozenset(v) for k, v in found.items()}
 
 
-def _qualify_served_model(served: str) -> str:
-    """A served model id in `vendor/name` form: the id as the provider reported it, with the vendor prefix added
-    only where it is missing and the vendor is known. An id that already has a vendor is returned untouched (no
-    second prefix). A bare id gets one when the tables know that exact name, or that name plus a version suffix
-    (`-20251001`, `-001`, `-v2`), under exactly one vendor; the suffix is kept as reported. Anything else (an
-    unknown name, or one two vendors both carry) stays bare: a prefix is never guessed."""
+def _qualify_one_served_model(served: str) -> str:
+    """One id. See _qualify_served_model."""
     if not served or "/" in served:
         return served
     low, known = _served_key(served), _served_vendors()
@@ -30284,6 +30294,22 @@ def _qualify_served_model(served: str) -> str:
         best = max((n for n in known if low.startswith(n) and _VERSION_SUFFIX_RE.match(low[len(n):])), key=len, default="")
         vendors = known.get(best) if best else None
     return f"{next(iter(vendors))}/{served}" if vendors and len(vendors) == 1 else served
+
+
+def _qualify_served_model(served: str) -> str:
+    """A served model id in `vendor/name` form: the id as the provider reported it, with the vendor prefix added
+    only where it is missing and the vendor is known. An id that already has a vendor is returned untouched (no
+    second prefix). A bare id gets one when the tables know that exact name, or that name plus a version suffix
+    (`-20251001`, `-001`, `-v2`), under exactly one vendor; the suffix is kept as reported. Anything else (an
+    unknown name, or one two vendors both carry) stays bare: a prefix is never guessed.
+
+    A turn that ran more than one model reports them joined by a comma (the runner's `",".join(...)`): each id is
+    qualified on its own, in the order reported, and joined again with the commas and spacing it came with."""
+    out = []
+    for part in served.split(","):
+        core = part.strip()
+        out.append(part.replace(core, _qualify_one_served_model(core), 1) if core else part)
+    return ",".join(out)
 
 
 realtime_plane.qualify_served_model = _qualify_served_model

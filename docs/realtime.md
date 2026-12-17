@@ -542,8 +542,9 @@ Each spoken exchange is a turn of the task, written **as it completes**, not at 
 `user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
 called (the same fields a typed turn uses), each with what it answered as `output`: its first
 8 KiB, with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
-no other tool's; a share link shows none), `model` and `served_model` the realtime model,
-`status` `completed`, `cancelled` (cut off by the caller or by the hang-up) or `failed`, and
+no other tool's; a share link shows none), `model` the realtime model the call asked for and `served_model` the model the harness reported for the turn,
+or `null` with a `served_model_reason` (`no_model_call`, `not_reported` or `unconfirmed`; see
+[harness-verification.md](harness-verification.md)), `status` `completed`, `cancelled` (cut off by the caller or by the hang-up) or `failed`, and
 `realtime: true`. Words the caller said that were transcribed after the turn was written are added
 to it when they arrive. A reload mid-call shows the conversation so far, and after the hang-up the
 task reads like any other. Each turn is also a response: `GET /v1/responses/{id}`.

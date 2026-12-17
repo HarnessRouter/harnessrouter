@@ -61,6 +61,12 @@ already has a vendor is never prefixed again, a dated or versioned suffix is nev
 do not know, or know under two vendors (grok under `x-ai` and `spacexai`), stays as reported: a prefix is never
 guessed. `model` (the model asked for, UHP's own field) is unchanged.
 
+A turn that ran more than one model reports them joined by a comma (the runner's Gemini CLI and Pi result handling),
+so `served_model` can hold several ids. Each is qualified on its own, in the order reported, and joined again:
+`openai/gpt-5.4,gpt-5.4-mini` becomes `openai/gpt-5.4,openai/gpt-5.4-mini`, `gemini-3.8-flash,gemini-3.8-flash-lite`
+gets a prefix on the id the tables know and none on the one they do not. Ids that already carry a vendor, unknown ids
+and version suffixes are left exactly as reported. A client that wants one id splits on the comma.
+
 When neither source names the model, `served_model` is `null` and `served_model_reason` says why. The field is a
 model id or nothing: never the model the turn asked for (that would claim it ran), and never a placeholder string
 such as `"unknown"`, which a client that prints or routes on the field would take for an id.

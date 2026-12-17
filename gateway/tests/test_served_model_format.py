@@ -142,3 +142,62 @@ def test_building_the_lookup_on_each_call_is_cheap_enough_for_once_per_finished_
         gw._served_vendors()
     per_call_ms = (time.perf_counter() - t0) / 20 * 1000
     assert per_call_ms < 50, per_call_ms
+
+
+# A turn that ran more than one model: the runner joins the ids with a comma (Gemini CLI and Pi result handling).
+LISTS = [
+    ("openai/gpt-5.4,gpt-5.4-mini", "openai/gpt-5.4,openai/gpt-5.4-mini"),                    # first qualified, second gains it
+    ("gpt-5.4-mini,openai/gpt-5.4", "openai/gpt-5.4-mini,openai/gpt-5.4"),                    # order kept, the other way round
+    ("gemini-3.8-flash,gemini-3.8-flash-lite", "google/gemini-3.8-flash,gemini-3.8-flash-lite"),  # -lite is not in the tables: kept bare
+    ("gemini-3.5-flash-001,gemini-3.8-flash", "google/gemini-3.5-flash-001,google/gemini-3.8-flash"),  # a version suffix is kept
+    ("gpt-5.4,acme-model-9,claude-haiku-4-5-20251001", "openai/gpt-5.4,acme-model-9,anthropic/claude-haiku-4-5-20251001"),
+    ("openai/gpt-5.4,somevendor/unknown-model", "openai/gpt-5.4,somevendor/unknown-model"),    # all qualified: untouched
+    ("grok-4.7,gpt-5.4", "grok-4.7,openai/gpt-5.4"),                                           # two vendors carry grok: not guessed
+    ("gpt-5.4,gpt-5.4", "openai/gpt-5.4,openai/gpt-5.4"),                                      # a repeat is not collapsed
+    ("gpt-5.4, gpt-5.4-mini", "openai/gpt-5.4, openai/gpt-5.4-mini"),                          # spacing as reported
+    ("gpt-5.4,,gpt-5.4-mini,", "openai/gpt-5.4,,openai/gpt-5.4-mini,"),                        # empty parts left alone
+]
+
+
+@pytest.mark.parametrize("reported,expected", LISTS)
+def test_each_id_of_a_list_is_qualified_on_its_own_in_the_order_reported(reported, expected):
+    assert gw._qualify_served_model(reported) == expected
+    served, reason, asked = _served(reported)
+    assert served == expected and reason is None and asked == "gpt-5.4"
+    # every id is exactly what was reported, with a vendor in front or not
+    parts, got = reported.split(","), served.split(",")
+    assert len(parts) == len(got) and all(g.strip().endswith(p.strip().split("/")[-1]) for p, g in zip(parts, got))
+
+
+def test_a_list_is_the_same_as_each_id_qualified_alone():
+    ids = ["gpt-5.4", "gpt-5.4-mini", "gemini-3.8-flash", "gemini-3.8-flash-lite", "grok-4.7", "acme-model-9",
+           "openai/gpt-5.4", "claude-haiku-4-5-20251001"]
+    q = gw._qualify_served_model
+    assert q(",".join(ids)) == ",".join(q(i) for i in ids)
+    assert q(q(",".join(ids))) == q(",".join(ids))                      # a second pass adds nothing
+
+
+def test_the_runners_gemini_and_pi_lists_reach_the_response_qualified():
+    gem = rs._gemini_to_claude(
+        {"type": "result", "status": "success",
+         "stats": {"models": {"gemini-3.8-flash": {}, "gemini-3.8-flash-lite": {}}}}, {"model": "gemini-3.8-flash"})
+    pi = rs._pi_to_claude({"type": "agent_end", "messages": []},
+                          {"model": "gpt-5.4", "_served": ["openai/gpt-5.4", "gpt-5.4-mini"], "final": "ok"})
+    gem_model = [e for e in gem if e.get("type") == "result"][0]["model"]
+    pi_model = [e for e in pi if e.get("type") == "result"][0]["model"]
+    assert gem_model == "gemini-3.8-flash,gemini-3.8-flash-lite" and pi_model == "gpt-5.4-mini,openai/gpt-5.4"
+    assert _served(gem_model)[0] == "google/gemini-3.8-flash,gemini-3.8-flash-lite"
+    assert _served(pi_model)[0] == "openai/gpt-5.4-mini,openai/gpt-5.4"
+
+
+def test_a_list_in_a_realtime_turn_is_qualified_too(monkeypatch):
+    monkeypatch.setattr(gw.realtime_plane, "qualify_served_model", gw._qualify_served_model)
+    cs = gw.realtime_plane.CallStream("hsess_s", "hrrt_c", "gpt-realtime-2.1")
+    msg = {"id": "m1", "type": "message", "role": "assistant", "status": "completed",
+           "content": [{"type": "output_text", "text": "Hi."}]}
+    out = []
+    for ev in ({"type": "response.created", "response": {"id": "r1", "input": []}},
+               {"type": "response.completed", "response": {"id": "r1", "status": "completed", "output": [msg],
+                                                           "model": "openai/gpt-5.4,gpt-5.4-mini"}}):
+        out += cs.feed(ev)
+    assert out[-1]["response"]["served_model"] == "openai/gpt-5.4,openai/gpt-5.4-mini"
