@@ -2388,6 +2388,30 @@ async def _blob_put(file_id: str, data: bytes, kb: str = BLOB_KB) -> bool:
     return await BACKING.blob.put(kb, file_id, data)
 
 
+# ── a stored object to and from a local file, streamed ── an export read every shot whole into this process's memory to
+# write it to disk, then read the finished film whole to store it. These hold one chunk, not the object. A store with no
+# streamed read or write (a test's stand-in) is read and written whole.
+async def _blob_to_file(file_id: str, path: str, kb: str = BLOB_KB) -> int:
+    """The object written to the local file `path` as it streams in: its size, 0 when there is none (as _blob_get's
+    None)."""
+    fn = getattr(BACKING.blob, "get_to_path", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    data = await _blob_get(file_id, kb=kb)
+    if not data:
+        return 0
+    await asyncio.to_thread(pathlib.Path(path).write_bytes, data)
+    return len(data)
+
+
+async def _blob_put_file(file_id: str, path: str, kb: str = BLOB_KB) -> bool:
+    """The local file `path` stored as the object, read in chunks, never whole."""
+    fn = getattr(BACKING.blob, "put_file", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    return await _blob_put(file_id, await asyncio.to_thread(pathlib.Path(path).read_bytes), kb=kb)
+
+
 def _ckpt_params(sid: str, commit: bool) -> dict:
     """The runner's /checkpoint query. commit=0 takes the tarball without committing (mid-turn)."""
     return {"identifier": sid} if commit else {"identifier": sid, "commit": "0"}
@@ -18986,15 +19010,25 @@ def _media_url(hid: str, eid: str, sid: str, med: str) -> str:
     return f"/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}"
 
 
-async def _media_store(sid: str, kind: str, data: bytes, meta: dict) -> dict:
+async def _media_store(sid: str, kind: str, data: bytes | None, meta: dict, *, path: str | None = None) -> dict:
     """Verify these bytes really are that media, then keep our own copy.
 
     THE PROVIDER URL IS NEVER STORED. Every one of them is signed or short-lived — happyhorse's
     lasts a day — so a scene holding one is a scene that stops working tomorrow.
+
+    `path` instead of `data`: a file already on disk (an export's film), checked where it lies and stored from it
+    in chunks, never read whole. The check (ffprobe) runs off the event loop either way: it blocked every other
+    request while it ran.
     """
-    info = media_plane.verify(kind, data)
+    if path is not None:
+        info = await asyncio.to_thread(media_plane.verify_file, kind, path)
+    else:
+        info = await asyncio.to_thread(media_plane.verify, kind, data)
     med = "med_" + uuid.uuid4().hex[:16]
-    ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
+    if path is not None:
+        ok = await _blob_put_file(_media_blob(sid, med, info["ext"]), path, kb=BLOB_KB)
+    else:
+        ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
     if not ok:
         raise media_plane.MediaError("the generated file could not be stored")
     rec = {"media_id": med, "kind": kind, "ext": info["ext"], "mime": info["mime"],
@@ -19218,13 +19252,15 @@ async def _media_scene_touch(sid: str, mutate) -> tuple[int, object]:
 
 
 # ── running a job ─────────────────────────────────────────────────────────────────────────────
-async def _media_job_land(job: dict, data: bytes, transcript: str = "") -> dict:
+async def _media_job_land(job: dict, data: bytes | None = None, transcript: str = "", *, path: str | None = None) -> dict:
     """A finished render becomes our own file, and the element that was holding its place becomes
-    the clip. Verification first: a body that is not media is a failure, not a success."""
+    the clip. Verification first: a body that is not media is a failure, not a success. `path`: the file is on disk (an
+    export's film) and is stored from there, never read whole (_media_store)."""
     kind = _MEDIA_KIND.get(str(job.get("capability") or ""), "image")
     rec = await _media_store(str(job["session"]), kind, data,
                              {"model": job.get("model") or "", "capability": job.get("capability"),
-                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""})
+                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""},
+                             **({"path": path} if path is not None else {}))
     job.update({"status": "succeeded", "media_id": rec["media_id"], "bytes": rec["bytes"],
                 "width": rec["width"], "height": rec["height"], "seconds": rec["seconds"],
                 "error": ""})
@@ -20427,13 +20463,12 @@ async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]
     # were an image is what happened before — a video sent to an image input, paid for, refused.
     meta = await _media_meta(sid, med) or {}
     if str(meta.get("mime") or "").startswith("video/") or str(meta.get("ext") or "") == "mp4":
-        data = await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "mp4")), kb=BLOB_KB)
-        if not data:
-            raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
         tmp = tempfile.mkdtemp(prefix="hr-frame-")
         try:
+            # the clip streams to disk a chunk at a time, never whole in this process's memory
             path = os.path.join(tmp, f"clip.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, med, str(meta.get("ext") or "mp4")), path, kb=BLOB_KB):
+                raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
             frame = await media_plane.to_thread(media_plane.grab_frame, path)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -21250,15 +21285,15 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
     sid = str(job["session"])
     tmp = tempfile.mkdtemp(prefix="hr-media-")
     try:
+        # EVERY INPUT STREAMS FROM THE STORE TO DISK, a chunk at a time, and the film is stored from its file: each shot used
+        # to be read whole into this process's memory to be written out, and the film read whole to be kept.
         shots = []
         for i, s in enumerate(plan):
             meta = await _media_meta(sid, s["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             path = os.path.join(tmp, f"shot{i}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             shots.append({"path": path, "in_s": s["in_s"], "out_s": s["out_s"],
                           "still": s["still"]})
             job["progress"] = f"{i + 1}/{len(plan)} shots"
@@ -21266,12 +21301,10 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
         tracks = []
         for j, a in enumerate(audio_plan):
             meta = await _media_meta(sid, a["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"track{j}.{meta.get('ext') or 'wav'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
@@ -21279,20 +21312,17 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
                 layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
                 continue
             meta = await _media_meta(sid, o["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"layer{j}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
-            layers.append({**o, "path": path,
-                           "has_audio": bool(media_plane.probe_file(path).get("has_audio"))})
+            if not await _blob_to_file(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
+            probed = await asyncio.to_thread(media_plane.probe_file, path)        # ffprobe, off the event loop
+            layers.append({**o, "path": path, "has_audio": bool(probed.get("has_audio"))})
         out_path = os.path.join(tmp, "film.mp4")
         info = await media_plane.to_thread(media_plane.assemble, shots, tracks, fps=fps,
                                            resolution=resolution, out_path=out_path,
                                            overlays=layers)
-        data = pathlib.Path(out_path).read_bytes()
-        await _media_job_land(job, data)
+        await _media_job_land(job, path=out_path)
         print(f"[media] {sid}: exported {len(shots)} shots"
               f"{f' + {len(layers)} layers' if layers else ''}, {info['seconds']}s", flush=True)
     except Exception as e:  # noqa: BLE001

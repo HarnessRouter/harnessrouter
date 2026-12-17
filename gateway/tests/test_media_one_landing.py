@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -122,16 +123,17 @@ def test_a_film_placed_while_it_was_being_cut_becomes_the_film_when_it_lands(mon
     async def meta(sid, med):
         return {"media_id": med, "ext": "mp4", "mime": "video/mp4", "kind": "video", "seconds": 2.0}
 
-    async def blob_get(key, kb=None):
-        return b"shot bytes"
+    async def blob_to_file(key, path, kb=None):
+        Path(path).write_bytes(b"shot bytes")
+        return 10
 
     def assemble(shots, tracks, *, fps, resolution, out_path, overlays=None):
         assert cut.wait(10), "the film was never let through the cut"
         Path(out_path).write_bytes(b"film bytes")
         return {"seconds": 2.0, "bytes": 10}
 
-    async def store(sid, kind, data, meta):
-        return {"media_id": "med_film", "kind": kind, "ext": "mp4", "mime": "video/mp4", "bytes": len(data),
+    async def store(sid, kind, data, meta, *, path=None):
+        return {"media_id": "med_film", "kind": kind, "ext": "mp4", "mime": "video/mp4", "bytes": os.path.getsize(path),
                 "width": 320, "height": 180, "seconds": 2.0}
 
     monkeypatch.setattr(app.BACKING, "graph", graph)
@@ -140,7 +142,7 @@ def test_a_film_placed_while_it_was_being_cut_becomes_the_film_when_it_lands(mon
     monkeypatch.setattr(app, "_media_scene_read", scene_read)
     monkeypatch.setattr(app, "_media_scene_write", scene_write)
     monkeypatch.setattr(app, "_media_meta", meta)
-    monkeypatch.setattr(app, "_blob_get", blob_get)
+    monkeypatch.setattr(app, "_blob_to_file", blob_to_file)
     monkeypatch.setattr(app, "_media_store", store)
     monkeypatch.setattr(app, "_media_url", lambda hid, entry, sid, med: f"/m/{med}")
     monkeypatch.setattr(media_plane, "assemble", assemble)

@@ -71,10 +71,16 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 import uuid
+
+try:
+    import resource         # Unix only: the address-space cap every ffmpeg runs under (bounded ffmpeg, below)
+except ImportError:  # pragma: no cover
+    resource = None
 
 # ── errors ────────────────────────────────────────────────────────────────────────
 class MediaError(Exception):
@@ -1839,21 +1845,45 @@ def verify(kind: str, data: bytes) -> dict:
     """
     if not data:
         raise MediaEmpty("the provider returned an empty file")
-    if len(data) > MAX_BYTES:
-        raise MediaEmpty(f"the provider returned {len(data)} bytes, over the {MAX_BYTES} cap")
-    mime, ext = sniff(data)
+    return _verified(kind, data[:_SNIFF_HEAD], len(data), lambda ext: probe(data, ext))
+
+
+def verify_file(kind: str, path: str) -> dict:
+    """verify(), for a file already on disk: the head is read to sniff it and ffprobe reads it where it lies, so
+    the file is never held whole in this process nor written out a second time to be checked. A blocking call: run it
+    off the event loop."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_SNIFF_HEAD)
+    except OSError:
+        size, head = 0, b""
+    if not size:
+        raise MediaEmpty("the provider returned an empty file")
+    return _verified(kind, head, size, lambda _ext: probe_file(path))
+
+
+_SNIFF_HEAD = 64          # sniff() reads at most the first 16 bytes; more is harmless
+
+
+def _verified(kind: str, head: bytes, size: int, measure) -> dict:
+    """The one body of verify and verify_file: `head` is the file's first bytes, `size` its length, `measure(ext)` its
+    ffprobe reading."""
+    if size > MAX_BYTES:
+        raise MediaEmpty(f"the provider returned {size} bytes, over the {MAX_BYTES} cap")
+    mime, ext = sniff(head)
     want = _KIND_FAMILY.get(kind, kind)
     if not mime:
-        raise MediaEmpty(f"the provider returned {len(data)} bytes this cannot identify as a "
+        raise MediaEmpty(f"the provider returned {size} bytes this cannot identify as a "
                          f"{want}")
     if not mime.startswith(want + "/"):
         raise MediaEmpty(f"the provider returned {mime} where a {want} was expected")
-    out = {"mime": mime, "ext": ext, "bytes": len(data), "width": 0, "height": 0, "seconds": 0.0}
+    out = {"mime": mime, "ext": ext, "bytes": size, "width": 0, "height": 0, "seconds": 0.0}
     if want in ("video", "audio", "image"):
         # A PICTURE HAS A SIZE AND IT IS MEASURABLE, so it is measured — an imported reference
         # used to report 0x0, which is a number nobody can act on standing in for one anybody
         # could have read off the file.
-        probed = probe(data, ext)
+        probed = measure(ext)
         if want != "image" and not probed.get("seconds"):
             # A file whose duration cannot be read cannot be cut, timed or summed. Refusing is the
             # honest answer; a zero-length shot in a timeline is not.
@@ -1876,8 +1906,169 @@ def have_ffmpeg() -> bool:
     return bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
+# ── every ffmpeg and ffprobe, bounded ─────────────────────────────────────────────────────────────────────────────────
+# An export's one ffmpeg decodes every shot at once and re-encodes the film, and it chooses its thread count from the
+# MACHINE's CPUs (not the container's quota): a decoder per shot, each with as many frame threads, each holding its own
+# frames. In a container of 2 CPUs and 4 GiB on a large machine that took the gateway from about 300 MB to 3.2 GB within
+# a minute, and the container was killed for it. So every ffmpeg and ffprobe this process starts goes through _run, which:
+#   - holds ffmpeg's threads to the container's CPU quota (ffmpeg_threads: cgroup cpu.max, FFMPEG_THREADS_DEFAULT when
+#     none is stated; HR_MEDIA_FFMPEG_THREADS sets another number): -threads before every input (its decoder), before the
+#     output (the encoder), and -filter_threads / -filter_complex_threads for the filters;
+#   - sets MALLOC_ARENA_MAX=2, so glibc keeps two malloc arenas and not one for every thread;
+#   - caps the child's address space (RLIMIT_AS, set between fork and exec) when HR_MEDIA_FFMPEG_MAX_BYTES is set. An
+#     ffmpeg that passes it fails its own allocation and exits, and the gateway lives; an export stopped there is refused
+#     with FILM_TOO_LARGE. Off unless set: an address-space cap also counts reservations ffmpeg never touches, and one
+#     that is too low refuses ordinary films. A six-shot 1080p cut with a sound bed peaked at 882 MB resident with two
+#     threads (ffmpeg 7.0), so 2147483648 leaves room. Every ffmpeg logs the largest resident size so far (below);
+#   - opens every input with -protocol_whitelist file,pipe and the demuxer of its sniffed type (confined, below).
+FFMPEG_MAX_BYTES = int(os.environ.get("HR_MEDIA_FFMPEG_MAX_BYTES", "0"))
+FFMPEG_THREADS_DEFAULT = 2
+FILM_TOO_LARGE = "This film is too large to assemble in one go; use fewer or shorter shots."
+_CGROUP_CPU_MAX = "/sys/fs/cgroup/cpu.max"                                               # cgroup v2: "<quota> <period>"
+_CGROUP_V1_CPU = ("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+# what an ffmpeg that ran out of memory leaves in its last lines (an allocation refused, or a thread that could not start)
+_OOM_WORDS = ("cannot allocate memory", "out of memory", "enomem", "bad_alloc", "failed to allocate",
+              "malloc of size", "error allocating", "resource temporarily unavailable")
+_OOM_SIGNALS = {int(getattr(signal, n)) for n in ("SIGKILL", "SIGSEGV", "SIGABRT", "SIGBUS") if hasattr(signal, n)}
+
+
+def cpu_quota(cpu_max: str | None = None, v1: tuple[str, str] | None = None) -> int:
+    """The CPUs this container may use, from its cgroup's quota, rounded up; FFMPEG_THREADS_DEFAULT when none is stated
+    (no cgroup file, or an unlimited one)."""
+    cpu_max, v1 = cpu_max or _CGROUP_CPU_MAX, v1 or _CGROUP_V1_CPU
+    try:
+        quota, period = pathlib.Path(cpu_max).read_text().split()[:2]
+        if quota != "max" and int(period) > 0 and int(quota) > 0:
+            return max(1, math.ceil(int(quota) / int(period)))
+        return FFMPEG_THREADS_DEFAULT
+    except (OSError, ValueError):
+        pass
+    try:
+        quota, period = (int(pathlib.Path(p).read_text().strip()) for p in v1)
+        if quota > 0 and period > 0:
+            return max(1, math.ceil(quota / period))
+    except (OSError, ValueError):
+        pass
+    return FFMPEG_THREADS_DEFAULT
+
+
+@functools.lru_cache(maxsize=1)
+def ffmpeg_threads() -> int:
+    """The threads one ffmpeg stage may use: HR_MEDIA_FFMPEG_THREADS when set, else the container's CPU quota, never more
+    than the machine has. Read once."""
+    raw = os.environ.get("HR_MEDIA_FFMPEG_THREADS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(cpu_quota(), os.cpu_count() or FFMPEG_THREADS_DEFAULT))
+
+
+def bounded(cmd: list[str]) -> list[str]:
+    """An ffmpeg command with its threads held to ffmpeg_threads(): the filters' (global, first), every input's decoder
+    (-threads before each -i) and the encoder's (-threads before the output, the last argument). Anything else (ffprobe
+    decodes nothing) is returned as it is."""
+    if not cmd or os.path.basename(cmd[0]) != "ffmpeg":
+        return list(cmd)
+    n = str(ffmpeg_threads())
+    out = [cmd[0], "-filter_threads", n, "-filter_complex_threads", n]
+    last = len(cmd) - 1
+    for i, arg in enumerate(cmd[1:], 1):
+        if arg == "-i" or (i == last and last > 1):
+            out += ["-threads", n]
+        out.append(arg)
+    return out
+
+
+# ── what an ffmpeg or ffprobe input may open ──────────────────────────────────────────────────────────
+# ffmpeg chooses a demuxer by probing an input's bytes, and a demuxer opens whatever the file names: an HLS playlist
+# (#EXTM3U ...) kept as a clip fetches every segment address it lists, addresses inside this network included; the concat, image2 and mov (dref) demuxers open other paths. So every input _run hands ffmpeg or ffprobe
+# is opened with -protocol_whitelist file,pipe (nothing a file names can reach the network) and, where its type is known,
+# -f naming the demuxer of the type sniff() read from its bytes, so no probe picks a playlist's demuxer at all. Every
+# caller names the file it hands over by that type (shot0.mp4 for an mp4, as _media_store kept it); a file of a type not
+# known (.bin) gets the whitelist alone. Each demuxer is the one ffmpeg's own probe picks for that type today (a png is
+# png_pipe and a jpeg image2, which both loop a still), so a film is cut exactly as before.
+INPUT_PROTOCOLS = "file,pipe"
+DEMUXERS = {"mp4": "mov", "mov": "mov", "webm": "matroska", "mp3": "mp3", "wav": "wav", "ogg": "ogg",
+            "png": "png_pipe", "jpg": "image2", "jpeg": "image2", "gif": "gif", "webp": "webp_pipe"}
+
+
+def demuxer(path: str) -> str:
+    """The ffmpeg demuxer for a file named by its sniffed type (its extension, as sniff() gives it), or "" when the name
+    says no type this knows."""
+    return DEMUXERS.get(os.path.splitext(str(path))[1].lstrip(".").lower(), "")
+
+
+def _input_opts(given: list[str], path: str) -> list[str]:
+    """The options that confine one input: the protocol whitelist (last, so it is the one that holds), and -f for a
+    known type unless the caller named a format for this input itself."""
+    fmt = demuxer(path)
+    return ["-protocol_whitelist", INPUT_PROTOCOLS] + (["-f", fmt] if fmt and "-f" not in given else [])
+
+
+def confined(cmd: list[str]) -> list[str]:
+    """An ffmpeg or ffprobe command with every input confined (_input_opts): ffmpeg's each -i, among that input's own
+    options; ffprobe's one input (after -i, or its last argument). Anything else is returned as it is."""
+    name = os.path.basename(cmd[0]) if cmd else ""
+    if name == "ffprobe" and len(cmd) > 1:
+        at = cmd.index("-i") if "-i" in cmd[:-1] else len(cmd) - 1
+        path = cmd[at + 1] if cmd[at] == "-i" else cmd[at]
+        return list(cmd[:at]) + _input_opts(list(cmd[1:at]), path) + list(cmd[at:])
+    if name != "ffmpeg":
+        return list(cmd)
+    out, start, i = [cmd[0]], 1, 1
+    while i < len(cmd):
+        if cmd[i] == "-i" and i + 1 < len(cmd):
+            given = list(cmd[start:i])           # this input's own options: everything since the input before it
+            out += given + _input_opts(given, cmd[i + 1]) + ["-i", cmd[i + 1]]
+            i = start = i + 2
+            continue
+        i += 1
+    return out + list(cmd[start:])
+
+
+def _address_cap(limit: int):
+    """The preexec_fn that caps a child's address space at `limit` bytes. Everything is worked out here, in the parent:
+    the child runs it between fork and exec, so it makes the one call and nothing else. A platform that will not lower
+    the limit (macOS refuses RLIMIT_AS) runs the child uncapped rather than not at all."""
+    hard = limit
+    _soft, cur_hard = resource.getrlimit(resource.RLIMIT_AS)
+    if cur_hard != resource.RLIM_INFINITY:
+        hard = min(hard, cur_hard)
+
+    def cap() -> None:
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
+        except (ValueError, OSError):
+            pass
+    return cap
+
+
+def out_of_memory(p: subprocess.CompletedProcess) -> bool:
+    """Did this ffmpeg end because it ran out of memory: killed by a signal an allocation failure ends in, or its last
+    lines say an allocation (or a thread) was refused."""
+    if p.returncode == 0:
+        return False
+    if p.returncode < 0 and -p.returncode in _OOM_SIGNALS:
+        return True
+    tail = (p.stderr or b"")[-4096:].decode("utf-8", "replace").lower()
+    return any(w in tail for w in _OOM_WORDS)
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+    """THE one way this process starts ffmpeg or ffprobe: every input confined (confined), threads held, address space
+    capped when a cap is set (see above)."""
+    kw: dict = {}
+    if resource is not None and FFMPEG_MAX_BYTES > 0:
+        kw["preexec_fn"] = _address_cap(FFMPEG_MAX_BYTES)
+    p = subprocess.run(bounded(confined(cmd)), capture_output=True, timeout=timeout, check=False,
+                       env={**os.environ, "MALLOC_ARENA_MAX": "2"}, **kw)
+    if resource is not None and cmd and cmd[0] == "ffmpeg":
+        try:   # the largest any child of this process has been, so far (Linux: KiB): what the cap will be set from
+            peak_mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+            print(f"[media] ffmpeg rc={p.returncode} children_peak_mb={peak_mb} cap={'off' if FFMPEG_MAX_BYTES <= 0 else FFMPEG_MAX_BYTES}",
+                  flush=True)
+        except Exception:  # noqa: BLE001 - a log line never fails the call
+            pass
+    return p
 
 
 def grab_frame(path: str, seconds: float | None = None) -> bytes:
@@ -1899,6 +2090,10 @@ def grab_frame(path: str, seconds: float | None = None) -> bytes:
     out = path + ".frame.jpg"
     p = _run(["ffmpeg", "-nostdin", "-y", "-ss", f"{max(0.0, seconds):.3f}", "-i", path,
               "-frames:v", "1", "-q:v", "2", out], timeout=120)
+    if p.returncode != 0 and out_of_memory(p):
+        print(f"[media] a frame read stopped at ffmpeg's memory cap ({FFMPEG_MAX_BYTES} bytes, rc={p.returncode})",
+              flush=True)
+        raise ExportRefused("That clip is too large to read a frame from here; use a shorter clip.")
     if p.returncode != 0 or not os.path.exists(out) or not os.path.getsize(out):
         raise ExportRefused("That clip's frame could not be read.")
     try:
@@ -1951,6 +2146,10 @@ def probe(data: bytes, ext: str = "bin") -> dict:
 
 class ExportRefused(MediaError):
     """The film cannot be assembled, and the sentence says what would fix it."""
+
+
+class FilmTooLarge(ExportRefused):
+    """The cut's ffmpeg ran out of the memory it may use (FFMPEG_MAX_BYTES): FILM_TOO_LARGE, and nothing was made."""
 
 
 # Where an overlay sits when it is not filling the frame, as a fraction of the frame, and the
@@ -2222,6 +2421,11 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_path])
     p = _run(cmd, timeout=float(os.environ.get("HR_MEDIA_EXPORT_TIMEOUT_S", "1800")))
+    if p.returncode != 0 and out_of_memory(p):
+        # the cap held: this ffmpeg stopped, the gateway did not (bounded ffmpeg, above). Numbers only in the log.
+        print(f"[media] an export stopped at ffmpeg's memory cap ({FFMPEG_MAX_BYTES} bytes, rc={p.returncode}, "
+              f"{len(shots)} shots, {len(overlays or [])} layers, {len(audio or [])} sounds, {W}x{H})", flush=True)
+        raise FilmTooLarge(FILM_TOO_LARGE)
     if p.returncode != 0 or not os.path.exists(out_path) or not os.path.getsize(out_path):
         tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
         raise ExportRefused("The assembly failed: " + (" ".join(tail) or "ffmpeg produced nothing"))

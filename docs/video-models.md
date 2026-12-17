@@ -39,6 +39,20 @@ A clip made from a picture keeps the picture's shape, so its frame size is not a
 picture came back 1270x724 from Wan, 1268x724 from Kling, 1280x720 from Veo and 720x416 from Grok. `export_timeline` and
 ViMax bring every clip to one size when they join them.
 
+## Joining clips on a small machine
+
+`export_timeline` joins a film with one ffmpeg. The film's files are streamed between the store and the disk, so a long film
+does not need to fit in the gateway's memory, and ffmpeg is held to a few threads, since every thread of every clip holds
+frames of its own:
+
+| Setting | Unset | Meaning |
+|---|---|---|
+| `HR_MEDIA_FFMPEG_THREADS` | the container's CPU limit; 2 when it has none | Threads for each clip, the filters and the encoder. A larger number is faster on a large machine and takes more memory. |
+| `HR_MEDIA_FFMPEG_MAX_BYTES` | no limit | The most address space one ffmpeg may take, in bytes. A film that needs more is refused with a sentence, and the gateway stays up. `2147483648` leaves room for six shots at 1080p. |
+
+Every file ffmpeg opens is a local one: a file that names an address to fetch from (a playlist kept as a clip) is not
+followed.
+
 ## Prices
 
 Every video model is priced by the clip's length on its vendor's terms, per second. A model with no known price has no
