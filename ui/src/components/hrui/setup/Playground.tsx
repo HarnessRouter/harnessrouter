@@ -74,17 +74,11 @@ import { useAgentMemory } from '../memories/AgentMemory';
 import { useMemoryEvents } from '../memories/editor/useMemoryEvents';
 import { branchableTurns, branchMsgs, importedTurnCount, sessionBranching, type BranchDraft } from './branch';
 import { BRANCH_ICON, BranchMark } from './BranchMark';
+import { turnModelOf } from './turnModel';
 import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
 import { inCall } from '../call/callState';
 import { useVoiceCalls } from '../call/voiceCall';
 const MAX_FILE = 25 * 1024 * 1024;
-
-/** The model a turn ran on, as its record says: the one it asked for where the record names it (a call's turns
- *  always do), else the one it was served on, without its provider ("openai/gpt-6.1-sol"). */
-function turnModelOf(t: unknown): string {
-  const x = t as { _model?: string; model?: string | null; realtime?: boolean; served_model?: string | null };
-  return String(x._model || (x.realtime && x.model) || (x.served_model ? x.served_model.split('/').pop() : '') || '');
-}
 
 /** The voice a task's last call spoke in, as its turns' records say (each spoken exchange names it); '' for none. */
 function voiceOfTurns(turns: unknown[]): string {
