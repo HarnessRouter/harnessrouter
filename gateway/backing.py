@@ -348,8 +348,12 @@ class FileBlobStore:
                 p = self._p(kb, file_id)
                 p.parent.mkdir(parents=True, exist_ok=True)
                 tmp = p.with_suffix(f"{p.suffix}.{uuid.uuid4().hex}.tmp")
-                shutil.copyfile(path, tmp)
-                tmp.replace(p)                      # atomic, as put
+                try:
+                    shutil.copyfile(path, tmp)
+                    tmp.replace(p)                  # atomic, as put
+                except BaseException:
+                    tmp.unlink(missing_ok=True)     # a film's worth of disk, and a full disk is how a copy fails
+                    raise
                 return True
             except (OSError, ValueError):
                 return False

@@ -185,6 +185,35 @@ def test_every_ffmpeg_runs_with_threads_from_the_cpu_quota_under_an_address_spac
         assert seen == [(resource.RLIMIT_AS, (1536 * MB, 1536 * MB))], seen
 
 
+def test_ffmpeg_is_given_none_of_the_gateways_keys_or_settings(monkeypatch, tmp_path):
+    for name in ("HR_SECRET_KEY", "HR_AUTH_PASSWORD", "AI_GATEWAY_API_KEY", "DATABASE_URL"):
+        monkeypatch.setenv(name, "a-secret")
+    monkeypatch.setenv("FONTCONFIG_PATH", "/etc/fonts")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    calls = _fake_ff(monkeypatch)
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(MP4_HEAD)
+    media_plane.grab_frame(str(clip))
+    assert {os.path.basename(c[0]) for c, _ in calls} == {"ffmpeg", "ffprobe"}
+    for cmd, kw in calls:
+        env = kw["env"]
+        assert "a-secret" not in env.values() and not [n for n in env if n.startswith("HR_")], cmd[0]
+        assert env["PATH"] == os.environ["PATH"] and env["LANG"] == "C.UTF-8"
+        assert env["FONTCONFIG_PATH"] == "/etc/fonts", "a title finds its fonts"
+
+
+@pytest.mark.parametrize("raw,want,said", [
+    (None, 0, 0), ("", 0, 0), ("  ", 0, 0), ("0", 0, 0), ("2147483648", 2147483648, 0), (" 2147483648 ", 2147483648, 0),
+    ("2GB", 0, 1), ("2e9", 0, 1), ("-1", 0, 1), ("\u0662", 0, 1)])
+def test_a_memory_cap_left_empty_or_unreadable_is_no_cap_and_the_gateway_starts(monkeypatch, capsys, raw, want, said):
+    """A compose file's ${HR_MEDIA_FFMPEG_MAX_BYTES:-} sets it to nothing, and it is read as the module loads."""
+    monkeypatch.delenv("HR_MEDIA_FFMPEG_MAX_BYTES", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("HR_MEDIA_FFMPEG_MAX_BYTES", raw)
+    assert media_plane.ffmpeg_max_bytes() == want
+    assert capsys.readouterr().out.count("HR_MEDIA_FFMPEG_MAX_BYTES") == said
+
+
 @pytest.mark.parametrize("cpu_max,want", [("200000 100000", 2), ("150000 100000", 2), ("400000 100000", 4),
                                           ("50000 100000", 1), ("max 100000", 2), (None, 2)])
 def test_the_thread_count_is_the_containers_cpu_quota_and_two_when_none_is_stated(tmp_path, cpu_max, want):
@@ -340,6 +369,24 @@ def test_the_file_store_answers_a_missing_object_and_an_empty_file_as_get_and_pu
     assert asyncio.run(app._blob_put_file("media/c.mp4", str(tmp_path / "no such file"))) is False
     assert [p.name for p in (tmp_path / "store").rglob("*.tmp")] == [], "no half-written file is left"
     assert store.sha("media/b.mp4") == hashlib.sha256(b"clip").hexdigest()
+
+
+def test_a_copy_that_fails_leaves_nothing_on_the_disk_and_the_stored_file_as_it_was(monkeypatch, tmp_path):
+    store = backing.FileBlobStore(str(tmp_path / "blobs"))
+    film = tmp_path / "film.mp4"
+    film.write_bytes(MP4_HEAD + b"1" * 100)
+    assert asyncio.run(store.put_file("kb", "media/film.mp4", str(film))) is True
+    before = film.read_bytes()
+
+    def full(src, dst, **_k):
+        with open(dst, "wb") as f:
+            f.write(b"half a film")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(backing.shutil, "copyfile", full)
+    film.write_bytes(MP4_HEAD + b"2" * 200)
+    assert asyncio.run(store.put_file("kb", "media/film.mp4", str(film))) is False
+    left = [p for p in (tmp_path / "blobs").rglob("*") if p.is_file()]
+    assert len(left) == 1 and left[0].read_bytes() == before, left
 
 
 def test_a_store_with_no_streamed_read_or_write_is_read_and_written_whole(monkeypatch, tmp_path):

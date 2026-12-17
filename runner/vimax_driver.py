@@ -118,8 +118,8 @@ _NOTE = re.compile(r"[*_`]*\[" + _NOTE_BODY + r"(?:\]\.?|$)[*_`]*"
                    r"|^[ \t]*[*_`]*" + _NOTE_BODY + r"\]\.?[*_`]*", re.IGNORECASE)
 # Off on this base whatever the harness says: the shell, and the tool whose models have no route here.
 ALWAYS_WITHHELD = ("run_shell", "vimax_novel_planning")
-NO_MEDIA = ("No media tools are connected to this agent, so nothing was rendered "
-            "and nothing was charged. The plan and the script are kept.")
+NO_MEDIA = ("No media tools are connected to this agent, so no picture or clip was made. "
+            "The plan and the script are kept.")
 
 
 def _emit(ev: dict) -> None:

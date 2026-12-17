@@ -3,8 +3,9 @@
 Measured 2026-12-17: each from text and from a starting picture, with sound and without (17 short clips). What these pin:
   the request is the one that was measured, field by field: the picture ITSELF in it ({type: file, mediaType, data}), so a
   deployment with no public https address makes a film too;
-  the picture is sent as it is when it is a PNG or JPEG of at most 200 KB, else as a JPEG of the same picture that is, since
-  Vercel takes at most 300 KiB for a start; what is no still picture is refused and nothing is sent;
+  the picture is sent as a JPEG of at most 200 KB, since Vercel takes at most 300 KiB for a start: upright, as a person sees
+  it, and with nothing of what the file carried beside its pixels; what is no still picture is refused and nothing is sent;
+  a large one is made smaller before anything copies it, and one is made ready at a time;
   the clip's shape: Wan is told "adaptive", Kling and Grok keep the picture's told nothing, Veo is told the nearest of its two
   and crops;
   each is sold at its own price, with sound and silent, and Grok's starting picture costs a cent;
@@ -17,6 +18,8 @@ import base64
 import io
 import json
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -52,7 +55,7 @@ def _ask(data=FRAME, **more) -> dict:
             "image_small": media_plane.small_picture(data), **more}
 
 
-SENT = {"type": "file", "mediaType": "image/jpeg", "data": base64.b64encode(FRAME).decode()}
+SENT = {"type": "file", "mediaType": "image/jpeg", "data": media_plane.small_picture(FRAME)["data"]}
 
 
 # ── the catalog ─────────────────────────────────────────────────────────────────────────────
@@ -127,10 +130,101 @@ def test_with_no_picture_made_ready_nothing_is_sent(small):
 
 
 # ── the picture ─────────────────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("fmt,mime", [("JPEG", "image/jpeg"), ("PNG", "image/png")])
-def test_a_picture_within_the_limit_is_sent_byte_for_byte(fmt, mime):
-    data = _picture(fmt=fmt)
-    assert media_plane.small_picture(data) == {"data": base64.b64encode(data).decode(), "mime": mime, "width": 846, "height": 484}
+def _read(got: dict) -> Image.Image:
+    im = Image.open(io.BytesIO(base64.b64decode(got["data"])))
+    im.load()
+    assert im.format == "JPEG" and got["mime"] == "image/jpeg" and im.size == (got["width"], got["height"])
+    return im
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+def test_a_small_picture_keeps_its_size(fmt):
+    assert _read(media_plane.small_picture(_picture(fmt=fmt))).size == (846, 484)
+
+
+def _phone_photo(w, h, fmt="JPEG", noise=False) -> bytes:
+    """A portrait photo as a phone stores it: lying on its side, marked to be turned (orientation 6), with where it was
+    taken. Its top, as a person sees it, is red: the stored picture's LEFT edge."""
+    im = Image.effect_noise((w, h), 60).convert("RGB") if noise else Image.new("RGB", (w, h), (40, 90, 200))
+    im.paste((255, 0, 0), (0, 0, w // 4, h))
+    exif = Image.Exif()
+    exif[0x0112], exif[0x010F] = 6, "PHONEMAKER"
+    exif.get_ifd(0x8825).update({1: "N", 2: (48.0, 51.0, 29.0), 3: "E", 4: (2.0, 17.0, 40.0)})
+    out = io.BytesIO()
+    im.save(out, format=fmt, exif=exif, **({"comment": b"SECRETNOTE"} if fmt == "JPEG" else {}))
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+@pytest.mark.parametrize("w,h,noise", [(640, 480, False), (2400, 1800, True)])
+def test_a_phones_portrait_photo_is_sent_upright_and_without_where_it_was_taken(w, h, noise, fmt):
+    data = _phone_photo(w, h, fmt, noise)
+    assert (len(data) > media_plane.PICTURE_BYTES_MAX) is noise, "one under the limit and one over it"
+    got = media_plane.small_picture(data)
+    im = _read(got)
+    assert got["height"] > got["width"] and abs(got["height"] / got["width"] - 4 / 3) < 0.01
+    top, bottom = (im.getpixel((im.width // 2, int(im.height * at))) for at in (0.05, 0.95))
+    assert top[0] > 200 and top[2] < 60 and not (bottom[0] > 200 and bottom[2] < 60), "its top is at the top"
+    sent = base64.b64decode(got["data"])
+    assert not im.getexif() and not {"exif", "xmp", "comment", "photoshop"} & set(im.info)
+    assert b"Exif" not in sent and b"PHONEMAKER" not in sent and b"SECRETNOTE" not in sent
+    body = media_plane.build_submit(_c("image_to_video", VEO), VERCEL, _ask(data)).body
+    assert body["aspectRatio"] == "9:16", "the clip is the shape a person sees"
+
+
+def test_a_mark_that_cannot_be_read_turns_nothing_and_refuses_nothing():
+    out = io.BytesIO()
+    Image.new("RGB", (640, 480), 120).save(out, format="JPEG", exif=b"Exif\0\0II*\0\xff\xff\xff\xff")
+    assert _read(media_plane.small_picture(out.getvalue())).size == (640, 480)
+
+
+def test_a_phones_two_picture_jpeg_is_its_photo():
+    out = io.BytesIO()
+    Image.new("RGB", (800, 600), (200, 30, 30)).save(out, format="MPO", save_all=True,
+                                                     append_images=[Image.new("RGB", (200, 150), (0, 0, 255))])
+    with Image.open(io.BytesIO(out.getvalue())) as im:
+        assert im.format == "MPO" and im.n_frames == 2
+    im = _read(media_plane.small_picture(out.getvalue()))
+    assert im.size == (800, 600) and im.getpixel((400, 300))[0] > 180
+
+
+@pytest.mark.parametrize("fmt,mode", [("PNG", "RGBA"), ("PNG", "RGB"), ("PNG", "P"), ("PNG", "L"), ("JPEG", "RGB")])
+def test_a_large_picture_is_made_smaller_before_anything_copies_it(monkeypatch, fmt, mode):
+    out = io.BytesIO()
+    Image.new(mode, (7300, 5470), 120 if mode in ("P", "L") else None).save(out, format=fmt, compress_level=1)
+    seen: list = []
+    for name in ("convert", "resize", "transpose", "copy"):
+        real = getattr(Image.Image, name)
+
+        def spy(self, *a, _real=real, _name=name, **k):
+            # dropping pixels straight to the smaller size is the one thing done to the whole picture
+            if not (_name == "resize" and a[1:2] == (Image.NEAREST,)):
+                seen.append((_name, self.size))
+            return _real(self, *a, **k)
+        monkeypatch.setattr(Image.Image, name, spy)
+    got = media_plane.small_picture(out.getvalue())
+    assert max(got["width"], got["height"]) == 2048
+    assert seen and max(max(size) for _n, size in seen) <= 4096, seen
+
+
+def test_one_picture_is_made_ready_at_a_time_and_the_rest_wait_off_the_shared_threads(monkeypatch):
+    at_once, most, threads = 0, 0, set()
+
+    def one(data):
+        nonlocal at_once, most
+        at_once += 1
+        most = max(most, at_once)
+        threads.add(threading.current_thread().name)
+        time.sleep(0.02)
+        at_once -= 1
+        return {"data": base64.b64encode(data).decode()}
+    monkeypatch.setattr(media_plane, "small_picture", one)
+
+    async def several():
+        return await asyncio.gather(*[media_plane.small_picture_of(base64.b64encode(b"%d" % i).decode()) for i in range(6)])
+    got = asyncio.run(several())
+    assert most == 1 and [base64.b64decode(g["data"]) for g in got] == [b"%d" % i for i in range(6)]
+    assert len(threads) == 1 and next(iter(threads)).startswith("picture")
 
 
 def test_a_larger_one_is_the_same_picture_as_a_jpeg_that_fits_the_start():
@@ -147,7 +241,6 @@ def test_a_larger_one_is_the_same_picture_as_a_jpeg_that_fits_the_start():
 
 
 def test_webp_and_transparency_become_a_jpeg_on_white():
-    assert media_plane.small_picture(_picture(fmt="WEBP"))["mime"] == "image/jpeg"
     clear = Image.new("RGBA", (400, 400), (255, 0, 0, 0))
     out = io.BytesIO()
     clear.save(out, format="PNG")
@@ -165,13 +258,14 @@ def _animated() -> bytes:
     return out.getvalue()
 
 
-def _bomb() -> bytes:
+def _bomb(w=9000, h=9000, fmt="PNG") -> bytes:
     out = io.BytesIO()
-    Image.new("1", (9000, 9000)).save(out, format="PNG")
+    Image.new("1", (w, h)).convert("1" if fmt == "PNG" else "RGB").save(out, format=fmt)
     return out.getvalue()
 
 
-@pytest.mark.parametrize("data", [b"", b"not a picture", b"GIF89a" + b"\0" * 40, FRAME[:200], _animated(), _bomb()])
+@pytest.mark.parametrize("data", [b"", b"not a picture", b"GIF89a" + b"\0" * 40, FRAME[:200], _animated(), _bomb(),
+                                  _bomb(4100, 3000, "WEBP")])
 def test_what_is_not_one_still_picture_is_refused(data):
     with pytest.raises(media_plane.MediaRefused):
         media_plane.small_picture(data)

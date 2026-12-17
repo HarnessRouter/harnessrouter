@@ -18855,7 +18855,7 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             # The starting picture inside the request, made small enough once per walk. One that cannot be: nothing is
             # sent, as above.
             try:
-                params["image_small"] = await asyncio.to_thread(media_plane.small_picture, base64.b64decode(str(params["image"])))
+                params["image_small"] = await media_plane.small_picture_of(str(params["image"]))
             except (media_plane.MediaError, ValueError) as e:
                 tally["attempts"].append({"model": model, "error": str(e) or "the starting picture could not be read"})
                 continue

@@ -515,7 +515,7 @@ class Film:
             if row.get("available") is False:
                 why = no_clip_model(row)
                 self.stopped = (f"The film was not started: no model here can make a clip from a picture"
-                                f"{' with sound' if audio else ''}. {why}Nothing was generated and nothing was charged.")
+                                f"{' with sound' if audio else ''}. {why}No picture or clip was made in this turn.")
                 raise MediaStopped(self.stopped)
 
     # ── a still ──

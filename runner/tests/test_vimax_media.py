@@ -1433,7 +1433,8 @@ def test_with_no_model_for_the_clips_the_film_stops_before_its_first_picture_is_
     said = str(out[0])
     assert "The film was not started: no model here can make a clip from a picture." in said
     assert LINK_ONLY in said and "nobody has connected" not in said, "what can be put right is what is said"
-    assert "Nothing was generated and nothing was charged." in said
+    assert said.endswith("No picture or clip was made in this turn."), "the script was written by a model that charges"
+    assert "charged" not in said
     assert len(fake.called("list_capabilities")) == 1
 
 

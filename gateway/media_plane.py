@@ -63,6 +63,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import concurrent.futures
 import contextlib
 import functools
 import json
@@ -157,13 +158,35 @@ _SHAPE_TUNABLES = {
 # base64, prompt and its own 8 KiB allowance included. 200 KB of picture is 267 KB of base64.
 PICTURE_BYTES_MAX = 200_000
 _PICTURE_PIXELS_MAX = 40_000_000
-_PICTURE_QUALITIES = (90, 80, 70, 60)
+_PICTURE_WEBP_PIXELS_MAX = 12_000_000        # its decoder holds six copies: 983 MB for 40 megapixels, measured
+_PICTURE_SIDE_MAX = 2048             # more than any of these clips has; a larger picture is brought to it before anything else
+_PICTURE_QUALITIES = (95, 90, 80, 70, 60)
+# One picture is made ready at a time: a decoded one is four bytes a pixel, whatever its file weighed. Its own thread, so
+# the pictures that wait hold no thread the rest of the gateway uses.
+_ONE_PICTURE = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="picture")
+
+
+async def small_picture_of(picture: str) -> dict:
+    """small_picture() of a base64 picture, off the event loop and after the ones asked for before it."""
+    return await asyncio.get_running_loop().run_in_executor(
+        _ONE_PICTURE, lambda: small_picture(base64.b64decode(picture)))
+
+
+def _upright(im):
+    """`im` the way a person sees it: turned as its orientation mark says (a phone stores a portrait photo lying on its
+    side, with that mark). A mark that cannot be read turns nothing."""
+    from PIL import ImageOps
+    try:
+        return ImageOps.exif_transpose(im)
+    except Exception:  # noqa: BLE001 - metadata that does not parse is not a reason to refuse the picture
+        return im
 
 
 def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
-    """{data (base64), mime, width, height}: `data` as it is when it is a PNG or JPEG within the limit, else a JPEG of the
-    same picture that is, at a lower quality first and at fewer pixels only when no quality fits. Raises MediaRefused for
-    what is not one still picture: nothing is sent then, so nothing is bought."""
+    """{data (base64), mime, width, height}: a JPEG of the picture as a person sees it, within `limit`: at a lower
+    quality first, and at fewer pixels only when no quality fits. It is always drawn again, so what a file carries beside
+    its pixels (where a photo was taken, with what, a comment) never goes to the provider. Raises MediaRefused for what
+    is not one still picture: nothing is sent then, so nothing is bought."""
     import io
     import warnings
 
@@ -173,17 +196,27 @@ def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as opened:
                 w, h = opened.size
-                if getattr(opened, "is_animated", False) or w * h > _PICTURE_PIXELS_MAX:
-                    raise MediaRefused("the starting picture must be one still picture of at most 40 megapixels")
-                if len(data) <= limit and opened.format in ("PNG", "JPEG"):
-                    return {"data": base64.b64encode(data).decode(), "mime": f"image/{opened.format.lower()}",
-                            "width": w, "height": h}
-                if opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info:
-                    rgba = opened.convert("RGBA")
-                    still = Image.new("RGB", rgba.size, (255, 255, 255))       # JPEG has no transparency: on white
-                    still.paste(rgba, mask=rgba.getchannel("A"))
-                else:
-                    still = opened.convert("RGB")
+                # an MPO is a phone's JPEG with a second picture behind it (a depth or brightness map): the first is the photo
+                if opened.format != "MPO" and getattr(opened, "is_animated", False):
+                    raise MediaRefused("the starting picture must be one still picture, not an animation")
+                most = _PICTURE_WEBP_PIXELS_MAX if opened.format == "WEBP" else _PICTURE_PIXELS_MAX
+                if w * h > most:
+                    raise MediaRefused(f"the starting picture has {w}x{h} pixels, and at most {most // 1_000_000} "
+                                       f"megapixels are read from a {opened.format} file")
+                # Smaller before anything copies it: a JPEG is decoded at a fraction of its size (draft), and anything
+                # else over twice the side first loses pixels, which takes no second copy. Then it is drawn smoothly.
+                part = min(1.0, _PICTURE_SIDE_MAX / max(w, h))
+                opened.draft(None, (max(1, int(w * part)), max(1, int(h * part))))
+                opened.thumbnail((2 * _PICTURE_SIDE_MAX, 2 * _PICTURE_SIDE_MAX), Image.NEAREST)
+                clear = opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info
+                still = opened.convert("RGBA" if clear else "RGB")
+        still.thumbnail((_PICTURE_SIDE_MAX, _PICTURE_SIDE_MAX), Image.LANCZOS)
+        still = _upright(still)
+        if clear:                                       # JPEG has no transparency: on white
+            white = Image.new("RGB", still.size, (255, 255, 255))
+            white.paste(still, mask=still.getchannel("A"))
+            still = white
+        still.info = {}                                 # what is saved is the pixels and nothing the file said of them
         while True:
             for quality in _PICTURE_QUALITIES:
                 out = io.BytesIO()
@@ -1921,7 +1954,20 @@ def have_ffmpeg() -> bool:
 #     that is too low refuses ordinary films. A six-shot 1080p cut with a sound bed peaked at 882 MB resident with two
 #     threads (ffmpeg 7.0), so 2147483648 leaves room. Every ffmpeg logs the largest resident size so far (below);
 #   - opens every input with -protocol_whitelist file,pipe and the demuxer of its sniffed type (confined, below).
-FFMPEG_MAX_BYTES = int(os.environ.get("HR_MEDIA_FFMPEG_MAX_BYTES", "0"))
+def ffmpeg_max_bytes() -> int:
+    """HR_MEDIA_FFMPEG_MAX_BYTES, or 0 (no limit) when it is unset, empty (what `${NAME:-}` gives in a compose file) or not
+    a whole number of bytes; the last is said once, in the log."""
+    raw = os.environ.get("HR_MEDIA_FFMPEG_MAX_BYTES", "").strip()
+    if not raw:
+        return 0
+    if raw.isascii() and raw.isdigit():
+        return int(raw)
+    print("[media] HR_MEDIA_FFMPEG_MAX_BYTES is not a whole number of bytes (2147483648 is 2 GiB): ffmpeg runs with no "
+          "memory limit", flush=True)
+    return 0
+
+
+FFMPEG_MAX_BYTES = ffmpeg_max_bytes()
 FFMPEG_THREADS_DEFAULT = 2
 FILM_TOO_LARGE = "This film is too large to assemble in one go; use fewer or shorter shots."
 _CGROUP_CPU_MAX = "/sys/fs/cgroup/cpu.max"                                               # cgroup v2: "<quota> <period>"
@@ -2053,14 +2099,26 @@ def out_of_memory(p: subprocess.CompletedProcess) -> bool:
     return any(w in tail for w in _OOM_WORDS)
 
 
+# What ffmpeg and ffprobe are given of this process's environment: where to find themselves, their libraries and the fonts
+# a title is drawn with, and where to write. Nothing else: they read files other people made, and the gateway's own
+# environment holds its keys.
+_FFMPEG_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+               "DYLD_FALLBACK_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+               "XDG_DATA_HOME", "XDG_DATA_DIRS")
+
+
+def ffmpeg_env() -> dict:
+    return {**{k: os.environ[k] for k in _FFMPEG_ENV if k in os.environ}, "MALLOC_ARENA_MAX": "2"}
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     """THE one way this process starts ffmpeg or ffprobe: every input confined (confined), threads held, address space
-    capped when a cap is set (see above)."""
+    capped when a cap is set (see above), and none of the gateway's settings or keys in its environment."""
     kw: dict = {}
     if resource is not None and FFMPEG_MAX_BYTES > 0:
         kw["preexec_fn"] = _address_cap(FFMPEG_MAX_BYTES)
     p = subprocess.run(bounded(confined(cmd)), capture_output=True, timeout=timeout, check=False,
-                       env={**os.environ, "MALLOC_ARENA_MAX": "2"}, **kw)
+                       env=ffmpeg_env(), **kw)
     if resource is not None and cmd and cmd[0] == "ffmpeg":
         try:   # the largest any child of this process has been, so far (Linux: KiB): what the cap will be set from
             peak_mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024

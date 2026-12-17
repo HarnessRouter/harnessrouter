@@ -149,7 +149,7 @@ for an idea is 3 to 5 shots.
     driver says nothing about sound, as before, and says so in the turn when sound was asked for.
 - **A film is not started when nothing can make its clips.** Before the first picture is asked for, the
   driver asks the media server whether any model there can make a clip from one. When none can, the
-  turn stops with the reason each connected model gave, and nothing has been bought.
+  turn stops with the reason each connected model gave, before it makes a picture or a clip.
 - **Clips of two models are joined in one size.** The models do not give the same frame for the same
   picture ([Video models](video-models.md)). The film has the size most of its clips have, the larger
   one where as many have each. A clip of nearly that shape is cropped to it by a few pixels; a clip of

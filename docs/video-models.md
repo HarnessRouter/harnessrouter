@@ -30,8 +30,10 @@ Where they differ, the offer is narrower, and only what is offered is listed by 
 Two kinds of model start a clip from a picture:
 
 - **The picture is sent in the request:** Wan 3.0, Kling 3.0, Veo 3.1 Fast and Grok Imagine Video 1.5. Nothing needs to
-  reach this server, so they work on a laptop. A picture over 200 KB is sent as a JPEG of the same picture that is smaller,
-  since the vendor takes at most 300 KiB for a request. The picture kept in the task is not changed.
+  reach this server, so they work on a laptop. The picture is sent as a JPEG of at most 200 KB, since the vendor takes at
+  most 300 KiB for a request. A phone photo is turned upright, and what its file says beside the picture, such as where it
+  was taken, is not sent. A PNG or JPEG may have up to 40 megapixels and a WebP up to 12. The picture kept in the task is
+  not changed.
 - **The vendor fetches the picture from a link:** Seedance 2.5 and MiniMax H3. They need `HARNESS_PUBLIC_BASE_URL` set to an
   `https://` address ([below](#seedance-image-to-video)). Without one, `list_capabilities` shows them as not available and says why.
 
