@@ -48,7 +48,8 @@ def _t2v(model: str = "bytedance/seedance-2.5") -> dict:
 # ── the catalog ────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_seedance_is_listed_for_image_to_video_after_kling_with_its_own_limits():
     models = [c["model"] for c in media_plane.capability("image_to_video")["candidates"]]
-    assert models == ["kling-v3", "kling-v2-6", "bytedance/seedance-2.5"], "automatic selection is unchanged"
+    assert models[:3] == ["kling-v3", "kling-v2-6", "bytedance/seedance-2.5"], "automatic selection is unchanged"
+    assert models[3:] == ["minimax/minimax-h3-max", "minimax/minimax-h3"], "MiniMax H3 comes after"
     c = _i2v()
     assert c["provider"] == "vercel" and c["shape"] == "vercel-video" and c["accepts_input_image"] is True
     assert c["input_image_encoding"] == "url" and c["tier"] == "480p" and c["aspects"] == ["16:9", "9:16", "1:1"]

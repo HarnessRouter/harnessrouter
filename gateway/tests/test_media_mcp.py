@@ -248,6 +248,14 @@ class Provider:
             return httpx.Response(200, json={"created": 1, "background": "opaque",
                                              "data": [{"b64_json": base64.b64encode(PNG_1PX).decode()}]})
 
+        if url.endswith("/images/edits"):
+            # Vercel's JSON edit (GPT Image 2): the picture arrives as a data: URL in `images`; the answer is the generation's
+            model = body.get("model") or ""
+            if model in self.fail:
+                st, b = self.fail[model]
+                return httpx.Response(st, json=b)
+            return httpx.Response(200, json={"created": 1, "data": [{"b64_json": base64.b64encode(PNG_1PX).decode()}]})
+
         if ":generateContent" in url:
             model = url.split("/models/")[-1].split(":")[0]
             if model in self.fail:
@@ -832,7 +840,7 @@ def test_video_discovery_lists_models_and_parameter_specific_refusals(client, ha
     assert video["checked_parameters"] == {"seconds": 1, "aspect": "9:16"}
     assert not video["available"]
     models = {m["model"]: m for m in video["models"]}
-    assert set(models) == {"kling-v3", "kling-v2-6", "bytedance/seedance-2.5"}
+    assert set(models) == {"kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3"}
     for name in ("kling-v3", "kling-v2-6"):
         row = models[name]
         assert not row["available"] and "refuses a 1 s render" in row["reason"]
@@ -934,11 +942,11 @@ def test_the_chain_reports_the_model_that_actually_ran(client, harness, session,
     provider.fail["dreamina-seedance-2-5-hc"] = (400, {"message": "unknown model 'eva-video-2.5'"})
     out = _ok(_call(client, _cred(harness, session), "generate_video",
                     {"prompt": "rain on a window at night", "seconds": 6}))
-    assert out["model"] == "MiniMax-Hailuo-2.3"
+    assert out["model"] == "kling-v3"      # the relay's next priced model
     assert out["capability"] == "text_to_video" and out["status"] == "running"
     assert out["attempts"][0]["model"] == "dreamina-seedance-2-5-hc"
     assert "eva-video-2.5" in out["attempts"][0]["error"]
-    assert out["estimated_usd"] == 0.28
+    assert out["estimated_usd"] == pytest.approx(0.672)   # 6 s x $0.112
 
 
 def test_a_submit_failure_is_never_quarantined_so_the_broken_model_self_heals(
@@ -1217,9 +1225,9 @@ def test_list_capabilities_is_free_and_names_what_is_broken(client, harness, ses
         app._media_quarantine[m] = time.time() + 900
     again = {c["name"]: c for c in _ok(_call(client, _cred(harness, session),
                                              "list_capabilities"))["capabilities"]}
-    assert again["text_to_video"]["model"] == "MiniMax-Hailuo-2.3"
-    assert again["text_to_video"]["estimated_usd_per_unit"] == 0.28
-    assert again["text_to_video"]["limits"]["durations_s"] == [6, 10]
+    assert again["text_to_video"]["model"] == "kling-v3"
+    assert again["text_to_video"]["estimated_usd_per_unit"] == pytest.approx(0.672), "per second: the listing's 6 s x $0.112"
+    assert again["text_to_video"]["limits"]["duration_max_s"] == 15
 
 
 def test_the_session_budget_stops_generation_rather_than_throttling_it(
@@ -1233,7 +1241,7 @@ def test_the_session_budget_stops_generation_rather_than_throttling_it(
     job["status"] = "succeeded"
     asyncio.run(app._media_job_save(job))
     text = _err(_call(client, tok, "generate_video", {"prompt": "b", "seconds": 6}))
-    assert "$0.28" in text and "$0.10" in text and "cannot raise the limit" in text
+    assert "$0.67" in text and "$0.10" in text and "cannot raise the limit" in text   # kling-v3, 6 s x $0.112
 
 
 # ══ jobs ═════════════════════════════════════════════════════════════════════════
@@ -1259,7 +1267,7 @@ def test_a_video_job_polls_then_lands_as_our_own_file(client, harness, session, 
     assert done["status"] == "succeeded" and done["kind"] == "video"
     assert done["media_id"].startswith("med_")
     assert done["seconds"] > 0 and done["bytes"] > 0
-    assert done["model"] == "MiniMax-Hailuo-2.3" and done["usd"] == 0.28
+    assert done["model"] == "kling-v3" and done["usd"] == pytest.approx(0.672)   # 6 s x $0.112
 
 
 def test_an_empty_poll_is_never_terminal(client, harness, session, provider):
@@ -1302,8 +1310,8 @@ def test_a_failed_render_advances_the_chain_exactly_once(client, harness, sessio
     _due(jid)
     row = _ok(_call(client, tok, "check_jobs", {"job_ids": [jid]}))["jobs"][0]
     assert row["status"] == "running", "a billable failure did not advance the chain"
-    assert row["model"] == "kling-v3"
-    assert app._media_quarantine["MiniMax-Hailuo-2.3"] > time.time()
+    assert row["model"] == "kling-v2-6"
+    assert app._media_quarantine["kling-v3"] > time.time()
 
 
 def test_one_finished_render_is_downloaded_and_stored_exactly_once(client, harness, session,
@@ -1780,7 +1788,7 @@ def test_the_model_that_rejects_an_input_image_is_not_in_the_image_chain():
     entry is a separate one (last in the chain), which takes the picture as a link.
     """
     assert [c["model"] for c in media_plane.capability("image_to_video")["candidates"]] == [
-        "kling-v3", "kling-v2-6", "bytedance/seedance-2.5"]
+        "kling-v3", "kling-v2-6", "bytedance/seedance-2.5", "minimax/minimax-h3-max", "minimax/minimax-h3"]
     t2v = media_plane.capability("text_to_video")["candidates"]
     textonly = [c for c in t2v if c["model"] in ("dreamina-seedance-2-5-hc",
                                                  "bytedance/seedance-2.5")]
@@ -2923,7 +2931,7 @@ def test_the_apps_job_poll_is_the_same_path_the_agent_takes(api, harness, sessio
     out = api.get(f"/v1/harnesses/{harness}/servers/{ENTRY_ID}/sessions/{session}/jobs"
                   f"?ids={jid}").json()
     assert out["jobs"][0]["job_id"] == jid and out["jobs"][0]["status"] == "succeeded"
-    assert out["spend_usd"] == 0.28
+    assert out["spend_usd"] == pytest.approx(0.672)   # kling-v3, 6 s x $0.112
 
 
 def test_the_spend_figure_is_measured_and_absent_when_it_is_not(api, harness, session, client,
@@ -3299,9 +3307,9 @@ def test_one_real_image_end_to_end(api, kit, client):
 
 
 @needs_live
-def test_the_two_untested_video_models_are_probed_once_each(api, kit, client):
-    """MiniMax-Hailuo-2.3 and happyhorse-1.0-t2v were never submitted. ONE submit each, at the
-    shortest duration each allows, and the task id is NOT polled to completion — a submit that
+def test_the_untested_video_model_is_probed_once(api, kit, client):
+    """happyhorse-1.0-t2v was never submitted (MiniMax-Hailuo-2.3, the other one, is no longer listed). ONE submit, at the
+    shortest duration it allows, and the task id is NOT polled to completion — a submit that
     returns a task id is the fact under test.
 
     A TASK ID, not a status code. `google/gemini-3-pro-image-preview` answers 200 with an empty
@@ -3313,7 +3321,7 @@ def test_the_two_untested_video_models_are_probed_once_each(api, kit, client):
     _connect_provider(LIVE_KEY)
     try:
         results = {}
-        for model, secs in (("MiniMax-Hailuo-2.3", 6), ("happyhorse-1.0-t2v", 3)):
+        for model, secs in (("happyhorse-1.0-t2v", 3),):
             cand = next(c for c in media_plane.capability("text_to_video")["candidates"]
                         if c["model"] == model)
             sub = media_plane.build_submit(cand, TR, {"prompt": "a grey wall", "seconds": secs})
@@ -3869,3 +3877,52 @@ def test_the_image_tool_declares_model_and_the_door_takes_it(client, harness):
     prop = tools["generate_image"]["inputSchema"]["properties"]["model"]
     assert prop["type"] == "string" and "image_to_image" in prop["description"]
     assert "never substitutes another model" in tools["generate_image"]["description"]
+
+
+# ══ GPT Image 2, named through the image tool ══════════════════════════════════════════════════════════════════════════
+GI2 = "openai/gpt-image-2"
+
+
+@pytest.mark.parametrize("named", [GI2, "gpt-image-2", " OPENAI/GPT-IMAGE-2 "])
+def test_image_named_gpt_image_2_runs_it_and_only_it(client, harness, session, provider, vercel_on, named):
+    _calls.clear()
+    out = _ok(_call(client, _cred(harness, session), "generate_image",
+                    {"model": named, "prompt": "two people under one umbrella", "size": "1152x2048"}))
+    assert out["model"] == out["requested_model"] == GI2 and out["provider"] == "vercel"
+    assert out["capability"] == "text_to_image" and out["media_id"]
+    assert len(_calls) == 1, "one render bought, nothing else tried first"
+    call = _calls[0]
+    assert call["url"] == "https://ai-gateway.vercel.sh/v1/images/generations" and call["auth"] == f"Bearer {VERCEL_KEY}"
+    assert call["body"] == {"model": GI2, "quality": "medium", "prompt": "two people under one umbrella", "n": 1,
+                            "size": "1152x2048"}
+    assert asyncio.run(app._media_job_get(out["job_id"]))["usd"] == 0.045, "the size's own price"
+
+
+def test_image_named_gpt_image_2_edits_a_picture_as_json(client, harness, session, provider, vercel_on):
+    tok = _cred(harness, session)
+    face = _ok(_call(client, tok, "generate_image", {"prompt": "a face"}))
+    _calls.clear()
+    out = _ok(_call(client, tok, "generate_image", {"model": GI2, "prompt": "the same face as a watercolor",
+                                                    "from_image": face["media_id"], "size": "1024x1536"}))
+    assert out["capability"] == "image_to_image" and out["model"] == out["requested_model"] == GI2
+    assert [c["url"] for c in _calls] == ["https://ai-gateway.vercel.sh/v1/images/edits"]
+    body = _calls[0]["body"]
+    assert body["model"] == GI2 and body["quality"] == "medium" and body["size"] == "1024x1536"
+    assert base64.b64decode(body["images"][0]["image_url"].split(",", 1)[1]) == PNG_1PX
+
+
+def test_a_size_gpt_image_2_does_not_take_is_refused_by_name_before_any_call(client, harness, session, provider,
+                                                                           vercel_on):
+    _calls.clear()
+    said = _err(_call(client, _cred(harness, session), "generate_image",
+                      {"model": GI2, "prompt": "a", "size": "1080x1920"}))
+    assert "1152x2048" in said and "1080x1920 is none of them" in said
+    assert _calls == []
+
+
+def test_discovery_prices_gpt_image_2_at_the_default_size(client, harness, provider, vercel_on):
+    caps = {c["name"]: c for c in _ok(_call(client, _cred(harness, "s1"), "list_capabilities"))["capabilities"]}
+    for cap, usd in (("text_to_image", 0.056), ("image_to_image", 0.068)):
+        row = next(m for m in caps[cap]["models"] if m["model"] == GI2)
+        assert row["available"] is True and row["estimated_usd_per_unit"] == usd
+        assert row["limits"]["sizes"][:3] == ["1024x1024", "1024x1536", "1536x1024"]

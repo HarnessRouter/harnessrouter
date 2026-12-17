@@ -15,16 +15,16 @@ Where they differ, the offer is narrower, and only what is offered is listed by 
 | `bytedance/seedance-2.5`, image to video | Vercel AI Gateway | as above; starting picture as a link | 4-15 s at 480p; 16:9, 9:16, 1:1, or the picture's own shape | $0.102508 per second | live render, 2026-12-04 |
 | `kling-v3`, text or image to video | TokenRouter | up to 15 s; 720p to 4K | up to 15 s (1 s refused); starting picture accepted | $0.112 per second | text: live render; image: request accepted, no live render |
 | `kling-v2-6` | TokenRouter | not on Kling's current price list | up to 15 s (1 s refused) | none known | request accepted |
-| `MiniMax-Hailuo-2.3` | TokenRouter | 6 s or 10 s at 768P | 6 s or 10 s, 1366x768; text only (a picture, size or aspect is ignored by the model) | $0.28 (6 s), $0.56 (10 s) | live render |
+| `minimax/minimax-h3-max`, text or image to video | Vercel AI Gateway | 5-15 s; 480p, 768p; 16:9, 4:3, 1:1, 3:4, 9:16, 21:9; starting picture as a link | 5-15 s at 768p; 16:9, 9:16, 1:1, or the picture's own shape | $0.08 per second | live render, 2026-12-04 (about 27 s a clip) |
+| `minimax/minimax-h3`, text or image to video | Vercel AI Gateway | 4-15 s; 768p, 2k; the same shapes; starting picture as a link | 4-15 s at 768p; 16:9, 9:16, 1:1, or the picture's own shape | $0.08 per second | live render, 2026-12-04 (about 2 min a clip) |
 | `happyhorse-1.0-t2v` | TokenRouter | 3-15 s; 720P, 1080P | 3-15 s at 1920x1080; watermarked, so only with `allow_watermark` | $0.2375 per second | live render |
 | `dreamina-seedance-2-5-hc` | TokenRouter | the Seedance 2.5 family | text only; returns about 6 s at 1280x720 whatever length is asked | none known | live render |
 | `kling-v3-omni`, `kling-3.0-turbo` | TokenRouter | Kling 3.0 Omni / Turbo | listed but failing at the relay | none known | failing |
 
 ## Prices
 
-Every video model is priced by the clip's length on its vendor's terms: per second (Seedance, Kling v3, HappyHorse) or
-per listed length (MiniMax: 6 s or 10 s). A length a model has no listed price for has no estimate, and neither does a
-model with no known price. This server bills nothing itself: the vendor bills the owner of the key the deployment is
+Every video model is priced by the clip's length on its vendor's terms, per second. A model with no known price has no
+estimate, and neither does a clip of unknown length. This server bills nothing itself: the vendor bills the owner of the key the deployment is
 connected with. The estimates are what an agent plans with (`list_capabilities`) and what a job records.
 
 ## Sound

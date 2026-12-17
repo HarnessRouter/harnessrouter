@@ -114,12 +114,13 @@
           "verification": "verified"
         },
         {
-          "model": "MiniMax-Hailuo-2.3",
-          "provider": "tokenrouter",
-          "shape": "video-generation",
+          "model": "minimax/minimax-h3-max",
+          "provider": "vercel",
+          "shape": "vercel-video",
           "params": [
             "prompt",
-            "duration"
+            "duration",
+            "aspect"
           ],
           "in": [
             "text"
@@ -127,23 +128,55 @@
           "out": [
             "video"
           ],
-          "durations_s": [
-            6,
-            10
+          "tier": "768p",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
           ],
-          "duration_required": true,
-          "resolution": "1366x768",
+          "duration_min_s": 5,
+          "duration_max_s": 15,
           "accepts_input_image": false,
-          "quota": 140000,
+          "duration_observed_s": 5.167,
+          "latency_s": 27,
           "quota_measured": true,
-          "usd_by_duration": {
-            "6": 0.28,
-            "10": 0.56
-          },
-          "price": "2026-12-04: MiniMax's list, 768P: 6 s $0.28, 10 s $0.56. The 6 s figure is what TokenRouter's quota measured (140000 = $0.28); a 10 s clip had been billed as 6 s.",
-          "latency_s": 240,
-          "output_url_expires": false,
-          "note": "image/image_url/resolution/size/aspect_ratio/mode are ALL silently ignored and still bill.",
+          "usd_per_second": 0.08,
+          "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3 Max: $0.08/s ($0.05/s at 480p is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
+          "note": "Vercel's model card: text, image, first-last-frame; 480p and 768p; 5-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects.",
+          "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s 16:9 -> 1344x768 in 27 s, $0.40. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
+          "verification": "verified"
+        },
+        {
+          "model": "minimax/minimax-h3",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "aspect"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "video"
+          ],
+          "tier": "768p",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "duration_min_s": 4,
+          "duration_max_s": 15,
+          "accepts_input_image": false,
+          "duration_observed_s": 5.167,
+          "latency_s": 118,
+          "quota_measured": true,
+          "usd_per_second": 0.08,
+          "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3: $0.08/s ($0.13/s at 2k is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
+          "note": "Vercel's model card: text, image, reference, first-last-frame; 768p and 2k; 4-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects.",
+          "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s 16:9 -> 1344x768 in 118 s, $0.40; 4 s 9:16 -> 768x1344, 4.458 s (MiniMax billed outputSeconds 4) in 113 s, $0.32. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
           "verification": "verified"
         },
         {
@@ -397,6 +430,80 @@
           "note": "2026-12-04. The starting picture goes as a LINK Seedance fetches, never as bytes: Vercel's image-to-video docs say Seedance requires image URLs, and the start request is capped at 300 KiB. The gateway hands over a signed, encrypted link to a copy of the picture, alive 30 minutes (the gateway's _media_input_link); with no public https address there is no link and the candidate is skipped before any paid call. Wire format as the AI SDK gateway sends it: image {type:url,url,mediaType}, aspectRatio adaptive (the picture's own shape, always: asked 9:16 from a first frame, Seedance refused with \"the output ratio follows the first-frame image\"), resolution 480p, duration. Model limits (Vercel docs): 4-30 s, aspects 16:9 4:3 1:1 3:4 9:16 21:9 adaptive, 480p/720p/1080p; this entry offers 4-15 s (the tool's own maximum), 480p and the tool's three aspects. Price: Vercel lists $10.70 per 1M generated tokens, tokens = output s x W x H x fps / 1024 (no tokens for an input picture); the text-to-video entry measured $0.5182759 for a 5.056 s 480p clip, $0.102508/s, which is this entry's rate. Ranked after Kling so automatic selection is unchanged; a request that names the model reaches it.",
           "measured": "verified e2e 2026-12-04 on the hosted service, through an agent's own generate_video calls: a 3 s ask was refused before any call (nothing bought); a 5 s ask from an imported 854x480 PNG ran on bytedance/seedance-2.5 (requested = resolved, provider vercel), Seedance fetched the signed link (1 HEAD + 2 GET), and 273 s later landed a 933,234-byte 5.042 s clip, h264 854x480 24 fps with an aac track; its first frame is the picture (mean absolute difference 2.9/255 at 64x36). Vercel's own cost for that request: $0.5182759.",
           "verification": "verified"
+        },
+        {
+          "model": "minimax/minimax-h3-max",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "tier": "768p",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "duration_min_s": 5,
+          "duration_max_s": 15,
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "url",
+          "duration_observed_s": 5.167,
+          "latency_s": 27,
+          "quota_measured": true,
+          "usd_per_second": 0.08,
+          "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3 Max: $0.08/s ($0.05/s at 480p is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
+          "note": "Vercel's model card: text, image, first-last-frame; 480p and 768p; 5-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects. From a picture it sends aspectRatio adaptive, and the clip keeps the picture's own shape (a 2.24:1 photo came back 1504x672). The picture goes as a short-lived signed link this server makes for the render (_media_input_link), as for Seedance; with no public https address there is no link and the candidate is skipped before any paid call.",
+          "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s from a 2.24:1 photo by link, aspectRatio adaptive and none -> 1504x672 in 27 s each, $0.40. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
+          "verification": "verified"
+        },
+        {
+          "model": "minimax/minimax-h3",
+          "provider": "vercel",
+          "shape": "vercel-video",
+          "params": [
+            "prompt",
+            "duration",
+            "image",
+            "aspect"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "video"
+          ],
+          "tier": "768p",
+          "aspects": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ],
+          "duration_min_s": 4,
+          "duration_max_s": 15,
+          "accepts_input_image": true,
+          "input_image_param": "image",
+          "input_image_encoding": "url",
+          "duration_observed_s": 5.167,
+          "latency_s": 142,
+          "quota_measured": true,
+          "usd_per_second": 0.08,
+          "price": "Per second ASKED at 768p, Vercel's list for MiniMax H3: $0.08/s ($0.13/s at 2k is not offered here). MiniMax bills the seconds asked (providerMetadata.minimax.usage.outputSeconds is 5 for a 5.167 s clip) and Vercel charged $0.40 for each 5 s render, from text or from a picture (its usage report, 2026-12-04). Vercel's answer carries no providerMetadata.gateway.cost for these renders, so the figure is this price.",
+          "note": "Vercel's model card: text, image, reference, first-last-frame; 768p and 2k; 4-15 s; aspects 21:9 16:9 4:3 1:1 3:4 9:16; 24 fps; images as links only. This entry renders 768p and the tool's three aspects. From a picture it sends aspectRatio adaptive, and the clip keeps the picture's own shape (a 2.24:1 photo came back 1504x672). The picture goes as a short-lived signed link this server makes for the render (_media_input_link), as for Seedance; with no public https address there is no link and the candidate is skipped before any paid call.",
+          "measured": "verified 2026-12-04 through media_plane.build_submit and build_poll: 5 s from a 2.24:1 photo by link, aspectRatio adaptive -> 1504x672 in 142 s, $0.40; no extra charge for the picture. Every 5 s ask came back 5.167 s, h264 with an audio track it was not asked for.",
+          "verification": "verified"
         }
       ]
     },
@@ -513,6 +620,46 @@
           "usd": 0.035,
           "price": "Vercel lists $0.02 up to 2.6 MP and $0.035 above; quoted at $0.035 before the call. Vercel reports the render's own cost as providerMetadata.gateway.cost.",
           "measured": "verified end to end 2026-12-04 on the hosted service: images/generations 1152x2048 answered 200 with b64_json (4.5 MB).",
+          "verification": "verified"
+        },
+        {
+          "model": "openai/gpt-image-2",
+          "provider": "vercel",
+          "shape": "image-generation",
+          "params": [
+            "prompt",
+            "n",
+            "size"
+          ],
+          "in": [
+            "text"
+          ],
+          "out": [
+            "image"
+          ],
+          "accepts_input_image": false,
+          "quality": "medium",
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024",
+            "1152x2048",
+            "2048x1152",
+            "864x1536"
+          ],
+          "latency_s": 26.0,
+          "quota_measured": true,
+          "usd_by_size": {
+            "1024x1024": 0.056,
+            "1024x1536": 0.044,
+            "1536x1024": 0.044,
+            "864x1536": 0.035,
+            "1152x2048": 0.045,
+            "2048x1152": 0.045
+          },
+          "usd": 0.056,
+          "price": "OpenAI's list through Vercel: $30 per 1M image output tokens and $5 per 1M text input. The estimate is the size's measured output tokens at quality medium plus a 500-token prompt, rounded up to the tenth of a cent.",
+          "measured": "verified e2e: images/generations answered 200 with b64_json at every listed size (13-32 s). output tokens per render at quality medium, measured 2026-12-06 00:11-00:16Z (a 28-token prompt): 1024x1024 1756, 1024x1536 and 1536x1024 1372, 864x1536 1078, 1152x2048 and 2048x1152 1413; Vercel's providerMetadata.gateway.cost matched $30/1M image out + $5/1M text in to the cent ($0.0413 at 1024x1536). 1080x1920 was refused before rendering ('Width and height must both be divisible by 16'), unbilled. Told no quality, the model chose low (343 tokens, $0.0104), so quality is fixed at medium.",
           "verification": "verified"
         },
         {
@@ -868,6 +1015,47 @@
             "1:1"
           ],
           "aspect_measured": "told by providerOptions.google.imageConfig.aspectRatio; measured 2026-12-04 on the hosted service through Vercel AI Gateway: Gemini 3.1 Flash Lite told 9:16 -> 768x1376 (told nothing -> 1376x768), Gemini 2.5 Flash Image's edit told 9:16 -> 768x1344; an image_config field is ignored"
+        },
+        {
+          "model": "openai/gpt-image-2",
+          "provider": "vercel",
+          "shape": "image-edits",
+          "params": [
+            "prompt",
+            "size",
+            "image"
+          ],
+          "in": [
+            "text",
+            "image"
+          ],
+          "out": [
+            "image"
+          ],
+          "accepts_input_image": true,
+          "quality": "medium",
+          "sizes": [
+            "1024x1024",
+            "1024x1536",
+            "1536x1024",
+            "1152x2048",
+            "2048x1152",
+            "864x1536"
+          ],
+          "latency_s": 26.0,
+          "quota_measured": true,
+          "usd_by_size": {
+            "1024x1024": 0.068,
+            "1024x1536": 0.056,
+            "1536x1024": 0.056,
+            "864x1536": 0.047,
+            "1152x2048": 0.057,
+            "2048x1152": 0.057
+          },
+          "usd": 0.068,
+          "price": "OpenAI's list through Vercel: $30 per 1M image output tokens, $8 per 1M image input and $5 per 1M text input. The estimate is the generation's size price plus the largest starting picture measured (1508 image tokens, $0.0121), rounded up to the tenth of a cent.",
+          "measured": "verified e2e 2026-12-06 00:11Z and 00:16Z: images/edits with the picture as a data: URL answered 200 with b64_json. A 1280x853 JPEG to 1024x1536: 720 image + 18 text in, 1372 out, $0.04701 reported; a 4032x1812 JPEG to 1152x2048: 1508 image in, 1413 out, $0.054544 reported (26 s). Output tokens per size as text_to_image's entry.",
+          "verification": "verified"
         },
         {
           "model": "google/gemini-3.1-flash-lite-image",

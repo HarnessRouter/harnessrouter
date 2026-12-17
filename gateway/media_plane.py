@@ -22,6 +22,7 @@ SEVEN ENDPOINT SHAPES, all measured against the live accounts on 2026-08-15:
 
   video-generation   POST /video/generations -> task id; GET /video/generations/{id} to poll
   image-generation   POST /images/generations -> b64_json OR url (both occur)
+  image-edits        POST /images/edits, JSON with the picture as a data: URL in `images` -> b64_json
   openai             POST /chat/completions -> choices[0].message.images[0].image_url.url
   gemini             POST /v1beta/models/{id}:generateContent -> inlineData parts
   audio-chat         POST /chat/completions with modalities -> message.audio.data (+ transcript)
@@ -133,6 +134,9 @@ _SHAPE_TUNABLES = {
     "vercel-speech": ("prompt", "voice"),
     "vercel-music": ("prompt", "duration"),
     "image-generation": ("prompt", "n", "size", "image"),
+    # Vercel's OpenAI-compatible edit (GPT Image 2): JSON, the starting picture as a data: URL in `images`. Its own
+    # shape because it is its own endpoint; the response is the generation's.
+    "image-edits": ("prompt", "size", "image"),
     "openai": ("prompt", "image", "aspect"),
     "gemini": ("prompt", "image"),
     "audio-chat": ("messages", "modalities", "audio", "stream"),
@@ -350,6 +354,13 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     if isinstance(per_s, (int, float)):
         ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0
         return round(float(per_s) * float(secs), 6) if ok else None
+    by_size = cand.get("usd_by_size")
+    if isinstance(by_size, dict) and params is not None:
+        # A picture measured per size costs the figure for the size it will be ASKED for (size_for, the one place that is
+        # decided). Any other ask is `usd`, which is the dearest of them.
+        hit = by_size.get(size_for(cand, params))
+        if isinstance(hit, (int, float)):
+            return float(hit)
     usd = cand.get("usd")
     return float(usd) if isinstance(usd, (int, float)) else None
 
@@ -420,7 +431,7 @@ def limits_of(cand: dict) -> dict:
     out: dict = {}
     for k in ("durations_s", "duration_min_s", "duration_max_s", "durations_rejected_s",
               "duration_ignored", "duration_observed_s", "resolution", "tier", "min_pixels",
-              "sizes_verified", "format", "latency_s", "output_mime"):
+              "sizes_verified", "sizes", "format", "latency_s", "output_mime"):
         if cand.get(k) is not None:
             out[k] = cand[k]
     if cand.get("voices"):
@@ -515,8 +526,8 @@ def can_serve(cand: dict, params: dict) -> str:
             return f"{model} cannot render {_fmt_s(secs)} s (its longest is {_fmt_s(hi)} s)"
 
     if params.get("image") is not None and not cand.get("accepts_input_image"):
-        # MiniMax and happyhorse IGNORE an input image and bill for a text-only clip. Skipping
-        # them here is what stops image_to_video quietly becoming text_to_video.
+        # happyhorse (and MiniMax Hailuo 2.3 before it) IGNORES an input image and bills for a text-only clip.
+        # Skipping them here is what stops image_to_video quietly becoming text_to_video.
         return f"{model} ignores an input image and would bill for a text-only render"
 
     images = params.get("images")
@@ -537,6 +548,13 @@ def can_serve(cand: dict, params: dict) -> str:
         if w and h and w * h < int(cand["min_pixels"]):
             return (f"{model} rejects anything under "
                     f"{int(cand['min_pixels']):,} px and {size} is smaller")
+
+    exact = sizes_of(cand)
+    if size and exact and str(size) not in exact:
+        # THE SIZES IT WAS MEASURED AT, AND NO OTHER (GPT Image 2): each is priced by its own measured render, and
+        # the provider refuses a size off its grid (1080x1920: "must both be divisible by 16"). Skipped before any call,
+        # so a refused size is never a failed render that stands the model down.
+        return f"{model} makes {', '.join(exact)} only, and {size} is none of them"
 
     aspect = params.get("aspect")
     if aspect and not aspect_size(cand, str(aspect)) and not told_aspect(cand, str(aspect)):
@@ -691,6 +709,13 @@ def aspect_fixed(cand: dict) -> str:
     return aspect_label(*parse_size(str(cand.get("resolution") or "")))
 
 
+def sizes_of(cand: dict) -> list[str]:
+    """Every size this candidate takes, when its entry lists them all (`sizes`); [] when it does not, and then the
+    size checks are the floor and the verified sizes, as before."""
+    v = cand.get("sizes")
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
 def aspect_size(cand: dict, aspect: str) -> str:
     """The size to ASK this candidate for so the frame comes back `aspect` — "" when it cannot be
     told a size at all, or when nothing in its entry says what size to ask for.
@@ -708,6 +733,10 @@ def aspect_size(cand: dict, aspect: str) -> str:
     ratio = _ASPECTS.get(aspect)
     if not ratio or "size" not in declared_params(cand):
         return ""
+    exact = sizes_of(cand)
+    if exact:
+        # an entry that lists every size it takes is asked for one of them or for nothing: no frame is derived for it
+        return next((s for s in exact if aspect_label(*parse_size(s)) == aspect), "")
     rw, rh = ratio
     target = int(cand.get("min_pixels") or 0)
     for s in cand.get("sizes_verified") or []:
@@ -996,6 +1025,10 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
 
     if shape == "image-generation":
         body = {"model": model}
+        if cand.get("quality"):
+            # STRUCTURAL, not a tunable: the quality the entry's prices were measured at (GPT Image 2: medium). Left to
+            # the model, "auto" chose low for one render and costs move about fourfold between low and high.
+            body["quality"] = str(cand["quality"])
         prompt = take("prompt", params.get("prompt"))
         if prompt is not None:
             body["prompt"] = prompt
@@ -1009,6 +1042,23 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             body["image"] = img
         return Submit("POST", f"{base}/images/generations", body, tun, timeout=_timeout_for(cand))
+
+    if shape == "image-edits":
+        # Vercel's OpenAI-compatible edit, JSON: the starting picture as a data: URL in `images` (Vercel's docs list
+        # openai/gpt-image-2 for it). Quality as on the generation: the entry's own, which its prices were measured at.
+        img = take("image", params.get("image"))
+        if img is None:
+            raise MediaRefused(f"{model} edits a picture and was given none to start from")
+        body = {"model": model, "images": [{"image_url": _data_uri(img, params.get("image_mime"))}]}
+        if cand.get("quality"):
+            body["quality"] = str(cand["quality"])
+        prompt = take("prompt", params.get("prompt"))
+        if prompt is not None:
+            body["prompt"] = prompt
+        size = take("size", asked_size)
+        if size is not None:
+            body["size"] = size
+        return Submit("POST", f"{base}/images/edits", body, tun, timeout=_timeout_for(cand))
 
     if shape == "openai":
         content: list = []
@@ -1258,7 +1308,7 @@ def _read_submit(cand: dict, status: int, doc) -> tuple[str, Payload | None]:
                              "the provider accepted the request but returned no task id")
         return tid, None
 
-    if shape == "image-generation":
+    if shape in ("image-generation", "image-edits"):
         items = doc.get("data")
         first = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
         if first.get("b64_json"):

@@ -32,8 +32,10 @@ def _c(cap: str, model: str) -> dict:
     ("text_to_video", "bytedance/seedance-2.5", 5, 0.51254),
     ("text_to_video", "bytedance/seedance-2.5", 10, 1.02508),
     ("image_to_video", "bytedance/seedance-2.5", 8, 0.820064),
-    ("text_to_video", "MiniMax-Hailuo-2.3", 6, 0.28),
-    ("text_to_video", "MiniMax-Hailuo-2.3", 10, 0.56),
+    ("text_to_video", "minimax/minimax-h3-max", 5, 0.40),
+    ("text_to_video", "minimax/minimax-h3", 10, 0.80),
+    ("image_to_video", "minimax/minimax-h3-max", 15, 1.20),
+    ("image_to_video", "minimax/minimax-h3", 4, 0.32),
     ("text_to_video", "kling-v3", 5, 0.56),
     ("text_to_video", "kling-v3", 15, 1.68),
     ("image_to_video", "kling-v3", 10, 1.12),
@@ -47,7 +49,10 @@ def test_no_flat_price_is_left_on_a_video_model_and_an_unlisted_length_has_none(
     for cap in ("text_to_video", "image_to_video"):
         for c in media_plane.capability(cap)["candidates"]:
             assert "usd" not in c, f"{c['model']} still carries one flat price for every length"
-    assert media_plane.estimated_usd(_c("text_to_video", "MiniMax-Hailuo-2.3"), {"seconds": 8}) is None
+    # a vendor that lists clip lengths (MiniMax Hailuo 2.3 had 6 s and 10 s): an unlisted length has no price
+    listed = {"model": "x", "quota_measured": True, "usd_by_duration": {"6": 0.28, "10": 0.56}}
+    assert media_plane.estimated_usd(listed, {"seconds": 8}) is None
+    assert media_plane.estimated_usd(listed, {"seconds": 10}) == 0.56
     assert media_plane.estimated_usd(_c("text_to_video", "kling-v3"), {}) is None
     assert media_plane.estimated_usd(_c("text_to_video", "kling-v3"), {"seconds": True}) is None
     for m in ("dreamina-seedance-2-5-hc", "kling-v2-6"):
