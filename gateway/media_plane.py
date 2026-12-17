@@ -2119,16 +2119,20 @@ def out_of_memory(p: subprocess.CompletedProcess) -> bool:
     return any(w in tail for w in _OOM_WORDS)
 
 
-# What ffmpeg and ffprobe are given of this process's environment: where to find themselves, their libraries and the fonts
+# What a helper program (ffmpeg, ffprobe, the document converter) is given of this process's environment: where to find themselves, their libraries and the fonts
 # a title is drawn with, and where to write. Nothing else: they read files other people made, and the gateway's own
 # environment holds its keys.
-_FFMPEG_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+_HELPER_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
                "DYLD_FALLBACK_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
                "XDG_DATA_HOME", "XDG_DATA_DIRS")
 
 
+def helper_env() -> dict:
+    return {k: os.environ[k] for k in _HELPER_ENV if k in os.environ}
+
+
 def ffmpeg_env() -> dict:
-    return {**{k: os.environ[k] for k in _FFMPEG_ENV if k in os.environ}, "MALLOC_ARENA_MAX": "2"}
+    return {**helper_env(), "MALLOC_ARENA_MAX": "2"}
 
 
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:

@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from PIL import Image, ImageCms
 
@@ -342,6 +343,66 @@ def test_a_picture_that_cannot_be_read_buys_nothing_anywhere(monkeypatch):
     with pytest.raises(app._MediaNoModel) as e:
         _walk(monkeypatch, params)
     assert "could not be read" in e.value.text
+
+
+# ── a finished clip ───────────────────────────────────────────────────────────────────────────────────────────────────
+CLIP = b"\x00\x00\x00\x18ftypmp42" + b"c" * 3000
+
+
+def _ended(monkeypatch, video: dict):
+    """One poll of a render that Vercel says is completed with `video` -> (the job, bytes landed, addresses fetched)."""
+    landed, fetched = [], []
+
+    async def land(job, data, transcript=""):
+        landed.append(data)
+        return {**job, "status": "succeeded"}
+
+    async def fetch(url):
+        refused = await app._provider_url_check(url)
+        if refused:
+            raise media_plane.MediaEmpty(refused)
+        fetched.append(url)
+        return CLIP
+
+    async def outside(host, port):
+        return None
+
+    async def billable(job, err, budget):
+        job.update({"status": "failed", "error": err})
+        return False
+
+    async def providers():
+        return PROVIDERS
+    answer = {"status": "completed", "videos": [video], "warnings": [], "providerMetadata": {"gateway": {"cost": "0.4"}}}
+    monkeypatch.setattr(app, "_media_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=answer))))
+    for name, fn in (("_media_job_land", land), ("_media_fetch", fetch), ("_internal_target", outside),
+                     ("_media_job_billable_failure", billable), ("_media_providers", providers)):
+        monkeypatch.setattr(app, name, fn)
+    job = {"id": "mjob_1", "capability": "image_to_video", "model": VEO, "provider": "vercel", "status": "running",
+           "provider_task_id": json.dumps({"gatewayJobId": "job_1"}), "params": {}, "created_at": time.time() * 1000}
+    return asyncio.run(app._media_job_poll(job, app._MediaBudget())), landed, fetched
+
+
+def test_a_small_clip_that_comes_inside_the_answer_is_kept(monkeypatch):
+    # Vercel sends a small clip in the answer itself and gives a large one an address ("base64 ... carries the bytes
+    # inline", its video page). Only the address was looked at, so a finished, paid clip was thrown away.
+    inline = {"type": "base64", "data": base64.b64encode(CLIP).decode(), "mediaType": "video/mp4"}
+    job, landed, fetched = _ended(monkeypatch, inline)
+    assert (job["status"], landed, fetched) == ("succeeded", [CLIP], [])
+
+
+def test_a_clip_with_an_address_is_fetched_from_it(monkeypatch):
+    url = "https://ai-gateway.vercel.sh/v4/ai/video-model/content?token=t"
+    job, landed, fetched = _ended(monkeypatch, {"type": "url", "url": url, "mediaType": "video/mp4"})
+    assert (job["status"], landed, fetched) == ("succeeded", [CLIP], [url])
+
+
+def test_an_address_of_another_kind_is_refused_and_the_log_names_the_kind_only(monkeypatch, capsys):
+    job, landed, _ = _ended(monkeypatch, {"type": "url", "url": "gs://a-bucket/private/clip.mp4"})
+    assert job["status"] == "failed" and not landed
+    said = capsys.readouterr().out
+    assert "refused a provider file address of the kind gs" in said and "bucket" not in said and "clip.mp4" not in said
 
 
 def _listed(monkeypatch, base: str, args: dict) -> dict:

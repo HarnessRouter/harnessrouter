@@ -137,3 +137,21 @@ async def test_concurrent_versions_never_overwrite_each_others_cache(monkeypatch
     assert latest.body == b"pdf:version B"
     current_key = f"previews/{sid}/{fid}/{hashlib.sha256(b'version B').hexdigest()}.pdf"
     assert cache[current_key] == b"pdf:version B"
+
+
+def test_the_converter_is_given_its_own_small_environment(monkeypatch):
+    seen = {}
+
+    def run(argv, env=None, **kw):
+        seen.update(argv=argv, env=env)
+        out = argv[argv.index("--outdir") + 1]
+        with open(f"{out}/in.pdf", "wb") as f:
+            f.write(b"%PDF-1.7")
+    monkeypatch.setenv("SOME_PROVIDER_API_KEY", "made-up")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setattr(gw, "_SOFFICE", "/usr/bin/soffice")
+    monkeypatch.setattr(gw.subprocess, "run", run)
+    assert gw._convert_to_pdf(b"an office file", "pptx") == b"%PDF-1.7"
+    assert seen["env"]["HOME"] == seen["argv"][seen["argv"].index("--outdir") + 1]      # a home of its own
+    assert seen["env"]["LANG"] == "C.UTF-8" and seen["env"]["PATH"]
+    assert set(seen["env"]) <= {*gw.media_plane._HELPER_ENV} and "SOME_PROVIDER_API_KEY" not in seen["env"]

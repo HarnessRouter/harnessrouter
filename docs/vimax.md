@@ -67,7 +67,9 @@ instance serves. The system prompt says so.
   (`runner/vimax_revision.py`): the stale files are moved aside, the plan is completed for the same
   session, and the render makes again what is missing. Which parts are made again follows from
   which file was revised, by ViMax's own table; a revision inside one scene reaches that scene and
-  the joined film, and the story, the script, the characters and their portraits are kept. One
+  the joined film, and the story, the script, the characters and their portraits are kept. A revision
+  of one shot's description reaches that shot alone: its pictures and its clip are made again, the
+  other shots are kept as they are, and only the one shot is paid for. One
   addition to that table: a revised story has the script written again from it, since ViMax's
   table leaves the script as it was and the film then comes out without the change. ViMax also
   keeps the requirement and the style of the first plan in the session and uses both for everything

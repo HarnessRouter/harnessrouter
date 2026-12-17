@@ -15,6 +15,11 @@ This module is put around ViMax's render tool (`connect`) and does what the mark
       worse, or not at all, has not cost the one before it.
   only inside the unit that was revised when every revision named one (a scene's folder in idea
       mode), and the joined film above it; the whole film when a revision named a file above the units.
+  only the shot's own pictures and clip when every revision inside a unit named a file of a shot
+      (`shots/<n>/shot_description.json`): the other shots are kept, and not paid for again. Moved by the
+      unit, a film of three shots asked for with only its last shot changed came back with all three
+      new, the two the person had asked to keep among them (measured 2026-12-17). A kept shot that was
+      first drawn from the revised one's picture is named in the answer, so it can be revised too.
   the plan's own stale files (shot descriptions, camera tree, a storyboard) are made again by
       ViMax's planning tool, called for the same session: it writes what is missing and keeps the rest.
   then ViMax's render runs. When it succeeds the marks are cleared and its answer says what was made
@@ -126,6 +131,39 @@ def scope(working_dir: pathlib.Path, targets: list[str]) -> list[pathlib.Path]:
     return picked
 
 
+def shots_revised(working_dir: pathlib.Path, unit: pathlib.Path, targets: list[str]) -> list[pathlib.Path]:
+    """The folders of the shots a unit's revisions named, or [] when the unit is to be taken whole: a revision
+    named another of its files (its storyboard), or a file outside every unit, or none is known."""
+    every, picked = units(working_dir), []
+    for target in targets:
+        path = working_dir / pathlib.PurePosixPath(target)
+        home = next((u for u in every if u in path.parents), None)
+        if home is None:
+            return []
+        if home != unit:
+            continue
+        rel = path.relative_to(unit).parts
+        shot = unit / "shots" / rel[1] if len(rel) > 2 and rel[0] == "shots" else None
+        if shot is None or not shot.is_dir() or shot.is_symlink():
+            return []
+        if shot not in picked:
+            picked.append(shot)
+    return picked
+
+
+def drawn_from(unit: pathlib.Path, shots: list[pathlib.Path]) -> list[str]:
+    """The numbers of the unit's other shots whose first picture was drawn from one of these: by ViMax's camera
+    tree, a camera's first shot from its parent shot, and a camera's later shots from its first."""
+    named, out = {s.name for s in shots}, []
+    for cam in _json_list(unit / "camera_tree.json") or []:
+        own = [str(i) for i in (cam.get("active_shot_idxs") or [])] if isinstance(cam, dict) else []
+        if not own:
+            continue
+        out += own[:1] if str(cam.get("parent_shot_idx")) in named else []
+        out += own[1:] if own[0] in named else []
+    return sorted({i for i in out if i not in named}, key=lambda i: (len(i), i))
+
+
 def _handled_path(working_dir: pathlib.Path) -> pathlib.Path:
     return working_dir / KEPT / "handled.json"
 
@@ -175,7 +213,8 @@ def supersede(cwd: pathlib.Path, working_dir: pathlib.Path, stale: list[str], ta
     """Move the stale files out of ViMax's sight and keep the film for the person.
 
     -> {"kept_in": the folder they went to (from the workspace) or "", "moved": {kind: how many},
-        "earlier_film": the copy of the superseded film under films/ or "", "units": [their names]}"""
+        "earlier_film": the copy of the superseded film under films/ or "", "units": [their names],
+        "shots": [the shots taken alone], "drawn_from_them": [kept shots first drawn from one of those]}"""
     cwd, working_dir = pathlib.Path(cwd), pathlib.Path(working_dir)
     reached = scope(working_dir, targets)
     kept_root = working_dir / KEPT
@@ -183,7 +222,12 @@ def supersede(cwd: pathlib.Path, working_dir: pathlib.Path, stale: list[str], ta
     kept = kept_root / str(n)
     moved: dict[str, int] = {}
     earlier = ""
-    picked: list[tuple[str, pathlib.Path]] = [(kind, p) for unit in reached for kind in stale for p in files_of(unit, kind)]
+    alone = {unit: shots_revised(working_dir, unit, targets) for unit in reached}
+    # A unit taken by its shots keeps its plan whatever another unit's revision made stale: the plan's one file that
+    # changed there is the description the model revised, and moving it would lose the revision.
+    picked: list[tuple[str, pathlib.Path]] = [
+        (kind, p) for unit in reached for kind in stale for p in files_of(unit, kind)
+        if not alone[unit] or (kind in RENDERED and (p.parent == unit or any(s in p.parents for s in alone[unit])))]
     idea = working_dir / "idea2video"
     if "storyboard" in stale and any(pathlib.PurePosixPath(t).name in ABOVE_THE_SCENES for t in targets):
         # The script is what the scenes are cut from. A revised story leaves ViMax's script as it was
@@ -220,7 +264,9 @@ def supersede(cwd: pathlib.Path, working_dir: pathlib.Path, stale: list[str], ta
         for k in kind.split("+"):
             moved[k] = moved.get(k, 0) + 1
     return {"kept_in": kept.relative_to(cwd).as_posix() if moved else "", "moved": moved, "earlier_film": earlier,
-            "units": [u.relative_to(working_dir).as_posix() for u in reached]}
+            "units": [u.relative_to(working_dir).as_posix() for u in reached],
+            "shots": [s.relative_to(working_dir).as_posix() for u in reached for s in alone[u]],
+            "drawn_from_them": [f"{u.relative_to(working_dir).as_posix()}/shots/{i}" for u in reached for i in drawn_from(u, alone[u])]}
 
 
 def _stale_of(session: dict) -> list[str]:
@@ -361,6 +407,15 @@ def connect(registry, index, result_type, cwd) -> bool:
         payload["made_again"] = [k for k in (*PLANNED, *RENDERED) if k in done["moved"]]
         payload["revised_units"] = done["units"]
         payload["kept_from_before"] = "everything of the film that made_again does not name; a character's portraits are kept, and drawn only for a character the revision gave a new name"
+        if done.get("shots"):
+            payload["revised_shots"] = done["shots"]
+            payload["kept_from_before"] = ("every other shot of the revised shots' scenes, with its pictures and clip, and " +
+                                           payload["kept_from_before"])
+        if done.get("drawn_from_them"):
+            payload["kept_though_drawn_from_a_revised_shot"] = done["drawn_from_them"]
+            payload["to_carry_the_change_into_them"] = ("These shots were first drawn from a revised shot's picture and were kept as "
+                                                        "they are. If the person wants the change there too, revise each one's "
+                                                        "shot_description.json the same way and render again.")
         if done["earlier_film"]:
             payload["earlier_film"] = done["earlier_film"]
         return result_type(RENDER, True, json.dumps(payload, ensure_ascii=False, indent=2), payload)

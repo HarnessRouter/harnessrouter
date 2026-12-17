@@ -300,6 +300,110 @@ def test_a_revised_shot_description_needs_no_planning(tmp_path):
     assert text(wd / "idea2video" / "scene_0" / "camera_tree.json") == "take 1"
 
 
+SHOT = ["frames", "clips", "final_video"]           # what ViMax marks stale for a revised shot description
+
+
+def _shots(wd, scene, n, cameras):
+    """The scene's film with n shots, all take 1, and its camera tree as ViMax writes one."""
+    unit = wd / "idea2video" / scene
+    for i in range(n):
+        (unit / "shots" / str(i) / "first_frame_candidates").mkdir(parents=True, exist_ok=True)
+        for name in ("shot_description.json", "video.mp4", "first_frame.png", "first_frame_candidates/candidate_0.png"):
+            (unit / "shots" / str(i) / name).write_text("take 1", encoding="utf-8")
+    (unit / "camera_tree.json").write_text(json.dumps(cameras), encoding="utf-8")
+    return unit
+
+
+def _render_missing(tmp_path, index, log):
+    """The render of a scene of several shots: what is there is kept, what is missing is made."""
+    wd = index.working_dir(SESSION)
+    places = [s for u in vr.units(wd) for s in sorted((u / "shots").iterdir())]
+
+    async def render(args, runtime=None):
+        made = [f for s in places for f in (s / "first_frame.png", s / "video.mp4") if not f.exists()]
+        log.append(sorted(f.relative_to(wd / "idea2video").as_posix() for f in made))
+        for f in made:
+            f.write_text("take 2", encoding="utf-8")
+        for film_at in [*(u / vr.FILM for u in vr.units(wd)), wd / "idea2video" / vr.FILM]:
+            if not film_at.exists():
+                film_at.write_text("film take 2", encoding="utf-8")
+        return Result(vr.RENDER, True, "{}", {})
+
+    async def plan(args, runtime=None):
+        log.append("plan")
+        for u in vr.units(wd):
+            for f in [u / "storyboard.json", u / "camera_tree.json", *(s / "shot_description.json" for s in places if u in s.parents)]:
+                if not f.exists():
+                    f.write_text("[]" if f.name == "camera_tree.json" else "take 2", encoding="utf-8")
+        return Result(vr.PLAN, True, "{}", {})
+    registry = Registry(**{vr.RENDER: render, vr.PLAN: plan})
+    assert vr.connect(registry, index, Result, tmp_path) is True
+    return registry._specs[vr.RENDER].handler
+
+
+CAMERAS = [{"idx": 0, "active_shot_idxs": [0], "parent_shot_idx": None}, {"idx": 1, "active_shot_idxs": [1, 3], "parent_shot_idx": 0},
+           {"idx": 2, "active_shot_idxs": [2], "parent_shot_idx": 0}]
+
+
+def test_one_revised_shot_is_made_again_and_the_other_shots_are_kept_and_not_paid_for(tmp_path):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=2)
+    unit = _shots(wd, "scene_0", 4, CAMERAS)
+    (unit / "shots" / "2" / "shot_description.json").write_text("revised", encoding="utf-8")
+    index.revise("idea2video/scene_0/shots/2/shot_description.json", SHOT)
+    got = call(_render_missing(tmp_path, index, log), session_id=SESSION)
+    assert got.ok and log == [["scene_0/shots/2/first_frame.png", "scene_0/shots/2/video.mp4"]]
+    assert [text(unit / "shots" / str(i) / "video.mp4") for i in range(4)] == ["take 1", "take 1", "take 2", "take 1"]
+    assert text(unit / "shots" / "2" / "shot_description.json") == "revised"
+    assert text(wd / "idea2video" / vr.FILM) == "film take 2" and text(unit / vr.FILM) == "film take 2"
+    kept = wd / vr.KEPT / "1" / "idea2video" / "scene_0" / "shots"
+    assert [p.name for p in kept.iterdir()] == ["2"] and (kept / "2" / "first_frame_candidates" / "candidate_0.png").is_file()
+    assert got.metadata["revised_shots"] == ["idea2video/scene_0/shots/2"]
+    assert got.metadata["kept_from_before"].startswith("every other shot of the revised shots' scenes")
+    assert "kept_though_drawn_from_a_revised_shot" not in got.metadata          # no shot was drawn from shot 2
+
+
+def test_kept_shots_that_were_drawn_from_the_revised_one_are_named(tmp_path):
+    index, log = Index(tmp_path), []
+    _shots(film(tmp_path, scenes=1), "scene_0", 4, CAMERAS)
+    index.revise("idea2video/scene_0/shots/0/shot_description.json", SHOT)
+    got = call(_render_missing(tmp_path, index, log), session_id=SESSION)
+    assert log == [["scene_0/shots/0/first_frame.png", "scene_0/shots/0/video.mp4"]]
+    # shots 1 and 2 start cameras whose parent is shot 0; shot 3 was drawn from shot 1, which did not change
+    assert got.metadata["kept_though_drawn_from_a_revised_shot"] == ["idea2video/scene_0/shots/1", "idea2video/scene_0/shots/2"]
+    index.revise("idea2video/scene_0/shots/1/shot_description.json", SHOT)
+    got = call(_render_missing(tmp_path, index, log), session_id=SESSION)
+    assert got.metadata["revised_shots"] == ["idea2video/scene_0/shots/1"]
+    assert got.metadata["kept_though_drawn_from_a_revised_shot"] == ["idea2video/scene_0/shots/3"]
+
+
+def test_a_revised_shot_beside_another_scenes_storyboard_keeps_its_revision(tmp_path):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=2)
+    unit = _shots(wd, "scene_1", 3, CAMERAS[:1])
+    (unit / "shots" / "1" / "shot_description.json").write_text("revised", encoding="utf-8")
+    index.revise("idea2video/scene_0/storyboard.json", STORYBOARD)
+    index.revise("idea2video/scene_1/shots/1/shot_description.json", SHOT)
+    assert call(_render_missing(tmp_path, index, log), session_id=SESSION).ok
+    assert log == ["plan", ["scene_0/shots/0/first_frame.png", "scene_0/shots/0/video.mp4",
+                            "scene_1/shots/1/first_frame.png", "scene_1/shots/1/video.mp4"]]
+    assert text(unit / "shots" / "1" / "shot_description.json") == "revised"
+    assert text(unit / "shots" / "0" / "shot_description.json") == "take 1"
+
+
+@pytest.mark.parametrize("other,marks", [("idea2video/scene_0/storyboard.json", STORYBOARD), ("idea2video/script.json", ["storyboard", *STORYBOARD]),
+                                         ("idea2video/scene_0/shots/9/shot_description.json", SHOT)])
+def test_a_shot_is_not_taken_alone_when_more_than_shots_was_revised(tmp_path, other, marks):
+    index, log = Index(tmp_path), []
+    wd = film(tmp_path, scenes=1)
+    unit = _shots(wd, "scene_0", 3, CAMERAS[:1])
+    for target, stale in (("idea2video/scene_0/shots/2/shot_description.json", SHOT), (other, marks)):
+        index.revise(target, stale)
+    targets, _ = vr.pending_targets(index, SESSION, wd)
+    assert vr.shots_revised(wd, unit, targets) == []
+    assert vr.shots_revised(wd, unit, targets[:1]) == [unit / "shots" / "2"] and vr.shots_revised(wd, unit, []) == []
+
+
 def test_a_second_revision_is_kept_beside_the_first_and_sets_its_own_scope(tmp_path):
     index, log = Index(tmp_path), []
     wd = film(tmp_path, scenes=2)

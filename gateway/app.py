@@ -16849,7 +16849,7 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
         src = os.path.join(td, f"in.{ext}")
         with open(src, "wb") as f:
             f.write(data)
-        env = {**os.environ, "HOME": td}
+        env = {**media_plane.helper_env(), "HOME": td}      # it opens files other people made, as ffmpeg does
         try:
             subprocess.run([_SOFFICE, "--headless", "--norestore", "--convert-to", "pdf",
                             "--outdir", td, src], env=env, capture_output=True, timeout=120, check=False)
@@ -19109,6 +19109,9 @@ async def _provider_url_check(url: str) -> str | None:
     except Exception:  # noqa: BLE001
         return refused
     if u.scheme not in ("http", "https") or not u.hostname:
+        # Its kind and nothing else of it: refused in silence, an answer that carried no address could not be told
+        # from one whose address pointed inside.
+        print(f"[media] refused a provider file address of the kind {u.scheme[:12] or 'none'}", flush=True)
         return refused
     bad = await _internal_target(u.hostname, port or (443 if u.scheme == "https" else 80))
     if not bad:
@@ -19528,7 +19531,8 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
         try:
-            data = await _media_fetch(payload.url)
+            # A small clip can come inside the answer (Vercel's `base64` entry), with no address at all.
+            data = payload.data if payload.data else await _media_fetch(payload.url)
             return await _media_job_land(job, data)
         except MediaFetchTransient:
             # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
