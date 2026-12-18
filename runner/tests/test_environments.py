@@ -1740,3 +1740,17 @@ def test_a_symlinked_parent_directory_cannot_carry_a_write_out_of_the_source(sto
         E.write_file(env_id, "link/x.txt", b"escape")
     assert e.value.status_code == 400 and "escapes" in str(e.value.detail)
     assert list(outside.iterdir()) == []
+
+
+def test_a_python_that_cannot_make_a_virtualenv_is_not_offered(monkeypatch, tmp_path):
+    """A python3.N on PATH without venv/ensurepip (Debian's python3.13 beside LibreOffice, before the image added
+    python3-venv) made every build pinned to it fail; runtimes() offers only a minor that can make a virtualenv."""
+    good, bad = tmp_path / "python3.12", tmp_path / "python3.13"
+    good.write_text("#!/bin/sh\nexit 0\n")
+    bad.write_text("#!/bin/sh\necho 'ModuleNotFoundError: No module named ensurepip' >&2\nexit 1\n")
+    for f in (good, bad):
+        f.chmod(0o755)
+    monkeypatch.setattr(E, "_tool_env", lambda: {"PATH": str(tmp_path)})
+    assert E.runtimes()["python"] == ["3.12"]
+    assert E._makes_venvs(str(good), {"PATH": str(tmp_path)}) and not E._makes_venvs(str(bad), {"PATH": str(tmp_path)})
+    assert not E._makes_venvs(str(tmp_path / "python3.99"), {"PATH": str(tmp_path)})     # no such binary

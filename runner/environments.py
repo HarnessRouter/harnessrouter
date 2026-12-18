@@ -1060,13 +1060,25 @@ def fetch_git_skill(url: str, ref: str = "", *, path: str = "", pin: str = "") -
 
 
 # ── runtimes ────────────────────────────────────────────────────────────────────────────────────
+def _makes_venvs(python: str, env: dict) -> bool:
+    """Whether `python -m venv` can work: the venv and ensurepip modules both import."""
+    try:
+        return subprocess.run([python, "-c", "import venv, ensurepip"], capture_output=True, timeout=10, env=env).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def runtimes() -> dict:
-    """What a build can be made with, on this box: the Python minors present as python3.N binaries,
-    the Node major, the OS release for apt. Only what is here; nothing offered that is not."""
+    """What a build can be made with, on this box: the Python minors present as python3.N binaries that can
+    make a virtualenv, the Node major, the OS release for apt. Only what is here; nothing offered that is not.
+    A binary alone is not enough: a distribution's python3.N without its venv package (Debian's python3.13, pulled
+    in by LibreOffice) is on PATH, and every build pinned to it fails at `-m venv` with "ensurepip is not
+    available"."""
     env = _tool_env()
     pythons = []
     for minor in range(8, 20):
-        if shutil.which(f"python3.{minor}", path=env.get("PATH")):
+        exe = shutil.which(f"python3.{minor}", path=env.get("PATH"))
+        if exe and _makes_venvs(exe, env):
             pythons.append(f"3.{minor}")
     node = ""
     try:
