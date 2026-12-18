@@ -154,6 +154,10 @@ Against `2026-10-04`, one rule changes and the rest is additive.
   after publication and additive: `languages` on the call request, BCP-47 codes from the caller's
   device, a hint for the server's transcript of what the caller says. A code that is not one is
   `422 invalid_input`, `param: "languages"`.
+- **A model says what it costs** ([Harnesses §3.3](harnesses.md#33-price)), added after publication
+  and additive: a model's entry in `GET /v1/models`, `GET /v1/harnesses/{id}/models` and
+  `GET /v1/bases` may carry a `price`, the published base price per million tokens on the connection
+  the caller's task runs on first, with its source and when it was read. `null` is unknown, `0` is free.
 - **The harness models view's `fallback` is deprecated** ([Harnesses §3](harnesses.md#3-models)),
   after publication: it only ever repeats `default`. Nothing changes on the wire, and it is removed
   no earlier than the second version after this one.

@@ -796,6 +796,85 @@
             "$ref": "#/$defs/Voice"
           },
           "description": "For a model that speaks (one a voice call can be placed on), the voices it speaks in, in its\nvendor's order, exactly one marked `default`. Absent for a model that does not speak\n(Harnesses §3).\n"
+        },
+        "price": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Price"
+            }
+          ],
+          "description": "What the model's tokens cost on the caller's connection a task on it runs on first\n(Harnesses §3.3). null when the server does not know, never a price of 0. Absent on a server\nthat does not report prices.\n"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Price": {
+      "type": "object",
+      "required": [
+        "currency",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "connection",
+        "source",
+        "read_at"
+      ],
+      "description": "A model's published price on one connection, for an estimate before a task (Harnesses §3.3). The\nfour rates are per million tokens and exact as published: a server that reads a price per token\nconverts it in decimal arithmetic, without rounding. They are the base prices: a vendor may\ncharge more above a certain input length, by region, by service tier or for audio, and this\nobject does not say so. A rate is null when the vendor publishes none; 0 is a published price\nof zero.\n",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "description": "The currency of the four rates (ISO 4217).",
+          "examples": [
+            "USD"
+          ]
+        },
+        "input": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Per million input tokens."
+        },
+        "output": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Per million output tokens."
+        },
+        "cache_read": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Per million input tokens read from the prompt cache."
+        },
+        "cache_write": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Per million input tokens written to the prompt cache."
+        },
+        "connection": {
+          "type": "string",
+          "description": "The name of the caller's connection the price is for, the one a task on this model by the\nsame caller runs on first. Never a connection the caller's own tasks could not run on.\n"
+        },
+        "source": {
+          "type": "string",
+          "description": "The address of the price list the rates were read from."
+        },
+        "read_at": {
+          "type": "integer",
+          "description": "When the server last read that list successfully (Unix seconds)."
         }
       },
       "additionalProperties": true
@@ -1005,6 +1084,17 @@
             "$ref": "#/$defs/Voice"
           },
           "description": "For a model that speaks, its voices, as on `Model`. Absent for a model that does not speak."
+        },
+        "price": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Price"
+            }
+          ],
+          "description": "The model's price, as on `Model`."
         }
       },
       "additionalProperties": true

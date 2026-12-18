@@ -29,4 +29,6 @@ os.environ.update({
     # a key saved is tried with a real call to its vendor; tests that save keys never reach a vendor, so it is off
     # here, and test_key_test.py turns it on with a fake vendor
     "HR_KEY_TEST": "off",
+    # the published price lists are never fetched by a test: one that wants prices sets them (test_model_prices.py)
+    "HR_PRICE_LISTS_S": "0",
 })
