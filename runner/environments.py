@@ -1627,7 +1627,10 @@ def _build(env_id: str, n: int, slug: str, activate: bool, spec: dict | None = N
 
 def start_build(env_id: str, n: int, slug: str, activate: bool = True, spec: dict | None = None) -> dict:
     if not source_dir(env_id).is_dir():
-        raise HTTPException(409, "the environment has no files yet")
+        # Declared packages are content: an environment of packages alone builds from an empty source.
+        if not any(clean_specs((spec or {}).get(m)) for m in ("pip", "npm", "apt")):
+            raise HTTPException(409, "the environment has no files yet")
+        _source(env_id)
     key = f"{env_id}:{n}"
     with _builds_lock:
         if key in _builds and _builds[key].is_alive():
