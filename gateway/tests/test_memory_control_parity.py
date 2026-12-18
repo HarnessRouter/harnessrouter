@@ -21,6 +21,7 @@ import memory_control as mc  # noqa: E402
 import memory_control_local  # noqa: E402
 import memory_fixture  # noqa: E402
 import memory_plane as mp  # noqa: E402
+import memory_routes  # noqa: E402
 
 ORG = "ctlparorg"
 ADA = {"x-harness-internal": "test-internal-key", "x-harness-org": ORG, "x-harness-member": "ada@example.com"}
@@ -55,15 +56,15 @@ def world(client):
 
 
 def _seam(headers: dict) -> memory_control_local.Local:
-    """The seam as the gateway builds it for one call: the key's principal, its workspace, its own harness answer."""
-    caller = run(gw._principal(_request(headers)))
-    ws = gw._plug_workspace(_request(headers), caller)
+    """The seam as the gateway builds it for one call: from the request alone, with its own harness answer."""
+    req = _request(headers)
 
     async def harness_memories_async(hid: str) -> dict:
         """The route's own answer, awaited in the caller's loop (the seam runs inside one)."""
+        caller = await gw._principal(req)
         return await gw._harness_memories_out(hid, ORG, await gw._harness_for_route(hid, caller))
 
-    return memory_control_local.Local(str(caller.get("org") or ""), caller, ws, harness_memories=harness_memories_async)
+    return run(memory_control_local.Local.from_request(req, harness_memories=harness_memories_async))
 
 
 def _tool(seam, name: str, args: dict | None = None) -> tuple[str, bool]:
@@ -114,3 +115,33 @@ def test_a_bad_argument_is_refused_with_the_routes_own_reason(client, world):
     text, err = _tool(seam, "memory_list", {"sort": "oldest"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "memory_invalid"
     assert err and text == r.json()["error"]["message"], text
+
+
+def test_a_key_held_to_a_workspace_cannot_name_another(client, world, monkeypatch):
+    """A key held to research that asks for ops acts in research: the route and the tool answer the same,
+    and the ops memory is out of reach through both."""
+    held = {"org": ORG, "member": "ada@example.com", "workspace": "research",
+            "workspace_default": False, "via": "api_key"}
+
+    async def who(request):
+        return dict(held)
+
+    monkeypatch.setattr(gw, "_principal", who)
+    monkeypatch.setattr(memory_routes, "_principal", who)
+    headers = {**RES, "x-harness-workspace": "ops"}      # names a workspace it is not held to
+    seam = _seam(headers)
+    assert seam.workspace == "research"
+    r = client.get("/v1/memories", headers=headers)
+    text, err = _tool(seam, "memory_list", {})
+    assert r.status_code == 200 and not err, (r.text, text)
+    assert json.loads(text) == r.json()
+    other = world["Runbook"]                             # made in ops
+    r2 = client.get(f"/v1/memories/{other}", headers=headers)
+    text2, err2 = _tool(seam, "memory_get", {"id": other})
+    assert r2.status_code in (403, 404) and err2, (r2.status_code, text2)
+    assert text2 == "There is no such memory within your reach.", text2
+
+
+def test_a_local_is_built_only_from_a_request():
+    with pytest.raises(TypeError):
+        memory_control_local.Local(ORG, {}, "research")
