@@ -201,3 +201,21 @@ def test_a_list_in_a_realtime_turn_is_qualified_too(monkeypatch):
                                                            "model": "openai/gpt-5.4,gpt-5.4-mini"}}):
         out += cs.feed(ev)
     assert out[-1]["response"]["served_model"] == "openai/gpt-5.4,openai/gpt-5.4-mini"
+
+
+def test_a_long_or_many_part_reported_id_is_kept_as_reported_and_the_lookup_is_built_at_most_once(monkeypatch):
+    """The reported id is shaped by whatever a harness or relay says, so its size is never a reason for work: the
+    vendor lookup is built once per call, and a value past the caps is returned bare, as reported."""
+    built = []
+    real = gw._served_vendors
+    monkeypatch.setattr(gw, "_served_vendors", lambda: built.append(1) or real())
+    assert gw._qualify_served_model("gpt-5.4, gemini-3.8-flash,claude-sonnet-4-6") == \
+        "openai/gpt-5.4, google/gemini-3.8-flash,anthropic/claude-sonnet-4-6"
+    assert len(built) == 1
+    built.clear()
+    many = ",".join(["gpt-5.4"] * (gw._SERVED_MAX_PARTS + 1))
+    assert gw._qualify_served_model(many) == many and not built
+    long_id = "gpt-5.4" + "-x" * gw._SERVED_MAX_CHARS
+    assert gw._qualify_served_model(long_id) == long_id and not built
+    assert gw._qualify_served_model("openai/gpt-5.4,anthropic/claude-sonnet-4-6") == \
+        "openai/gpt-5.4,anthropic/claude-sonnet-4-6" and not built     # already qualified: no lookup at all

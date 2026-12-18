@@ -5913,6 +5913,7 @@ _relay_refusal_counts = _OpsDrops("relay_refusals", 300, ("refused", "model", "q
 _OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
                                     r"does not exist or you do not have access", re.I)
 _VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
+_SERVED_MAX_CHARS, _SERVED_MAX_PARTS = 256, 8     # a reported id past either is kept as reported (_qualify_served_model)
 
 
 # A regional inference-profile name for a model: <geo>.<vendor>.<model> (global.openai.gpt-6-luna). An aggregator can answer
@@ -30314,11 +30315,12 @@ def _served_vendors() -> dict[str, frozenset[str]]:
     return {k: frozenset(v) for k, v in found.items()}
 
 
-def _qualify_one_served_model(served: str) -> str:
-    """One id. See _qualify_served_model."""
+def _qualify_one_served_model(served: str, known: dict[str, frozenset[str]] | None = None) -> str:
+    """One id. See _qualify_served_model; `known` is the lookup that call built once for every id of its list."""
     if not served or "/" in served:
         return served
-    low, known = _served_key(served), _served_vendors()
+    low = _served_key(served)
+    known = _served_vendors() if known is None else known
     vendors = known.get(low)
     if vendors is None:
         # the longest known name the id extends by version suffix only
@@ -30335,11 +30337,21 @@ def _qualify_served_model(served: str) -> str:
     unknown name, or one two vendors both carry) stays bare: a prefix is never guessed.
 
     A turn that ran more than one model reports them joined by a comma (the runner's `",".join(...)`): each id is
-    qualified on its own, in the order reported, and joined again with the commas and spacing it came with."""
+    qualified on its own, in the order reported, and joined again with the commas and spacing it came with.
+
+    The id comes from what a harness or a relay reports, which a person's own provider can shape. The lookup is
+    built once per call, whatever the number of ids, and a value longer than _SERVED_MAX_CHARS or with more than
+    _SERVED_MAX_PARTS ids is returned as reported, unqualified: no real turn runs that many models."""
+    parts = served.split(",")
+    if len(served) > _SERVED_MAX_CHARS or len(parts) > _SERVED_MAX_PARTS:
+        return served
+    known: dict[str, frozenset[str]] | None = None
     out = []
-    for part in served.split(","):
+    for part in parts:
         core = part.strip()
-        out.append(part.replace(core, _qualify_one_served_model(core), 1) if core else part)
+        if core and "/" not in core and known is None:
+            known = _served_vendors()
+        out.append(part.replace(core, _qualify_one_served_model(core, known), 1) if core else part)
     return ",".join(out)
 
 
