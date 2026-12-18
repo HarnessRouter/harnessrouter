@@ -21,9 +21,15 @@ OPENAI_REFUSAL = (b'{"error": {"message": "Unsupported value: \'temperature\' do
                   b'"param": "temperature", "code": "unsupported_value"}}')
 
 
+# Vercel's answer for Mistral 5 Flash and Nano (2026-12-18)
+MISTRAL5_REFUSAL = (b'{"error":{"message":"temperature is controlled by reasoning_effort for this model; omit it or use 1.0.",'
+                    b'"type":"AI_APICallError"}}')
+
+
 def test_the_refusal_is_recognised_and_nothing_else_is():
     assert server._temperature_refused(REFUSAL)
     assert server._temperature_refused(OPENAI_REFUSAL)          # gpt-5.5, OpenAI direct
+    assert server._temperature_refused(MISTRAL5_REFUSAL)        # mistral-5-flash and -nano, Vercel
     assert not server._temperature_refused(b'{"error":{"message":"invalid tool schema"}}')
     assert not server._temperature_refused(b"")
 
@@ -35,13 +41,14 @@ def test_the_call_goes_again_without_it_and_the_model_is_sent_none_after():
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             got.append(body)
-            strict = body.get("model", "").startswith("moonshotai/")
-            if strict and "temperature" in body:
+            m = body.get("model", "")
+            said = REFUSAL if m.startswith("moonshotai/") else MISTRAL5_REFUSAL if m.startswith("mistral/mistral-5") else b""
+            if said and "temperature" in body:
                 self.send_response(400)
                 self.send_header("content-type", "application/json")
-                self.send_header("content-length", str(len(REFUSAL)))
+                self.send_header("content-length", str(len(said)))
                 self.end_headers()
-                self.wfile.write(REFUSAL)
+                self.wfile.write(said)
                 return
             ok = json.dumps({"object": "chat.completion", "model": body["model"], "choices": [
                 {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "M1"}}]}).encode()
@@ -72,5 +79,9 @@ def test_the_call_goes_again_without_it_and_the_model_is_sent_none_after():
         assert "temperature" not in got[2]                                      # learned for this model
         post("openai/gpt-5.4")
         assert got[3]["temperature"] == 0.2                                     # another model keeps its own
+        assert post("mistral/mistral-5-flash")["choices"][0]["message"]["content"] == "M1"
+        assert [("temperature" in b) for b in got[4:]] == [True, False]       # Vercel's Mistral 5 wording too
+        post("mistral/mistral-5-flash")
+        assert "temperature" not in got[6]
     finally:
         up.shutdown()
