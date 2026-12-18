@@ -1751,6 +1751,26 @@ def test_a_python_that_cannot_make_a_virtualenv_is_not_offered(monkeypatch, tmp_
     for f in (good, bad):
         f.chmod(0o755)
     monkeypatch.setattr(E, "_tool_env", lambda: {"PATH": str(tmp_path)})
+    monkeypatch.setattr(E, "_venv_probes", {})
     assert E.runtimes()["python"] == ["3.12"]
     assert E._makes_venvs(str(good), {"PATH": str(tmp_path)}) and not E._makes_venvs(str(bad), {"PATH": str(tmp_path)})
     assert not E._makes_venvs(str(tmp_path / "python3.99"), {"PATH": str(tmp_path)})     # no such binary
+
+
+def test_the_venv_probe_runs_once_per_binary_within_its_ttl_whatever_the_number_of_requests(monkeypatch, tmp_path):
+    """GET /v1/environments/runtimes is for anyone signed in: asking it again must not start the probe again."""
+    py = tmp_path / "python3.12"
+    py.write_text("#!/bin/sh\nexit 0\n")
+    py.chmod(0o755)
+    monkeypatch.setattr(E, "_tool_env", lambda: {"PATH": str(tmp_path)})
+    monkeypatch.setattr(E, "_venv_probes", {})
+    runs = []
+    real = E.subprocess.run
+    monkeypatch.setattr(E.subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k))
+    for _ in range(20):
+        assert E.runtimes()["python"] == ["3.12"]
+    assert sum(1 for cmd in runs if cmd and cmd[0] == str(py)) == 1
+    clock = [E.time.monotonic() + E._VENV_PROBE_TTL_S + 1]
+    monkeypatch.setattr(E.time, "monotonic", lambda: clock[0])
+    E.runtimes()
+    assert sum(1 for cmd in runs if cmd and cmd[0] == str(py)) == 2       # past the TTL it is probed once more

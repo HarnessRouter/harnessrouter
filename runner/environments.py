@@ -1060,12 +1060,26 @@ def fetch_git_skill(url: str, ref: str = "", *, path: str = "", pin: str = "") -
 
 
 # ── runtimes ────────────────────────────────────────────────────────────────────────────────────
+_VENV_PROBE_TTL_S = 300.0
+_venv_probes: dict[str, tuple[float, bool]] = {}     # python binary -> (when it was probed, whether it makes venvs)
+_venv_probe_lock = threading.Lock()
+
+
 def _makes_venvs(python: str, env: dict) -> bool:
-    """Whether `python -m venv` can work: the venv and ensurepip modules both import."""
-    try:
-        return subprocess.run([python, "-c", "import venv, ensurepip"], capture_output=True, timeout=10, env=env).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    """Whether `python -m venv` can work: the venv and ensurepip modules both import. Probed at most once per
+    binary every _VENV_PROBE_TTL_S, under a lock: GET /v1/environments/runtimes is for anyone signed in, and a
+    request must never be a way to start processes. The TTL lets an apt install of a venv package show up."""
+    now = time.monotonic()
+    with _venv_probe_lock:
+        hit = _venv_probes.get(python)
+        if hit and now - hit[0] < _VENV_PROBE_TTL_S:
+            return hit[1]
+        try:
+            ok = subprocess.run([python, "-c", "import venv, ensurepip"], capture_output=True, timeout=10, env=env).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        _venv_probes[python] = (now, ok)
+        return ok
 
 
 def runtimes() -> dict:
