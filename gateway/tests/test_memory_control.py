@@ -17,15 +17,18 @@ import memory_control as mc  # noqa: E402
 class Fake:
     """A seam that keeps nothing and records what it was asked."""
 
-    def __init__(self, answers=None, refuse=None):
+    def __init__(self, answers=None, refuse=None, errors=None):
         self.answers = answers or {}
         self.refuse = refuse or {}
+        self.errors = errors or {}
         self.asked = []
 
     async def _answer(self, what, *args):
         self.asked.append((what, *args))
         if what in self.refuse:
             raise mc.Refused(*self.refuse[what])
+        if what in self.errors:
+            raise self.errors[what]
         return self.answers.get(what, {"object": what})
 
     async def memories(self, query):
@@ -89,7 +92,17 @@ def test_a_bad_filter_is_refused_before_the_seam_is_asked():
     fake = Fake()
     assert call(fake, "memory_list", {"sort": "oldest"})[1]
     assert call(fake, "memory_list", {"granted": "yes"})[1]
+    for bad in ({"parent": 123}, {"ancestor": []}, {"q": ["x"]}, {"parent": ""}, {"q": "  "}):
+        text, err = call(fake, "memory_list", bad)
+        assert err and "do not make a call" in text, bad
     assert fake.asked == []
+
+
+def test_a_seams_own_error_is_one_neutral_line_and_carries_none_of_its_words():
+    fake = Fake(errors={"memory": ValueError("engine said: bad page token")})
+    text, err = call(fake, "memory_get", {"id": "m1"})
+    assert err and text == "The memory service could not answer the call."
+    assert "engine said" not in text and "page token" not in text
 
 
 def test_the_id_tools_ask_the_matching_route_with_the_id():

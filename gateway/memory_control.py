@@ -26,6 +26,14 @@ class Refused(Exception):
         self.code, self.message = code, message
 
 
+class BadArgument(Exception):
+    """An argument that does not make a call: said in the module's own words, never the seam's."""
+
+    def __init__(self, key: str, wanted: str):
+        super().__init__(f"`{key}` {wanted}")
+        self.key, self.wanted = key, wanted
+
+
 class Seam(Protocol):
     """Memories as the caller's API key reaches them, one method per REST route this module stands on.
     Each answer is the route's own: the objects of the Memories chapter, already presented to this caller."""
@@ -107,7 +115,7 @@ def _text(obj) -> str:
 def _id(args: dict, key: str) -> str:
     v = args.get(key)
     if not isinstance(v, str) or not v.strip():
-        raise ValueError(key)
+        raise BadArgument(key, "is a non-empty string.")
     return v.strip()
 
 
@@ -116,7 +124,7 @@ def _flag(args: dict, key: str) -> bool | None:
     if v is None:
         return None
     if not isinstance(v, bool):
-        raise TypeError(key)
+        raise BadArgument(key, "is true or false.")
     return v
 
 
@@ -134,8 +142,12 @@ async def run(seam: Seam, name: str, arguments) -> tuple[str, bool]:
     args = arguments
     try:
         if name == "memory_list":
-            query = {k: v for k, v in (("parent", args.get("parent")), ("ancestor", args.get("ancestor")),
-                                      ("q", args.get("q")), ("sort", args.get("sort"))) if v}
+            query = {}
+            for k in ("parent", "ancestor", "q"):
+                if args.get(k) is not None:
+                    query[k] = _id(args, k)
+            if args.get("sort") is not None:
+                query["sort"] = args["sort"]
             for k in ("granted", "counts"):
                 flag = _flag(args, k)
                 if flag is not None:
@@ -161,7 +173,8 @@ async def run(seam: Seam, name: str, arguments) -> tuple[str, bool]:
         if e.code in ("memory_not_found", "memory_forbidden"):
             return "There is no such memory within your reach.", True
         return e.message or "The memory service refused the call.", True
-    except TypeError as e:
-        return f"The arguments do not make a call: {e} is true or false.", True
-    except (KeyError, ValueError) as e:
-        return f"The arguments do not make a call: a non-empty {e.args[0] if e.args else 'id'} is required.", True
+    except BadArgument as e:
+        return f"The arguments do not make a call: {e}", True
+    except Exception:
+        # a seam's own failure: one neutral line, and none of its words reach the caller
+        return "The memory service could not answer the call.", True
