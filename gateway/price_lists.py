@@ -36,7 +36,7 @@ _MILLION = Decimal(1_000_000)
 
 # How often the lists are read, in seconds; 0 never reads them, and every price is then unknown.
 REFRESH_S = float(os.environ.get("HR_PRICE_LISTS_S", "3600"))
-_RETRY_S = 300.0            # sooner than the next refresh, after a failed read or while no vendor is used
+_CHECK_S = 300.0            # how often to ask which vendors are used, and to retry a failed read
 _TIMEOUT_S = 20.0           # one whole read: connecting, waiting and the body
 
 # provider -> {"models": {model id: rates}, "read_at": Unix seconds}: its last good read.
@@ -124,18 +124,26 @@ async def refresh(client, providers) -> bool:
 
 
 async def keep_fresh(client, in_use) -> None:
-    """Read the lists now and then every REFRESH_S, for as long as the gateway runs.
+    """Read each list now and then every REFRESH_S, for as long as the gateway runs.
 
-    `in_use` answers the vendors this install has a connection to. It is asked before each refresh, so
-    a vendor added later is picked up by the next one, and an install that uses neither contacts neither."""
+    `in_use` answers the vendors this install has a connection to. It is asked every _CHECK_S, so the list
+    of a vendor added later is read within that time, and an install that uses neither contacts neither.
+    Each list has its own time to be read again: a new vendor or a failed read does not read the other."""
+    check = min(_CHECK_S, REFRESH_S)
+    due: dict[str, float] = {}      # provider -> when its list is read again; one never read is due now
     while True:
         try:
             providers = await in_use()
-        except Exception as e:  # noqa: BLE001 - a store that is down now may answer at the next refresh
+        except Exception as e:  # noqa: BLE001 - a store that is down now may answer at the next check
             print(f"[prices] could not tell which vendors are used ({type(e).__name__}); no list is read", flush=True)
             providers = set()
-        ok = bool(providers) and await refresh(client, providers)
-        await asyncio.sleep(REFRESH_S if ok else min(_RETRY_S, REFRESH_S))
+        now = time.monotonic()
+        wanted = {p for p in PRICE_LISTS if p in providers and due.get(p, now) <= now}
+        if wanted:
+            await refresh(client, wanted)
+            now = time.monotonic()
+            due.update({p: now + (check if p in _failing else REFRESH_S) for p in wanted})
+        await asyncio.sleep(min([check, *(due[p] - now for p in PRICE_LISTS if p in providers)]))
 
 
 def covers(provider: str, base_url: object) -> bool:

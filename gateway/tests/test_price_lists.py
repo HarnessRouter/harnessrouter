@@ -2,6 +2,8 @@
 import asyncio
 import pathlib
 import sys
+import time
+import types
 
 import httpx
 import pytest
@@ -160,13 +162,20 @@ async def test_a_vendor_without_a_list_and_a_model_not_on_it_have_no_price():
     assert price_lists.price("openrouter", "", None, "mine") is None
 
 
-async def _rounds(monkeypatch, *answers):
-    """Run keep_fresh for one round per answer of `in_use`: the hosts each round read, and how long it then slept."""
-    asked, rounds, left = [], [], list(answers)
+SOON, LATER = 300.0, 3600.0     # _CHECK_S and REFRESH_S in the rounds below
+
+
+async def _rounds(monkeypatch, *answers, answer=_good, refresh_s=LATER):
+    """Run keep_fresh for one round per answer of `in_use`, on a clock that only its sleeps move: the
+    hosts each round read, and how long it then slept."""
+    asked, rounds, left, clock = [], [], list(answers), [0.0]
+    monkeypatch.setattr(price_lists, "_CHECK_S", SOON)
+    monkeypatch.setattr(price_lists, "REFRESH_S", refresh_s)
+    monkeypatch.setattr(price_lists, "time", types.SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
 
     def seen(request):
         asked.append(request.url.host)
-        return _good(request)
+        return answer(request)
 
     async def in_use():
         answer = left.pop(0)
@@ -177,6 +186,7 @@ async def _rounds(monkeypatch, *answers):
     async def slept(seconds):
         rounds.append((sorted(asked), seconds))
         asked.clear()
+        clock[0] += seconds
         if not left:
             raise asyncio.CancelledError
     monkeypatch.setattr(price_lists.asyncio, "sleep", slept)
@@ -185,18 +195,42 @@ async def _rounds(monkeypatch, *answers):
     return rounds
 
 
-async def test_only_the_lists_of_vendors_in_use_are_read_and_a_new_one_at_the_next_refresh(monkeypatch):
-    soon, later = 300.0, 3600.0
-    monkeypatch.setattr(price_lists, "_RETRY_S", soon)
-    monkeypatch.setattr(price_lists, "REFRESH_S", later)
-    assert await _rounds(monkeypatch, set(), {"openrouter"}, BOTH, {"vercel"}) == [
-        ([], soon),
-        (["openrouter.ai"], later),
-        (["ai-gateway.vercel.sh", "openrouter.ai"], later),
-        (["ai-gateway.vercel.sh"], later),
-    ]
+OR_HOST, VERCEL_HOST = "openrouter.ai", "ai-gateway.vercel.sh"
+
+
+async def test_a_vendor_added_later_is_read_at_the_next_check_and_the_other_list_is_not(monkeypatch):
+    assert await _rounds(monkeypatch, set(), {"openrouter"}, {"openrouter"}, BOTH, BOTH) == [
+        ([], SOON), ([OR_HOST], SOON), ([], SOON), ([VERCEL_HOST], SOON), ([], SOON)]
+
+
+async def test_each_list_is_read_once_per_refresh(monkeypatch):
+    # OpenRouter is there from the start and Vercel from the second check, for two hours.
+    rounds = await _rounds(monkeypatch, {"openrouter"}, *[BOTH] * 24)
+    assert [i * SOON for i, (hosts, _) in enumerate(rounds) if OR_HOST in hosts] == [0, LATER, 2 * LATER]
+    assert [i * SOON for i, (hosts, _) in enumerate(rounds) if VERCEL_HOST in hosts] == [SOON, SOON + LATER]
+
+
+async def test_only_the_list_that_failed_is_read_again_sooner(monkeypatch):
+    def vercel_down(request):
+        return httpx.Response(500) if str(request.url) == VERCEL else _good(request)
+    rounds = await _rounds(monkeypatch, BOTH, BOTH, BOTH, answer=vercel_down)
+    assert [hosts for hosts, _ in rounds] == [[VERCEL_HOST, OR_HOST], [VERCEL_HOST], [VERCEL_HOST]]
+
+
+async def test_a_vendor_removed_and_added_again_is_read_when_its_list_is_due(monkeypatch):
+    rounds = await _rounds(monkeypatch, {"openrouter"}, set(), {"openrouter"})
+    assert [hosts for hosts, _ in rounds] == [[OR_HOST], [], []]
+
+
+@pytest.mark.parametrize("refresh_s, sleeps", [
+    (60.0, [60.0, 60.0, 60.0]),         # shorter than the check: the lists are read as often as asked
+    (400.0, [SOON, 100.0, SOON]),       # not a whole number of checks: the read is not late
+])
+async def test_the_refresh_time_that_is_set_is_kept(monkeypatch, refresh_s, sleeps):
+    rounds = await _rounds(monkeypatch, *[{"openrouter"}] * 3, refresh_s=refresh_s)
+    assert [seconds for _, seconds in rounds] == sleeps
 
 
 async def test_a_store_that_cannot_say_which_vendors_are_used_is_asked_again(monkeypatch):
     rounds = await _rounds(monkeypatch, RuntimeError("down"), {"vercel"})
-    assert [hosts for hosts, _ in rounds] == [[], ["ai-gateway.vercel.sh"]]
+    assert rounds == [([], SOON), ([VERCEL_HOST], SOON)]
