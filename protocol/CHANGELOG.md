@@ -2,6 +2,31 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2026-10-19, addition: a model's `price`, to estimate a task before it runs (#913, #937)
+
+A client could see what a task used after it ran, but not what a model costs before: the model
+entries said nothing about price, so a product that shows an estimate kept a price table of its own.
+A model's entry in `GET /v1/models`, `GET /v1/harnesses/{id}/models` and `GET /v1/bases` may now carry
+a `price` ([Harnesses §3.3](versions/2026-10-19/harnesses.md#33-price)):
+
+- `input`, `output`, `cache_read` and `cache_write` per million tokens, in `currency`, exact as the
+  vendor publishes them. They are base prices: a higher rate above a certain input length is not
+  reported;
+- `connection`, the caller's connection a task on the model runs on first, `source`, the price list
+  the rates were read from, and `read_at`, when it was last read;
+- `null` for what is not known, the whole `price` or one rate. `0` is a published price of zero;
+- a price list that is slow or down never delays or fails these routes: the last one read is kept.
+
+The reference server reads the public lists of OpenRouter and Vercel AI Gateway, and reports `null`
+on every other connection. Under [VERSIONING](VERSIONING.md) an optional response field fits within a
+version: a client that ignores it reads what it read before, and a server that does not report prices
+leaves it out. The OpenAPI document and JSON Schema gain `Price`.
+
+Conformance suite 2026.10.19.post14 adds H-05, which checks a `price` where one is given, on all three
+routes, and accepts `null` or none at all. Verdicts: a server that sends no `price` passes it; one that
+already sends a `price` of another shape now fails H-05, and H-03 or H-04, which validate the same
+entries; every other verdict is unchanged.
+
 ## Conformance suite 2026.10.19.post13 (2026-12-06)
 
 P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require
