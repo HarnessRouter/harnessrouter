@@ -23,9 +23,14 @@ export function isWorkspaceHref(href: string): boolean {
  *  text), otherwise the file's path in the workspace. `made`: the paths of the files the task made;
  *  with none known yet, a name is taken as written. */
 export function replyFilePath(href: string | undefined, made: readonly string[] = []): string | null {
-  if (!href || !isWorkspaceHref(href)) return null;
+  if (!href) return null;
   let written = href;
   try { written = decodeURIComponent(href); } catch { /* a stray %: the link as written */ }
+  if (!isWorkspaceHref(href)) {
+    // Extensionless names are links only when the task actually produced that relative path.
+    if (/^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(written)) return null;
+    return made.includes(written) ? written : null;
+  }
   const m = written.match(WS_LINK_RE);
   let path = m ? m[1].replace(/^\/+/, '') : '';
   if (!path) return null;
