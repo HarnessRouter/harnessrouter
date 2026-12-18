@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import threading
 from pathlib import Path
 
 import jsonschema
@@ -60,6 +61,7 @@ def setup(monkeypatch):
     monkeypatch.setattr(gw, "_pub_principal", principal)
     monkeypatch.setattr(gw, "_harness_in_reach", harness)
     monkeypatch.setattr(gw, "_backend_installed", lambda _b: True)
+    monkeypatch.setattr(gw, "_ORG_PRICED_CONNS", {})
     monkeypatch.setattr(price_lists, "_READ", {
         "openrouter": {"models": {gw._vendor_models("openrouter")[MODEL]: _rates(1.0)}, "read_at": READ_AT},
         "vercel": {"models": {gw._vendor_models("vercel")[MODEL]: _rates(2.0)}, "read_at": READ_AT},
@@ -182,14 +184,48 @@ def test_the_routes_never_read_a_price_list(setup, monkeypatch):
 
 
 def test_a_list_that_hangs_does_not_hold_up_the_start_or_a_request(setup, monkeypatch):
-    started = []
+    started = threading.Event()
 
-    async def hangs(_client):
-        started.append(True)
+    async def hangs(_client, _providers):
+        started.set()
         await asyncio.sleep(3600)
     monkeypatch.setattr(price_lists, "REFRESH_S", 3600.0)
     monkeypatch.setattr(price_lists, "refresh", hangs)
     setup(integrations=[_integ("or", "openrouter")])
     with TestClient(gw.app) as client:
+        assert started.wait(10)             # the read is under way, and never ends
         assert client.get("/v1/bases").status_code == 200
-    assert started
+
+
+# -- which lists are read -----------------------------------------------------------------------
+
+def _used() -> set[str]:
+    return asyncio.run(gw._price_list_vendors())
+
+
+def test_an_install_without_either_vendor_reads_neither_list(setup):
+    setup()
+    assert _used() == set()
+    setup(integrations=[_integ("direct", "openai")], conns={(None, "claude"): {"provider": "anthropic"}},
+          chains={None: ["claude"]})
+    assert _used() == set()
+
+
+def test_the_vendors_of_integrations_and_of_shared_connections_are_used(setup):
+    setup(integrations=[_integ("or", "openrouter")], conns={(None, "vc"): {"provider": "Vercel"}}, chains={None: ["vc"]})
+    assert _used() == {"openrouter", "vercel"}
+
+
+def test_a_connection_that_points_elsewhere_is_no_use_of_the_vendor(setup):
+    setup(integrations=[_integ("proxy", "openrouter", base_url="https://proxy.example/v1")])
+    assert _used() == set()
+
+
+def test_an_organizations_own_connection_counts_once_its_models_were_listed_and_until_it_is_removed(setup):
+    setup(conns={(ORG, "mine"): {"provider": "openrouter"}}, chains={ORG: ["mine"]})
+    _served(OTHER)
+    assert _used() == set()
+    _served(ORG)
+    assert _used() == {"openrouter"}
+    setup()
+    assert _used() == set() and gw._ORG_PRICED_CONNS == {}

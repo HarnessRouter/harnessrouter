@@ -224,8 +224,8 @@ carries a `price`:
 - They are the vendor's **base** prices. A vendor may charge more above a certain input length, by
   region, by service tier or for audio, so a client presents its figure as an estimate.
 - `null` means unknown, and `0` is a published price of zero. A server MUST NOT report `0` for a
-  price it does not know. `price` is `null` when nothing is known, and one rate is `null` when the
-  vendor publishes the others. A server that does not report prices leaves `price` out.
+  price it does not know, nor a rate its vendor says is not what every request pays. `price` is
+  `null` when nothing is known, and one rate is `null` when the vendor publishes the others. A server that does not report prices leaves `price` out.
 - The same model can cost a different amount on each connection. `price` is for one, named in
   `connection`: the one a task on this model by the same caller runs on first. A fallback connection
   may cost something else. When no connection of the caller serves the model, `price` is `null`.

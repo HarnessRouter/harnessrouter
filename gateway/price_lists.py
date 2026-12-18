@@ -5,8 +5,8 @@ dollars per token, written as strings, under different field names. This module 
 either list into the same four rates in dollars per million tokens. A rate that is not published
 is None, never 0: 0 is a real price, the one a free model has.
 
-The lists are read in the background (keep_fresh) and the last good copy of each is kept with the
-time it was read. `price` answers from that copy alone, so a slow or failing list never holds up a
+Only the lists of vendors this install uses are read, in the background (keep_fresh), and the last
+good copy of each is kept with the time it was read. `price` answers from that copy alone, so a slow or failing list never holds up a
 request: the price is the last one read, or None when the list was never read.
 """
 from __future__ import annotations
@@ -36,7 +36,7 @@ _MILLION = Decimal(1_000_000)
 
 # How often the lists are read, in seconds; 0 never reads them, and every price is then unknown.
 REFRESH_S = float(os.environ.get("HR_PRICE_LISTS_S", "3600"))
-_RETRY_S = 300.0            # after a failed read, sooner than the next refresh
+_RETRY_S = 300.0            # sooner than the next refresh, after a failed read or while no vendor is used
 _TIMEOUT_S = 20.0           # one whole read: connecting, waiting and the body
 
 # provider -> {"models": {model id: rates}, "read_at": Unix seconds}: its last good read.
@@ -66,8 +66,9 @@ def rates(provider: str, pricing: object) -> dict[str, float | None] | None:
 
     Some models that charge per song or per second are listed with token prices of 0. They are not
     free, so zeros are a price only when input and output are both published and no request is charged.
+    Nor is a rate that Vercel marks `varies_by_provider` a price: it is not what every request pays.
     """
-    if not isinstance(pricing, dict):
+    if not isinstance(pricing, dict) or pricing.get("varies_by_provider"):
         return None
     fields = PRICE_LISTS[provider]["fields"]
     out = {name: per_million(pricing.get(theirs)) for name, theirs in fields.items()}
@@ -117,23 +118,32 @@ async def _read(provider: str, client) -> bool:
     return not why
 
 
-async def refresh(client) -> bool:
-    """Read every list once, side by side. True when all of them were read."""
-    return all(await asyncio.gather(*(_read(provider, client) for provider in PRICE_LISTS)))
+async def refresh(client, providers) -> bool:
+    """Read the lists of these vendors once, side by side. True when all of them were read."""
+    return all(await asyncio.gather(*(_read(p, client) for p in PRICE_LISTS if p in providers)))
 
 
-async def keep_fresh(client) -> None:
-    """Read the lists now and then every REFRESH_S, for as long as the gateway runs."""
+async def keep_fresh(client, in_use) -> None:
+    """Read the lists now and then every REFRESH_S, for as long as the gateway runs.
+
+    `in_use` answers the vendors this install has a connection to. It is asked before each refresh, so
+    a vendor added later is picked up by the next one, and an install that uses neither contacts neither."""
     while True:
-        ok = await refresh(client)
+        try:
+            providers = await in_use()
+        except Exception as e:  # noqa: BLE001 - a store that is down now may answer at the next refresh
+            print(f"[prices] could not tell which vendors are used ({type(e).__name__}); no list is read", flush=True)
+            providers = set()
+        ok = bool(providers) and await refresh(client, providers)
         await asyncio.sleep(REFRESH_S if ok else min(_RETRY_S, REFRESH_S))
 
 
-def _at_vendor(provider: str, base_url: object) -> bool:
-    """Whether a connection's base URL is the vendor's own endpoint, the one its list prices.
-
-    An empty one is: the provider's known endpoint is used. Any other host is somewhere else, with
-    prices of its own."""
+def covers(provider: str, base_url: object) -> bool:
+    """Whether a price list applies to a connection: its vendor has one, and its base URL is the
+    vendor's own endpoint. An empty one is: the provider's known endpoint is used. Any other host is
+    somewhere else, with prices of its own."""
+    if provider not in PRICE_LISTS:
+        return False
     raw = str(base_url or "").strip()
     if not raw:
         return True
@@ -151,7 +161,7 @@ def price(provider: str, base_url: object, model_id: object, connection: str) ->
 
     `provider` and `model_id` are the vendor's name and its own id for the model. Reads the kept
     copy only, never the network."""
-    if provider not in PRICE_LISTS or not _at_vendor(provider, base_url):
+    if not covers(provider, base_url):
         return None
     read = _READ.get(provider)
     found = read["models"].get(model_id) if read else None

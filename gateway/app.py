@@ -4036,9 +4036,9 @@ async def _start_bus() -> None:
 
 @app.on_event("startup")
 async def _start_price_lists() -> None:
-    """The published price lists, read now and then refreshed, never by a request (price_lists.keep_fresh)."""
+    """The published price lists of the vendors in use, read now and then refreshed, never by a request."""
     if price_lists.REFRESH_S > 0:
-        _spawn_forever("price-lists", lambda: price_lists.keep_fresh(_client()))
+        _spawn_forever("price-lists", lambda: price_lists.keep_fresh(_client(), _price_list_vendors))
 
 
 @app.on_event("startup")
@@ -11990,6 +11990,35 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
+# vendor -> (org, connection name): an organization's own connection to a vendor that has a price list,
+# noted when its models are listed. The secret store cannot list what it holds, so this is how the
+# background refresh learns of one; one per vendor is enough to say its list is needed.
+_ORG_PRICED_CONNS: dict[str, tuple[str, str]] = {}
+
+
+def _priced_vendor(conn: dict | None, config: dict | None = None) -> str:
+    """The vendor whose price list applies to a connection or an integration, or "" when none does."""
+    vendor = str((conn or {}).get("provider") or "").lower()
+    return vendor if price_lists.covers(vendor, (config if config is not None else conn or {}).get("base_url")) else ""
+
+
+async def _price_list_vendors() -> set[str]:
+    """The vendors whose price list this install has a use for: those of its integrations, of the
+    connections its shared policies name, and of the organizations' own connections noted above.
+    An organization's connection is read again here, so one that was removed stops counting."""
+    with _vault_read_scope():
+        used = {_priced_vendor(i, i.get("config") or {}) for i in await _integrations_doc()}
+        shared = {name for b in _MODEL_CATALOG for name in await _resolve_chain(None, b, None)}
+        for name in shared:
+            used.add(_priced_vendor((await _get_connection(None, name))[0]))
+        for vendor, (org, name) in list(_ORG_PRICED_CONNS.items()):
+            if _priced_vendor((await _get_connection(org, name))[0]) == vendor:
+                used.add(vendor)
+            else:
+                _ORG_PRICED_CONNS.pop(vendor, None)
+    return used - {""}
+
+
 async def _model_prices(org: str | None, backend: str, models: list[str]) -> dict[str, dict | None]:
     """Each model's published price on the connection a task of this caller runs on first, None when it is
     unknown (Harnesses §3.3). The connection is found the way _resp_execute finds it: the model's
@@ -12002,6 +12031,8 @@ async def _model_prices(org: str | None, backend: str, models: list[str]) -> dic
         conn, _tenant = await _get_connection(org, name)
         if conn and not _chain_refusal(conn, backend):
             chain.append((name, conn))
+            if org and _priced_vendor(conn):
+                _ORG_PRICED_CONNS.setdefault(_priced_vendor(conn), (org, name))
     ids_of: dict[str, dict[str, str]] = {}      # an integration's model ids, worked out once for all its models
 
     def price(model: str) -> dict | None:
