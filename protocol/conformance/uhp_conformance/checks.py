@@ -288,6 +288,35 @@ def h04(ctx):
     ctx.validate(r.json, "HarnessModels")
 
 
+@check("H-05", "A model's price, where given, has the published shape", "core", f"{SPEC}/harnesses.md#33-price")
+def h05(ctx):
+    """`price` is optional, so a server without it passes, and null is a full answer: unknown."""
+    routes = ["/v1/models", "/v1/bases"]        # /v1/bases is optional (Harnesses §3.2): any answer but a list is passed over
+    try:
+        routes.append(f"/v1/harnesses/{_harness(ctx)['id']}/models")
+    except Skip:
+        pass                                    # no harness to ask about; the catalogue is still checked
+    priced = unknown = 0
+    for path in routes:
+        r = ctx.client.get(path)
+        d = r.json if r.status == 200 and isinstance(r.json, dict) else {}
+        groups = [d, *(d.get("bases") or []), *(d.get("backends") or {}).values()]
+        for m in [m for g in groups for m in g.get("models") or []]:
+            if "price" not in m:
+                continue
+            if m["price"] is None:
+                unknown += 1
+                continue
+            try:
+                ctx.validate(m["price"], "Price")
+            except AssertionError as e:
+                raise AssertionError(f"GET {path}: the price of model {m.get('id')!r}: {e}") from None
+            priced += 1
+    if not priced and not unknown:
+        return "this server reports no prices"
+    return f"{priced} price(s), {unknown} unknown"
+
+
 # ══════════════════════════════════════════════════════════════════════════════════════
 # Core — running a task
 # ══════════════════════════════════════════════════════════════════════════════════════

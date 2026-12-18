@@ -55,6 +55,7 @@ from pydantic_core import PydanticCustomError
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
+import price_lists           # the published model prices of the connections whose vendor has a price list
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
@@ -4031,6 +4032,13 @@ async def _start_bus() -> None:
         _redis_out = asyncio.Queue(maxsize=100_000)
         _spawn_forever("redis-pump", _redis_pump)
         _spawn_forever("redis-listen", _redis_listen)
+
+
+@app.on_event("startup")
+async def _start_price_lists() -> None:
+    """The published price lists, read now and then refreshed, never by a request (price_lists.keep_fresh)."""
+    if price_lists.REFRESH_S > 0:
+        _spawn_forever("price-lists", lambda: price_lists.keep_fresh(_client()))
 
 
 @app.on_event("startup")
@@ -11980,6 +11988,45 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
         models.insert(0, {"id": default, "label": default, "backend": backend,
                           "available": ok(default), "default": True, **_model_voices(backend, default)})
     return {"backend": backend, "default": default, "fallback": default, "models": models}
+
+
+async def _model_prices(org: str | None, backend: str, models: list[str]) -> dict[str, dict | None]:
+    """Each model's published price on the connection a task of this caller runs on first, None when it is
+    unknown (Harnesses §3.3). The connection is found the way _resp_execute finds it: the model's
+    integration, then the caller's policy chain, its own connections before the shared ones. Only
+    price_lists' kept copy is read, so no price list is waited for here."""
+    integrations = await _integrations_doc()
+    routes = await _effective_model_map()
+    chain: list[tuple[str, dict]] = []
+    for name in await _resolve_chain(org, backend, None):
+        conn, _tenant = await _get_connection(org, name)
+        if conn and not _chain_refusal(conn, backend):
+            chain.append((name, conn))
+    ids_of: dict[str, dict[str, str]] = {}      # an integration's model ids, worked out once for all its models
+
+    def price(model: str) -> dict | None:
+        route = routes.get(model) or routes.get(model.lower())
+        integ = _integration_driving(integrations, backend, model, route) if route else None
+        vendor = str((integ or {}).get("provider") or "").lower()
+        if integ and _INTEGRATION_WIRING.get((vendor, backend)):
+            name = str(integ.get("name") or "")
+            if name not in ids_of:
+                ids_of[name] = _integration_models(integ)
+            ids = ids_of[name]
+            return price_lists.price(vendor, (integ.get("config") or {}).get("base_url"),
+                                     ids.get(model) or ids.get(model.lower()), name)
+        for name, conn in chain:
+            vendor = str(conn.get("provider") or "").lower()
+            if _conn_serves(conn, model) and not _channel_refuses(vendor, backend, model):
+                return price_lists.price(vendor, conn.get("base_url"), _map_model(conn, model), name)
+        return None
+    return {m: price(m) for m in models}
+
+
+async def _with_prices(org: str | None, backend: str, view: dict) -> dict:
+    """A _harness_models_view as the protocol's routes answer it: with each model's `price`."""
+    prices = await _model_prices(org, backend, [m["id"] for m in view["models"]])
+    return {**view, "models": [{**m, "price": prices[m["id"]]} for m in view["models"]]}
 
 
 # ── response record store (blob = source of truth; VG vertex = index/fallback) ──────────
@@ -29444,7 +29491,7 @@ async def list_bases(request: Request) -> dict:
     """
     org, _ = await _pub_org_member(request)
     async def _view(backend: str) -> dict:
-        return await _harness_models_view({}, backend, await _servable_models(org, backend))
+        return await _with_prices(org, backend, await _harness_models_view({}, backend, await _servable_models(org, backend)))
     backends = list(dict.fromkeys(b["backend"] for b in _BASE_CATALOG.values()))
     with _vault_read_scope():
         views = dict(zip(backends, await asyncio.gather(*(_view(b) for b in backends))))
@@ -29469,8 +29516,9 @@ async def list_bases(request: Request) -> dict:
             # `reasoning`: the thinking levels the model has, lowest first; empty where none was
             # measured, and the console offers no level there (runner/reasoning.py has the table).
             # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
+            # `price`: its published price on the caller's connection, null when unknown (_model_prices)
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
-                        "reasoning": list(reasoning.levels_for(m["id"])),
+                        "reasoning": list(reasoning.levels_for(m["id"])), "price": m["price"],
                         **({"voices": m["voices"]} if m.get("voices") else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
@@ -29519,7 +29567,7 @@ async def list_models(request: Request) -> dict:
     # backends they drive. A second copy of that logic here listed custom endpoints only, so an
     # added model ran but never showed on a base's picker (hr-test, 2026-09-30).
     async def _view(b: str) -> dict:
-        return await _harness_models_view({}, b, await _servable_models(org, b))
+        return await _with_prices(org, b, await _harness_models_view({}, b, await _servable_models(org, b)))
     with _vault_read_scope():
         views = await asyncio.gather(*(_view(b) for b in _MODEL_CATALOG))
     out = {b: {"default": c["default"], "models": v["models"]}
@@ -29536,8 +29584,8 @@ async def get_harness_models_public(hid: str, request: Request) -> dict:
     v = await _harness_in_reach(_caller, hid)
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
                or _route_backend(str(v.get("default_model") or ""), None))
-    return {"harness_id": hid,
-            **await _harness_models_view(v, backend, await _servable_models(org, backend))}
+    view = await _harness_models_view(v, backend, await _servable_models(org, backend))
+    return {"harness_id": hid, **await _with_prices(org, backend, view)}
 
 
 @app.get("/v1/harnesses/{hid}/skills/{skill_id}/files")
