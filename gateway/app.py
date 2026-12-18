@@ -2877,6 +2877,7 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
         "user_prompt": prompt[:1500], "status": rec.get("status"),
         "connection": rec.get("connection"), "cli_session_id": rec.get("cli_session_id"),
         "served_model": rec.get("served_model") or None,
+        "served_model_reason": rec.get("served_model_reason") or None,
         "result": (rec.get("result") or "")[:4000],
         "elapsed": rec.get("elapsed") or (round(time.time() - rec["started"], 1) if rec.get("started") else None),
         "event_count": real_count, "trace_blob": tr.get("prefix"),
@@ -3636,6 +3637,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     rec["status"] = "done" if terminal == "completed" else terminal
     if translator.usage:
         rec["usage"] = translator.usage
+    _stamp_served_model(rec, translator)
     if translator.charge:
         rec["charge"] = translator.charge
     await _vertex_upsert(sid, {"status": rec["status"], "turn_status": rec["status"]})
@@ -3843,6 +3845,14 @@ async def _reconcile_session(v: dict) -> bool:
 _RESP_STATUS_MAP = {"done": "completed", "completed": "completed", "failed": "failed",
                     "cancelled": "cancelled", "max_turns": "incomplete", "timeout": "incomplete",
                     "incomplete": "incomplete", "error": "failed"}
+
+
+def _stamp_served_model(rec: dict, translator: "_RespTranslator") -> None:
+    """Put the turn's served model and the reason it has none on the record the trace card is written from
+    (`_trace_finalize` reads both). Set wherever a turn settles, outside any `if` on usage: a turn with no usage is
+    exactly the one that has a reason. The status is the one the response record is stored with."""
+    rec["served_model"] = translator.served_model or None
+    rec["served_model_reason"] = translator.served_model_reason(_RESP_STATUS_MAP.get(rec.get("status"), "failed"))
 
 
 def _hb_seconds(v: dict) -> float:
@@ -5903,6 +5913,7 @@ _relay_refusal_counts = _OpsDrops("relay_refusals", 300, ("refused", "model", "q
 _OWN_KEY_MODEL_GONE_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
                                     r"does not exist or you do not have access", re.I)
 _VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")   # -20251001, -001, -v2, -preview-05-20; never -lite
+_SERVED_MAX_CHARS, _SERVED_MAX_PARTS = 256, 8     # a reported id past either is kept as reported (_qualify_served_model)
 
 
 # A regional inference-profile name for a model: <geo>.<vendor>.<model> (global.openai.gpt-6-luna). An aggregator can answer
@@ -8711,6 +8722,10 @@ class _RespTranslator:
         # last_connection carried it before, one value per session; the turns feed and the support
         # matrix read it per turn (a report that said "every turn record" was reading the session).
         self.connection = ""
+        # True only for the response a request is running now (_responses_create), where `connection` is stamped at
+        # dispatch: with it, an empty `connection` is evidence the turn ended before it reached a harness. A response
+        # rebuilt from a trace or a record has no such evidence.
+        self.live = False
         self.served_model = ""      # what the CLI reports it ran, when it reports; "" = unknown
         # {"effort": asked, "applied": level | "default" | None}: None for a turn that asked for no
         # level; "applied" is None until the runner's result says what the model was actually given.
@@ -8746,6 +8761,18 @@ class _RespTranslator:
         reached it), which _branch_point_of answers from the store."""
         return {"_branch_point": self.branch_point} if self.branch_point_known else {}
 
+    def served_model_reason(self, status: str) -> str | None:
+        """Why `served_model` is null (see _served_model_reason); the model asked for is never put in its place.
+        A model call is shown by a usage count or by anything a model produced (a tool's own output is not)."""
+        # an item still being written (the answer's last message, reasoning cut off) is not in `output` until
+        # complete() closes it, and it is a model's work all the same: counted here, so the card's reason, stamped
+        # before complete(), is the one the stored response carries after it
+        open_item = [{"type": self.cur["kind"]}] if self.cur else []
+        call = realtime_plane.call_evidence(self.usage, [*self.output, *open_item])
+        if call is None and self.live and not self.connection:
+            call = False          # live and never dispatched: no model call, and the one case that is known
+        return _served_model_reason(self.served_model, status, call)
+
     def _response_obj(self, status: str) -> dict:
         meta: dict = {}
         if self.branched_from:
@@ -8769,7 +8796,8 @@ class _RespTranslator:
                 "previous_response_id": self.prev, "model": self.model,
                 "output": self.output, "store": self.store, "usage": self.usage,
                 "connection": self.connection,
-                "served_model": self.served_model,
+                "served_model": self.served_model or None,
+                "served_model_reason": self.served_model_reason(status),
                 "reasoning": self.reasoning,
                 "metadata": meta}
 
@@ -8910,7 +8938,7 @@ class _RespTranslator:
             self.output.append(item)
         elif kind == "result":
             if payload.get("model"):
-                self.served_model = str(payload["model"])
+                self.served_model = _qualify_served_model(str(payload["model"]))
             if isinstance(payload.get("charge"), dict):
                 self.charge = payload["charge"]
             r = payload.get("reasoning")
@@ -9439,7 +9467,8 @@ async def _imported_turns_put(turns: list[dict], *, sid: str, org: str, member: 
         rid, at = rids[i], before - (len(turns) - i) * 0.001
         said = t.get("assistant") or ""
         stored = {"id": rid, "object": "response", "created_at": int(at), "status": "completed", "error": None,
-                  "served_model": None, "reasoning": None, "incomplete_details": None,
+                  "served_model": None, "served_model_reason": SERVED_MODEL_NO_CALL,   # imported: nothing ran
+                  "reasoning": None, "incomplete_details": None,
                   "previous_response_id": None, "model": "", "store": store,
                   "output": copied_outputs[i] if copied_outputs is not None else ([{"id": "msg_" + rid.removeprefix("resp_"), "type": "message", "status": "completed",
                                "role": "assistant", "content": [{"type": "output_text", "text": said, "annotations": []}]}]
@@ -13255,6 +13284,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # finalize record — it's what the per-model llm.* metering bills.
     if translator.usage:
         rec["usage"] = translator.usage
+    _stamp_served_model(rec, translator)     # beside the usage, outside its `if`: a turn with none still has its reason
     if translator.charge:
         rec["charge"] = translator.charge      # a remote runtime's own bill for the turn, beside the tokens
     _cancel_req.pop(sid, None)           # turn settled — a leftover Stop must not hit the next turn
@@ -14498,6 +14528,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         # Reserved fields, named on the response rather than dropped in silence (tasks.md 1.4).
         _ignored = _ignored_request_fields(body)
         tr = _RespTranslator(resp_id, model_req or body.model or backend, body.previous_response_id, body.store, created_at, sid=sid, ignored=_ignored)
+        tr.live = True
         # Only the response that branched says where it came from (Sessions §1.1). The session
         # keeps the origin for the rest of its life (its detail, and the trace the transcript
         # fallback in _resp_execute reads), but a later turn in it is a continuation like any
@@ -15093,6 +15124,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       "model": rec.get("model") or None,
                       # the model the CLI reported it ran, when it reported one
                       "served_model": rec.get("served_model") or None,
+                      # why it is null, when it is: "not_reported" | "no_model_call" | "unconfirmed" (a client branches on it)
+                      "served_model_reason": rec.get("served_model_reason") or None,
                       # the thinking level the turn asked for and the one the model was given
                       "reasoning": rec.get("reasoning") or None,
                       # WHY an incomplete turn is incomplete ("max_steps" | "timeout" |
@@ -30248,6 +30281,83 @@ def _realtime_said(content, kinds: tuple[str, ...]) -> str:
                    if isinstance(c, dict) and c.get("type") in kinds)[:_REALTIME_TEXT_MAX]
 
 
+SERVED_MODEL_NOT_REPORTED = realtime_plane.SERVED_MODEL_NOT_REPORTED
+SERVED_MODEL_NO_CALL = realtime_plane.SERVED_MODEL_NO_CALL
+SERVED_MODEL_UNCONFIRMED = realtime_plane.SERVED_MODEL_UNCONFIRMED
+_served_model_reason = realtime_plane.served_model_reason
+
+_VERSION_SUFFIX_RE = re.compile(r"^(-(\d{2,}|v\d+|preview|latest))+$")     # -20251001, -001, -v2; never -lite or -mini
+
+
+def _served_key(name: str) -> str:
+    """The name a table is looked up by: lowercase, with a version dot read as a hyphen, because Anthropic's own ids
+    say claude-haiku-4-5 where the tables say claude-haiku-4.5. Only the lookup key; the id itself is never changed."""
+    return name.strip().lower().replace(".", "-")
+
+
+def _served_tables() -> list[dict]:
+    return list(_VENDOR_MODELS.values()) + [_SHARED_SLUGS, _OPENROUTER_RESLUG, _VERCEL_RESLUG]
+
+
+def _served_vendors() -> dict[str, frozenset[str]]:
+    """Every bare model name the vendor tables know -> the vendors they put it under: lowercase, from the
+    `vendor/name` ids of every table (and the catalog's own canonical names for them). Built on each call, from
+    the tables as they are now: the hosted table is replaced after start-up (_hosted_models_refresh), and a map
+    kept from before would miss its models or keep a name unique that the refresh gave a second vendor, which is
+    how a prefix would come to be guessed. It is read once per finished turn, so there is nothing to cache."""
+    found: dict[str, set[str]] = {}
+    for table in _served_tables():
+        for canonical, pid in table.items():
+            vendor, sep, name = str(pid).partition("/")
+            if sep and vendor and name and not vendor.startswith("~"):
+                for bare in (name, canonical):
+                    found.setdefault(_served_key(bare), set()).add(vendor.lower())
+    return {k: frozenset(v) for k, v in found.items()}
+
+
+def _qualify_one_served_model(served: str, known: dict[str, frozenset[str]] | None = None) -> str:
+    """One id. See _qualify_served_model; `known` is the lookup that call built once for every id of its list."""
+    if not served or "/" in served:
+        return served
+    low = _served_key(served)
+    known = _served_vendors() if known is None else known
+    vendors = known.get(low)
+    if vendors is None:
+        # the longest known name the id extends by version suffix only
+        best = max((n for n in known if low.startswith(n) and _VERSION_SUFFIX_RE.match(low[len(n):])), key=len, default="")
+        vendors = known.get(best) if best else None
+    return f"{next(iter(vendors))}/{served}" if vendors and len(vendors) == 1 else served
+
+
+def _qualify_served_model(served: str) -> str:
+    """A served model id in `vendor/name` form: the id as the provider reported it, with the vendor prefix added
+    only where it is missing and the vendor is known. An id that already has a vendor is returned untouched (no
+    second prefix). A bare id gets one when the tables know that exact name, or that name plus a version suffix
+    (`-20251001`, `-001`, `-v2`), under exactly one vendor; the suffix is kept as reported. Anything else (an
+    unknown name, or one two vendors both carry) stays bare: a prefix is never guessed.
+
+    A turn that ran more than one model reports them joined by a comma (the runner's `",".join(...)`): each id is
+    qualified on its own, in the order reported, and joined again with the commas and spacing it came with.
+
+    The id comes from what a harness or a relay reports, which a person's own provider can shape. The lookup is
+    built once per call, whatever the number of ids, and a value longer than _SERVED_MAX_CHARS or with more than
+    _SERVED_MAX_PARTS ids is returned as reported, unqualified: no real turn runs that many models."""
+    parts = served.split(",")
+    if len(served) > _SERVED_MAX_CHARS or len(parts) > _SERVED_MAX_PARTS:
+        return served
+    known: dict[str, frozenset[str]] | None = None
+    out = []
+    for part in parts:
+        core = part.strip()
+        if core and "/" not in core and known is None:
+            known = _served_vendors()
+        out.append(part.replace(core, _qualify_one_served_model(core, known), 1) if core else part)
+    return ",".join(out)
+
+
+realtime_plane.qualify_served_model = _qualify_served_model
+
+
 def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
     """(input, output) of one turn as this gateway's response records hold them: the person's words as input
     text, the model's as output text, each tool call and its answer. Anything else an item carries is dropped."""
@@ -30277,7 +30387,8 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
 
 # What a kept turn's record is compared on, and the turns this process has kept as they now read (turn id: a digest
 # of those fields), so a call's follower, which keeps every final turn each time one ends, reads none it already wrote.
-_REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model")
+_REALTIME_TURN_SAME = ("status", "output", "_input", "usage", "previous_response_id", "served_model",
+                       "served_model_reason")
 # and what its end kept (_realtime_turn_end), compared too when the record is read
 _REALTIME_TURN_END = ("_files", "_branch_point", "_turn_end_due")
 # (and its branch point, once known: {"_branch_point": point}, which the turn after it that changed no file takes)
@@ -30418,8 +30529,10 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
         usage = turn.get("usage") if isinstance(turn.get("usage"), dict) else None
         # a turn cut off by the caller or by the hang-up is cancelled, as the harness says; one it never closed too
         status = _REALTIME_TURN_STATUS.get(str(turn.get("status") or ""), "cancelled")
+        served = _qualify_served_model(str(turn.get("model") or ""))    # what the harness says it ran, never the call's model
         stored = {"id": rid, "object": "response", "created_at": int(at), "status": status, "error": None,
-                  "served_model": str(turn.get("model") or "") or model or None, "reasoning": None,
+                  "served_model": served or None,
+                  "served_model_reason": _served_model_reason(served, status, realtime_plane.call_evidence(usage, out)), "reasoning": None,
                   "incomplete_details": None, "previous_response_id": prev, "model": model, "store": True, "output": out,
                   # the provider's own count for the turn, or none: never a zero it did not report
                   "usage": ({k: int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")}
