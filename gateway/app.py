@@ -39,6 +39,7 @@ import mimetypes
 import pathlib
 import shutil
 import socket
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -1728,6 +1729,21 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("openrouter", "roder"): "openai-api",     ("custom", "roder"): "openai-api",
     ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
     ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
+    # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
+    # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. That
+    # address is always the runner's relay, which reaches each connection on its own chat-completions
+    # route exactly as it does for kimi, jiuwenswarm and fx, whose clients are the same shape: Anthropic's
+    # and Azure's through the relay, Google's OpenAI-compatible address on `openai-api`. So vimax has the
+    # rows they have. (#815 left out Azure, Anthropic and Google, reading the client as building the
+    # address itself; the 0.46.0 matrix found a person whose only key is one of the three offered none
+    # of its 67 models, 2026-12-15, and measures the three columns.)
+    ("anthropic", "vimax"): "anthropic",
+    ("openai", "vimax"): "openai",
+    ("azure-foundry", "vimax"): "azure",
+    ("openrouter", "vimax"): "openai-api",     ("custom", "vimax"): "openai-api",
+    ("google", "vimax"): "openai-api",
+    ("tokenrouter", "vimax"): "tokenrouter",   ("vercel", "vimax"): "tokenrouter",
+    ("llmtr", "vimax"): "tokenrouter",         ("harnessrouter", "vimax"): "tokenrouter",
     # No vtcode rows: VT Code is not in this tree. It was built, measured (a column of 55 green
     # rows out of 56) and then taken out whole, because in `vtcode exec` a harness's MCP servers
     # cannot reach the model — the CLI spawns the server its config names and never sends
@@ -2371,6 +2387,30 @@ async def _blob_get_or_raise(file_id: str, kb: str = BLOB_KB) -> bytes | None:
 
 async def _blob_put(file_id: str, data: bytes, kb: str = BLOB_KB) -> bool:
     return await BACKING.blob.put(kb, file_id, data)
+
+
+# ── a stored object to and from a local file, streamed ── an export read every shot whole into this process's memory to
+# write it to disk, then read the finished film whole to store it. These hold one chunk, not the object. A store with no
+# streamed read or write (a test's stand-in) is read and written whole.
+async def _blob_to_file(file_id: str, path: str, kb: str = BLOB_KB) -> int:
+    """The object written to the local file `path` as it streams in: its size, 0 when there is none (as _blob_get's
+    None)."""
+    fn = getattr(BACKING.blob, "get_to_path", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    data = await _blob_get(file_id, kb=kb)
+    if not data:
+        return 0
+    await asyncio.to_thread(pathlib.Path(path).write_bytes, data)
+    return len(data)
+
+
+async def _blob_put_file(file_id: str, path: str, kb: str = BLOB_KB) -> bool:
+    """The local file `path` stored as the object, read in chunks, never whole."""
+    fn = getattr(BACKING.blob, "put_file", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    return await _blob_put(file_id, await asyncio.to_thread(pathlib.Path(path).read_bytes), kb=kb)
 
 
 def _ckpt_params(sid: str, commit: bool) -> dict:
@@ -4499,6 +4539,12 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
                 # person's own server never carries it.
                 entry["platform"] = _MEMORIES_SERVER
+            elif hosted == _HOSTED_MCP_PREFIX + _MEDIA_SERVER:
+                # The same word for the media server, for the same reason: after the relay the address
+                # no longer says which server this is. A base whose driver calls the media server
+                # itself (ViMax, runner/vimax_media.py) finds it by this, and the relay lets that
+                # entry's two file routes through beside its MCP endpoint.
+                entry["platform"] = _MEDIA_SERVER
             mcp_out.append(entry)
             continue
 
@@ -6304,9 +6350,10 @@ UHP_CAPABILITIES = {
 UHP_CONFORMANCE_CLASS = "full"
 # The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
 # (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
-# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
-# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
-_INPUT_REQUEST_BASES = {"claude", "realtime"}
+# AskTool; a voice call has none, the model asks aloud), vimax as a tool its driver adds to ViMax's
+# registry (runner/vimax_tools.py ask_spec). The others ask in prose until each gets its own wiring.
+# Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
+_INPUT_REQUEST_BASES = {"claude", "realtime", "vimax"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -7552,7 +7599,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                # anthropic-messages, and the runner writes the first — so a custom integration
                # declaring the OpenAI chat format is offered the path the runner actually takes for
                # it, and the other two stay off these sets until a turn has run on one.
-               "fx"},
+               "fx",
+               # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
+               "vimax"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -11168,6 +11217,47 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
+# (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
+# release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the five models a first try
+# failed there or on its family tour are in _NOT_OFFERED. It offered the 68 models that passed all five on Vercel, in cline's order
+# (the candidates were cline's list: the measured base that speaks chat completions as this one
+# does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
+# twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
+# the region the column ran in, so not measured). Its stills and clips come from the media server
+# (runner/vimax_media.py).
+# gpt-5.5: ViMax's own default (its agent_runtime/config.py DEFAULT_LLM_MODEL, 1.2.0), the model its
+# prompts were written on, and one of the 68. Not _CHAT_BASE_DEFAULT (claude-sonnet-5.5), which the
+# other bases that speak chat/completions default to: those refused the newest GPT with function
+# tools on a common connection, and gpt-5.5 does not. Measured on this base 2026-12-09, on Vercel and
+# on TokenRouter: a skill loaded, a skill's script run and a command run, each a function tool over
+# chat/completions. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default anywhere
+# (Richard, 2026-12-05). One film and its follow-up turns are measured on gpt-5.5 (2026-12-09), the
+# earlier ones on gpt-5.4. Its first
+# default, gpt-6.1-sol, was never measured and failed its first live turn
+# (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
+# "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
+# 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
+# so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
+# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen). On Vercel it passed
+# the column.
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
+    "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.2", "claude-fable-5-2",
+    "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+    "claude-haiku-5.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7",
+    "grok-4.5", "grok-4.3", "grok-4.20", "deepseek-v4.1-flash", "deepseek-v4-pro",
+    "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+    "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
+    "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash",
+    "mimo-v2.6-flash", "seed-2.1-turbo"
+]}   # 62: the first column's 68 less hunyuan-4-preview (out of the catalog since 2026-12-09) and the five the
+     # 0.46.0 columns and family tour took off (_NOT_OFFERED["vimax"])
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
@@ -11181,7 +11271,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -11418,6 +11508,31 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   grok-4.20        on the artifact turn, narrated the write ("Creating hello-fx.txt … Next: calling write_file
     #                    tool") and called no tool, so no file (Vercel; #876's first run, the same)
     "fx": frozenset({"muse-spark-1.1", "glm-5.3-flash", "grok-4.20"}),
+    # vimax, its Vercel column (2026-12-08; docs/support-matrix-notes.md, "vimax: the first provider column"):
+    #   grok-4.6         declines the FIRST turn, twice: ViMax's own instructions make the model a video
+    #                    assistant, and it will not repeat a word on those grounds
+    # and its 0.46.0 columns (2026-12-15; docs/support-matrix-notes.md "0.46.0"). Each failed on a first try, and
+    # a base offers only what runs every time (only-reliable, 2026-10-12); a later pass does not erase it:
+    #   claude-fable-5-1 asked after a recycle for the first message's word, answered "Apologies for the earlier
+    #                    false DONE" and wrote the artifact turn's file then: it had said DONE without making it
+    #                    (OpenRouter and TokenRouter, one try each)
+    #   claude-haiku-4.5 asked after a recycle for the first message's word, answered "HELLO" (the artifact turn's
+    #                    content): TokenRouter and the HarnessRouter API, one try each; its re-run passed
+    #   nemotron-3-super asked after a recycle for the first message's word, answered garbled text in two scripts
+    #                    (Vercel); its re-run passed
+    # and its 0.46.0 family tour (one conversation, a family a turn, each asked for one change to a deck; Vercel):
+    #   gpt-5.4-mini            changed the title, then stopped to ask the person which way to add the footer
+    #                           where every other family finished the change (turn 2)
+    #   nemotron-3.5-lightning  said a change was saved with no tool called, three tours running; the last on
+    #                           rc.9, the fixed driver, after eight turns that each carried a true note of its tools
+    # Five others missed the same way while the driver was at fault (it kept each earlier turn as its final
+    # sentence alone, then a note a model could copy): mistral-medium-3.5, kimi-k3, deepseek-v4-flash, mimo-v2.6-flash
+    # and seed-2.1-turbo. The driver was fixed (a system note on each request of the tools its reply ran; a note a
+    # model writes is stripped) and all five passed on rc.9, so they stay: a product bug is fixed and re-measured,
+    # never a reason to drop a model. step-3.7-flash asked which of two footer texts the tour meant (the tour's own
+    # contradiction, since fixed in family-tour.mjs); it passed on rc.6 and rc.8 and is measured on the fixed tour.
+    "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
+                        "nemotron-3.5-lightning"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -11479,7 +11594,9 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # fx: the runner writes its connection as openai-chat-completions and fx
                       # appends /chat/completions to the base it is given (measured on 0.0.20), so
                       # a Responses-API-only id would be a picker row that fails on send here too.
-                      "fx")
+                      "fx",
+                      # vimax: ViMax's client calls chat.completions and has no Responses path
+                      "vimax")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11629,6 +11746,15 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "fx")] = (_CHANNEL_REFUSES.get((_p, "fx"), frozenset())
                                     | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "fx")] = _HR_API_SOL_REFUSED
+# vimax: ViMax's AgentLoop sends its tool registry with every chat-completions request (the base speaks chat
+# completions only, CHAT_ONLY_BACKENDS), so the pass-through channels refuse the Sol line for it as they do for fx,
+# and the HarnessRouter API refuses 6.1 alone. Measured on 0.46.0-rc.1 (2026-12-15), the matrix's model switch from
+# gpt-6.2-sol on the HarnessRouter API: gpt-6.1-sol answered 400 "'reasoning_effort' does not support 'none' with
+# this model", while Vercel ran the same switch.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "vimax")] = (_CHANNEL_REFUSES.get((_p, "vimax"), frozenset())
+                                       | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "vimax")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -13835,6 +13961,11 @@ async def storage_usage() -> dict:
             continue
         try:
             by_org[tenant] = by_org.get(tenant, 0) + int(float(v.get("checkpoint_bytes") or 0))
+        except (TypeError, ValueError):
+            pass
+        try:
+            # the pictures an agent put in this session's media store (POST /v1/mcp/media/files)
+            by_org[tenant] = by_org.get(tenant, 0) + max(0, int(float(v.get("media_upload_bytes") or 0)))
         except (TypeError, ValueError):
             pass
     return {"by_org": by_org}
@@ -16742,6 +16873,38 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
 # UI can preview them inline. docx/xlsx render client-side; this covers pptx/ppt/odp (+ doc/xls).
 _PDF_CONVERTIBLE = {"pptx", "ppt", "pptm", "odp", "doc", "docx", "odt", "rtf", "xls", "xlsx", "xlsm", "ods"}
 _SOFFICE = shutil.which("soffice") or shutil.which("libreoffice")
+# The profile each conversion gets, so that a preview fetches nothing a document links to. A picture inside the document is
+# shown as ever. Measured on LibreOffice 25.2.3 (2026-12-17), with linked pictures in odt, docx, pptx, odp, ods and rtf:
+#   BlockUntrustedRefererLinks   "Block any links from documents not among the trusted locations": linked pictures are left out
+#   a proxy nothing listens on   for every web address, this machine's own included: no format reaches one
+# DisableActiveContent is not used: it takes every chart out of a preview.
+_SOFFICE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
+</oor:items>
+"""
+
+
+_SOFFICE_SECONDS = 120
+
+
+def _run_group(argv: list[str], env: dict, seconds: float) -> None:
+    """Run a command that starts others, and stop all of them when its time is up. `soffice` is a launcher: the
+    timeout of subprocess.run kills it alone, and soffice.bin goes on."""
+    p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    try:
+        p.wait(timeout=seconds)
+    except BaseException:
+        os.killpg(p.pid, signal.SIGKILL)        # not waited for yet, so the number is still this group's
+        p.wait()
+        raise
 
 
 def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
@@ -16752,10 +16915,16 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
         src = os.path.join(td, f"in.{ext}")
         with open(src, "wb") as f:
             f.write(data)
-        env = {**os.environ, "HOME": td}
+        env = {**media_plane.helper_env(), "HOME": td}      # it opens files other people made, as ffmpeg does
         try:
-            subprocess.run([_SOFFICE, "--headless", "--norestore", "--convert-to", "pdf",
-                            "--outdir", td, src], env=env, capture_output=True, timeout=120, check=False)
+            profile = os.path.join(td, "profile")
+            os.makedirs(os.path.join(profile, "user"))
+            with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
+                f.write(_SOFFICE_PROFILE)
+            # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
+            _run_group([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
+                        "--headless", "--norestore", "--convert-to", "pdf",
+                        "--outdir", td, src], env, _SOFFICE_SECONDS)
         except Exception:  # noqa: BLE001
             return None
         out = os.path.join(td, "in.pdf")
@@ -18785,6 +18954,14 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             except media_plane.MediaError as e:
                 tally["attempts"].append({"model": model, "error": str(e)})
                 continue
+        if cand.get("input_image_encoding") == "file" and params.get("image") is not None and not params.get("image_small"):
+            # The starting picture inside the request, made small enough once per walk. One that cannot be: nothing is
+            # sent, as above.
+            try:
+                params["image_small"] = await media_plane.small_picture_of(str(params["image"]))
+            except (media_plane.MediaError, ValueError) as e:
+                tally["attempts"].append({"model": model, "error": str(e) or "the starting picture could not be read"})
+                continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
                                                       budget)
@@ -18936,15 +19113,25 @@ def _media_url(hid: str, eid: str, sid: str, med: str) -> str:
     return f"/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}"
 
 
-async def _media_store(sid: str, kind: str, data: bytes, meta: dict) -> dict:
+async def _media_store(sid: str, kind: str, data: bytes | None, meta: dict, *, path: str | None = None) -> dict:
     """Verify these bytes really are that media, then keep our own copy.
 
     THE PROVIDER URL IS NEVER STORED. Every one of them is signed or short-lived — happyhorse's
     lasts a day — so a scene holding one is a scene that stops working tomorrow.
+
+    `path` instead of `data`: a file already on disk (an export's film), checked where it lies and stored from it
+    in chunks, never read whole. The check (ffprobe) runs off the event loop either way: it blocked every other
+    request while it ran.
     """
-    info = media_plane.verify(kind, data)
+    if path is not None:
+        info = await asyncio.to_thread(media_plane.verify_file, kind, path)
+    else:
+        info = await asyncio.to_thread(media_plane.verify, kind, data)
     med = "med_" + uuid.uuid4().hex[:16]
-    ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
+    if path is not None:
+        ok = await _blob_put_file(_media_blob(sid, med, info["ext"]), path, kb=BLOB_KB)
+    else:
+        ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
     if not ok:
         raise media_plane.MediaError("the generated file could not be stored")
     rec = {"media_id": med, "kind": kind, "ext": info["ext"], "mime": info["mime"],
@@ -18994,6 +19181,9 @@ async def _provider_url_check(url: str) -> str | None:
     except Exception:  # noqa: BLE001
         return refused
     if u.scheme not in ("http", "https") or not u.hostname:
+        # Its kind and nothing else of it: refused in silence, an answer that carried no address could not be told
+        # from one whose address pointed inside.
+        print(f"[media] refused a provider file address of the kind {u.scheme[:12] or 'none'}", flush=True)
         return refused
     bad = await _internal_target(u.hostname, port or (443 if u.scheme == "https" else 80))
     if not bad:
@@ -19168,13 +19358,15 @@ async def _media_scene_touch(sid: str, mutate) -> tuple[int, object]:
 
 
 # ── running a job ─────────────────────────────────────────────────────────────────────────────
-async def _media_job_land(job: dict, data: bytes, transcript: str = "") -> dict:
+async def _media_job_land(job: dict, data: bytes | None = None, transcript: str = "", *, path: str | None = None) -> dict:
     """A finished render becomes our own file, and the element that was holding its place becomes
-    the clip. Verification first: a body that is not media is a failure, not a success."""
+    the clip. Verification first: a body that is not media is a failure, not a success. `path`: the file is on disk (an
+    export's film) and is stored from there, never read whole (_media_store)."""
     kind = _MEDIA_KIND.get(str(job.get("capability") or ""), "image")
     rec = await _media_store(str(job["session"]), kind, data,
                              {"model": job.get("model") or "", "capability": job.get("capability"),
-                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""})
+                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""},
+                             **({"path": path} if path is not None else {}))
     job.update({"status": "succeeded", "media_id": rec["media_id"], "bytes": rec["bytes"],
                 "width": rec["width"], "height": rec["height"], "seconds": rec["seconds"],
                 "error": ""})
@@ -19411,7 +19603,8 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
         try:
-            data = await _media_fetch(payload.url)
+            # A small clip can come inside the answer (Vercel's `base64` entry), with no address at all.
+            data = payload.data if payload.data else await _media_fetch(payload.url)
             return await _media_job_land(job, data)
         except MediaFetchTransient:
             # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
@@ -19569,7 +19762,13 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
-    return {k: v for k, v in params.items() if k not in ("image", "image_mime", "image_url")}
+    return {k: v for k, v in params.items()
+            if k not in ("image", "image_mime", "images", "image_mimes", "image_url", "image_small")}
+
+
+# Several input images travel in one request body, base64. The limit on all of them together.
+_MEDIA_INPUT_IMAGES_MAX_B64 = int(os.environ.get("HR_MEDIA_INPUT_IMAGES_MAX_BYTES",
+                                                 str(40 * 1024 * 1024)))
 
 
 async def _media_land_payload(job: dict, payload) -> bool:
@@ -19721,6 +19920,16 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
             job.setdefault("attempts", []).append({"model": "", "error": str(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
             return False
+    if params.get("from_medias") and not params.get("images"):
+        # The same for several input images: every one read back, or the chain does not advance.
+        try:
+            read = [(await _media_resolve_input_image(str(job["session"]), str(m)))[1:]
+                    for m in params["from_medias"]]
+        except media_plane.MediaError as e:
+            job.setdefault("attempts", []).append({"model": "", "error": str(e)})
+            job["attempts_json"] = json.dumps(job["attempts"])
+            return False
+        params["images"], params["image_mimes"] = [r[0] for r in read], [r[1] for r in read]
     cand, _skipped = media_plane.resolve(str(job["capability"]), params, set(providers),
                                          _media_quarantine, exclude=tried)
     if not cand:
@@ -19916,14 +20125,15 @@ _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
                      "to, its limits and roughly what a unit costs. Video capabilities also list "
-                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "the models you can request explicitly. Pass seconds, aspect and audio to check "
                      "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
      "inputSchema": {"type": "object", "properties": {
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15},
-                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean"}},
                      "additionalProperties": False}},
 
     {"name": "generate_video",
@@ -19955,6 +20165,15 @@ _MEDIA_MCP_TOOLS = [
                                                         "can do this and the tool says which one "
                                                         "it used.")},
                          "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean",
+                                   "description": ("true for a clip with a sound track the model "
+                                                   "makes with the picture, false for a silent one. "
+                                                   "Omit it and each model does what it does by "
+                                                   "itself: some are silent, some have sound "
+                                                   "(list_capabilities says which, under "
+                                                   "limits.sound). Sound can cost more. Only a "
+                                                   "model measured for sound is used when this is "
+                                                   "given.")},
                          "allow_watermark": {"type": "boolean", "default": False},
                          "shot": {"type": "string", "maxLength": 60,
                                   "description": ("A label, e.g. 'Shot 3'. Groups the clip with "
@@ -19980,6 +20199,13 @@ _MEDIA_MCP_TOOLS = [
                                                         "Use this to keep a character consistent "
                                                         "across shots rather than re-generating "
                                                         "them.")},
+                         "from_images": {"type": "array", "items": {"type": "string"},
+                                         "description": (f"Up to {media_plane.MAX_INPUT_IMAGES} media ids "
+                                                         "or job ids to compose one still from, "
+                                                         "such as a character and a place. Every "
+                                                         "one is sent, or the call is refused and "
+                                                         "says why. Use this or from_image, not "
+                                                         "both.")},
                          "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_speech",
@@ -20344,13 +20570,12 @@ async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]
     # were an image is what happened before — a video sent to an image input, paid for, refused.
     meta = await _media_meta(sid, med) or {}
     if str(meta.get("mime") or "").startswith("video/") or str(meta.get("ext") or "") == "mp4":
-        data = await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "mp4")), kb=BLOB_KB)
-        if not data:
-            raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
         tmp = tempfile.mkdtemp(prefix="hr-frame-")
         try:
+            # the clip streams to disk a chunk at a time, never whole in this process's memory
             path = os.path.join(tmp, f"clip.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, med, str(meta.get("ext") or "mp4")), path, kb=BLOB_KB):
+                raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
             frame = await media_plane.to_thread(media_plane.grab_frame, path)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -20382,8 +20607,12 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             probe = {"seconds": float(args.get("seconds", 6))} if video else {}
             if video and args.get("aspect"):
                 probe["aspect"] = str(args["aspect"])
+            if video and isinstance(args.get("audio"), bool):
+                probe["audio"] = args["audio"]
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
+                if not PUBLIC_BASE_URL.startswith("https://"):
+                    probe["no_link"] = True         # a model that fetches its picture from a link cannot have one here
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
                                                 _media_quarantine)
             row = {"name": cap_name, "available": bool(cand),
@@ -20391,7 +20620,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                    "limits": media_plane.limits_of(cand) if cand else {}}
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
-                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k not in ("image", "no_link")}
             elif cap_name in ("text_to_image", "image_to_image"):
                 # THE IMAGE MODELS AS generate_image's `model` CAN NAME THEM, each checked by the same resolver at the
                 # tool's own default size, the one a call that names none is sent
@@ -20409,7 +20638,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if skipped:
                 row["skipped"] = [{"reason": s} for s in skipped[:6]]
             out.append(row)
-        return _media_json_text({"capabilities": out})
+        doc: dict = {"capabilities": out}
+        if sid:
+            # WHAT THIS SESSION MAY STILL SPEND, beside what things cost. An agent that plans a whole
+            # film before it renders one clip can only refuse to start what it cannot finish if it
+            # is told the limit; until now the limit was first heard of as the refusal that hit it.
+            # `spent_usd` is the same measured sum the limit itself is held against, so it is a
+            # floor: a render whose model reports no price adds nothing to it.
+            doc["session"] = {"budget_usd": media_plane.SESSION_BUDGET_USD,
+                              "spent_usd": await _media_spend(sid)}
+        return _media_json_text(doc)
 
     # ---- generation ----
     if name in ("generate_video", "generate_image", "generate_speech", "generate_music"):
@@ -20433,6 +20671,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # of the same params, so the second candidate is filtered by the same rule as the
                 # first and cannot quietly hand back a landscape clip.
                 params["aspect"] = str(args["aspect"])
+            if isinstance(args.get("audio"), bool):
+                # Carried in `params` like the aspect, so a chain that advances holds the next
+                # candidate to the same answer: a film asked to be silent stays silent.
+                params["audio"] = args["audio"]
             cap = "text_to_video"
         elif name == "generate_image":
             size = str(args.get("size") or _MEDIA_IMAGE_DEFAULT_SIZE)
@@ -20463,6 +20705,36 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # name and `can_serve` correctly said so.
                 params["voice"] = str(args["voice"])
             cap = "text_to_speech"
+        if name == "generate_image" and args.get("from_images") is not None:
+            # SEVERAL INPUT IMAGES, EVERY ONE OUT OF THIS SESSION'S STORE. A list of one is the
+            # single-image request and takes that path unchanged, so it is the same bytes on the
+            # wire as from_image has always sent.
+            refs = [str(r) for r in args["from_images"]]
+            if args.get("from_image"):
+                return _tool_text("Name the input images as from_image or as from_images, not "
+                                  "both. Nothing was generated.", True)
+            if not refs or len(refs) > media_plane.MAX_INPUT_IMAGES:
+                return _tool_text(
+                    f"from_images takes 1 to {media_plane.MAX_INPUT_IMAGES} ids and {len(refs)} "
+                    f"were sent. Nothing was generated.", True)
+            if len(refs) == 1:
+                args = {**{k: v for k, v in args.items() if k != "from_images"},
+                        "from_image": refs[0]}
+            else:
+                meds, b64s, mimes, size = [], [], [], 0
+                for ref in refs:
+                    try:
+                        med, b64, mime = await _media_resolve_input_image(sid, ref)
+                    except media_plane.MediaError as e:
+                        return _tool_text(f"{e} Nothing was generated.", True)
+                    size += len(b64)
+                    if size > _MEDIA_INPUT_IMAGES_MAX_B64:
+                        return _tool_text(
+                            "Those input images are too large to send together. Nothing was "
+                            "generated. Use fewer, or smaller ones.", True)
+                    meds.append(med), b64s.append(b64), mimes.append(mime)
+                params.update({"images": b64s, "image_mimes": mimes, "from_medias": meds})
+                cap = "image_to_image"
         if args.get("from_image"):
             try:
                 med, b64, mime = await _media_resolve_input_image(sid, str(args["from_image"]))
@@ -20527,6 +20799,14 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
               and "aspect" in media_plane.declared_params(cand)):
             notes.append(f"{cand['model']} keeps the starting picture's own shape"
                          + (f", at {cand['tier']}." if cand.get("tier") else "."))
+        if name == "generate_video" and isinstance(params.get("audio"), bool):
+            # What the clip will have, and whether the model was told or gives it by itself.
+            out["audio"] = params["audio"]
+            told = media_plane.sound_told(cand, params)
+            notes.append(f"{cand['model']} "
+                         + (f"was asked for a clip {'with' if told else 'without'} sound."
+                            if told is not None else
+                            f"makes a clip {'with' if params['audio'] else 'without'} sound by itself."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which
@@ -20542,6 +20822,8 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")
+        if params.get("images"):
+            out["input_images"] = len(params["images"])      # every one of them was sent
         if job.get("usd"):
             out["estimated_usd"] = round(float(job["usd"]), 4)
         if job.get("attempts"):
@@ -21110,15 +21392,15 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
     sid = str(job["session"])
     tmp = tempfile.mkdtemp(prefix="hr-media-")
     try:
+        # EVERY INPUT STREAMS FROM THE STORE TO DISK, a chunk at a time, and the film is stored from its file: each shot used
+        # to be read whole into this process's memory to be written out, and the film read whole to be kept.
         shots = []
         for i, s in enumerate(plan):
             meta = await _media_meta(sid, s["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             path = os.path.join(tmp, f"shot{i}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             shots.append({"path": path, "in_s": s["in_s"], "out_s": s["out_s"],
                           "still": s["still"]})
             job["progress"] = f"{i + 1}/{len(plan)} shots"
@@ -21126,12 +21408,10 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
         tracks = []
         for j, a in enumerate(audio_plan):
             meta = await _media_meta(sid, a["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"track{j}.{meta.get('ext') or 'wav'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
@@ -21139,20 +21419,17 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
                 layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
                 continue
             meta = await _media_meta(sid, o["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"layer{j}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
-            layers.append({**o, "path": path,
-                           "has_audio": bool(media_plane.probe_file(path).get("has_audio"))})
+            if not await _blob_to_file(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
+            probed = await asyncio.to_thread(media_plane.probe_file, path)        # ffprobe, off the event loop
+            layers.append({**o, "path": path, "has_audio": bool(probed.get("has_audio"))})
         out_path = os.path.join(tmp, "film.mp4")
         info = await media_plane.to_thread(media_plane.assemble, shots, tracks, fps=fps,
                                            resolution=resolution, out_path=out_path,
                                            overlays=layers)
-        data = pathlib.Path(out_path).read_bytes()
-        await _media_job_land(job, data)
+        await _media_job_land(job, path=out_path)
         print(f"[media] {sid}: exported {len(shots)} shots"
               f"{f' + {len(layers)} layers' if layers else ''}, {info['seconds']}s", flush=True)
     except Exception as e:  # noqa: BLE001
@@ -21234,6 +21511,171 @@ async def media_mcp(request: Request):
             f"called it. Try it once more; if it fails the same way, tell the person rather than "
             f"working around it.", True))
     return _jsonrpc_result(rid, out)
+
+
+# ── the agent's own files ─────────────────────────────────────────────────────────────────────
+# The tools above answer with ids. An agent that edits what it made (a base that cuts its own film
+# out of the clips, composes one still out of several) needs the bytes those ids name, and a way to
+# name a picture it already has as the input to a render. Two routes beside the MCP endpoint, on
+# the SAME credential and nothing else: an organization member's key is not accepted here, and the
+# session, the harness and the organization are all read out of the credential. Neither route has
+# a session in its address, so there is no id an agent could change to reach another session's
+# files; a media id that is not in this session's store is a 404 whoever it belongs to.
+_MEDIA_ID_RE = re.compile(r"med_[0-9a-f]{16}")
+_MEDIA_AGENT_UPLOAD_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_AGENT_UPLOAD_MAX = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
+_MEDIA_AGENT_UPLOAD_MAX_PIXELS = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_PIXELS", str(8192 * 8192)))
+_MEDIA_AGENT_UPLOADS_PER_SESSION = int(os.environ.get("HR_MEDIA_AGENT_UPLOADS_PER_SESSION", "100"))
+_MEDIA_AGENT_PER_MINUTE = {"fetch": int(os.environ.get("HR_MEDIA_AGENT_FETCH_PER_MIN", "240")),
+                           "upload": int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_PER_MIN", "30"))}
+_media_agent_hits: dict[tuple[str, str], collections.deque] = {}
+_media_upload_locks: dict[str, asyncio.Lock] = {}
+
+
+def _media_agent_wait(sid: str, what: str, now: float | None = None) -> int:
+    """0 when this session may make one more `what` request this minute, else the seconds to wait.
+
+    Counted per session and per route, in this process. A request that is refused is not counted,
+    so a caller that keeps asking is not kept out for longer than the minute it filled.
+    """
+    now = time.time() if now is None else now
+    hits = _media_agent_hits.setdefault((sid, what), collections.deque())
+    while hits and hits[0] <= now - 60:
+        hits.popleft()
+    if len(hits) >= _MEDIA_AGENT_PER_MINUTE[what]:
+        return max(1, int(hits[0] + 60 - now) + 1)
+    hits.append(now)
+    if len(_media_agent_hits) > 8000:           # bounded; a window with nothing in it is free to drop
+        for k in [k for k, v in list(_media_agent_hits.items()) if not v or v[-1] <= now - 60][:4000]:
+            _media_agent_hits.pop(k, None)
+    return 0
+
+
+def _media_upload_lock(sid: str) -> asyncio.Lock:
+    lk = _media_upload_locks.get(sid)
+    if lk is None:
+        lk = _media_upload_locks[sid] = asyncio.Lock()
+    if len(_media_upload_locks) > 4000:
+        for k in [k for k, v in list(_media_upload_locks.items()) if not v.locked()][:2000]:
+            _media_upload_locks.pop(k, None)
+    return lk
+
+
+async def _media_agent(request: Request, what: str) -> tuple[str, str, str, dict]:
+    """(harness, session, organization, session vertex) for a request to the agent's file routes.
+
+    Everything is read from the credential and then checked against what is stored, in the order
+    the MCP endpoint checks it: the credential, the agent (a token outlives the agent it was
+    minted for), the media tools still connected to it and switched on, and then the session,
+    which must exist, belong to that agent and to its organization. A credential minted for no
+    session has no files.
+    """
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims:
+        raise uhp_error(401, "invalid_credential", "invalid or expired turn credential")
+    hid, sid, key = claims
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        raise none
+    org = str(v.get("org") or "")
+    try:
+        await _hosted_resolve(_MEDIA_SERVER, hid, org, _mcp_list(v), key=key, check_enabled=True)
+    except HTTPException:
+        raise none from None
+    sv = await _vertex_get(sid) if sid else None
+    if (not sv or str(sv.get("status") or "") == "deleted" or str(sv.get("harness_id") or "") != hid
+            or str(sv.get("tenant") or "") != org):
+        raise none
+    wait = _media_agent_wait(sid, what)
+    if wait:
+        slow = uhp_error(429, "rate_limited",
+                         f"Too many requests for this session. Try again in {wait} s.")
+        slow.headers = {"retry-after": str(wait)}
+        raise slow
+    return hid, sid, org, sv
+
+
+@app.get("/v1/mcp/media/files/{med}", include_in_schema=False)
+async def media_agent_file(med: str, request: Request) -> Response:
+    """The bytes behind one media id of the credential's own session."""
+    _hid, sid, _org, _sv = await _media_agent(request, "fetch")
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    if not _MEDIA_ID_RE.fullmatch(med):
+        raise none
+    meta = await _media_meta(sid, med)
+    data = (await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "bin")), kb=BLOB_KB)
+            if meta else None)
+    if data is None:
+        raise none
+    return Response(content=data, media_type=str(meta.get("mime") or "application/octet-stream"),
+                    headers={"cache-control": "private, no-store", "x-content-type-options": "nosniff",
+                             "x-media-kind": str(meta.get("kind") or "")})
+
+
+@app.post("/v1/mcp/media/files", include_in_schema=False)
+async def media_agent_upload(request: Request) -> dict:
+    """Keep one picture the agent already has as media of the credential's own session, so a
+    render can name it as an input. The body is the file.
+
+    A PICTURE AND NOTHING ELSE: a clip or a sound is made here and never brought here, and every
+    kind this accepted would be one more parser reading bytes an agent chose. What it is comes
+    from the bytes, never from a header, and where this deployment can measure a picture (ffmpeg
+    is installed) one with no readable size, or a frame larger than a render would ever take, is
+    refused. One file has a size limit and a session has a limit on how many, both held BEFORE the
+    store is written; the size is read as it arrives, so a body larger than it says is refused at
+    the limit and not after it has all been taken in. What is kept counts toward the
+    organization's storage.
+    """
+    _hid, sid, _org, _sv = await _media_agent(request, "upload")
+    limit = _MEDIA_AGENT_UPLOAD_MAX
+    too_large = uhp_error(413, "file_too_large", f"A picture may be at most {limit} bytes.", None,
+                          {"max_bytes": limit})
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > limit:
+        raise too_large
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise too_large
+    data = bytes(buf)
+    if not data:
+        raise uhp_error(400, "empty_upload", "There were no bytes in that upload.")
+    mime, _ext = media_plane.sniff(data)
+    if mime not in _MEDIA_AGENT_UPLOAD_TYPES:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.")
+    try:
+        seen = await media_plane.to_thread(media_plane.verify, "image", data)
+    except media_plane.MediaError:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.") from None
+    w, h = int(seen.get("width") or 0), int(seen.get("height") or 0)
+    if media_plane.have_ffmpeg() and (w <= 0 or h <= 0 or w * h > _MEDIA_AGENT_UPLOAD_MAX_PIXELS):
+        raise uhp_error(415, "not_a_picture",
+                        "That picture could not be measured, or its frame is larger than this keeps.")
+    async with _media_upload_lock(sid):
+        # Read again under the lock: two uploads at once must not both read the count below the limit.
+        sv = await _vertex_get(sid) or {}
+        count = int(float(sv.get("media_upload_count") or 0))
+        if count >= _MEDIA_AGENT_UPLOADS_PER_SESSION:
+            raise uhp_error(409, "upload_limit_reached",
+                            f"This session already holds {count} uploaded pictures, which is the "
+                            f"limit. Nothing was kept.", None,
+                            {"max_files": _MEDIA_AGENT_UPLOADS_PER_SESSION})
+        try:
+            rec = await _media_store(sid, "image", data, {
+                "model": "", "capability": "upload", "job_id": "", "prompt": ""})
+        except media_plane.MediaError as e:
+            raise uhp_error(400, "upload_refused", str(e)) from e
+        await _vg_upsert("HarnessSession", sid, {
+            "media_upload_count": str(count + 1),
+            "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
+            raise_on_fail=True)
+    return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
+            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"]}
 
 
 # ── the app's data plane ──────────────────────────────────────────────────────────────────────
@@ -24062,6 +24504,53 @@ _BASE_CATALOG: dict[str, dict] = {
         # allowlist" and nothing runs. The honest limit every base with a shell has: with File Edit
         # off, the shell can still write a file.
         "tool_enforcement": "hard",
+    },
+    "vimax": {
+        "label": "ViMax", "backend": "vimax", "status": "ready",
+        # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
+        # and workflow parts (runner/vimax_driver.py Instructions): this base reads no instruction file
+        # from the workspace.
+        "system_prompt": ("You make short films from an idea or a script. Ask what you need to "
+                          "know before you plan, keep the person's own words for the story, and say "
+                          "plainly what each step produced."),
+        # ViMax's own tool names (agent_runtime/tools.py and its three pipeline tools), the ids a
+        # disable carries. Its shell tool and its novel-planning tool are not listed: both are withheld
+        # on every turn (the novel tool's embedding model and reranker have no route here). The two
+        # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
+        # run_command is the driver's, and the Realtime base's (runner/realtime_shell.py through
+        # runner/vimax_skills.py): one command in the task's sandbox, off the network, with no
+        # credential, offered only where the turn has such a sandbox. ViMax's own run_shell has none
+        # of those bounds, which is why it stays withheld.
+        "tools": [("vimax_narrative_planning", "Plan a Story"),
+                  ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
+                  # write_file is the driver's (runner/vimax_tools.py): ViMax itself writes JSON only
+                  ("write_json", "Write JSON"), ("write_file", "File Write"),
+                  ("list_files", "List Files"), ("glob_files", "Glob"),
+                  ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),
+                  ("memory_write", "Memory Write"), ("todo_read", "Todo Read"), ("todo_write", "Todo Write"),
+                  ("sleep", "Wait"), ("run_command", "Shell")],
+        # Skills are taken as the Realtime base takes them, for a model that is handed no skill folder:
+        # their names and descriptions ride in the instructions and `load_skill` returns one's
+        # instructions (runner/realtime_skills.py). A skill that carries scripts runs them with
+        # run_command; where a turn has none, the driver does not offer it and names it on the turn
+        # (system/skills_unavailable).
+        # "hard": a tool that is off is taken out of ViMax's registry before the turn, so it is left out
+        # of the tool list the model is sent and a call to it by name is answered "Unknown tool" and
+        # runs nothing (pinned by runner/tests/test_vimax_driver.py).
+        "tool_enforcement": "hard",
+        # A turn can end on a question for the person: `ask_user` is added to ViMax's registry by the
+        # driver (runner/vimax_tools.py ask_spec), since the stdio server the claude base is given
+        # cannot be started here.
+        "input_requests": True,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. The runner applies the layer to the driver's environment,
+        # which a command inherits (runner/environments.py apply_env), and the instructions carry the
+        # environment's section. The layer adds no network and no credential.
+        # Its stills and clips are made by the media server this gateway hosts (runner/vimax_media.py),
+        # and without it a render is refused. So a harness made on this base has the media server
+        # attached when it is made (_base_media_attach): nowhere else attaches it to a harness that
+        # was not launched from a kit or built by New setup with the media plugin chosen.
+        "media": True,
     },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
@@ -27895,6 +28384,36 @@ async def create_harness_public(body: HarnessBody, request: Request) -> dict:
                                     ws=_plug_workspace(request, p) if p.get("org") else "")
 
 
+async def _base_media_attach(org: str, hid: str) -> bool:
+    """A harness on a base whose own work is made by the media server gets the media server, when it
+    is made. True when it was attached here.
+
+    The base says so in the catalog (`media`). ViMax is the one today: its pictures and clips are tool
+    calls its driver makes on this gateway's media server, and a ViMax harness without it can plan a
+    film and render none of it. The entry is the one a kit's launch and New setup write
+    (_hosted_media_attach, the same id), so a harness that already has it is left as it is, a
+    person can still switch it off, and it holds no secret.
+
+    WHEN IT IS MADE, AND NOT AFTER. An entry a person later takes out of the harness stays out: this
+    does not run on an update. And a failure here never fails the create: an instance with no
+    address an agent could reach it on (nothing in HARNESS_PUBLIC_BASE_URL, and not local) makes
+    the harness without the media server, and a render then says that none is connected.
+    """
+    v = await _vertex_get(hid)
+    base = str((v or {}).get("base") or "")
+    if not (_BASE_CATALOG.get(base) or {}).get("media"):
+        return False
+    if any(str(e.get("id") or "") == _SETUP_MEDIA_DECL["id"] for e in _mcp_list(v)):
+        return False
+    try:
+        await _hosted_media_attach(org, hid, v, dict(_SETUP_MEDIA_DECL))
+    except Exception as e:  # noqa: BLE001 — the harness is made either way; see above
+        code = (e.detail.get("code") if isinstance(getattr(e, "detail", None), dict) else "") or type(e).__name__
+        print(f"[media] {hid}: media tools not attached to a new {base} harness ({code})", flush=True)
+        return False
+    return True
+
+
 async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
                              idem_key: str = "", ws: str = "") -> dict:
     """The public create, for the caller `p`: every check it makes, then the record. `hid` is the id
@@ -27938,6 +28457,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
             await control_store.idem_release(org, idem_sha, hid)
         raise
     await _plugs_ensure_required(org, hid)
+    await _base_media_attach(org, hid)
     await _memory_provision_new(org, p, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
@@ -27957,8 +28477,9 @@ class SetupBuildBody(BaseModel):
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
-# command at a time and no file tools, where Auto builds an agent that edits files.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
+# command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
+# and has no shell and no file editor, for the same reason.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 

@@ -75,7 +75,7 @@ const EDITS = [
   'Make the code line monospace and slightly larger.', 'Add a small footer with today\'s date on the right.',
   'Put a thin blue bar across the top of the slide.', 'Change the title colour to dark green.',
   'Add a second line of code below the first: print("Bye, world!").', 'Center the whole content block vertically.',
-  'Make the subtitle italic.', 'Give the code box a soft shadow.', 'Change the footer text to "Slide 1 of 1".', 'Make the title larger.',
+  'Make the subtitle italic.', 'Give the code box a soft shadow.', 'Add a small "Slide 1 of 1" label at the bottom left.', 'Make the title larger.',
 ];
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const H = { 'content-type': 'application/json', 'x-harness-org': 'local', 'x-harness-member': 'local@localhost', 'x-harness-workspace': 'default', 'x-harness-workspace-default': '1' };

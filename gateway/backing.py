@@ -77,6 +77,14 @@ class BlobStore(Protocol):
         ...
     async def put(self, kb: str, file_id: str, data: bytes) -> bool: ...
     async def delete(self, kb: str, file_id: str) -> bool: ...
+    # Streamed, never held whole. A store without them (a test's stand-in) is read and written whole by app.py's
+    # _blob_to_file / _blob_put_file.
+    async def get_to_path(self, kb: str, file_id: str, path: str) -> int:
+        """The object written to the local file `path` as it streams in: its size, 0 when there is none."""
+        ...
+    async def put_file(self, kb: str, file_id: str, path: str) -> bool:
+        """The local file `path` stored as the object, read in chunks."""
+        ...
     async def list(self, kb: str, prefix: str, limit: int = 20, cursor: str | None = None) -> dict: ...
     async def probe(self) -> None: ...
 
@@ -317,6 +325,35 @@ class FileBlobStore:
                 tmp = p.with_suffix(p.suffix + ".tmp")
                 tmp.write_bytes(data)
                 tmp.replace(p)                      # atomic: a torn write never replaces a good blob
+                return True
+            except (OSError, ValueError):
+                return False
+        return await asyncio.to_thread(_do)
+
+    async def get_to_path(self, kb: str, file_id: str, path: str) -> int:
+        def _do():
+            try:
+                src = self._p(kb, file_id)
+                shutil.copyfile(src, path)          # the OS's own copy, chunked; never read whole here
+                return os.path.getsize(path)
+            except (OSError, ValueError):
+                return 0
+        return await asyncio.to_thread(_do)
+
+    async def put_file(self, kb: str, file_id: str, path: str) -> bool:
+        def _do():
+            try:
+                if not os.path.getsize(path):
+                    return False
+                p = self._p(kb, file_id)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_suffix(f"{p.suffix}.{uuid.uuid4().hex}.tmp")
+                try:
+                    shutil.copyfile(path, tmp)
+                    tmp.replace(p)                  # atomic, as put
+                except BaseException:
+                    tmp.unlink(missing_ok=True)     # a film's worth of disk, and a full disk is how a copy fails
+                    raise
                 return True
             except (OSError, ValueError):
                 return False

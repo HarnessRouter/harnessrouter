@@ -27,11 +27,14 @@ def test_opus_5_5_is_served_by_tokenrouter_now():
 
 
 def test_it_sits_beside_haiku_4_5_in_every_catalog_that_offers_haiku_4_5_but_aiders():
-    """aider failed the recycle scenario on it in two of three runs (2026-10-07), so it is left out there."""
+    """aider failed the recycle scenario on it in two of three runs (2026-10-07), so it is left out there.
+    vimax is the other way round: haiku-4.5 missed a recycle on two connections (0.46.0, 2026-12-15) and is
+    off its list while haiku-5.5, which passed everywhere, stays."""
     assert "claude-haiku-5.5" not in gw._MODEL_CATALOG["aider"]["models"] and "claude-haiku-4.5" in gw._MODEL_CATALOG["aider"]["models"]
+    assert "claude-haiku-5.5" in gw._MODEL_CATALOG["vimax"]["models"] and "claude-haiku-4.5" in gw._NOT_OFFERED["vimax"]
     for base, cat in gw._MODEL_CATALOG.items():
         models = cat["models"]
-        if base == "aider":
+        if base in ("aider", "vimax"):
             continue
         if "claude-haiku-4.5" in models:
             assert models.index("claude-haiku-5.5") == models.index("claude-haiku-4.5") - 1, base

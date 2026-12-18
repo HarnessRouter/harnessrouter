@@ -68,6 +68,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HARNESS_WORKSPACE=/data/workspaces \
     HR_DATA_DIR=/data
 
+# The day the system packages are from. An install line's text never changes, so the build cache kept one day's packages for
+# as long as the base image stood still, and a release shipped an ffmpeg and a LibreOffice that Debian had since replaced.
+# The release build passes its date: every RUN below sees it, so the lines run again once a day and builds of one day share
+# them. Empty in a build of your own, which takes what its own cache has (`--no-cache` for today's).
+ARG PACKAGES_AS_OF=
+
 # tmux is here for openhands and nothing else: openhands-tools declares `libtmux`, the python
 # client, and libtmux drives the real `tmux` binary — upstream's own image apt-installs it. Without
 # it the agent-server dies on import (`ModuleNotFoundError` / a tmux that is not there), which is a

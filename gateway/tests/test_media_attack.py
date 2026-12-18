@@ -1018,7 +1018,7 @@ def test_v38g_a_walk_that_billed_and_delivered_nothing_is_in_the_session_spend(c
     hostile.handle = no_task_id
     res = _call(client, _cred(hid, sid), "generate_video", {"prompt": "a cat", "seconds": 6})
     assert res.get("isError") is True, res
-    # MiniMax-Hailuo-2.3 is the one candidate this walk reaches with a MEASURED price ($0.28).
+    # kling-v3 is the one candidate this walk reaches with a MEASURED price (6 s x $0.112).
     assert asyncio.run(app._media_spend(sid)) >= 0.28, (
         "two renders billed inside one submit walk and the session reports none of it")
 
@@ -1459,16 +1459,16 @@ def test_v41d_both_ways_a_render_ends_agree_that_it_was_bought(client, kit, host
     hostile.poll_answer = httpx.Response(200, json={"code": "success", "data": answer})
     hid = _launch(client, kit)
     sid = _session(hid)
-    # MiniMax-Hailuo-2.3 is the first video candidate with a measured price ($0.28).
+    # kling-v3 is the first video candidate on the relay with a measured price (6 s x $0.112 = $0.672).
     app._media_quarantine["dreamina-seedance-2-5-hc"] = time.time() + 9999
     jid = _ok(_call(client, _cred(hid, sid), "generate_video",
                     {"prompt": "a cat", "seconds": 6}))["job_id"]
-    assert asyncio.run(app._media_job_get(jid))["model"] == "MiniMax-Hailuo-2.3"
+    assert asyncio.run(app._media_job_get(jid))["model"] == "kling-v3"
     _sweep(jid)
-    assert app._media_quarantine.get("MiniMax-Hailuo-2.3", 0) > time.time(), (
+    assert app._media_quarantine.get("kling-v3", 0) > time.time(), (
         f"[{exit_}] a render that was paid for and delivered nothing is still first in the chain")
-    assert asyncio.run(app._media_spend(sid)) >= 0.28, (
-        f"[{exit_}] $0.28 of render was bought and the session reports "
+    assert asyncio.run(app._media_spend(sid)) >= 0.672, (
+        f"[{exit_}] $0.672 of render was bought and the session reports "
         f"${asyncio.run(app._media_spend(sid)):.2f}")
 
 

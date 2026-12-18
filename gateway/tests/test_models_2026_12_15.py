@@ -31,7 +31,10 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
              "google", "typesafe", "qoder")
 SIB_BASES = 27   # every cross-vendor base but vibe, where v4.1-flash is off for its own answer
 BASES = 28       # those and vibe
-NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "roder", "systemone"}
+NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "roder", "systemone", "vimax"}
+# ViMax offers only what its own columns measured (only-reliable, 2026-10-12): it has v4.1-flash, and this one waits for
+# a ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")
+UNMEASURED = {"vimax"}
 WIRE_BASES = ("hermes", "pi", "opencode", "kimi")
 
 # The release-day list price as DeepSeek's own pricing page gave it, per 1M tokens. There is no price table in this
@@ -94,9 +97,10 @@ def test_the_plain_v4_1_flash_row_stays_as_it_was():
 
 
 def test_it_is_offered_where_v4_1_flash_is_just_before_it_and_on_vibe():
-    assert _bases(NEW) == _bases(SIB) | {"vibe"} and len(_bases(SIB)) == SIB_BASES and len(_bases(NEW)) == BASES
+    assert _bases(NEW) == (_bases(SIB) - UNMEASURED) | {"vibe"} and len(_bases(SIB) - UNMEASURED) == SIB_BASES
+    assert len(_bases(NEW)) == BASES and UNMEASURED <= _bases(SIB)
     assert set(gw._MODEL_CATALOG) - _bases(NEW) == NOT_ON
-    for b in _bases(SIB):
+    for b in _bases(SIB) - UNMEASURED:
         ms = gw._MODEL_CATALOG[b]["models"]
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(SIB), b
     vibe = gw._MODEL_CATALOG["vibe"]["models"]
@@ -119,7 +123,7 @@ def test_it_leads_the_deepseek_family_in_the_order():
 
 def test_the_console_lists_it_where_it_lists_the_sibling_and_on_vibe():
     ts = HARNESS_TS.read_text()
-    assert ts.count(f"'{NEW}', '{SIB}'") == ts.count(f"'{SIB}'") == SIB_BASES
+    assert ts.count(f"'{NEW}', '{SIB}'") == SIB_BASES and ts.count(f"'{SIB}'") == SIB_BASES + len(UNMEASURED)
     assert ts.count(f"'{NEW}'") == BASES
     vibe = ts[ts.index("id: 'vibe'"):]
     vibe = vibe[:vibe.index("systemPrompt")]

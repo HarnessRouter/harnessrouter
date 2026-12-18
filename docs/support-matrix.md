@@ -202,6 +202,18 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | vibe | claude-sonnet-4.6 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
 | vibe | claude-sonnet-5 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
 | vibe | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-fable-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-1 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-2 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-haiku-4.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-haiku-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.7 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.8 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-opus-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-opus-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | no prompt cache reads (finding below) |
 | zcode | claude-fable-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
 | zcode | claude-fable-5-1 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
 | zcode | claude-fable-5-2 | pass | pass | pass (claude-fable-5-1) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
@@ -215,7 +227,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | zcode | claude-sonnet-5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
 | zcode | claude-sonnet-5.5 | pass | pass | pass (claude-fable-5-2) | pass | pass | Anthropic | 0.44.0-rc.10, 2026-12-08, on an instance holding only the Anthropic connection. ; cache 100% of input |
 
-132 pairs, 649 of 650 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
+144 pairs, 709 of 710 scenario runs passed; 2 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -271,6 +283,18 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - vibe x claude-sonnet-4.6: no prompt cache reads over 66703 input tokens (every call paid full price)
 - vibe x claude-sonnet-5: no prompt cache reads over 82898 input tokens (every call paid full price)
 - vibe x claude-sonnet-5.5: no prompt cache reads over 82610 input tokens (every call paid full price)
+- vimax x claude-fable-5: no prompt cache reads over 45826 input tokens (every call paid full price)
+- vimax x claude-fable-5-1: no prompt cache reads over 53770 input tokens (every call paid full price)
+- vimax x claude-fable-5-2: no prompt cache reads over 54036 input tokens (every call paid full price)
+- vimax x claude-haiku-4.5: no prompt cache reads over 37384 input tokens (every call paid full price)
+- vimax x claude-haiku-5.5: no prompt cache reads over 53794 input tokens (every call paid full price)
+- vimax x claude-opus-4.7: no prompt cache reads over 47906 input tokens (every call paid full price)
+- vimax x claude-opus-4.8: no prompt cache reads over 45866 input tokens (every call paid full price)
+- vimax x claude-opus-5: no prompt cache reads over 53710 input tokens (every call paid full price)
+- vimax x claude-opus-5.5: no prompt cache reads over 53770 input tokens (every call paid full price)
+- vimax x claude-sonnet-4.6: no prompt cache reads over 37393 input tokens (every call paid full price)
+- vimax x claude-sonnet-5: no prompt cache reads over 46186 input tokens (every call paid full price)
+- vimax x claude-sonnet-5.5: no prompt cache reads over 53818 input tokens (every call paid full price)
 
 Not run in this column, 132 pairs the provider serves that the harness did not run, with the reason:
 
@@ -559,6 +583,15 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 | vibe | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 33% of input |
 | vibe | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 17% of input |
 | vibe | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Azure OpenAI E2 | cache 29% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 40% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 56% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 54% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 48% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Azure OpenAI E2 | cache 51% of input |
 | zcode | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 49% of input |
 | zcode | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 65% of input |
 | zcode | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 65% of input |
@@ -569,7 +602,7 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 | zcode | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | Azure OpenAI E2 | cache 66% of input |
 | zcode | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | Azure OpenAI E2 | cache 66% of input |
 
-157 pairs, 746 of 750 scenario runs passed; 7 pairs served by another connection or as another model are findings, not counted.
+166 pairs, 791 of 795 scenario runs passed; 7 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -581,7 +614,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 - qwen x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 
-Not run in this column, 128 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 134 pairs the provider serves that the harness did not run, with the reason:
 
 - aider x gpt-5.2: not run, not run in this column
 - aider x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -705,6 +738,12 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - vibe x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vibe x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - vibe x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -3160,8 +3199,7 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 | fx | gemini-4-carbon | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 25% of input |
 | fx | gemini-4-hydrogen | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 30% of input |
 | fx | gemini-4-neon | pass | pass | pass (gemini-4-hydrogen) | pass | pass | Google AI Studio | cache 34% of input |
-| hermes | gemini-3.6-flash | n/a | n/a | n/a | n/a | n/a | ? | re-run on the sponsored Tier 3 key and 0.13.14 (the relays drop the field Google refuses); first try on the Free-tier ke ; retested once; first try: first Your openai-api key was refused: API call failed after 3 retries: HTTP 429: [{
-  |
+| hermes | gemini-3.6-flash | n/a | n/a | n/a | n/a | n/a | ? | re-run on the sponsored Tier 3 key and 0.13.14 (the relays drop the field Google refuses); first try on the Free-tier ke ; retested once; first try: first Your openai-api key was refused: API call failed after 3 retries: HTTP 429: [{   |
 | jiuwenswarm | gemini-3-flash-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 48% of input |
 | jiuwenswarm | gemini-3.1-flash-lite | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 70% of input |
 | jiuwenswarm | gemini-3.1-pro-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 29% of input |
@@ -3182,6 +3220,14 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 | vibe | gemini-3.6-flash | pass | pass | pass (gemini-4-argon) | pass | pass | Google AI Studio | cache 6% of input |
 | vibe | gemini-3.8-flash | pass | pass | pass (gemini-4-argon) | pass | pass | Google AI Studio | cache 0% of input |
 | vibe | gemini-4-argon | pass | pass | pass (gemini-3.8-flash) | pass | pass | Google AI Studio | cache 6% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 27% of input |
+| vimax | gemini-3.1-flash-lite | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 27% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 20% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 30% of input |
+| vimax | gemini-4-carbon | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 10% of input |
+| vimax | gemini-4-hydrogen | pass | pass | pass (gemini-4-neon) | FAIL | n/a | Google AI Studio | artifact: Google AI Studio 503 UNAVAILABLE, 'This model is currently experiencing high demand', on each of 3 tries (08:13, 08:23, 08:43 UTC) ; Google's capacity, not the base: 5 of 5 through Vercel, OpenRouter and the HarnessRouter API (notes) |
+| vimax | gemini-4-neon | pass | pass | pass (gemini-4-hydrogen) | pass | pass | Google AI Studio | cache 30% of input |
 | zcode | gemini-3-flash-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 40% of input |
 | zcode | gemini-3.1-flash-lite | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 47% of input |
 | zcode | gemini-3.1-pro-preview | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 0% of input |
@@ -3192,9 +3238,9 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 | zcode | gemini-4-hydrogen | pass | pass | pass (gemini-4-neon) | pass | pass | Google AI Studio | cache 45% of input |
 | zcode | gemini-4-neon | pass | pass | pass (gemini-4-hydrogen) | pass | pass | Google AI Studio | cache 46% of input |
 
-55 pairs, 256 of 258 scenario runs passed.
+63 pairs, 294 of 297 scenario runs passed.
 
-Not run in this column, 60 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 62 pairs the provider serves that the harness did not run, with the reason:
 
 - docker-agent x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x gemini-4-carbon: not run, not run in this column
@@ -3255,6 +3301,8 @@ Not run in this column, 60 pairs the provider serves that the harness did not ru
 - vibe x gemini-4-carbon: not run, not run in this column
 - vibe x gemini-4-hydrogen: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: goose-anthropic
@@ -3643,9 +3691,7 @@ Not run in this column, 21 pairs the provider serves that the harness did not ru
 | goose | nemotron-3-ultra | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as nvidia/nemotron-3-ultra-550b-a55b (the provider's alias of the same model) |
 | goose | nemotron-3.5-lightning | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as nvidia/nemotron-3.5-lightning (the provider's alias of the same model) |
 | goose | qwen3.7-flash | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.7-flash (the provider's alias of the same model) |
-| goose | qwen3.7-max | pass | pass | pass (gpt-5.4) | FAIL | pass | Vercel AI Gateway | served as alibaba/qwen3.7-max (the provider's alias of the same model) ; artifact: The turn failed: Ran into this error: Server error: Upstream stream ended before terminal chunk.
-
-Please retry if you think this is a transi |
+| goose | qwen3.7-max | pass | pass | pass (gpt-5.4) | FAIL | pass | Vercel AI Gateway | served as alibaba/qwen3.7-max (the provider's alias of the same model) ; artifact: The turn failed: Ran into this error: Server error: Upstream stream ended before terminal chunk.  Please retry if you think this is a transi |
 | goose | qwen3.7-plus | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.7-plus (the provider's alias of the same model) |
 | goose | qwen3.8-27b | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.8-27b (the provider's alias of the same model) |
 | goose | qwen3.8-flash | pass | pass | pass (gpt-5.4) | pass | pass | Vercel AI Gateway | served as alibaba/qwen3.8-flash (the provider's alias of the same model) |
@@ -4101,6 +4147,70 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | vibe | qwen3.8-flash | pass | pass | pass (gpt-6-sol) | pass | pass | HarnessRouter API  test 1 | cache 52% of input |
 | vibe | qwen3.8-max | pass | pass | pass (gpt-6-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
 | vibe | step-3.7-flash | pass | pass | pass (gpt-6-sol) | pass | pass | HarnessRouter API  test 1 | cache 49% of input |
+| vimax | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) ; the first try's miss was the model's answer; kept in the catalog (notes) ; retested once; first try: recycle answered without M1-claude-haiku-4.5: HELLO |
+| vimax | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
+| vimax | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 0% of input |
+| vimax | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 17% of input |
+| vimax | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 59% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 28% of input |
+| vimax | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 28% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 0% of input |
+| vimax | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 21% of input |
+| vimax | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 39% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 31% of input |
+| vimax | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 39% of input |
+| vimax | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 39% of input |
+| vimax | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 18% of input |
+| vimax | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 68% of input |
+| vimax | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 17% of input |
+| vimax | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 65% of input |
+| vimax | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 54% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 62% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 63% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 45% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 49% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | gpt-6.2-sol | pass | pass | pass (gpt-6-sol) | pass | pass | HarnessRouter API  test 1 | re-run after fix 1 (notes): the first try, on rc.1, switched to gpt-6.1-sol, which this connection refuses for ViMax ; retested once; first try: switch The turn failed: Agent LLM request failed: Error code: 400 - {'error': {'message; recycle recycle refused: HTTP 0 the previous turn was still running after 300 s ; cache 51% of input |
+| vimax | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 12% of input |
+| vimax | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 35% of input |
+| vimax | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 37% of input |
+| vimax | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 58% of input |
+| vimax | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 35% of input |
+| vimax | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 63% of input |
+| vimax | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 34% of input |
+| vimax | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 51% of input |
+| vimax | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 65% of input |
+| vimax | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 0% of input |
+| vimax | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 20% of input |
+| vimax | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 56% of input |
+| vimax | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 49% of input |
+| vimax | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 60% of input |
+| vimax | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 36% of input |
+| vimax | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 52% of input |
+| vimax | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 63% of input |
+| vimax | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 64% of input |
+| vimax | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 65% of input |
+| vimax | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 76% of input |
+| vimax | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 61% of input |
+| vimax | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 52% of input |
+| vimax | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 75% of input |
 | zcode | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | no prompt cache reads (finding below) |
@@ -4160,7 +4270,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 | zcode | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 67% of input |
 | zcode | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | HarnessRouter API  test 1 | cache 65% of input |
 
-388 pairs, 1934 of 1940 scenario runs passed.
+452 pairs, 2254 of 2260 scenario runs passed.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -4230,6 +4340,18 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - vibe x claude-sonnet-4.6: no prompt cache reads over 61386 input tokens (every call paid full price)
 - vibe x claude-sonnet-5: no prompt cache reads over 77462 input tokens (every call paid full price)
 - vibe x claude-sonnet-5.5: no prompt cache reads over 77545 input tokens (every call paid full price)
+- vimax x claude-fable-5: no prompt cache reads over 42370 input tokens (every call paid full price)
+- vimax x claude-fable-5-1: no prompt cache reads over 50314 input tokens (every call paid full price)
+- vimax x claude-fable-5-2: no prompt cache reads over 50314 input tokens (every call paid full price)
+- vimax x claude-haiku-4.5: no prompt cache reads over 33916 input tokens (every call paid full price)
+- vimax x claude-haiku-5.5: no prompt cache reads over 50334 input tokens (every call paid full price)
+- vimax x claude-opus-4.7: no prompt cache reads over 44452 input tokens (every call paid full price)
+- vimax x claude-opus-4.8: no prompt cache reads over 42410 input tokens (every call paid full price)
+- vimax x claude-opus-5: no prompt cache reads over 42350 input tokens (every call paid full price)
+- vimax x claude-opus-5.5: no prompt cache reads over 50314 input tokens (every call paid full price)
+- vimax x claude-sonnet-4.6: no prompt cache reads over 33921 input tokens (every call paid full price)
+- vimax x claude-sonnet-5: no prompt cache reads over 42722 input tokens (every call paid full price)
+- vimax x claude-sonnet-5.5: no prompt cache reads over 50354 input tokens (every call paid full price)
 - zcode x claude-fable-5: no prompt cache reads over 56590 input tokens (every call paid full price)
 - zcode x claude-fable-5-1: no prompt cache reads over 56294 input tokens (every call paid full price)
 - zcode x claude-fable-5-2: no prompt cache reads over 56348 input tokens (every call paid full price)
@@ -4243,7 +4365,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 57126 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56707 input tokens (every call paid full price)
 
-Not run in this column, 117 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 128 pairs the provider serves that the harness did not run, with the reason:
 
 - dcode x claude-fable-5-2: not run, not run in this column
 - dcode x gemini-3-flash-preview: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -4348,6 +4470,17 @@ Not run in this column, 117 pairs the provider serves that the harness did not r
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x seed-2.0-lite: not run, not run in this column
 - vibe x seed-2.0-mini: not run, not run in this column
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x grok-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gemini-4-neon: not run, not run in this column
 - zcode x glm-5.3-flashx: not run, not run in this column
 - zcode x glm-5.4: not run, not run in this column
@@ -4867,8 +5000,7 @@ Not run in this column, 19 pairs the provider serves that the harness did not ru
 | omp | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k2.7-code (the provider's alias of the same model) |
 | omp | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as moonshotai/kimi-k3 (the provider's alias of the same model) |
 | omp | llama-3.3-70b | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-3.3-70b (the provider's alias of the same model) ; first: The turn failed: 400 undefined: The maximum tokens you requested exceeds the model limit of 8192. Try again with a maximum tokens value that |
-| omp | llama-4-maverick | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-4-maverick (the provider's alias of the same model) ; first: The turn failed: 405 Tool calling is not supported for model: meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8
-Tool calling is not supporte |
+| omp | llama-4-maverick | FAIL | n/a | n/a | n/a | n/a | Vercel AI Gateway | served as meta/llama-4-maverick (the provider's alias of the same model) ; first: The turn failed: 405 Tool calling is not supported for model: meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8 Tool calling is not supporte |
 | omp | llama-4-scout | pass | pass | pass (gpt-6-astra) | FAIL | FAIL | Vercel AI Gateway | served as meta/llama-4-scout (the provider's alias of the same model) ; artifact: no file card (files: none); Create a file named hello-omp.txt containing exactly the word HELLO, then reply DONE. OH MY PI WRITE { "path": " ; recycle: answered without M1-llama-4-scout: What exact word did I ask you to reply with in my very first message of this task? Reply with just that w |
 | omp | mistral-medium-3.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | Vercel AI Gateway | served as mistral/mistral-medium-3.5 (the provider's alias of the same model) |
 | omp | muse-glimmer-30b | pass | pass | pass (gpt-6-astra) | pass | pass | Vercel AI Gateway | served as meta/muse-glimmer-30b (the provider's alias of the same model) |
@@ -5096,6 +5228,15 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 | vibe | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 17% of input |
 | vibe | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 17% of input |
 | vibe | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | OpenAI | cache 29% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 54% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 55% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 65% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 42% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | OpenAI | cache 51% of input |
 | zcode | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 63% of input |
 | zcode | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 71% of input |
 | zcode | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 66% of input |
@@ -5106,7 +5247,7 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 | zcode | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | OpenAI | cache 71% of input |
 | zcode | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | OpenAI | cache 66% of input |
 
-166 pairs, 791 of 798 scenario runs passed; 6 pairs served by another connection or as another model are findings, not counted.
+175 pairs, 836 of 843 scenario runs passed; 6 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -5117,7 +5258,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 - qwen x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 
-Not run in this column, 170 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 177 pairs the provider serves that the harness did not run, with the reason:
 
 - aider x gpt-5.2: not run, not run in this column
 - aider x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -5282,6 +5423,13 @@ Not run in this column, 170 pairs the provider serves that the harness did not r
 - vibe x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vibe x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - vibe x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -5580,9 +5728,7 @@ Not run in this column, 170 pairs the provider serves that the harness did not r
 | fx | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 66% of input |
 | fx | muse-ember-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 72% of input |
 | fx | muse-glimmer-30b | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 50% of input |
-| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | retested once; first try: first answered without M1-muse-spark-1.1: M1-claude-spark-1.1
-
-_Note: [context] skill  ; cache 67% of input |
+| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | retested once; first try: first answered without M1-muse-spark-1.1: M1-claude-spark-1.1  _Note: [context] skill  ; cache 67% of input |
 | fx | muse-spark-1.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 67% of input |
 | fx | muse-spark-1.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 67% of input |
 | fx | muse-wonder-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 68% of input |
@@ -5644,9 +5790,7 @@ _Note: [context] skill  ; cache 67% of input |
 | hermes | kimi-k2.7-code | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
 | hermes | kimi-k3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
 | hermes | ling-3.0-flash | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
-| hermes | llama-3.3-70b | pass | pass | FAIL (gpt-6-astra) | pass | pass | OpenRouter | switch: The turn failed: ↻ Resumed session 20260913_060549_70cbeb (2 user messages, 4 total messages)
-
-session_id: 20260913_060549_70cbeb |
+| hermes | llama-3.3-70b | pass | pass | FAIL (gpt-6-astra) | pass | pass | OpenRouter | switch: The turn failed: ↻ Resumed session 20260913_060549_70cbeb (2 user messages, 4 total messages)  session_id: 20260913_060549_70cbeb |
 | hermes | llama-4-maverick | pass | pass | pass (gpt-6-astra) | pass | pass | OpenRouter |  |
 | hermes | minimax-m3 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
 | hermes | mistral-medium-3.5 | pass | pass | pass (gpt-5.6-sol) | pass | pass | OpenRouter |  |
@@ -5977,6 +6121,72 @@ session_id: 20260913_060549_70cbeb |
 | vibe | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | cache 53% of input |
 | vibe | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
 | vibe | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | cache 65% of input |
+| vimax | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | FAIL | OpenRouter | recycle: answered without M1-claude-fable-5-1: The file `hello-vimax.txt` now actually exists with the content `HELLO`. Apologies for the earlier fal ; recycle answered about the artifact turn, the model's answer (notes); not retested ; cache 61% of input |
+| vimax | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 61% of input |
+| vimax | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 53% of input |
+| vimax | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 61% of input |
+| vimax | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 61% of input |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 53% of input |
+| vimax | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 61% of input |
+| vimax | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 0% of input |
+| vimax | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 40% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 31% of input |
+| vimax | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 40% of input |
+| vimax | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 20% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 20% of input |
+| vimax | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 11% of input |
+| vimax | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 31% of input |
+| vimax | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 31% of input |
+| vimax | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 34% of input |
+| vimax | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 49% of input |
+| vimax | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 50% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 49% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 58% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 53% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 26% of input |
+| vimax | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 66% of input |
+| vimax | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 51% of input |
+| vimax | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 59% of input |
+| vimax | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 48% of input |
+| vimax | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 65% of input |
+| vimax | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 49% of input |
+| vimax | kimi-k3.1-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 45% of input |
+| vimax | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 34% of input |
+| vimax | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 58% of input |
+| vimax | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 64% of input |
+| vimax | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 0% of input |
+| vimax | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 56% of input |
+| vimax | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 56% of input |
+| vimax | qwen3.8-2.4t-a95b | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 49% of input |
+| vimax | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
+| vimax | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 39% of input |
+| vimax | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 54% of input |
+| vimax | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 63% of input |
+| vimax | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 15% of input |
+| vimax | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 45% of input |
+| vimax | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 47% of input |
+| vimax | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 55% of input |
+| vimax | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 45% of input |
 | zcode | claude-fable-5 | FAIL | n/a | n/a | n/a | n/a | OpenRouter | first: The turn failed: the provider declined the request (finish_reason content_filter) |
 | zcode | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | no prompt cache reads (finding below) |
@@ -6058,7 +6268,7 @@ session_id: 20260913_060549_70cbeb |
 | zcode | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 52% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | OpenRouter | cache 24% of input |
 
-759 pairs, 3726 of 3736 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
+825 pairs, 4055 of 4066 scenario runs passed; 11 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -6109,7 +6319,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 56812 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56484 input tokens (every call paid full price)
 
-Not run in this column, 1959 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 1986 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7963,6 +8173,33 @@ Not run in this column, 1959 pairs the provider serves that the harness did not 
 - vibe x seed-2.0-mini: not run, not run in this column
 - vibe x seed-2.1-turbo: not run, not run in this column
 - vibe x step-5: not run, not run in this column
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x grok-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-wonder-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -8437,6 +8674,52 @@ Not run in this column, 1959 pairs the provider serves that the harness did not 
 | vibe | qwen3.8-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 47% of input |
 | vibe | qwen3.8-max | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 57% of input |
 | vibe | step-3.7-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 32% of input |
+| vimax | claude-fable-5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-fable-5-1 | pass | pass | pass (gpt-6-sol) | pass | FAIL | My TokenRouter | no prompt cache reads (finding below) ; recycle: answered without M1-claude-fable-5-1: The file `hello-vimax.txt` containing `HELLO` has now actually been created. Apologies for the earlier ; recycle answered about the artifact turn, the model's answer (notes); retest stopped by the key's credit |
+| vimax | claude-fable-5-2 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-haiku-4.5 | pass | pass | pass (gpt-6-sol) | pass | FAIL | My TokenRouter | recycle: answered without M1-claude-haiku-4.5: HELLO ; recycle answered the artifact turn's HELLO, the model's answer (notes); retest stopped by the key's credit ; cache 53% of input |
+| vimax | claude-opus-4.7 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-opus-4.8 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-opus-5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-opus-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
+| vimax | deepseek-v4-pro | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 57% of input |
+| vimax | deepseek-v4.1-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 74% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | gemini-3.5-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 14% of input |
+| vimax | gemini-3.7-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 48% of input |
+| vimax | gemini-4-neon | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | glm-5.3 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 64% of input |
+| vimax | glm-5.3-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 31% of input |
+| vimax | glm-5.3-flashx | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 49% of input |
+| vimax | glm-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 50% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 42% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 57% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 49% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 44% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6-luna) | pass | pass | My TokenRouter | cache 51% of input |
+| vimax | grok-4.20 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 42% of input |
+| vimax | grok-4.3 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 35% of input |
+| vimax | grok-4.5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 57% of input |
+| vimax | grok-4.7 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 45% of input |
+| vimax | kimi-k2.7-code | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 78% of input |
+| vimax | mimo-v2.6-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 66% of input |
+| vimax | mistral-medium-3.5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 57% of input |
+| vimax | nemotron-3-super | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 0% of input |
+| vimax | nemotron-3.5-lightning | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 43% of input |
+| vimax | qwen3.7-max | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 56% of input |
+| vimax | qwen3.7-plus | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 49% of input |
+| vimax | qwen3.8-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 32% of input |
+| vimax | step-3.7-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 70% of input |
 | zcode | claude-fable-5 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-1 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-2 | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | no prompt cache reads (finding below) |
@@ -8490,7 +8773,7 @@ Not run in this column, 1959 pairs the provider serves that the harness did not 
 | zcode | seed-2.0-mini | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 50% of input |
 | zcode | step-3.7-flash | pass | pass | pass (gpt-6-sol) | pass | pass | My TokenRouter | cache 65% of input |
 
-414 pairs, 1949 of 1951 scenario runs passed; 23 pairs served by another connection or as another model are findings, not counted.
+460 pairs, 2177 of 2181 scenario runs passed; 23 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -8564,6 +8847,16 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - vibe x claude-sonnet-4.6: no prompt cache reads over 61300 input tokens (every call paid full price)
 - vibe x claude-sonnet-5: no prompt cache reads over 77995 input tokens (every call paid full price)
 - vibe x claude-sonnet-5.5: no prompt cache reads over 77418 input tokens (every call paid full price)
+- vimax x claude-fable-5: no prompt cache reads over 42591 input tokens (every call paid full price)
+- vimax x claude-fable-5-1: no prompt cache reads over 50459 input tokens (every call paid full price)
+- vimax x claude-fable-5-2: no prompt cache reads over 50705 input tokens (every call paid full price)
+- vimax x claude-opus-4.7: no prompt cache reads over 44711 input tokens (every call paid full price)
+- vimax x claude-opus-4.8: no prompt cache reads over 42671 input tokens (every call paid full price)
+- vimax x claude-opus-5: no prompt cache reads over 42571 input tokens (every call paid full price)
+- vimax x claude-opus-5.5: no prompt cache reads over 50385 input tokens (every call paid full price)
+- vimax x claude-sonnet-4.6: no prompt cache reads over 39421 input tokens (every call paid full price)
+- vimax x claude-sonnet-5: no prompt cache reads over 42951 input tokens (every call paid full price)
+- vimax x claude-sonnet-5.5: no prompt cache reads over 50621 input tokens (every call paid full price)
 - zcode x claude-fable-5: no prompt cache reads over 56240 input tokens (every call paid full price)
 - zcode x claude-fable-5-1: no prompt cache reads over 56418 input tokens (every call paid full price)
 - zcode x claude-fable-5-2: no prompt cache reads over 56406 input tokens (every call paid full price)
@@ -8577,7 +8870,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56616 input tokens (every call paid full price)
 - zcode x qwen3.8-max: served as qwen3.8-max-vl (the CLI reports the model it ran)
 
-Not run in this column, 817 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 829 pairs the provider serves that the harness did not run, with the reason:
 
 - aider x claude-fable-5: not run, not run in this column
 - aider x claude-fable-5-1: not run, not run in this column
@@ -9389,6 +9682,18 @@ Not run in this column, 817 pairs the provider serves that the harness did not r
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x seed-2.0-lite: not run, not run in this column
 - vibe x seed-2.0-mini: not run, not run in this column
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x grok-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mimo-v2.6-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -9677,9 +9982,7 @@ Not run in this column, 817 pairs the provider serves that the harness did not r
 | fx | muse-ember-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 0% of input |
 | fx | muse-ember-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 49% of input |
 | fx | muse-glimmer-30b | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 77% of input |
-| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | retested once; first try: first answered without M1-muse-spark-1.1: M1-claude-sonnet-4.1
-
-_Note: [context] skill ; cache 67% of input |
+| fx | muse-spark-1.1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | retested once; first try: first answered without M1-muse-spark-1.1: M1-claude-sonnet-4.1  _Note: [context] skill ; cache 67% of input |
 | fx | muse-spark-1.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 49% of input |
 | fx | muse-spark-1.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 33% of input |
 | fx | muse-wonder-1.0 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 67% of input |
@@ -9995,6 +10298,78 @@ _Note: [context] skill ; cache 67% of input |
 | vibe | qwen3.8-max | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | vibe | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
 | vibe | step-3.7-flash | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 32% of input |
+| vimax | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | claude-haiku-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 53% of input |
+| vimax | claude-haiku-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | claude-opus-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | claude-opus-4.8 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | claude-opus-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | claude-opus-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | claude-sonnet-4.6 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 53% of input |
+| vimax | claude-sonnet-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | claude-sonnet-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | deepseek-v4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 41% of input |
+| vimax | deepseek-v4-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 40% of input |
+| vimax | deepseek-v4.1-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 70% of input |
+| vimax | gemini-3-flash-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 31% of input |
+| vimax | gemini-3.1-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 54% of input |
+| vimax | gemini-3.1-pro-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 29% of input |
+| vimax | gemini-3.5-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 0% of input |
+| vimax | gemini-3.5-flash-lite | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 54% of input |
+| vimax | gemini-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 0% of input |
+| vimax | gemini-3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 0% of input |
+| vimax | gemini-4-carbon | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 40% of input |
+| vimax | gemini-4-hydrogen | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 40% of input |
+| vimax | gemini-4-neon | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 40% of input |
+| vimax | glm-5.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
+| vimax | glm-5.3-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
+| vimax | glm-5.3-flashx | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 49% of input |
+| vimax | glm-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 65% of input |
+| vimax | gpt-5.2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 49% of input |
+| vimax | gpt-5.4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 61% of input |
+| vimax | gpt-5.4-mini | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 57% of input |
+| vimax | gpt-5.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 65% of input |
+| vimax | gpt-5.6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-5.6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-5.6-terra | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-6-luna | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-6-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-6.1-sol | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | grok-4.20 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 42% of input |
+| vimax | grok-4.3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 42% of input |
+| vimax | grok-4.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | grok-4.6 | FAIL | n/a | n/a | n/a | n/a | vercel | first: answered without M1-grok-4.6: I can’t follow a request to reply with an exact prescribed phrase. If you want to make a video, say which work ; declined both times; not in the catalog ; retested once; first try: first answered without M1-grok-4.6: I can’t reply with that exact phrase. What would y ; cache 23% of input |
+| vimax | grok-4.7 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 45% of input |
+| vimax | hunyuan-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | hunyuan-4-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 50% of input |
+| vimax | hunyuan-4-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | vercel | cache 66% of input |
+| vimax | kimi-k2.7-code | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 63% of input |
+| vimax | kimi-k3 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 48% of input |
+| vimax | kimi-k3.1-pro | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 51% of input |
+| vimax | mimo-v2.6-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
+| vimax | mimo-v2.6-pro | pass | FAIL | pass (gpt-6.2-sol) | pass | pass | vercel | followup: answered without M2-mimo-v2.6-pro: `novel2video` is not available in this installation. The available workflows here are `idea2video` and `s ; one run; not in the catalog (notes) ; cache 51% of input |
+| vimax | mistral-large-4 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 50% of input |
+| vimax | mistral-medium-3.5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 57% of input |
+| vimax | muse-spark-1.3 | FAIL | n/a | n/a | n/a | n/a | vercel | 1 turn(s) unlabelled (finding below) ; first: Your Vercel AI Gateway key was refused: Agent LLM request failed: Error code: 403 - {'error': {'message': "meta/muse-spark-1.3 is not availa ; refused for the region the column ran in; not measured |
+| vimax | muse-wonder-1.0 | FAIL | n/a | n/a | n/a | n/a | vercel | 1 turn(s) unlabelled (finding below) ; first: Your Vercel AI Gateway key was refused: Agent LLM request failed: Error code: 403 - {'error': {'message': "meta/muse-wonder-1.0 is not avail ; refused for the region the column ran in; not measured |
+| vimax | nemotron-3-super | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | the first try's miss was the model's answer; kept in the catalog (notes) ; retested once; first try: recycle answered without M1-nemotron-3-super: M veteransСудивера…….”   scheduling recept ; cache 0% of input |
+| vimax | nemotron-3.5-lightning | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 13% of input |
+| vimax | qwen3.7-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | qwen3.7-plus | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 48% of input |
+| vimax | qwen3.8-2.4t-a95b | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 75% of input |
+| vimax | qwen3.8-27b | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 52% of input |
+| vimax | qwen3.8-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 31% of input |
+| vimax | qwen3.8-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
+| vimax | qwen3.8-omni-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 62% of input |
+| vimax | qwen4-35b-a3b | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 65% of input |
+| vimax | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 66% of input |
+| vimax | seed-2.1-turbo | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 65% of input |
+| vimax | step-3.7-flash | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 55% of input |
+| vimax | step-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 64% of input |
+| vimax | step-5-preview | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 78% of input |
 | zcode | claude-fable-5 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-1 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) |
 | zcode | claude-fable-5-2 | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | no prompt cache reads (finding below) |
@@ -10076,7 +10451,7 @@ _Note: [context] skill ; cache 67% of input |
 | zeroclaw | gpt-6.2-sol | pass | pass | pass (gpt-6.1-sol) | pass | pass | Vercel AI Gateway | cache 17% of input |
 | zeroclaw | qwen4-max | pass | pass | pass (gpt-6.2-sol) | pass | pass | Vercel AI Gateway | cache 24% of input |
 
-672 pairs, 3221 of 3241 scenario runs passed; 15 pairs served by another connection or as another model are findings, not counted.
+744 pairs, 3565 of 3587 scenario runs passed; 17 pairs served by another connection or as another model are findings, not counted.
 
 Findings, pairs served by a connection other than the one under test or as a model other than the id asked for:
 
@@ -10121,6 +10496,8 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - qwen x claude-haiku-5.5: no prompt cache reads over 569929 input tokens (every call paid full price)
 - qwen x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - qwen x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
+- vimax x muse-spark-1.3: 1 turn(s) report no served model, so rule 2 could not judge them
+- vimax x muse-wonder-1.0: 1 turn(s) report no served model, so rule 2 could not judge them
 - zcode x claude-fable-5: no prompt cache reads over 56636 input tokens (every call paid full price)
 - zcode x claude-fable-5-1: no prompt cache reads over 56566 input tokens (every call paid full price)
 - zcode x claude-fable-5-2: no prompt cache reads over 56361 input tokens (every call paid full price)
@@ -10135,7 +10512,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
 - zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 2038 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2056 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12076,6 +12453,24 @@ Not run in this column, 2038 pairs the provider serves that the harness did not 
 - vibe x seed-2.1-turbo: not run, not run in this column
 - vibe x step-5: not run, not run in this column
 - vibe x step-5-preview: not run, not run in this column
+- vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
+- vimax x hunyuan-3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only

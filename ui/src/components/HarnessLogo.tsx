@@ -25,6 +25,10 @@ const LOGO: Record<string, string> = {
   // The Realtime Harness's own mark (2026-12-01): five voice-level bars stepping from SystemOne's black to its blue. A dark
   // theme draws realtime-dark.svg (white to blue) instead, swapped in hrui.css so every place that draws this mark follows.
   realtime: '/logos/realtime.svg',
+  // ViMax's own mark, the folded V (web/public/vimax-dark.svg in the MIT HKUDS/ViMax repository, unchanged). Upstream names its
+  // two files by the mark's colour: its dark mark is the one a light surface takes. A dark theme draws vimax-dark.svg, which is
+  // upstream's web/public/vimax-light.svg, swapped in hrui.css as the Realtime mark is.
+  vimax: '/logos/vimax.svg',
   // The five bases of open source 0.33.0, with the marks it ships (each one's source is noted there)
   qoder: '/logos/qoder.png',     // Qoder's own app icon (the apple-touch icon qoder.com serves, scaled to 192 px)
   jcode: '/logos/jcode.png',     // jcode's own app icon (MIT 1jehuang/jcode); a black mark on transparency, upstream ships no light variant
