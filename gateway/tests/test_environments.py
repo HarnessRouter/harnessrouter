@@ -234,6 +234,46 @@ def test_declared_packages_and_the_runtime_are_kept_and_handed_to_the_build(api,
     assert r.status_code == 200 and isinstance(r.json().get("python"), list) and "os" in r.json()
 
 
+def _installs_recorded(monkeypatch) -> list[list[str]]:
+    """The build's commands, kept instead of run: no network, and no npm on the box."""
+    ran: list[list[str]] = []
+
+    def fake_run(log, cmd, cwd, env, deadline, run_as=None, flush=None):
+        log.append(f"$ {' '.join(cmd)}")
+        ran.append(list(cmd))
+    monkeypatch.setattr(E, "_run", fake_run)
+    return ran
+
+
+def test_declared_npm_packages_are_content_and_build_without_files(api, monkeypatch):
+    ran = _installs_recorded(monkeypatch)
+    eid = api.post("/v1/environments", json={"name": "npm-only-env", "packages": {"npm": ["node@20.18.0"]}}).json()["id"]
+    r = api.post(f"/v1/environments/{eid}/build")
+    assert r.status_code == 200, r.text
+    b = _wait_build(api, eid, 1)
+    assert b["status"] == "ready", b.get("log")
+    assert b["declared"] == {"pip": [], "npm": ["node@20.18.0"], "apt": []}
+    assert any(c[1:2] == ["install"] and "node@20.18.0" in c for c in ran), ran
+
+
+def test_a_python_runtime_and_declared_pip_packages_build_without_files(api, monkeypatch):
+    ran = _installs_recorded(monkeypatch)
+    eid = api.post("/v1/environments", json={"name": "pip-only-env", "runtime": {"python": "3.13"},
+                                             "packages": {"pip": ["six==1.16.0"]}}).json()["id"]
+    r = api.post(f"/v1/environments/{eid}/build")
+    assert r.status_code == 200, r.text
+    b = _wait_build(api, eid, 1)
+    assert b["status"] == "ready", b.get("log")
+    assert b["declared"] == {"pip": ["six==1.16.0"], "npm": [], "apt": []}
+    assert any(c[1:2] == ["install"] and "six==1.16.0" in c for c in ran), ran
+
+
+def test_an_environment_with_no_files_and_nothing_declared_is_not_built(api):
+    eid = api.post("/v1/environments", json={"name": "nothing-env"}).json()["id"]
+    r = api.post(f"/v1/environments/{eid}/build")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "environment_not_ready", r.text
+
+
 def test_the_task_names_its_environment_in_metadata_like_the_harness():
     """The task request is a Responses request: its environment travels in metadata beside
     harness_id (environments.md §5), never as a top-level field; the harness's is the default."""

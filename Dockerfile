@@ -88,11 +88,14 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
 # installed. A presentation you can only download is a worse answer than one you can look at. Browsers render none of them, so the console asks the gateway for a PDF rendition and
 # LibreOffice headless is what makes it. Impress/Writer/Calc only, no recommends: the full
 # libreoffice metapackage drags in Java and a desktop stack for no benefit here.
+# LibreOffice brings Debian's python3 (3.13) with it, and an environment can pin that minor
+# (GET /v1/environments/runtimes lists it). python3-venv is its venv and ensurepip: without them
+# every build pinned to 3.13 fails at `python3.13 -m venv` ("ensurepip is not available").
 ARG WITH_DOC_PREVIEW=1
 RUN set -eux; \
     if [ "$WITH_DOC_PREVIEW" = "1" ]; then \
       apt-get update -y && apt-get install -y --no-install-recommends \
-        libreoffice-impress libreoffice-writer libreoffice-calc fonts-dejavu-core \
+        libreoffice-impress libreoffice-writer libreoffice-calc fonts-dejavu-core python3-venv \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 

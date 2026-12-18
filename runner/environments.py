@@ -1060,13 +1060,39 @@ def fetch_git_skill(url: str, ref: str = "", *, path: str = "", pin: str = "") -
 
 
 # ── runtimes ────────────────────────────────────────────────────────────────────────────────────
+_VENV_PROBE_TTL_S = 300.0
+_venv_probes: dict[str, tuple[float, bool]] = {}     # python binary -> (when it was probed, whether it makes venvs)
+_venv_probe_lock = threading.Lock()
+
+
+def _makes_venvs(python: str, env: dict) -> bool:
+    """Whether `python -m venv` can work: the venv and ensurepip modules both import. Probed at most once per
+    binary every _VENV_PROBE_TTL_S, under a lock: GET /v1/environments/runtimes is for anyone signed in, and a
+    request must never be a way to start processes. The TTL lets an apt install of a venv package show up."""
+    now = time.monotonic()
+    with _venv_probe_lock:
+        hit = _venv_probes.get(python)
+        if hit and now - hit[0] < _VENV_PROBE_TTL_S:
+            return hit[1]
+        try:
+            ok = subprocess.run([python, "-c", "import venv, ensurepip"], capture_output=True, timeout=10, env=env).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        _venv_probes[python] = (now, ok)
+        return ok
+
+
 def runtimes() -> dict:
-    """What a build can be made with, on this box: the Python minors present as python3.N binaries,
-    the Node major, the OS release for apt. Only what is here; nothing offered that is not."""
+    """What a build can be made with, on this box: the Python minors present as python3.N binaries that can
+    make a virtualenv, the Node major, the OS release for apt. Only what is here; nothing offered that is not.
+    A binary alone is not enough: a distribution's python3.N without its venv package (Debian's python3.13, pulled
+    in by LibreOffice) is on PATH, and every build pinned to it fails at `-m venv` with "ensurepip is not
+    available"."""
     env = _tool_env()
     pythons = []
     for minor in range(8, 20):
-        if shutil.which(f"python3.{minor}", path=env.get("PATH")):
+        exe = shutil.which(f"python3.{minor}", path=env.get("PATH"))
+        if exe and _makes_venvs(exe, env):
             pythons.append(f"3.{minor}")
     node = ""
     try:
@@ -1627,7 +1653,10 @@ def _build(env_id: str, n: int, slug: str, activate: bool, spec: dict | None = N
 
 def start_build(env_id: str, n: int, slug: str, activate: bool = True, spec: dict | None = None) -> dict:
     if not source_dir(env_id).is_dir():
-        raise HTTPException(409, "the environment has no files yet")
+        # Declared packages are content: an environment of packages alone builds from an empty source.
+        if not any(clean_specs((spec or {}).get(m)) for m in ("pip", "npm", "apt")):
+            raise HTTPException(409, "the environment has no files yet")
+        _source(env_id)
     key = f"{env_id}:{n}"
     with _builds_lock:
         if key in _builds and _builds[key].is_alive():

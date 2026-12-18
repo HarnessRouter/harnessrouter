@@ -53,6 +53,37 @@ unlabelled (`_served_model_in` and `_relay_served_model` in `runner/server.py`, 
 ask of a new harness is not "does this CLI report a served model" but "does it ride the relay" — if
 it does, rule 2 applies whether the CLI cooperates or not.
 
+The served model id is kept as the provider reported it. The gateway adds the vendor prefix only where it is
+missing and the vendor is known: a bare id gets one when the vendor tables name that exact model, or that model
+plus a version suffix (`-20251001`, `-001`, `-v2`), under exactly one vendor (`gemini-3.8-flash` becomes
+`google/gemini-3.8-flash`, `claude-haiku-4-5-20251001` becomes `anthropic/claude-haiku-4-5-20251001`). An id that
+already has a vendor is never prefixed again, a dated or versioned suffix is never rewritten, and an id the tables
+do not know, or know under two vendors (grok under `x-ai` and `spacexai`), stays as reported: a prefix is never
+guessed. `model` (the model asked for, UHP's own field) is unchanged.
+
+A turn that ran more than one model reports them joined by a comma (the runner's Gemini CLI and Pi result handling),
+so `served_model` can hold several ids. Each is qualified on its own, in the order reported, and joined again:
+`openai/gpt-5.4,gpt-5.4-mini` becomes `openai/gpt-5.4,openai/gpt-5.4-mini`, `gemini-3.8-flash,gemini-3.8-flash-lite`
+gets a prefix on the id the tables know and none on the one they do not. Ids that already carry a vendor, unknown ids
+and version suffixes are left exactly as reported. A client that wants one id splits on the comma.
+
+When neither source names the model, `served_model` is `null` and `served_model_reason` says why. The field is a
+model id or nothing: never the model the turn asked for (that would claim it ran), and never a placeholder string
+such as `"unknown"`, which a client that prints or routes on the field would take for an id.
+`served_model_reason` is `null` while the turn runs and whenever a model is named, then one of:
+
+- `no_model_call`: we know no call was made. The turn is known to have ended before it was dispatched to a harness
+  (a failure or a cancel at the start), and the earlier turns a task imports.
+- `not_reported`: we know a call was made, and neither the CLI nor the relay identified the model. The turn has a
+  usage count or something a model produced (a message, reasoning or a function call; a tool's own output is not
+  that).
+- `unconfirmed`: the turn was dispatched, then failed or was cancelled with no usage and no output, so nothing
+  shows whether a provider was reached.
+
+A realtime call's turns follow the same rule: the call's own model is what it asked for, so a turn the harness
+named no model for is `not_reported` or `unconfirmed`, never that model. Pinned by `gateway/tests/test_served_model_reason.py` and
+`gateway/tests/test_served_model_format.py`.
+
 **3. What the reader sees is what was stored.** The artifact row requires the rendered file cards to
 BE the turn's stored files: same names, same count. Asking only whether some card carried the
 expected name let a file rendered twice pass as a produced artifact for months.
