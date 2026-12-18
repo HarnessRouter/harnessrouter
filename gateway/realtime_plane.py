@@ -1035,6 +1035,52 @@ def turn_id(call_id: str, harness_turn: str) -> str:
 
 
 # ── a call's events as a streamed text turn's ────────────────────────────────────────────────────
+SERVED_MODEL_NOT_REPORTED = "not_reported"
+SERVED_MODEL_NO_CALL = "no_model_call"
+SERVED_MODEL_UNCONFIRMED = "unconfirmed"
+_SETTLED = frozenset({"completed", "failed", "cancelled", "incomplete"})
+_MODEL_MADE = ("message", "reasoning", "function_call")
+
+# Gives a served model id its vendor prefix where it has none and the vendor is known (the gateway sets this to
+# its own table lookup; a stream built without it keeps ids as they came).
+qualify_served_model = lambda served: served  # noqa: E731
+
+
+def _counted(v) -> bool:
+    """A positive token count anywhere in a usage record, nested counts (`output_tokens_details`) included. A
+    record of zeros, or one only holding an empty or zero-valued detail, counts nothing: the gateway writes such
+    a record for a turn whose provider never answered."""
+    if isinstance(v, dict):
+        return any(_counted(x) for x in v.values())
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+def call_evidence(usage, output) -> bool | None:
+    """Whether a model call is known to have happened: True when the turn has a usage count or anything a model
+    produced (a tool's own output is not that), None when neither is there and the turn was dispatched, so nothing
+    shows whether a provider was reached. (False, known not to have been dispatched, is the caller's to say.)"""
+    if _counted(usage):
+        return True
+    return True if any(isinstance(i, dict) and i.get("type") in _MODEL_MADE for i in output or ()) else None
+
+
+def served_model_reason(served: str | None, status: str, call: bool | None) -> str | None:
+    """Why `served_model` is null, as a code a client can branch on; None when a model is named or the turn
+    is still running (nothing is known to be missing yet).
+
+    The field is a model id or nothing: the model a turn asked for is never put in its place, since that would
+    say the requested model ran. Each reason says only what is known of the call (`call`):
+      False: known not to have been made, the turn ended before it was dispatched to a harness (`no_model_call`);
+      True:  known to have been made, and neither the CLI nor the relay named the model (`not_reported`);
+      None:  dispatched, and nothing shows whether a provider was reached, as when a turn failed or was cut off
+             with neither usage nor output (`unconfirmed`)."""
+    if served or status not in _SETTLED:
+        return None
+    if call is False:
+        return SERVED_MODEL_NO_CALL
+    return SERVED_MODEL_NOT_REPORTED if call else SERVED_MODEL_UNCONFIRMED
+
+
 class CallStream:
     """The harness's events for one call, as the events this gateway streams for a text turn (POST /v1/responses
     with stream: true), so a client draws a call with what draws a typed task.
@@ -1080,6 +1126,7 @@ class CallStream:
 
     def _response(self, t: dict, status: str, src: dict | None = None) -> dict:
         src = src or {}
+        served = qualify_served_model(str(src.get("model") or ""))   # what the harness says it ran, never the model the call asked for
         out = [self._item(i) for i in src.get("output") or [] if isinstance(i, dict)] if src else []
         u = src.get("usage") if isinstance(src.get("usage"), dict) else None
         return {"id": t["gid"], "object": "response", "created_at": int(t["created"]), "status": status,
@@ -1088,7 +1135,8 @@ class CallStream:
                 "incomplete_details": None, "previous_response_id": t["prev"], "model": self.model,
                 "output": [i for i in out if i], "store": True,
                 "usage": ({k: int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "total_tokens")} if u else None),
-                "connection": "", "served_model": self.model, "reasoning": None,
+                "connection": "", "served_model": served or None,
+                "served_model_reason": served_model_reason(served, status, call_evidence(u, out)), "reasoning": None,
                 "metadata": {"session_id": self.session_id, "realtime": True, **({"voice": self.voice} if self.voice else {})}}
 
     @staticmethod
