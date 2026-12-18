@@ -6972,8 +6972,12 @@ def _earlier_turns_as_content(body: bytes, minted: set) -> bytes:
 # OpenAI direct, the same day): a harness that sends its own default (vibe: 0.2) had every turn on
 # those models refused. The temperature is the harness's, never the
 # person's, so a refusal of it is answered by sending none: the model's own default is the one it takes.
+# Mistral 5 Flash and Nano through Vercel say it a third way (2026-12-18): "temperature is controlled by
+# reasoning_effort for this model; omit it or use 1.0." nanobot and vibe send a temperature of their own,
+# so every turn of both models on those two bases was refused.
 _TEMPERATURE_REFUSED_RE = re.compile(rb"invalid temperature: only \d+(?:\.\d+)? is allowed"
-                                     rb"|'temperature' does not support \S+ with this model", re.I)
+                                     rb"|'temperature' does not support \S+ with this model"
+                                     rb"|temperature is controlled by reasoning_effort for this model", re.I)
 
 
 def _temperature_refused(data: bytes) -> bool:
