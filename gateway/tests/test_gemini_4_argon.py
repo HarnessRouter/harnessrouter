@@ -55,7 +55,8 @@ def test_its_successor_is_carbon_and_carbon_is_offered_where_argon_was_and_on_fa
     for b, c in gw._MODEL_CATALOG.items():
         if "gemini-3.1-pro-preview" in c["models"]:
             gem = [m for m in c["models"] if m.startswith("gemini")]
-            assert gem[:4] == ["gemini-4-neon", "gemini-4-hydrogen", CARBON, "gemini-3.8-flash"], (b, gem)
+            # gemini-helium (2026-12-19), the successor to gemini-4-hydrogen, leads it since
+            assert gem[:5] == ["gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", CARBON, "gemini-3.8-flash"], (b, gem)
 
 
 def test_a_request_for_argon_is_served_as_carbon():
