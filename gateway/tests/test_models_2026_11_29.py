@@ -224,7 +224,8 @@ def test_each_sits_in_its_family_newest_first():
     run("gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra")
     run("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash")   # argon retired 2026-12-01
     run("grok-4.7", "grok-4.6")
-    run("muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-30b")   # ember 1.1 since 2026-12-09
+    run("muse-spark-1.1", "muse-ember-1.1", "muse-ember-1.0", "muse-glimmer-1.5",
+        "muse-glimmer-30b")   # ember 1.1 since 2026-12-09, glimmer 1.5 since 2026-12-19
     run("kimi-k3.1-pro", "kimi-k3")
     run("qwen4-max", "qwen3.8-max", "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b")
     run("glm-5.3", "glm-5.3-flashx", "glm-5.3-flash")

@@ -758,6 +758,43 @@ claude, codex, opencode and pi rows rather than a new base, which is a maintaine
 Its row, with the twenty other harnesses reviewed and not supported and the one concrete artifact
 that would reopen each, is in [harness-candidates.md](harness-candidates.md).
 
+## Models added 2026-12-19
+
+**What was read.** On 2026-12-19: Google's Gemini API model, pricing and changelog pages, Meta's model and pricing pages, and the aggregators' own lists (OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models` and TokenRouter's public `/api/pricing`). Two chat models with tool calling are new since 2026-12-17. Prices are per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_19.py`.
+
+| Model | Vendor's id | Released | Price: in / out, cached | Read on | Carried by |
+|---|---|---|---|---|---|
+| gemini-helium | `gemini-helium` | 2026-12-18 (generally available) | $1.50 / $7.50, $0.075 (Google's list price) | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) | Google (`gemini-helium`), OpenRouter and Vercel (`google/gemini-helium`) |
+| muse-glimmer-1.5 | open weights | listed 2026-12-18 | $0.30 / $1.20, $0.04 (OpenRouter's and Vercel's price; Meta's own API serves no Glimmer model) | [Meta models](https://dev.meta.ai/docs/models) | OpenRouter and Vercel (`meta/muse-glimmer-1.5`) |
+
+**gemini-helium** is the successor to `gemini-4-hydrogen`, at the same price: one tier, implicit caching only. It takes text, images, audio, video and PDFs, with a 1M-token context and function calling. Google gives `gemini-4-hydrogen` no shutdown date, so it stays.
+
+**muse-glimmer-1.5** is the newest model in Meta's open-weight Glimmer line. It takes text, images and video, with a 1,048,576-token context, and both aggregators list it with tools.
+
+**Where they are offered.**
+- `gemini-helium`: on the 29 bases that offer `gemini-4-hydrogen`. It leads the Google family in the model order. As with the rest of the family, the HarnessRouter API's Responses route does not carry it for dcode and roder.
+- `muse-glimmer-1.5`: on 28 bases, the 26 that offer `muse-glimmer-30b` plus dcode and jcode. `muse-glimmer-30b` is off those two because of its own measured results there, and another model doesn't inherit them.
+- Neither is on TokenRouter's list, so both are held in `_TOKENROUTER_NO_CHANNEL`.
+- LLMTR lists `gemini-helium`, but its table here names no Gemini 4 model, because none has been measured there, so it is left off.
+- No default changed. The vision and text-only sets and the reasoning levels wait for a measurement.
+
+**Not added.**
+- `prime-intellect/intellect-4` (OpenRouter and LLMTR) and `nex-agi/nex-ic` (OpenRouter only): families not carried here.
+- `langchain/raven-1`: an evaluation model.
+- `meta/muse-realtime-voice-1.0` (realtime voice), `bytedance/seedance-2.6` and `klingai/kling-4.5-preview` (video): not chat models.
+- The `-fast`, `:batch`, `:tee`, `:free` and `-honey` entries: serving variants of models already listed.
+
+**Measured on 2026-12-19,** on a test instance running 0.45.8-rc.1. Each turn asked for a hash the model could only get by running a command in its shell. A pass needed three things: the right hash, a tool call, and the requested model, read back from the turn's own record.
+
+| Model | Route | Hermes | Pi | OpenCode | Served as |
+|---|---|---|---|---|---|
+| gemini-helium | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `google/gemini-helium` |
+| gemini-helium | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `google/gemini-helium` |
+| muse-glimmer-1.5 | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `meta/muse-glimmer-1.5` |
+| muse-glimmer-1.5 | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `meta/muse-glimmer-1.5` |
+
+Each pair of turns is a first turn and a follow-up in the same conversation. Not yet measured: the other bases, Google's own route, image input and reasoning levels.
+
 ## Models added 2026-12-17
 
 **What was read.** On 2026-12-17: Mistral's announcement, model pages and pricing page, and the aggregators' own lists (OpenRouter's `/api/v1/models`, Vercel's `/v1/models`, LLMTR's `/v1/models` and TokenRouter's public `/api/pricing`). Two models users can call are new since 2026-12-15, both released by Mistral that day in public preview. Prices are list prices per million tokens, no markup. The same figures are written beside the gateway's catalog and pinned by `gateway/tests/test_models_2026_12_17.py`.

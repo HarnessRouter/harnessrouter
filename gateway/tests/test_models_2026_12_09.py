@@ -89,7 +89,7 @@ def test_muse_ember_1_1_sits_just_before_1_0_wherever_1_0_is_offered():
         assert ms.count(NEW) == 1 and ms.index(NEW) + 1 == ms.index(SIB), b
     o = list(gw._MODEL_ORDER)
     i = o.index("muse-spark-1.1")
-    assert o[i:i + 4] == ["muse-spark-1.1", NEW, SIB, "muse-glimmer-30b"]
+    assert o[i:i + 5] == ["muse-spark-1.1", NEW, SIB, "muse-glimmer-1.5", "muse-glimmer-30b"]   # glimmer 1.5: 2026-12-19
     for gone in gw._NOT_OFFERED.values():
         assert (NEW in gone) == (SIB in gone)
     for pair, refused in gw._CHANNEL_REFUSES.items():
