@@ -3,6 +3,9 @@ uvicorn[standard]==0.34.0
 httpx==0.28.1
 httpcore==1.0.9
 pydantic==2.11.9
+# MCP tool output schemas use a local-only reference registry.
+jsonschema==4.26.0
+referencing==0.37.0
 python-multipart==0.0.33
 azure-identity==1.19.0
 azure-cosmos==4.9.0
