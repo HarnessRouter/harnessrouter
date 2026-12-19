@@ -2,6 +2,47 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## Conformance suite 2026.10.19.post14 (2026-12-19)
+
+Two new checks, T-16 and T-17, on a server that reports `input_request_forms`:
+- **T-16:** a form of a choice and a number.
+  - It ends the task on one `input_request`.
+  - A question the form does not have, and a number outside its range, are refused `422`.
+  - A skipped question is a valid answer.
+  - The form is answered once.
+- **T-17:** a harness made with `askUser: false` keeps it, and a task on it that is told to ask never
+  ends on a question.
+
+T-13's answer that does not fit is two options on a single choice when the choice takes the person's
+own words (`allow_other`). Before, it was a word outside the options, which such a choice accepts.
+
+Verdicts: a server without `input_request_forms` is judged as before. A server with it is judged on
+T-16 and T-17 too.
+
+## 2026-10-19, addition: question sets, richer questions, and a harness that never asks (#944)
+
+[Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions) and
+[§3.2.2](versions/2026-10-19/tasks.md#322-a-harness-that-never-asks). Capability
+`input_request_forms`, beside `input_requests`.
+
+- **Question sets.** An `input_request` of kind `form` carries 2 to 8 `questions`, answered together:
+  `answers` maps question ids to answers.
+- **Richer questions.**
+  - A new kind, `number`, takes `min`, `max` and `step`.
+  - A `choice` may take several options (`multiple`) or the person's own words (`allow_other`).
+  - Options may carry a `description`. Questions may carry a `title`, `header`, `description` and
+    `placeholder`.
+- **Skip.** Any question may be skipped: `null`, or left out of a form's `answers`.
+- **Autonomous harnesses.** A new harness field, `askUser` (default `true`). `false` makes the
+  harness autonomous: no question tool, its base's own withheld, and its tasks never end
+  `input_required`. An update that leaves the field out keeps it.
+- **Every base.** A server that reports `input_requests` SHOULD let every base that takes MCP servers
+  ask.
+
+Additive. A client that knows only §3.2 reads a form's `kind`, `prompt` and the question text in the
+turn's last message, and can answer it with a plain string. `answer: null`, an array answer and
+`answers` were refused before. Accepting them widens what a server takes, which a version allows.
+
 ## Conformance suite 2026.10.19.post13 (2026-12-06)
 
 P-02 and P-05 look for the plugin's own components in a harness's direct fields. P-02 used to require

@@ -359,6 +359,86 @@ This section is additive. A server without the capability never emits `input_req
 that does not know the item sees a terminal `incomplete` response with the question in its text
 (§3.1: a client tolerates item types it does not recognise).
 
+#### 3.2.1 Question sets and richer questions
+
+Before a larger task a harness often needs several answers at once, such as scope, format and level
+of detail. Some of them do not fit one option or one line of text. A server that reports the
+`input_request_forms` capability (beside `input_requests`) may send these optional fields:
+
+| Field | On | Meaning |
+|---|---|---|
+| `title` | any | A short line above the question or the set |
+| `header` | a question | A short name for it (at most 40 characters), for a tab or a summary |
+| `description` | a question | A helper line under it |
+| `options[].description` | `choice`, `confirm` | A line under the option's label |
+| `multiple` | `choice` | `true`: the answer is one or more option ids |
+| `allow_other` | `choice` | `true`: the person may answer in their own words instead of an option |
+| `placeholder` | `free_text`, `secret`, `number` | Example text for the answer |
+| `min`, `max`, `step` | `number` | The range of the answer, and the step a control moves by |
+| `questions` | `form` | 2 to 8 questions, each with its own `id` and the fields above; none is a `form` |
+
+Kind `number` asks for a number. Kind `form` is a set: its `prompt` is the set's title or a one-line
+summary, and its `questions` are asked together.
+
+```json
+{ "id": "inreq_9f2e", "type": "input_request", "status": "completed",
+  "kind": "form", "prompt": "Before I start", "title": "Before I start",
+  "questions": [
+    { "id": "q1", "kind": "choice", "prompt": "Which kind of project?", "header": "Project",
+      "options": [ { "id": "writing", "label": "Writing", "description": "Docs, emails, essays" },
+                   { "id": "design", "label": "Design", "description": "Mockups, posters, slides" } ],
+      "allow_other": true },
+    { "id": "q2", "kind": "choice", "prompt": "Which formats?", "multiple": true,
+      "options": [ { "id": "docs", "label": "Documents" }, { "id": "decks", "label": "Slide decks" } ] },
+    { "id": "q3", "kind": "number", "prompt": "How detailed, from 1 to 10?", "min": 1, "max": 10 } ] }
+```
+
+The answers:
+
+- A form is answered with `answers`, an object from question `id` to answer. A question left out, or
+  given `null`, was **skipped**, and `answers: {}` skips them all. A plain-string `answer` to a form is
+  the person's reply in their own words to the whole set, so a client that does not render forms
+  can still answer one.
+- A single question may be answered `null`: it was skipped.
+- On a `multiple` choice, the answer is an array of option ids. With `allow_other` it may also hold,
+  at most once, the person's own words.
+- On an `allow_other` choice, an answer that is not an option id is the person's own words.
+- A `number` is answered with a number, or a string that reads as one, within `min` and `max`.
+
+```json
+{ "previous_response_id": "resp_a1b2c3",
+  "input": [ { "type": "input_response", "input_request_id": "inreq_9f2e",
+               "answers": { "q1": "design", "q2": ["decks", "Charts for the board"], "q3": 7 } } ] }
+```
+
+A server that reports `input_request_forms`:
+
+- MUST refuse with `422` and `code: "input_response_invalid"`, naming the field in `param`, an answer
+  that names a question the form does not have, or that does not fit its question. The request stays
+  pending.
+- MUST give the harness every question with its answer, the options by their labels, the person's
+  own words marked as theirs, and the questions that were skipped.
+- MUST keep a `secret` inside a form out of the conversation, as a single `secret` is.
+- MUST give the `ask_user` tool (§3.2) `title` and `questions` too. Each question takes `question`
+  (or `prompt`), and optionally `header`, `kind`, `options` (each with a `label` and an optional
+  `description`), `multiple`, `allow_other`, `placeholder`, `min`, `max` and `step`.
+
+#### 3.2.2 A harness that never asks
+
+A harness that runs unattended, in a pipeline or on a schedule, must never stop to wait for a person.
+Its owner sets the harness field `askUser` to `false` ([Harnesses §2](harnesses.md#2-the-harness-object)).
+On a server that reports `input_request_forms`, such a harness is **autonomous**:
+
+- its agent is given no question tool, and its base's own question tool is withheld;
+- the agent is told to decide for itself and go on, and to say what it chose;
+- its tasks never end with reason `input_required`.
+
+`askUser` is `true` when it was never set. A server that reports `input_requests` SHOULD let every
+base that takes MCP servers ask; `GET /v1/bases` says which bases can (`takesInputRequests`).
+
+These two sections are additive. A client that knows only §3.2 reads a form's `kind`, `prompt` and
+the question text in the turn's last message, and can answer it with a plain string.
+
 ### 3.3 Resuming an interrupted turn
 
 A server can end a turn itself: a restart, or a shutdown that drains its running turns. The turn did

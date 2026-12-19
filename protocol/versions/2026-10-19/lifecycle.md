@@ -60,6 +60,7 @@ credentials. The document MUST NOT contain anything principal-specific.
     "harness_retirement": false,
     "input_history": false,
     "input_requests": true,
+    "input_request_forms": true,
     "resume": true,
     "session_sharing": true,
     "session_branching": true,

@@ -35,6 +35,7 @@ import difflib
 import functools
 import hashlib
 import ipaddress
+import math
 import mimetypes
 import pathlib
 import shutil
@@ -6336,6 +6337,10 @@ UHP_CAPABILITIES = {
     # `input_response` item on the next request, chained on the response. Served to the bases in
     # _INPUT_REQUEST_BASES (GET /v1/bases says which).
     "input_requests": True,
+    # Tasks §3.2 (#944): the question may be a form of several, and a question may take several options,
+    # a number, the person's own words beside its options, or be skipped. A harness may be made
+    # autonomous (`askUser: false`), and then never asks.
+    "input_request_forms": True,
     "memories": True,
     # Sessions §1.1: `branch: true` beside previous_response_id starts a new session from that
     # response's committed files and transcript (_branch_source, _branch_prepare). Optional at every
@@ -8851,13 +8856,10 @@ class _RespTranslator:
                 "metadata": meta}
 
     def set_input_request(self, req: dict) -> None:
-        """The question the runner reported (kind, prompt, options, expires_at), given its id here:
-        the id is the response's to hand out, since it is what the answer names."""
-        ir: dict = {"id": _rid("inreq"), "kind": str(req.get("kind") or "free_text"),
-                    "prompt": str(req.get("prompt") or "")}
-        if isinstance(req.get("options"), list):
-            ir["options"] = [{"id": str(o.get("id")), "label": str(o.get("label") or o.get("id"))}
-                             for o in req["options"] if isinstance(o, dict) and o.get("id")]
+        """The question the runner reported (Tasks §3.2: kind, prompt, options, expires_at, and since #944
+        a form's questions and each question's richer fields), given its id here: the id is the
+        response's to hand out, since it is what the answer names."""
+        ir: dict = {"id": _rid("inreq"), **_ir_clean(req)}
         if req.get("expires_at"):
             ir["expires_at"] = int(req["expires_at"])
         self.input_request = ir
@@ -8869,9 +8871,12 @@ class _RespTranslator:
         ir = self.input_request
         if not ir:
             return None
+        # `spec` is the whole question (#944), what an answer to a form or a richer question is checked
+        # against; a record kept before it has only the first fields and is checked as it was
         return {"id": ir["id"], "kind": ir["kind"], "prompt": ir["prompt"],
                 "option_ids": [o["id"] for o in ir.get("options") or []],
-                "expires_at": ir.get("expires_at"), "state": "pending"}
+                "expires_at": ir.get("expires_at"), "state": "pending",
+                "spec": {k: v for k, v in ir.items() if k not in ("id", "expires_at")}}
 
     def start(self) -> list[dict]:
         snap = {**self._response_obj("in_progress"), "output": []}
@@ -9047,8 +9052,7 @@ class _RespTranslator:
             evs += self._close_cur()
             self.out_index += 1
             item = {"id": self.input_request["id"], "type": "input_request", "status": "completed",
-                    **{k: self.input_request[k] for k in ("kind", "prompt", "options", "expires_at")
-                       if k in self.input_request}}
+                    **{k: v for k, v in self.input_request.items() if k != "id"}}
             evs.append(self._ev("response.output_item.added", output_index=self.out_index,
                                 item={**item, "status": "in_progress"}))
             evs.append(self._ev("response.output_item.done", output_index=self.out_index, item=item))
@@ -9195,13 +9199,92 @@ def _parse_input(inp) -> tuple[str, list[dict], list[dict]]:
 
 
 # ── a question for the person, and its answer (Tasks §3.2, capability input_requests) ──────────
+# What a question may carry (Tasks §3.2, and since #944 a form of several, with richer fields), and how long each
+# text may be. The runner validated what the model gave (runner/ask_user_mcp.py); this keeps only these fields, of
+# these types, whatever reaches the gateway, so what a client reads and what an answer is checked against agree.
+_IR_KINDS = ("choice", "confirm", "free_text", "secret", "number")
+_IR_TEXTS = {"title": 300, "header": 40, "description": 1000, "placeholder": 200}
+_IR_PROMPT_MAX = 4000
+_IR_QUESTIONS_MAX = 8
+_IR_OPTIONS_MAX = 32
+
+
+def _ir_num(v) -> float | int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return int(v) if float(v).is_integer() else float(v)
+
+
+def _ir_question(q: dict, kind: str) -> dict:
+    """One question's fields, as a client reads them and an answer is checked against them."""
+    out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")[:_IR_PROMPT_MAX]}
+    for f, n in _IR_TEXTS.items():
+        if f != "title" and isinstance(q.get(f), str) and q[f].strip():
+            out[f] = q[f].strip()[:n]
+    if kind in ("choice", "confirm") and isinstance(q.get("options"), list):
+        opts = []
+        for o in q["options"][:_IR_OPTIONS_MAX]:
+            if isinstance(o, dict) and str(o.get("id") or "").strip():
+                opt = {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
+                if isinstance(o.get("description"), str) and o["description"].strip():
+                    opt["description"] = o["description"].strip()[:_IR_TEXTS["description"]]
+                opts.append(opt)
+        out["options"] = opts
+    if kind == "choice":
+        for f in ("multiple", "allow_other"):
+            if q.get(f) is True:
+                out[f] = True
+    if kind == "number":
+        for f in ("min", "max", "step"):
+            n = _ir_num(q.get(f))
+            if n is not None:
+                out[f] = n
+    return out
+
+
+def _ir_clean(req: dict) -> dict:
+    """The question the runner reported, as the item's fields (no id): a single question, or a `form` of 1 to 8."""
+    kind = str(req.get("kind") or "free_text")
+    title = req.get("title")
+    head = {"title": title.strip()[:_IR_TEXTS["title"]]} if isinstance(title, str) and title.strip() else {}
+    if kind == "form" and isinstance(req.get("questions"), list):
+        qs = []
+        for i, q in enumerate(req["questions"][:_IR_QUESTIONS_MAX], 1):
+            k = str(q.get("kind") or "free_text") if isinstance(q, dict) else ""
+            if k in _IR_KINDS:
+                qs.append({"id": str(q.get("id") or f"q{i}")[:40], **_ir_question(q, k)})
+        if len(qs) > 1:
+            return {"kind": "form", "prompt": str(req.get("prompt") or head.get("title") or qs[0]["prompt"])[:_IR_PROMPT_MAX],
+                    **head, "questions": qs}
+        if qs:      # a form of one is that one question
+            return {**head, **{k: v for k, v in qs[0].items() if k != "id"}}
+    return {**head, **_ir_question(req, kind if kind in _IR_KINDS else "free_text")}
+
+
+def _ir_options(q: dict) -> list[dict]:
+    """A question's options as it is answered: a confirm with none is answered yes or no."""
+    opts = q.get("options") or []
+    if not opts and q.get("kind") == "confirm":
+        return [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    return opts
+
+
 def _input_request_text(ir: dict) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
-    items still shows what the person is asked (Tasks §3.1)."""
-    lines = [str(ir.get("prompt") or "")]
-    for o in ir.get("options") or []:
-        lines.append(f"- {o.get('label')} ({o.get('id')})")
-    return "\n".join(lines)
+    items still shows what the person is asked (Tasks §3.1). A form lists every question."""
+    def one(q: dict, lead: str = "") -> list[str]:
+        lines = [lead + str(q.get("prompt") or "")]
+        if q.get("description"):
+            lines.append(str(q["description"]))
+        for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
+            lines.append(f"- {o.get('label')} ({o.get('id')})")
+        return lines
+    if ir.get("kind") == "form":
+        lines = [str(ir.get("title") or ir.get("prompt") or "")]
+        for i, q in enumerate(ir.get("questions") or [], 1):
+            lines += one(q, f"{i}. ")
+        return "\n".join(x for x in lines if x)
+    return "\n".join(([str(ir["title"])] if ir.get("title") else []) + one(ir))
 
 
 def _split_input_response(inp) -> tuple[dict | None, object]:
@@ -9269,23 +9352,109 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
                                                       "has to ask again.",
                         "input.input_request_id", {"input_request_id": rid_q, "expires_at": int(exp)})
     kind = str(pend.get("kind") or "free_text")
-    ids = [str(x) for x in (pend.get("option_ids") or [])]
-    answer = item.get("answer")
-    if kind in ("choice", "confirm"):
-        if not isinstance(answer, str) or answer not in ids:
-            raise uhp_error(422, "input_response_invalid",
-                            f"The answer to a {kind} question is one of its option ids.",
-                            "input.answer", {"input_request_id": rid_q, "kind": kind, "options": ids})
-    elif not isinstance(answer, str) or not answer.strip():
-        raise uhp_error(422, "input_response_invalid", f"The answer to a {kind} question is a non-empty string.",
-                        "input.answer", {"input_request_id": rid_q, "kind": kind})
+    # the whole question (#944); a record kept before it is checked from its first fields, as it was
+    spec = pend.get("spec") if isinstance(pend.get("spec"), dict) else {
+        "kind": kind, "prompt": str(pend.get("prompt") or ""),
+        "options": [{"id": str(x), "label": str(x)} for x in (pend.get("option_ids") or [])]}
+    answers = _answer_check(rid_q, spec, item)
     if not await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True):
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
-    return {"id": rid_q, "kind": kind, "prompt": str(pend.get("prompt") or ""), "answer": answer}
+    first = answers[0] if len(answers) == 1 and spec.get("kind") != "form" else None
+    return {"id": rid_q, "kind": kind, "prompt": str(pend.get("prompt") or ""), "title": spec.get("title") or "",
+            "answer": first["value"] if first else item.get("answer"), "answers": answers}
 
 
-def _answer_prompt(acc: dict, secret_env: str | None) -> str:
+def _invalid_answer(rid_q: str, field: str, why: str, **detail) -> HTTPException:
+    return uhp_error(422, "input_response_invalid", why, field, {"input_request_id": rid_q, **detail})
+
+
+def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
+    """One question's answer checked against it (Tasks §3.2, #944) → {qid, kind, prompt, value, shown, own,
+    skipped}: `value` as the server keeps it, `shown` as the harness reads it (option labels, not ids). `null` is
+    a skip. A refusal is 422 input_response_invalid, naming the field, and the request stays pending."""
+    kind = str(q.get("kind") or "free_text")
+    base = {"qid": str(q.get("id") or ""), "kind": kind, "prompt": str(q.get("prompt") or ""),
+            "header": str(q.get("header") or "")}
+    if value is None:
+        return {**base, "value": None, "shown": "", "own": False, "skipped": True}
+    if kind in ("choice", "confirm"):
+        opts = _ir_options(q)
+        labels = {str(o["id"]): str(o.get("label") or o["id"]) for o in opts}
+        other = kind == "choice" and q.get("allow_other") is True
+        many = kind == "choice" and q.get("multiple") is True
+        picks = value if many and isinstance(value, list) else [value] if many and isinstance(value, str) else None
+        if many:
+            if not picks or not all(isinstance(v, str) and v.strip() for v in picks):
+                raise _invalid_answer(rid_q, field, "The answer to this question is a list of one or more of its "
+                                      "option ids" + (", or the person's own words." if other else "."),
+                                      kind=kind, multiple=True, options=list(labels))
+            picks = list(dict.fromkeys(v.strip() if v.strip() not in labels else v for v in picks))
+            own = [v for v in picks if v not in labels]
+            if own and (not other or len(own) > 1):
+                raise _invalid_answer(rid_q, field, "An answer to this question picks from its options"
+                                      + (", with at most one answer in the person's own words." if other else "."),
+                                      kind=kind, multiple=True, options=list(labels))
+            shown = ", ".join(labels.get(v) or f'(in their own words) "{v}"' for v in picks)
+            return {**base, "value": picks, "shown": shown, "own": bool(own), "skipped": False}
+        if not isinstance(value, str) or not value.strip():
+            raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is one of its option ids"
+                                  + (", or the person's own words." if other else "."), kind=kind, options=list(labels))
+        if value in labels:
+            return {**base, "value": value, "shown": labels[value], "own": False, "skipped": False}
+        if not other:
+            raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is one of its option ids.",
+                                  kind=kind, options=list(labels))
+        v = value.strip()
+        return {**base, "value": v, "shown": f'(in their own words) "{v}"', "own": True, "skipped": False}
+    if kind == "number":
+        n = _ir_num(value) if not isinstance(value, str) else None
+        if isinstance(value, str):
+            with contextlib.suppress(ValueError):
+                n = _ir_num(float(value.strip()))
+        lo, hi = _ir_num(q.get("min")), _ir_num(q.get("max"))
+        if n is None or (lo is not None and n < lo) or (hi is not None and n > hi):
+            raise _invalid_answer(rid_q, field, "The answer to a number question is a number"
+                                  + (f" from {lo} to {hi}." if lo is not None and hi is not None else
+                                     f" of at least {lo}." if lo is not None else
+                                     f" of at most {hi}." if hi is not None else "."),
+                                  kind=kind, **({"min": lo} if lo is not None else {}), **({"max": hi} if hi is not None else {}))
+        return {**base, "value": n, "shown": str(n), "own": False, "skipped": False}
+    if not isinstance(value, str) or not value.strip():
+        raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is a non-empty string.", kind=kind)
+    return {**base, "value": value, "shown": value, "own": False, "skipped": False}
+
+
+def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
+    """Every answer an `input_response` gives, checked: one for a single question (`answer`; `null` skips it), one
+    per question for a form (`answers`, a question left out or `null` skipped), or, for a form, the person's own
+    words for the whole set (a plain-string `answer`)."""
+    if spec.get("kind") == "form":
+        qs = [q for q in (spec.get("questions") or []) if isinstance(q, dict)]
+        if "answers" in item:
+            given = item.get("answers")
+            if not isinstance(given, dict):
+                raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers`, an object from "
+                                      "question id to answer.", kind="form")
+            known = {str(q.get("id")) for q in qs}
+            stray = [k for k in given if k not in known]
+            if stray:
+                raise _invalid_answer(rid_q, "input.answers", f"The form has no question {stray[0]!r}.",
+                                      kind="form", questions=sorted(known))
+            return [_one_answer(rid_q, q, given.get(str(q.get("id"))), f"input.answers.{q.get('id')}") for q in qs]
+        a = item.get("answer")
+        if isinstance(a, str) and a.strip():
+            return [{"qid": "", "kind": "free_text", "prompt": str(spec.get("title") or spec.get("prompt") or ""),
+                     "header": "", "value": a, "shown": a, "own": True, "skipped": False, "whole": True}]
+        raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers` (an object from question id "
+                              "to answer), or with `answer`, the person's own words for the whole set.", kind="form")
+    if "answer" not in item:
+        raise _invalid_answer(rid_q, "input.answer", "An input_response carries `answer` (null skips the question).",
+                              kind=str(spec.get("kind") or ""))
+    return [_one_answer(rid_q, spec, item.get("answer"), "input.answer")]
+
+
+def _answer_prompt(acc: dict, secret_env: str | dict | None) -> str:
     """The answer as the next turn's user message, carrying the question back with it, so the
     turn does not depend on the ask surviving in the base's transcript. A secret is never in the
     message: the harness is told where in its environment the value is.
@@ -9293,13 +9462,41 @@ def _answer_prompt(acc: dict, secret_env: str | None) -> str:
     The question and a choice's option ids are the model's own words, written after whatever it read
     in the task, and this message reaches it as the person's. So they come back as quoted strings
     that can't close their quotes or start a line of their own. What a person typed stays as typed."""
-    q = json.dumps(_import_text(acc.get("prompt")), ensure_ascii=False)
-    if secret_env:
+    def quoted(x) -> str:
+        return json.dumps(_import_text(x), ensure_ascii=False)
+    envs = secret_env if isinstance(secret_env, dict) else {}
+    answers = acc.get("answers")
+    if acc.get("kind") == "form" or (isinstance(answers, list) and len(answers) > 1):
+        # a form (#944): every question, its answer by label, and which the person skipped
+        if answers and answers[0].get("whole"):
+            return (f'The person answered your questions {quoted(acc.get("title") or acc.get("prompt"))} in their '
+                    f'own words, not one by one: {answers[0]["value"]}')
+        lines = [f'The person answered your questions{" " + quoted(acc["title"]) if acc.get("title") else ""}:']
+        for i, a in enumerate(answers or [], 1):
+            q = quoted(a.get("prompt"))
+            if a.get("skipped"):
+                lines.append(f"{i}. {q}: skipped")
+            elif a.get("kind") == "secret":
+                lines.append(f"{i}. {q}: a secret, in the environment variable {envs.get(a['qid'], '')}. Read it from "
+                             "there when you need it; never print, repeat or store it.")
+            elif a.get("kind") in ("choice", "confirm") and not a.get("own"):
+                lines.append(f"{i}. {q}: {a['shown']}")
+            else:
+                lines.append(f"{i}. {q}: {a['shown']}")
+        return "\n".join(lines)
+    q = quoted(acc.get("prompt"))
+    one = (answers or [None])[0] or {}
+    if one.get("skipped"):
+        return f"The person skipped your question {q}, and left it to you."
+    if secret_env and not isinstance(secret_env, dict):
         return (f'Answer to your question {q}: a secret, in the environment variable {secret_env}. '
                 "Read it from there when you need it; never print, repeat or store it.")
+    if one and (one.get("own") or isinstance(one.get("value"), list) or one.get("kind") == "number"):
+        return f'Answer to your question {q}: {one.get("shown")}'
     answer = acc.get("answer")
     if acc.get("kind") in ("choice", "confirm"):
-        answer = json.dumps(_import_text(answer), ensure_ascii=False)
+        shown = one.get("shown")
+        answer = quoted(answer) + (f" ({quoted(shown)})" if shown and shown != acc.get("answer") else "")
     return f'Answer to your question {q}: {answer}'
 
 
@@ -13127,8 +13324,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 # The harness's own variables, then the platform's HR_ names for a harness that drives
                 # another one; the platform's win.
                 "env": {**turn_env, **(_calibration_env(hv, org, sid, timeout_s) or {})}, "env_secret": turn_secret,
-                # Whether this base is served `ask_user` and its turn ends at the call (§3.2, #476).
-                "input_requests": conn.get("backend", backend) in _INPUT_REQUEST_BASES,
+                # Whether this base is served `ask_user` and its turn ends at the call (§3.2, #476): a base
+                # that can ask, on a harness whose owner did not make it autonomous (#944).
+                "input_requests": conn.get("backend", backend) in _INPUT_REQUEST_BASES and _harness_asks(hv),
+                # The owner turned asking off: the agent never waits on the person. The runner withholds every
+                # question tool, the base's own included, and tells the agent to decide for itself (#944).
+                "autonomous": not _harness_asks(hv),
                 # A probe (docs/dual-loop.md, Appendix B): `metadata.systemone.script` names the
                 # actions a scripted provider answers instead of the model. The additive
                 # extension point of the protocol; nothing else of the metadata reaches the runner.
@@ -14555,15 +14756,29 @@ async def create_response(body: CreateResponseBody, request: Request):
                                 {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
             acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
             claimed = (body.previous_response_id, _prev or {})
-            secret_env = None
-            if acc["kind"] == "secret":
+            secret_env: str | dict | None = None
+            kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
+            if acc["kind"] == "secret" and acc.get("answer") is not None:
                 secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
                 extra_env[secret_env] = str(acc["answer"])
                 extra_secret.append(secret_env)
+                kept["answer"] = "[redacted]"
+            elif acc["kind"] == "form":
+                # a secret inside a form (#944) reaches the harness the same way, one variable per question
+                envs = {}
+                for a in acc.get("answers") or []:
+                    if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
+                        envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
+                        extra_env[envs[a["qid"]]] = str(a["value"])
+                        extra_secret.append(envs[a["qid"]])
+                if envs:
+                    secret_env = envs
+                    kept["answers"] = {k: ("[redacted]" if k in envs else v)
+                                       for k, v in (answer.get("answers") or {}).items()}
             line = _answer_prompt(acc, secret_env)
             prompt = f"{line}\n\n{prompt}" if prompt else line
             user_text = f"{line}\n\n{user_text}" if user_text else line
-            input_items = [{**answer, **({"answer": "[redacted]"} if secret_env else {})}, *input_items]
+            input_items = [kept, *input_items]
         elif isinstance(_pend, dict) and _pend.get("state") == "pending":
             await _input_request_settle(org, _chained, _prev, "voided")
             voided = [str(_pend.get("id") or "")]
@@ -24968,6 +25183,11 @@ class HarnessBody(BaseModel):
     # (GET /v1/models lists them). A call may name another of its own model's; a call on a model that does not have
     # this one speaks in that model's default (realtime_plane.voice_of). Empty: the model's default.
     voice: str | None = _either("voice")
+    # Whether the harness's tasks may stop and ask the person (Tasks §3.2, Harnesses §2, #944). False makes it
+    # autonomous: no question tool, its base's own withheld, told to decide for itself; its tasks never end on a
+    # question. Left out of a write: the stored value stays (absent everywhere reads as true), so a caller that
+    # never heard of it cannot turn asking back on for a harness someone made autonomous.
+    ask_user: bool | None = _either("ask_user")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -25105,6 +25325,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "reasoningEffort": _reasoning_level(v.get("reasoning_effort")),
             # the voice its calls speak in, for a harness whose model speaks; "" for the model's default
             "voice": str(v.get("voice") or ""),
+            # whether its tasks may stop and ask the person; false: autonomous (#944). Absent reads as true
+            "askUser": _harness_asks(v),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -25159,6 +25381,11 @@ async def _vg_list_by_org_strict(label: str, org: str) -> list[dict]:
     return rows
 
 
+def _harness_asks(hv: dict | None) -> bool:
+    """Whether a harness's tasks may stop and ask the person (HarnessBody.ask_user): true unless it was set false."""
+    return str((hv or {}).get("ask_user") or "true").strip().lower() != "false"
+
+
 def _harness_source_prop(body: HarnessBody) -> dict:
     """The provenance a create stores (HarnessBody.source), or nothing. Only the create routes write
     it: _harness_props leaves it out, so an update, a coalescing write of the props it is given,
@@ -25187,7 +25414,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort", "voice")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user")
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -25236,7 +25463,9 @@ def _harness_props(body: HarnessBody) -> dict:
             "max_step": str(body.max_step) if body.max_step else "",
             "timeout_seconds": str(body.timeout_seconds) if body.timeout_seconds else "",
             "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
-            "voice": _harness_voice(body.voice, base, body.default_model)}
+            "voice": _harness_voice(body.voice, base, body.default_model),
+            # written only when the body says (HarnessBody.ask_user): a write that leaves it out keeps it
+            **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {})}
 
 
 def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
@@ -30013,7 +30242,7 @@ async def list_bases(request: Request) -> dict:
             "takesEnvironments": bool(b.get("environments", True)),
             # True for a base the runner serves `ask_user` to: a task on it can end by asking the
             # person a question (Tasks §3.2). Another base asks in prose and the turn completes.
-            "takesInputRequests": bool(b.get("input_requests", False)),
+            "takesInputRequests": bool(b.get("input_requests", False)) or b.get("backend") in _INPUT_REQUEST_BASES,
         })
     # The limits a turn gets when neither the request nor the harness sets one, so the console can
     # show the number that will apply rather than a placeholder of its own.
@@ -30021,7 +30250,8 @@ async def list_bases(request: Request) -> dict:
             "runtimeDefaults": {"maxStep": DEFAULT_MAX_STEP, "timeoutSeconds": DEFAULT_TIMEOUT_S},
             # what every base here takes, from the protocol's own list (GET /v1/uhp), so the two agree
             "capabilities": {"input_history": bool(UHP_CAPABILITIES.get("input_history")),
-                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))},
+                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests")),
+                             "input_request_forms": bool(UHP_CAPABILITIES.get("input_request_forms"))},
             # whether a harness here takes voice calls, and how a device carries one (realtime_plane
             # Service.offered): null while they are off. Not a protocol capability (the call routes are not
             # in the published protocol), so it is not under `capabilities`, which repeats GET /v1/uhp's

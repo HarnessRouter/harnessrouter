@@ -137,7 +137,19 @@ A few of them are worth calling out, because they catch things a schema check ne
   for a `secret`, answers with a nonce, and reads the task back everywhere a client can, expecting
   the nonce nowhere. A model that never asked measured nothing, so both skip; so does a server
   without the capability. `tests/test_input_requests.py` runs both against a server that gets each
-  rule wrong, one defect at a time.
+  rule wrong, one defect at a time. On a server whose choice takes the person's own words
+  (`allow_other`, §3.2.1), T-13's answer that does not fit is two options on a single choice.
+- **T-16/T-17**: question sets and a harness that never asks (Tasks §3.2.1, §3.2.2), on a server that
+  reports `input_request_forms`.
+  - T-16 asks for a form of a choice and a number from 1 to 5, and requires one `input_request` of
+    kind `form`, its questions with their own ids. It then answers:
+    - a question the form does not have (`422`);
+    - a number outside its range (`422`, and the form stands);
+    - the choice with the number skipped (a continuation that ends not failed);
+    - again (`409`).
+  - T-17 makes a harness with `askUser: false`, reads it back, and tells a task on it to ask. The task
+    must not end on a question. The harness is deleted afterwards.
+  - The same test file runs both against the stub with each defect.
 - **T-15**: resuming an interrupted turn (Tasks §3.3). A black-box suite cannot make a server
   restart, so these measure what it can. T-15, on a server that reports `resume`, chains a `resume`
   on a response that is not interrupted and requires `409 resume_not_pending`, then sends a resume
