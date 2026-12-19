@@ -194,6 +194,8 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
         name: nm, base, defaultModel: model, systemPrompt: h.systemPrompt, skills, plugins, environment: takesEnv ? h.environment || '' : '',
         disabledTools: h.disabledTools, maxStep: h.maxStep, timeoutSeconds: h.timeoutSeconds, reasoningEffort: h.reasoningEffort,
         additionalHeaders: h.additionalHeaders, mcpServers: parts.mcpServers, env: parts.env, ...(voice ? { voice } : {}),
+        // an autonomous setup's copy is autonomous too (absent reads as on)
+        ...(h.askUser === false ? { askUser: false } : {}),
       });
       const left = parts.notCopied.length ? ` ${notCopiedLine(parts.notCopied, 'after')}` : '';
       // its workspace plugins are its binding, written through their own route

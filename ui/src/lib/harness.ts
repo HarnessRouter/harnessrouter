@@ -53,6 +53,9 @@ export interface CustomHarness {
   disabledTools?: string[];  // inherited/built-in tool names disabled for this harness
   maxStep?: number | null;        // default agent step budget per turn (blank = the server's runtime default)
   timeoutSeconds?: number | null; // default per-turn wall-clock cap (blank = the server's runtime default)
+  // Whether its agent may stop a task to ask the person (UHP Tasks 3.2): false = autonomous, it works on its own and
+  // never waits for an answer. Absent reads as true (a record from before the field, or one never changed).
+  askUser?: boolean;
   reasoningEffort?: string;       // how much the model thinks on this harness's Tasks ('' = the model's default)
   // The voice its calls speak in, for a setup whose model speaks (the Realtime base): one of its model's voices, as
   // the model catalog lists them (modelVoices). '' = the model's default.
@@ -483,6 +486,9 @@ export interface BaseInfo {
    *  cloud, and the layer is mounted on this box's sandboxes only), so none is offered. Absent on
    *  older gateways, which is the same as true. */
   takesEnvironments?: boolean;
+  /** true where a task on this base can stop to ask the person (UHP Tasks 3.2); the switch that turns it off is shown
+   *  only there. Absent on older gateways, which is the same as false. */
+  takesInputRequests?: boolean;
 }
 
 let _bases: Record<string, BaseInfo> | null = null;
@@ -625,6 +631,8 @@ function harnessBody(input: Partial<CustomHarness> & { name: string; base: strin
     plugins: input.plugins || [],
     max_step: input.maxStep || null,
     timeout_seconds: input.timeoutSeconds || null,
+    // only when the record has it or a person set it: a record without it reads as true, and is sent as it was
+    ...(typeof input.askUser === 'boolean' ? { ask_user: input.askUser } : {}),
     reasoning_effort: input.reasoningEffort || null,
     // only when chosen: a setup on a base that does not speak has none, and '' is the model's default
     ...(input.voice ? { voice: input.voice } : {}),

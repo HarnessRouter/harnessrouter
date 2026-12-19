@@ -62,7 +62,7 @@ import { recordedFile, replaySpeed, type RecordedRun } from '../start/replay';
 import { forkFiles, forkInput, forkOffered, importedFirst, inputHistory, noteFork } from '../start/fork';
 import { AgentConversation, AgentComposer } from 'reifyui/agent-chat';
 import { AgentTurns, harnessMark } from './AgentTurns';
-import { InputRequestCard } from './InputRequestCard';
+import { InputRequestCard, requestExpired } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
 import { doneLabel } from './fmt';
@@ -511,8 +511,11 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   const asking = !recorded && !conv.busy && last?.role === 'assistant' && last.status === 'incomplete' ? last.inputRequest : undefined;
   const answerCard = asking ? (
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
-      onAnswer={(answer, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, answer }] }); }} />
+      onAnswer={(reply, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
   ) : null;
+  // while a question waits, the box under it says it takes a reply of the person's own (which passes the question over);
+  // an expired one is not waiting, and its note already says to write a message
+  const replyPh = asking && !requestExpired(asking) ? 'Or reply directly…' : '';
   // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
   // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
   const composer = (ph: string) => (away ? (
@@ -529,7 +532,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
       : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
       {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
       running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
-      placeholder={callsOn === false ? ph : `Type a message, or call ${r.h.name}`} runningPlaceholder="Working on it. Write your next message here."
+      placeholder={replyPh || (callsOn === false ? ph : `Type a message, or call ${r.h.name}`)} runningPlaceholder="Working on it. Write your next message here."
       ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
       right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
       labels={{ send: 'Send' }} /></>
@@ -540,7 +543,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   ) : (
     <>{answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
       running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
-      placeholder={ph} runningPlaceholder="Working on it. Write your next message here."
+      placeholder={replyPh || ph} runningPlaceholder="Working on it. Write your next message here."
       ariaLabel={ph.replace(/…$/, '')} inputId="input" inputRef={ta}
       attachments={att ? [{ name: att.name, src: att.dataUri }] : []} onRemoveAttachment={() => setAtt(null)}
       onAttachFiles={(fl) => void pick(fl[0])} accept={ACCEPT} left={pgOpts()}
