@@ -6353,12 +6353,23 @@ UHP_CAPABILITIES = {
     "resume": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
-# The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
-# (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
-# AskTool; a voice call has none, the model asks aloud), vimax as a tool its driver adds to ViMax's
-# registry (runner/vimax_tools.py ask_spec). The others ask in prose until each gets its own wiring.
-# Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
-_INPUT_REQUEST_BASES = {"claude", "realtime", "vimax"}
+# The bases the runner serves `ask_user` to and ends a turn at its call (Tasks §3.2, #476, #944):
+# - every base that takes MCP servers, as an MCP server (runner/ask_user_mcp.py). It is given a code for
+#   the turn and returns it with the question, so the runner ends the turn however the base names tools.
+#   A base's own question tool is withheld, or mapped to the question (codex's requestUserInput).
+# - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
+#   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
+# The three below cannot ask, so their harnesses ask in prose:
+# - qoder: its runtime is remote and reaches only HTTP servers, never the runner's local one.
+# - systemone: it takes one MCP server, its environment, and ignores a second.
+# - jiuwenswarm: declaring any MCP server turns off its tool allow-list, so its own ask_user comes back
+#   and fails the run.
+# A harness whose askUser is false is served none, on any base (_harness_asks). GET /v1/bases says which can.
+_INPUT_REQUEST_BASES = {
+    "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
+    "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
+    "opencode", "openhands", "opensquilla", "pi", "qwen", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -30242,7 +30253,7 @@ async def list_bases(request: Request) -> dict:
             "takesEnvironments": bool(b.get("environments", True)),
             # True for a base the runner serves `ask_user` to: a task on it can end by asking the
             # person a question (Tasks §3.2). Another base asks in prose and the turn completes.
-            "takesInputRequests": bool(b.get("input_requests", False)) or b.get("backend") in _INPUT_REQUEST_BASES,
+            "takesInputRequests": b.get("backend") in _INPUT_REQUEST_BASES,
         })
     # The limits a turn gets when neither the request nor the harness sets one, so the console can
     # show the number that will apply rather than a placeholder of its own.

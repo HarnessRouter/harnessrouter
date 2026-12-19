@@ -244,7 +244,7 @@ def test_the_capability_and_the_bases_that_can_ask_are_said_where_clients_read_t
     bases = api.get("/v1/bases").json()
     assert bases["capabilities"]["input_request_forms"] is True
     asks = {b["backend"] for b in bases["bases"] if b["takesInputRequests"]}
-    assert gw._INPUT_REQUEST_BASES <= asks
+    assert gw._INPUT_REQUEST_BASES <= asks and not asks & gw._CANNOT_ASK
 
 
 def test_harness_asks_reads_only_false_as_off():

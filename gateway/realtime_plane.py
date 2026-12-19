@@ -463,6 +463,9 @@ class CallSpec:
     # the languages the caller speaks, the most likely first (call_languages); () leaves the language of each line to
     # be detected
     languages: tuple[str, ...] = ()
+    # whether the model may put a question on the caller's screen during the call (the harness's askUser, UHP Tasks
+    # §3.2.2): a harness that carries the call offers its ask_user only when this is true
+    ask_user: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -875,7 +878,7 @@ class HarnessRealtime:
         url, token = self._upstream(spec.session_id)
         harness = {"id": spec.harness_id, "name": spec.harness_name or spec.harness_id,
                    "instructions": spec.instructions, "voice": spec.voice, "max_call_minutes": spec.max_minutes,
-                   "mcp_servers": [dict(s) for s in spec.servers]}
+                   "mcp_servers": [dict(s) for s in spec.servers], "ask_user": spec.ask_user}
         if spec.tool_timeout_seconds:
             harness["tool_timeout_seconds"] = spec.tool_timeout_seconds
         if TRANSCRIBE:
@@ -1684,7 +1687,9 @@ class Service:
                                                        model=model,
                                                        tool_timeout_seconds=(shell.get("tool_timeout_seconds")
                                                                              if shell.get("server") else None),
-                                                       languages=languages))
+                                                       languages=languages,
+                                                       ask_user=str(hv.get("ask_user") or "true").strip().lower()
+                                                       != "false"))
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None
