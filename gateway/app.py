@@ -10693,10 +10693,12 @@ _MODEL_CATALOG: dict[str, dict] = {
     #     text, image and video in.
     #     TokenRouter's list carries neither. LLMTR's lists gemini-helium; its table here names no Gemini 4 model
     #     either (none measured there), so gemini-helium is left off it.
-    # NOT YET MEASURED. gemini-helium is offered where gemini-4-hydrogen is (29 bases), and muse-glimmer-1.5 where
+    # gemini-helium is offered where gemini-4-hydrogen is (29 bases), and muse-glimmer-1.5 where
     # muse-glimmer-30b is listed (28 bases: muse-glimmer-30b's own measured answers on dcode and jcode are not
     # inherited, by the 2026-11-29 rule above). Each leads its line in _MODEL_ORDER. The HarnessRouter API's Responses
-    # route refuses gemini-helium on dcode and roder, as it refuses the family. No default changed; _VISION_CAPABLE,
+    # route refuses gemini-helium on dcode and roder, as it refuses the family. Measured 2026-12-19 on
+    # hermes, pi and opencode through openrouter and vercel (24 of 24 turns: a tool call each, served as asked;
+    # docs/support-matrix-notes.md); the other bases and google are not measured. No default changed; _VISION_CAPABLE,
     # _TEXT_ONLY_INPUT and runner/reasoning.py wait for a measurement (an unmeasured model is sent no level). Also read
     # and not added: prime-intellect/intellect-4 (OpenRouter and LLMTR) and nex-agi/nex-ic (OpenRouter only),
     # families not carried here; langchain/raven-1, an evaluation model; meta/muse-realtime-voice-1.0 (realtime

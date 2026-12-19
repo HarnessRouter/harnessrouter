@@ -784,7 +784,16 @@ that would reopen each, is in [harness-candidates.md](harness-candidates.md).
 - `meta/muse-realtime-voice-1.0` (realtime voice), `bytedance/seedance-2.6` and `klingai/kling-4.5-preview` (video): not chat models.
 - The `-fast`, `:batch`, `:tee`, `:free` and `-honey` entries: serving variants of models already listed.
 
-@@MEASURED@@
+**Measured on 2026-12-19,** on a test instance running 0.45.8-rc.1. Each turn asked for a hash the model could only get by running a command in its shell. A pass needed three things: the right hash, a tool call, and the requested model, read back from the turn's own record.
+
+| Model | Route | Hermes | Pi | OpenCode | Served as |
+|---|---|---|---|---|---|
+| gemini-helium | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `google/gemini-helium` |
+| gemini-helium | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `google/gemini-helium` |
+| muse-glimmer-1.5 | OpenRouter | 2 of 2 | 2 of 2 | 2 of 2 | `meta/muse-glimmer-1.5` |
+| muse-glimmer-1.5 | Vercel | 2 of 2 | 2 of 2 | 2 of 2 | `meta/muse-glimmer-1.5` |
+
+Each pair of turns is a first turn and a follow-up in the same conversation. Not yet measured: the other bases, Google's own route, image input and reasoning levels.
 
 ## Models added 2026-12-17
 
