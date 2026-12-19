@@ -255,6 +255,8 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   const skills = rec.skills || [];
   const ownSkills = skills.filter(isOwn);
   const takesSkills = srv?.takesSkills !== false;
+  // whether a task on this agent harness can stop to ask the person: the catalog says (GET /v1/bases), never a list here
+  const canAsk = srv?.takesInputRequests === true;
   const builtinOff = (b: { name: string; defaultEnabled: boolean }) => {
     const stored = skills.find((s) => s.name === b.name && !isOwn(s));
     return stored ? stored.enabled === false : !b.defaultEnabled;
@@ -315,6 +317,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
       if (has('agentsMd')) next.systemPrompt = c.agentsMd;
       if (has('turns')) next.maxStep = turns ? parseInt(turns, 10) : null;
       if (has('mins')) next.timeoutSeconds = mins ? Math.max(1, Math.round(+mins)) * 60 : null;
+      if (has('ask')) next.askUser = c.ask;
       if (has('tools')) next.disabledTools = c.tools;
       if (has('mcp')) next.mcpServers = [...(h.mcpServers || []).filter(isServiceEntry), ...c.mcp.filter((m) => m.name || m.url)];
       if (has('vars')) next.env = Object.fromEntries(c.vars.filter((v) => v.name.trim()).map((v) => [v.name.trim(), storeRef(v.value.trim())]));
@@ -391,7 +394,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
     caps: addedLine({ plugin: plugCount, skill: countOn(setupSkills(rec, srv, 'added')), tool: countOn(setupTools(draftRec, srv, 'added')) }),
     memory: memorySummary(memoryRead),
     runtime: [envX?.name || '', c.vars.length ? plural(c.vars.length, 'variable') : '', c.headers.length ? plural(c.headers.length, 'header') : '',
-      c.turns ? c.turns + ' steps' : '', c.mins ? c.mins + ' min' : ''].filter(Boolean).join(' · ') || 'Defaults',
+      c.turns ? c.turns + ' steps' : '', c.mins ? c.mins + ' min' : '', canAsk && !c.ask ? 'Autonomous' : ''].filter(Boolean).join(' · ') || 'Defaults',
   };
   // a layer says something about itself only where a person needs it (Richard 10-19): Capabilities
   // mixes changes that apply at once with ones Save writes
@@ -657,6 +660,18 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               <input id="setMins" className="set-in" type="number" min={1} placeholder={limits ? String(Math.round(limits.timeoutSeconds / 60)) : undefined} value={c.mins} aria-invalid={inv('setMins')}
                 onChange={(e) => set('mins', e.target.value)} />)}
           </div>
+          {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: one row, its
+              label above the switch, what each state means under it. Saved with the other limits. */}
+          {canAsk ? (
+            <div className="set-f">
+              <label htmlFor="setAsk" id="setAskL">Ask before going on</label>
+              <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
+                aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
+              <p className="set-help" id="setAskHelp">{c.ask
+                ? 'The agent can stop and ask you when it needs your answer.'
+                : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>
+            </div>
+          ) : null}
         </>)}
     </>,
   };

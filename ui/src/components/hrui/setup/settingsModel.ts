@@ -33,14 +33,16 @@ export interface Cfg {
   /** the voice its calls speak in, for a setup whose model speaks; '' is the model's default */
   voice: string;
   mins: string; turns: string;
+  /** whether its agent may stop to ask the person (the record's askUser; absent reads as on) */
+  ask: boolean;
   tools: string[];        // built-in tools turned off
   mcp: McpServer[];       // the setup's own MCP servers (the service's own entries are not here)
   vars: EnvRow[]; headers: string[];
 }
 export type CfgKey = keyof Cfg;
-export const SET_KEYS: CfgKey[] = ['name', 'model', 'thinking', 'voice', 'agentsMd', 'mins', 'turns', 'tools', 'mcp', 'vars', 'headers'];
+export const SET_KEYS: CfgKey[] = ['name', 'model', 'thinking', 'voice', 'agentsMd', 'mins', 'turns', 'ask', 'tools', 'mcp', 'vars', 'headers'];
 export const LAYER_KEYS: Record<LayerKey, CfgKey[]> = {
-  instructions: ['agentsMd'], harness: ['name', 'model', 'thinking', 'voice'], caps: ['tools', 'mcp'], memory: [], runtime: ['vars', 'headers', 'mins', 'turns'],
+  instructions: ['agentsMd'], harness: ['name', 'model', 'thinking', 'voice'], caps: ['tools', 'mcp'], memory: [], runtime: ['vars', 'headers', 'mins', 'turns', 'ask'],
 };
 
 /** The plugins binding is this service's own entry on the record, listed as plugins (setupParts.ts)
@@ -63,6 +65,7 @@ export function cfgOf(h: CustomHarness): Cfg {
     name: h.name || '', model: h.defaultModel || '', thinking: h.reasoningEffort || '', voice: h.voice || '', agentsMd: h.systemPrompt || '',
     mins: h.timeoutSeconds ? String(Math.max(1, Math.round(h.timeoutSeconds / 60))) : '',
     turns: h.maxStep ? String(h.maxStep) : '',
+    ask: h.askUser !== false,
     tools: [...(h.disabledTools || [])],
     mcp: (h.mcpServers || []).filter((m) => !isServiceEntry(m)),
     vars: Object.entries(h.env || {}).map(([name, value]) => ({ name, value: showRef(String(value)) })),
