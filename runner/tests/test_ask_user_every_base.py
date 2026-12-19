@@ -1,0 +1,169 @@
+"""What a turn of every base is built with when it takes a question, when it does not, and when it is autonomous
+(#476, UEP #944, contract §4 and §5).
+
+Asking: every base that takes MCP servers gets the question server as one more stdio server, with the turn's nonce,
+and the configuration its CLI reads (or its driver's job) carries it; realtime and vimax have the tool built in; the
+bases in _CANNOT_ASK take none. The base's own question tool is withheld. Off: nothing of the kind. Autonomous: no
+question server whatever else the request says, the own question tool withheld all the same, and one line in the
+instructions the base already reads. Each turn is started for real through _start_turn; nothing runs."""
+import json
+import pathlib
+import re
+import sys
+import tempfile
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import server  # noqa: E402
+
+BUILTIN = {"realtime", "vimax"}
+SERVED = sorted(set(server.BACKENDS) - set(server._CANNOT_ASK) - BUILTIN)
+AUTONOMOUS = server._AUTONOMOUS_LINE
+
+
+def _jw_template() -> str:
+    d = tempfile.mkdtemp()
+    p = pathlib.Path(d) / "config.yaml"
+    p.write_text(yaml.safe_dump({
+        "progressive_tool_enabled": True,
+        "modes": {"code": {"tools": ["web_fetch_webpage", "user_todos", "skill_toolkit"]}},
+        "models": {"defaults": [{"model_client_config": {"api_base": "${API_BASE}", "api_key": "${API_KEY}",
+                                                         "model_name": "${MODEL_NAME}",
+                                                         "client_provider": "${MODEL_PROVIDER}"}}]}}))
+    return str(p)
+
+
+@pytest.fixture
+def start(tmp_path, monkeypatch):
+    """Start a turn of a base; nothing runs. → (the turn's record, every text the base would read: the files the
+    runner wrote into the session, its command line and its environment, where a driver's job travels), and the
+    withheld tools as the builders were given them (_disabled_tools_note sees the final list for every base)."""
+    monkeypatch.setattr(server, "_SESSION_UIDS", False)
+    monkeypatch.setenv("HR_JIUWENSWARM_CONFIG_TEMPLATE", _jw_template())
+    seen: dict = {}
+
+    def fake_bg(turn_id, cmd, *a, **k):
+        seen["launch"] = json.dumps([cmd, a[0] if a else {}], default=str)
+    monkeypatch.setattr(server, "_run_turn_bg", fake_bg)
+    monkeypatch.setattr(server, "_run_hermes_bg", lambda *a, **k: seen.__setitem__("launch", json.dumps(a, default=str)))
+    monkeypatch.setattr(server, "_run_codex_appserver_bg", lambda *a, **k: None)
+    real_note = server._disabled_tools_note
+
+    def note(backend, tools_disabled):
+        seen["tools_disabled"] = list(tools_disabled or [])
+        return real_note(backend, tools_disabled)
+    monkeypatch.setattr(server, "_disabled_tools_note", note)
+
+    def go(backend: str, **kw):
+        seen.clear()
+        ws = tmp_path / f"ws-{backend}-{len(list(tmp_path.iterdir()))}"
+        spec = server.BACKENDS[backend]
+        req = server.TurnReq(backend=backend, provider=(spec.get("providers") or ["openai"])[0], model="m",
+                             prompt="hi", cwd=str(ws), auth=server.Auth(api_key="k", base_url="https://api.example/v1"),
+                             **kw)
+        out = server._start_turn(req, f"sess-{ws.name}")
+        rec = server._turns.pop(out["turn_id"])
+        texts = [seen.get("launch") or ""]
+        for p in ws.rglob("*"):
+            if p.is_file() and not p.is_symlink():
+                try:
+                    texts.append(p.read_text(errors="ignore"))
+                except OSError:
+                    pass
+        return rec, "\n".join(texts), list(seen.get("tools_disabled") or [])
+    return go
+
+
+@pytest.mark.parametrize("backend", SERVED)
+def test_a_turn_that_asks_hands_the_base_the_question_server_with_its_nonce(start, backend):
+    rec, text, _ = start(backend, input_requests=True)
+    assert rec["asks"] is True
+    nonce = rec["ask_nonce"]
+    assert len(nonce) == 32 and nonce in text, f"{backend}: the question server never reached its configuration"
+    assert "ask_user_mcp.py" in text
+    assert rec["ask_record"] == server._ask_record_path(str(pathlib.Path(rec["ask_record"]).parents[2]), nonce)
+    assert AUTONOMOUS not in text
+
+
+@pytest.mark.parametrize("backend", SERVED)
+def test_a_turn_that_does_not_ask_gets_no_question_server(start, backend):
+    rec, text, _ = start(backend)
+    assert rec["asks"] is False and rec["ask_nonce"] == "" and "ask_user_mcp.py" not in text
+
+
+@pytest.mark.parametrize("backend", sorted(set(server.BACKENDS) - BUILTIN))
+def test_an_autonomous_turn_asks_nothing_and_is_told_to_choose(start, backend):
+    rec, text, _ = start(backend, input_requests=True, autonomous=True)
+    assert rec["asks"] is False and rec["ask_nonce"] == ""
+    assert "ask_user_mcp.py" not in text
+    assert AUTONOMOUS in text or json.dumps(AUTONOMOUS)[1:-1] in text, f"{backend}: the instructions lack the line"
+
+
+@pytest.mark.parametrize("backend", sorted(BUILTIN))
+def test_an_autonomous_turn_of_a_built_in_driver_is_told_so_in_its_job(start, backend):
+    """realtime and vimax add the line themselves (test_realtime_driver.py, test_vimax_tools.py), so the runner says
+    `autonomous` in the job and does not add it to the agent doc as well."""
+    rec, text, _ = start(backend, input_requests=True, autonomous=True)
+    assert rec["asks"] is False
+    assert re.search(r'autonomous\\*": true', text) and re.search(r'input_requests\\*": false', text)
+    assert AUTONOMOUS not in text and json.dumps(AUTONOMOUS)[1:-1] not in text, "said once, by the driver"
+
+
+def test_the_bases_with_the_tool_built_in_are_told_so_and_given_no_server(start):
+    for backend in sorted(BUILTIN):
+        rec, text, _ = start(backend, input_requests=True)
+        assert rec["asks"] is True and rec["ask_nonce"] == "" and "ask_user_mcp.py" not in text
+        assert re.search(r'input_requests\\*": true', text), backend      # in the job, JSON inside JSON
+
+
+@pytest.mark.parametrize("backend", sorted(server._CANNOT_ASK))
+def test_a_base_that_cannot_ask_takes_no_question(start, backend):
+    rec, text, _ = start(backend, input_requests=True)
+    assert rec["asks"] is False and rec["ask_nonce"] == "" and "ask_user_mcp.py" not in text
+    assert server._CANNOT_ASK[backend]
+
+
+@pytest.mark.parametrize("backend", sorted(server._OWN_QUESTION_TOOLS))
+def test_the_bases_own_question_tool_is_withheld_when_asking_and_when_autonomous(start, backend):
+    own = set(server._OWN_QUESTION_TOOLS[backend])
+    _, _, off = start(backend, input_requests=True, tools_disabled=["web_fetch"])
+    assert own <= set(off) and "web_fetch" in off
+    _, _, off = start(backend, autonomous=True)
+    assert own <= set(off)
+    _, _, off = start(backend)
+    assert not own & set(off), "a turn that neither asks nor is autonomous keeps the base as it was"
+
+
+def test_the_withheld_tool_reaches_the_cli_as_its_own_switch(start):
+    """Read back from what the CLI reads, for the bases whose switch is a file of the runner's."""
+    _, text, _ = start("claude", input_requests=True)
+    assert '"AskUserQuestion"' in text
+    rec, text, _ = start("opencode", autonomous=True)
+    assert '"question": "deny"' in text
+    _, text, _ = start("opensquilla", autonomous=True)
+    assert "request_user_input" in text, "opensquilla's has no switch: it is asked off in its instructions"
+
+
+def test_every_own_question_tool_is_a_name_its_base_knows():
+    assert set(server._OWN_QUESTION_TOOLS["claude"]) <= set(server.CLAUDE_TOOLS)
+    assert set(server._OWN_QUESTION_TOOLS["kimi"]) <= set(server._KIMI_TOOLS)
+    assert set(server._OWN_QUESTION_TOOLS["grok"]) <= set(server._GROK_TOOL_POLICY_IDS)
+    assert set(server._OWN_QUESTION_TOOLS["opensquilla"]) <= set(server.OPENSQUILLA_TOOLS)
+    assert "opensquilla" in server._TOOLS_OFF_BY_REQUEST
+    assert set(server._OWN_QUESTION_TOOLS) <= set(server.BACKENDS)
+
+
+def test_the_asking_bases_are_every_base_but_those_that_cannot():
+    assert server._ASKING_BASES == set(server.BACKENDS) - set(server._CANNOT_ASK)
+    assert set(server._CANNOT_ASK) == {"qoder", "systemone", "jiuwenswarm"}
+    assert "jiuwenswarm" not in server._OWN_QUESTION_TOOLS, "its own is withheld on every turn without MCP"
+
+
+def test_the_server_entry_carries_the_nonce_and_record_on_its_command_line():
+    srv = server._ask_user_server("abc", "/ws/.harness/ask/abc.json")
+    assert srv["name"] == "harnessrouter" and srv["command"] == sys.executable
+    assert srv["args"][1:] == ["--turn", "abc", "--record", "/ws/.harness/ask/abc.json"]
+    assert "env" not in srv, "fx passes a stdio server six names of the environment, so nothing rides there"
+    assert server._ask_record_path("/ws", "abc") == "/ws/.harness/ask/abc.json"

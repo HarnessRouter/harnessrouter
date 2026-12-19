@@ -257,12 +257,52 @@ NO_NOVEL = ("Two workflows are available in this installation: `idea2video` and 
             "and offer the other two.")
 
 
+# What a turn that may ask the person is told about asking (0.46.x, "ViMax use the ask user alignment"): one ask_user
+# call that settles what is open before anything is spent on pictures, clips, voices or music. The model question of
+# the brief this came with ("which video and image models to use, offering only models from your own catalog") is left
+# out, as the brief says to do when the driver cannot fill it: nothing on this side has the media server's models when
+# the prompt is built (they are asked of it only as a render starts, Film._capabilities), and a render cannot name a
+# model anyway (generate_image takes none, and generate_video is sent none: the server's own chain chooses), so an
+# answer to it could not be honoured.
+ALIGN_FIRST = ("Before you start generating pictures, video, voices or music for a new piece, align with the person "
+               "in ONE ask_user call that asks a set of questions. Ask only what their message leaves open, and skip "
+               "the call when it settles everything. Choose from: what the piece is for and who will watch it; its "
+               "length in seconds; the aspect ratio (16:9, 9:16 or 1:1); the visual style; and whether it needs a "
+               "voice-over and music. Give 2 to 4 options per question, each with a short description, and let the "
+               "person answer in their own words. Ask once per piece. For a revision, ask only when the change is "
+               "unclear and expensive. Never ask about something you can decide cheaply and change later.")
+
+
+def asks(job: dict) -> bool:
+    """Whether the turn takes a question for the person: the job's word, and never on an autonomous turn."""
+    return bool(job.get("input_requests")) and not job.get("autonomous")
+
+
+def asked_words(req: dict) -> str:
+    """A question as the history keeps it, so the next turn reads its answer against it: the prompt and the options,
+    and for a form (several questions in one call) each question by its id with its own."""
+    def one(q: dict, lead: str = "") -> str:
+        said = lead + str(q.get("prompt") or "")
+        if q.get("options"):
+            said += "\n" + "\n".join(f"- {o.get('label')} ({o.get('id')})" for o in q["options"])
+        return said
+    if req.get("kind") == "form":
+        return "\n".join([str(req.get("prompt") or "")] +
+                         [one(q, f"{q.get('id')}. ") for q in req.get("questions") or [] if isinstance(q, dict)])
+    return one(req)
+
+
 class Instructions:
     """ViMax's own prompt builder, with the harness's instructions as one more part of the system
-    prompt. Everything else is ViMax's: the loop calls `build_parts` and `trace`, and both are passed on."""
+    prompt. Everything else is ViMax's: the loop calls `build_parts` and `trace`, and both are passed on.
 
-    def __init__(self, inner, text: str, part_type) -> None:
+    `align`: the turn offers ask_user, and is told to align with the person before it spends (ALIGN_FIRST).
+    `autonomous`: the owner switched asking off, and the turn is told to choose for itself
+    (ask_user_mcp.AUTONOMOUS_LINE, the line every base is told then)."""
+
+    def __init__(self, inner, text: str, part_type, align: bool = False, autonomous: bool = False) -> None:
         self._inner, self._text, self._part = inner, text.strip(), part_type
+        self._align, self._autonomous = bool(align), bool(autonomous)
 
     def build_parts(self, user_input: str) -> list:
         parts = list(self._inner.build_parts(user_input))
@@ -273,6 +313,12 @@ class Instructions:
         if self._text:
             new.append(self._part("harness.instructions", "Instructions from the owner of this agent",
                                   self._text, "stable", "agent", True))
+        if self._align:
+            new.append(self._part("harness.ask", "Asking the person", ALIGN_FIRST, "stable", "agent", True))
+        if self._autonomous:
+            import ask_user_mcp
+            new.append(self._part("harness.autonomous", "Working on your own", ask_user_mcp.AUTONOMOUS_LINE,
+                                  "stable", "agent", True))
         parts[at:at] = new
         return parts
 
@@ -446,19 +492,22 @@ def runtime_for(job: dict, cwd: pathlib.Path, llm=None, film=None, post=None, le
     _added, unavailable = vimax_tools.connect_mcp(registry, job.get("mcp_servers"), tools.ToolSpec, models.ToolResult,
                                                   *([post] if post else []), cwd=cwd)
     asked = None
-    if job.get("input_requests"):
+    if asks(job):
         spec, asked = vimax_tools.ask_spec(tools.ToolSpec, models.ToolResult)
         registry.register(spec)
     # The harness's skills and run_command, after every other tool is in: a name already taken stays that tool's.
     import vimax_skills
     extras = vimax_skills.connect(registry, job, cwd, tools.ToolSpec, models.ToolResult, left=left)
-    loop.prompt_builder = Instructions(loop.prompt_builder, extras["instructions"], prompts.PromptPart)
     off = [str(t) for t in job.get("tools_disabled") or []]
     if asked is not None and vimax_tools.ASK_SHOWN in off:      # a disable names it as the trace does
         off.append(vimax_tools.ASK)
     gone = withhold(registry, [*ALWAYS_WITHHELD, *off])
     if vimax_tools.ASK in gone:
         asked = None
+    # told to align first only when ask_user is offered after the disables (a turn told to call a tool it does not
+    # have would narrate the questions instead)
+    loop.prompt_builder = Instructions(loop.prompt_builder, extras["instructions"], prompts.PromptPart,
+                                       align=asked is not None, autonomous=bool(job.get("autonomous")))
     return loop, gone, {"mcp_unavailable": unavailable, "asked": asked,
                         "skills_unavailable": extras["skills_unavailable"],
                         "tools_unavailable": extras["tools_unavailable"]}
@@ -622,9 +671,7 @@ async def _turn(job: dict, emit, llm=None, started: float | None = None, send=No
                 {"type": "tool_result", "tool_use_id": call_id, "is_error": True, "content": "cancelled"}]}})
         said = STOPPED_NOTE
         if stopped[0] == "input_required" and asked:
-            said = str(asked[0].get("prompt") or "")       # the question, so the answer is read against it
-            if asked[0].get("options"):
-                said += "\n" + "\n".join(f"- {o.get('label')} ({o.get('id')})" for o in asked[0]["options"])
+            said = asked_words(asked[0])                   # the question, so the answer is read against it
             out["input_request"] = asked[0]
         loop.history.extend([{"role": "user", "content": text}, {"role": "assistant", "content": said}])
         out.update(subtype="incomplete", is_error=False, result=answer, reason=stopped[0])

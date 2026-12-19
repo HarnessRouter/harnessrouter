@@ -366,7 +366,9 @@ def test_a_turn_that_takes_a_question_tells_the_driver_so(tmp_path):
     branch = src.split('backend == "realtime"')[1].split("elif backend")[0]
     assert "input_requests=bool(req.input_requests)" in branch
     assert '"asks": bool(req.input_requests) and backend in _ASKING_BASES' in src
-    assert rs._ASKING_BASES == {"claude", "realtime", "vimax"}      # vimax: runner/tests/test_vimax_route.py
+    # every base but those that cannot be served a question (#944); vimax: runner/tests/test_vimax_route.py
+    assert {"claude", "realtime", "vimax"} <= rs._ASKING_BASES
+    assert rs._ASKING_BASES == set(rs.BACKENDS) - set(rs._CANNOT_ASK)
 
 
 def test_the_runner_ends_a_realtime_turn_at_the_answer_to_ask_user(tmp_path, monkeypatch):
