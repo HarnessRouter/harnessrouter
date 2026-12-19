@@ -2,23 +2,42 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { inputRequestOf, type InputRequest } from '@/lib/conversation';
 import { incompleteWhy, viewTurn } from './AgentTurns';
-import { InputRequestCard, requestExpired } from './InputRequestCard';
+import { InputRequestCard, rangeOf, requestExpired, shownOf } from './InputRequestCard';
 
 const ask = (over: Partial<InputRequest>): InputRequest => ({ id: 'inreq_1', kind: 'free_text', prompt: 'Which one?', ...over });
 
+// the 4-question form of the design review: a single choice with descriptions and Something else, a multiple
+// choice with Something else, words with a placeholder, and a number from 1 to 10
+const FORM: InputRequest = {
+  id: 'inreq_f', kind: 'form', prompt: 'A few questions', title: 'A quick tour of every question type',
+  questions: [
+    { id: 'q1', kind: 'choice', header: 'Plan', prompt: 'Which plan?', allow_other: true,
+      options: [{ id: 'starter', label: 'Starter', description: 'For one person' }, { id: 'team', label: 'Team', description: 'Up to 20 people' }] },
+    { id: 'q2', kind: 'choice', header: 'Sources', prompt: 'Which sources?', multiple: true, allow_other: true,
+      options: [{ id: 'email', label: 'Email' }, { id: 'calendar', label: 'Calendar' }, { id: 'slack', label: 'Slack' }] },
+    { id: 'q3', kind: 'free_text', header: 'First use', prompt: 'What first?', placeholder: 'e.g. summarizing long email threads every Monday' },
+    { id: 'q4', kind: 'number', header: 'Team size', prompt: 'How many people?', min: 1, max: 10, step: 1 },
+  ],
+};
+
+const btn = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
+const prompt = () => document.querySelector('.ir-q')?.textContent;
+
 describe('the question a task ended on', () => {
-  it('takes one option id for a choice, and shows its label as the message', () => {
+  it('takes one option id for a single choice, at a click, and shows its label as the message', () => {
     const on = jest.fn();
     render(<InputRequestCard request={ask({ kind: 'choice', options: [{ id: 'l', label: 'Left' }, { id: 'r', label: 'Right' }] })} onAnswer={on} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Right' }));
-    expect(on).toHaveBeenCalledWith('r', 'Right');
+    expect(screen.getByRole('radiogroup', { name: 'Which one?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Right/ }));
+    expect(on).toHaveBeenCalledWith({ answer: 'r' }, 'Right');
   });
 
-  it('answers a confirm with no options yes or no', () => {
+  it('answers a confirm with no options yes or no, with no Something else', () => {
     const on = jest.fn();
-    render(<InputRequestCard request={ask({ kind: 'confirm' })} onAnswer={on} />);
-    fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    expect(on).toHaveBeenCalledWith('no', 'No');
+    render(<InputRequestCard request={ask({ kind: 'confirm', allow_other: true })} onAnswer={on} />);
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['AYes', 'BNo']);
+    fireEvent.click(screen.getByRole('radio', { name: /No/ }));
+    expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No');
   });
 
   it('never shows a secret: a password field, and a thread message that does not hold it', () => {
@@ -28,18 +47,31 @@ describe('the question a task ended on', () => {
     expect(box.type).toBe('password');
     expect(box.autocomplete).toBe('off');
     fireEvent.change(box, { target: { value: 's3cret-value' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-    expect(on).toHaveBeenCalledWith('s3cret-value', 'Answer sent privately');
+    fireEvent.click(btn('Submit'));
+    expect(on).toHaveBeenCalledWith({ answer: 's3cret-value' }, 'Answer sent privately');
     expect(box.value).toBe('');
   });
 
-  it('sends nothing empty, and shows free text as written', () => {
+  it('sends nothing empty, and shows words as written; Enter sends, Shift+Enter does not', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={ask({ placeholder: 'e.g. blue' })} onAnswer={on} />);
+    const box = screen.getByLabelText('Which one?') as HTMLTextAreaElement;
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box.placeholder).toBe('e.g. blue');
+    expect(btn('Submit').disabled).toBe(true);
+    fireEvent.change(box, { target: { value: ' blue ' } });
+    expect(btn('Submit').disabled).toBe(false);
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(on).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(on).toHaveBeenCalledWith({ answer: 'blue' }, 'blue');
+  });
+
+  it('skips a single question as null', () => {
     const on = jest.fn();
     render(<InputRequestCard request={ask({})} onAnswer={on} />);
-    expect((screen.getByRole('button', { name: 'Send answer' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText('Which one?'), { target: { value: ' blue ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-    expect(on).toHaveBeenCalledWith('blue', 'blue');
+    fireEvent.click(btn('Skip'));
+    expect(on).toHaveBeenCalledWith({ answer: null }, 'Skipped');
   });
 
   it('says so when it has expired, and offers nothing to send', () => {
@@ -57,9 +89,12 @@ describe('the question a task ended on', () => {
     expect(viewTurn(msg('max_steps'), null).status).not.toBe('done');
   });
 
-  it('says what it is waiting for', () => {
-    render(<InputRequestCard request={ask({})} onAnswer={jest.fn()} />);
-    expect(screen.getByText('Waiting for your answer')).toBeTruthy();
+  it('says it is asking, above the card, with the title and the question', () => {
+    render(<InputRequestCard request={ask({ title: 'Before I start', description: 'One word is enough.' })} onAnswer={jest.fn()} />);
+    expect(screen.getByRole('status').textContent).toBe('Asking a question');
+    expect(document.querySelector('.ir-title')?.textContent).toBe('Before I start');
+    expect(prompt()).toBe('Which one?');
+    expect(document.querySelector('.ir-desc')?.textContent).toBe('One word is enough.');
   });
 
   it('reads the question from the end of a response, and an incomplete turn says why', () => {
@@ -67,5 +102,159 @@ describe('the question a task ended on', () => {
     expect(inputRequestOf({ output: [{ type: 'message' }] })).toBeUndefined();
     expect(inputRequestOf(undefined)).toBeUndefined();
     expect(incompleteWhy('input_required')).toBe('Waiting for your answer.');
+  });
+});
+
+describe('a form', () => {
+  it('moves on at a single choice, and sends every answer once, after the last, skipped ones as null', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={FORM} onAnswer={on} />);
+    expect(document.querySelector('.ir-title')?.textContent).toBe('A quick tour of every question type');
+    expect(screen.getByText('1 of 4')).toBeTruthy();
+    expect(btn('Next').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: /Team/ }));
+    // a single choice moves on by itself, and nothing is sent yet
+    expect(prompt()).toBe('Which sources?');
+    expect(screen.getByText('2 of 4')).toBeTruthy();
+    expect(on).not.toHaveBeenCalled();
+    fireEvent.click(btn('Skip'));
+    expect(prompt()).toBe('What first?');
+    fireEvent.change(screen.getByLabelText('What first?'), { target: { value: 'Monday threads' } });
+    fireEvent.click(btn('Next'));
+    expect(prompt()).toBe('How many people?');
+    fireEvent.click(btn('Skip'));
+    expect(on).toHaveBeenCalledTimes(1);
+    const [reply, shown] = on.mock.calls[0];
+    expect(reply).toEqual({ answers: { q1: 'team', q2: null, q3: 'Monday threads', q4: null } });
+    expect(shown).toBe('Plan: Team\nSources: Skipped\nFirst use: Monday threads\nTeam size: Skipped');
+  });
+
+  it('a multiple choice counts what is checked, and Next waits for one', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={FORM} onAnswer={on} />);
+    fireEvent.click(btn('Next question'));
+    expect(prompt()).toBe('Which sources?');
+    expect(screen.getByRole('group', { name: 'Which sources?' })).toBeTruthy();
+    expect(screen.getByText('0 selected')).toBeTruthy();
+    expect(btn('Next').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Email' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Slack' }));
+    expect(screen.getByRole('checkbox', { name: 'Email' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    expect(btn('Next').disabled).toBe(false);
+    // Something else: a box of its own words, checked once it has some
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Something else' }));
+    const own = screen.getByLabelText('Something else: your own answer') as HTMLInputElement;
+    expect(own.placeholder).toBe('Type your own answer');
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.change(own, { target: { value: 'Linear' } });
+    expect(screen.getByText('3 selected')).toBeTruthy();
+    // unchecking one of the options takes it out
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Slack' }));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.click(btn('Next'));
+    expect(prompt()).toBe('What first?');
+    fireEvent.click(btn('Skip'));
+    fireEvent.click(btn('Skip'));
+    expect(on.mock.calls[0][0]).toEqual({ answers: { q1: null, q2: ['email', 'Linear'], q3: null, q4: null } });
+    expect(on.mock.calls[0][1]).toContain('Sources: Email, Linear');
+  });
+
+  it('a single choice takes the person’s own words in Something else', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={{ ...FORM, questions: [FORM.questions![0]] , kind: 'form' }} onAnswer={on} />);
+    const other = screen.getByRole('radio', { name: /Something else/ });
+    fireEvent.click(other);
+    const own = screen.getByLabelText('Something else: your own answer') as HTMLInputElement;
+    expect(document.activeElement).toBe(own);
+    expect(btn('Submit').disabled).toBe(true);
+    fireEvent.change(own, { target: { value: 'The free one' } });
+    expect(btn('Submit').disabled).toBe(false);
+    fireEvent.submit(own.closest('form')!);
+    expect(on).toHaveBeenCalledWith({ answers: { q1: 'The free one' } }, 'Plan: The free one');
+  });
+
+  it('the pager moves between questions and keeps each answer', () => {
+    render(<InputRequestCard request={FORM} onAnswer={jest.fn()} />);
+    expect(btn('Previous question').disabled).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: /Starter/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Calendar' }));
+    fireEvent.click(btn('Previous question'));
+    expect(prompt()).toBe('Which plan?');
+    expect(screen.getByRole('radio', { name: /Starter/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(btn('Next question'));
+    expect(screen.getByRole('checkbox', { name: 'Calendar' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(btn('Next question'));
+    fireEvent.click(btn('Next question'));
+    expect(screen.getByText('4 of 4')).toBeTruthy();
+    expect(btn('Next question').disabled).toBe(true);
+  });
+
+  it('a number shows its range, waits for one inside it, and steps with the arrow keys', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={{ ...FORM, questions: [FORM.questions![3]] }} onAnswer={on} />);
+    const box = screen.getByLabelText('How many people?') as HTMLInputElement;
+    expect(box.getAttribute('inputmode')).toBe('numeric');
+    expect(screen.getByText('1–10')).toBeTruthy();
+    fireEvent.change(box, { target: { value: '12' } });
+    expect(btn('Submit').disabled).toBe(true);
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText('Enter a number from 1 to 10.')).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'seven' } });
+    expect(btn('Submit').disabled).toBe(true);
+    fireEvent.change(box, { target: { value: '7' } });
+    expect(btn('Submit').disabled).toBe(false);
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('8');
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(box.value).toBe('10');                 // never past the top
+    fireEvent.keyDown(box, { key: 'ArrowDown' });
+    fireEvent.click(btn('Submit'));
+    expect(on).toHaveBeenCalledWith({ answers: { q4: 9 } }, 'Team size: 9');
+  });
+
+  it('a secret in a form is sent, and its line says only that it was sent privately', () => {
+    const on = jest.fn();
+    const req: InputRequest = { id: 'inreq_s', kind: 'form', prompt: 'Access', questions: [
+      { id: 'q1', kind: 'secret', prompt: 'Your token?' },
+      { id: 'q2', kind: 'confirm', header: 'Go', prompt: 'Start now?' },
+    ] };
+    render(<InputRequestCard request={req} onAnswer={on} />);
+    fireEvent.change(screen.getByLabelText('Your token?'), { target: { value: 'tok-123' } });
+    fireEvent.click(btn('Next'));
+    fireEvent.click(screen.getByRole('radio', { name: /Yes/ }));
+    expect(on).toHaveBeenCalledWith({ answers: { q1: 'tok-123', q2: 'yes' } }, 'Your token?: sent privately\nGo: Yes');
+    expect(on.mock.calls[0][1]).not.toContain('tok-123');
+  });
+
+  it('answers from the keyboard: a letter picks, the arrows move between rows', () => {
+    const on = jest.fn();
+    render(<InputRequestCard request={FORM} onAnswer={on} />);
+    const rows = screen.getAllByRole('radio');
+    rows[0].focus();
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[1]);
+    fireEvent.keyDown(rows[1], { key: 'b' });
+    expect(prompt()).toBe('Which sources?');
+    // the next question's first row has the focus
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Email' }));
+    fireEvent.click(btn('Previous question'));
+    expect(screen.getByRole('radio', { name: /Team/ }).getAttribute('aria-checked')).toBe('true');
+    // only the chosen row is in the Tab order
+    expect(screen.getAllByRole('radio').map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+  });
+});
+
+describe('what the thread shows', () => {
+  it('labels, never option ids; a range in words', () => {
+    expect(shownOf(FORM, { answers: { q1: 'starter', q2: ['email', 'calendar'], q3: 'x', q4: 3 } }))
+      .toBe('Plan: Starter\nSources: Email, Calendar\nFirst use: x\nTeam size: 3');
+    expect(shownOf(FORM, { answers: {} })).toBe('Plan: Skipped\nSources: Skipped\nFirst use: Skipped\nTeam size: Skipped');
+    expect(rangeOf({ kind: 'number', prompt: '', min: 1, max: 10 })).toBe('1–10');
+    expect(rangeOf({ kind: 'number', prompt: '', min: 2 })).toBe('2 or more');
+    expect(rangeOf({ kind: 'number', prompt: '', max: 5 })).toBe('Up to 5');
+    expect(rangeOf({ kind: 'number', prompt: '' })).toBe('');
   });
 });

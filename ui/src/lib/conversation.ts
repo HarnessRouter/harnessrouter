@@ -93,8 +93,42 @@ export interface ToolStep { name: string; args: string; result?: string; callId?
 // An assistant turn is an ORDERED list of blocks appended as events arrive, so tool activity is
 // interleaved with prose in real time (not all tools hoisted to the top).
 export type Block = { kind: 'text'; text: string; error?: true } | { kind: 'tools'; reasoning: string; steps: ToolStep[] };
-export interface InputRequest { id: string; kind: 'choice' | 'confirm' | 'free_text' | 'secret' | string; prompt: string;
-  options?: { id: string; label: string }[]; expires_at?: number }
+/** A question's kind (Tasks 3.2, UEP #944): a `form` holds 1..8 questions of the other kinds. A kind this console
+ *  does not know is answered in words. */
+export type InputKind = 'choice' | 'confirm' | 'free_text' | 'secret' | 'number' | 'form';
+export interface InputOption { id: string; label: string; description?: string }
+/** One question: a single request's own fields, or one of a form's (each with its own `id`, q1, q2, …). */
+export interface InputQuestion {
+  kind: InputKind | string;
+  /** the question; for a form, its title or a one-line summary */
+  prompt: string;
+  /** a short name for the question (at most 40 characters) */
+  header?: string;
+  /** a helper line under the question */
+  description?: string;
+  options?: InputOption[];
+  /** choice only: the answer is one or more option ids */
+  multiple?: boolean;
+  /** choice only: the person may answer in their own words */
+  allow_other?: boolean;
+  /** free_text, secret, number */
+  placeholder?: string;
+  /** number only, each optional */
+  min?: number; max?: number; step?: number;
+}
+export interface InputRequest extends InputQuestion {
+  id: string;
+  /** a short line above the question(s) */
+  title?: string;
+  /** form only */
+  questions?: (InputQuestion & { id: string })[];
+  expires_at?: number;
+}
+/** What a question is answered with: an option id or the person's own words (choice, confirm), the text (free_text,
+ *  secret), a number, option ids plus at most one own text (a multiple choice), or null: skipped. */
+export type InputAnswer = string | number | string[] | null;
+/** The answer's part of an input_response: `answer` for a single question, `answers` (by question id) for a form. */
+export type InputReply = { answer: InputAnswer } | { answers: Record<string, InputAnswer> };
 /** The question at the end of a response, if it ended on one: its last input_request item. */
 export function inputRequestOf(response: unknown): InputRequest | undefined {
   const out = (response as { output?: { type?: string }[] } | undefined)?.output;
