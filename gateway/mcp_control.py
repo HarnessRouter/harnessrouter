@@ -1,7 +1,7 @@
 """Startup registration for the public MCP endpoint (#906).
 
 Register a module's tool definitions together, with one handler that receives
-(request, tool name, arguments) and returns (text, is_error). Extension methods
+(request, tool name, arguments) and returns a CallToolResult. Extension methods
 and resource readers take (request, params) and return the MCP result object.
 The gateway owns authentication and JSON-RPC; handlers use the current request
 for the same resource checks as their REST routes. Never bind a caller at startup.
@@ -11,20 +11,51 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
+from dataclasses import dataclass
+from typing import NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 from fastapi import Request
+from jsonschema import Draft202012Validator, SchemaError
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
-ToolHandler = Callable[[Request, str, dict], Awaitable[tuple[str, bool]]]
+
+class CallToolResult(TypedDict):
+    content: list[dict]
+    structuredContent: NotRequired[dict]
+    isError: NotRequired[bool]
+    _meta: NotRequired[dict]
+
+
+def text_result(text: str, is_error: bool = False) -> CallToolResult:
+    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+ToolHandler = Callable[[Request, str, dict], Awaitable[CallToolResult]]
 MethodHandler = Callable[[Request, dict], Awaitable[dict]]
 
-# Extensions add methods, not replacements for the server's protocol handlers.
-_CORE_METHODS = frozenset({
-    "initialize", "ping", "server/discover", "tools/list", "tools/call",
-    "resources/list", "resources/templates/list", "resources/read",
-    "resources/subscribe", "resources/unsubscribe", "prompts/list", "prompts/get",
-    "logging/setLevel", "completion/complete",
-})
+# Reserve whole namespaces, including methods added in later protocol revisions.
+_CORE_PREFIXES = ("tools/", "resources/", "prompts/", "logging/", "completion/", "tasks/",
+                  "server/", "notifications/", "rpc.")
+
+
+@dataclass(frozen=True)
+class _Tool:
+    definition: dict
+    handler: ToolHandler
+    output: Draft202012Validator | None
+
+
+@dataclass(frozen=True)
+class _Resource:
+    reader: MethodHandler
+    lister: MethodHandler | None
+    templates: list[dict]
+
+
+class InvalidToolResult(RuntimeError):
+    """A server-side contract violation, not a tool's isError result."""
 
 
 def _name(value: str) -> str:
@@ -35,10 +66,10 @@ def _name(value: str) -> str:
 
 class MCPRegistry:
     def __init__(self):
-        self._tools: dict[str, tuple[dict, ToolHandler]] = {}
+        self._tools: dict[str, _Tool] = {}
         self._extensions: dict[str, dict] = {}
         self._methods: dict[str, MethodHandler] = {}
-        self._readers: dict[str, MethodHandler] = {}
+        self._resources: dict[str, _Resource] = {}
 
     def register_tools(self, definitions: list[dict], handler: ToolHandler) -> None:
         """Validate the whole batch before publishing any of its tools."""
@@ -48,7 +79,9 @@ class MCPRegistry:
         for tool in definitions:
             if not isinstance(tool, dict):
                 raise ValueError("expected a tool definition")
-            name = _name(tool.get("name"))
+            name = tool.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name):
+                raise ValueError(f"invalid tool name: {name!r}")
             if name in self._tools or name in pending:
                 raise ValueError(f"duplicate tool: {name}")
             schema = tool.get("inputSchema")
@@ -58,8 +91,39 @@ class MCPRegistry:
                 raise ValueError(f"expected a description for {name}")
             if not isinstance(tool.get("annotations"), dict):
                 raise ValueError(f"expected annotations for {name}")
-            pending[name] = (deepcopy(tool), handler)
+            definition = deepcopy(tool)
+            output = None
+            if "outputSchema" in definition:
+                schema = definition["outputSchema"]
+                if not isinstance(schema, dict) or schema.get("type") != "object":
+                    raise ValueError(f"expected an object outputSchema for {name}")
+                try:
+                    Draft202012Validator.check_schema(schema)
+                except SchemaError as exc:
+                    raise ValueError(f"invalid outputSchema for {name}") from exc
+                # Allow local references, but never fetch a schema over the network.
+                output = Draft202012Validator(schema, registry=Registry())
+            pending[name] = _Tool(definition, handler, output)
         self._tools.update(pending)
+
+    def validate_tool_result(self, name: str, result: CallToolResult) -> None:
+        """Check the handler's result before the dispatcher sends it to the client."""
+        content = result.get("content") if isinstance(result, dict) else None
+        if not isinstance(content, list) or any(not isinstance(block, dict) or not isinstance(block.get("type"), str)
+                                                for block in content):
+            raise InvalidToolResult(f"invalid content for {name}")
+        if not isinstance(result.get("isError", False), bool):
+            raise InvalidToolResult(f"invalid isError for {name}")
+        structured = result.get("structuredContent")
+        if "structuredContent" in result and not isinstance(structured, dict):
+            raise InvalidToolResult(f"invalid structuredContent for {name}")
+        output = self._tools[name].output
+        if output is not None:
+            try:
+                if structured is None or not output.is_valid(structured):
+                    raise InvalidToolResult(f"structuredContent does not match outputSchema for {name}")
+            except Unresolvable:
+                raise InvalidToolResult(f"unresolved outputSchema reference for {name}") from None
 
     def register_extension(self, name: str, capability: dict, methods: dict[str, MethodHandler]) -> None:
         if _name(name) in self._extensions:
@@ -67,7 +131,7 @@ class MCPRegistry:
         if not isinstance(capability, dict) or not isinstance(methods, dict) or not methods:
             raise ValueError(f"expected a capability and methods for {name}")
         for method, handler in methods.items():
-            if _name(method) in _CORE_METHODS or method.startswith(("notifications/", "rpc.")):
+            if _name(method) in ("initialize", "ping") or method.startswith(_CORE_PREFIXES):
                 raise ValueError(f"reserved method: {method}")
             if method in self._methods:
                 raise ValueError(f"duplicate method: {method}")
@@ -76,24 +140,41 @@ class MCPRegistry:
         self._extensions[name] = deepcopy(capability)
         self._methods.update(methods)
 
-    def register_resource(self, scheme: str, reader: MethodHandler) -> None:
+    def register_resource(self, scheme: str, reader: MethodHandler, *, lister: MethodHandler | None = None,
+                          templates: list[dict] | None = None) -> None:
+        """Templates are public metadata. A lister returns only this caller's resources."""
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9+.\-]*", _name(scheme)):
             raise ValueError(f"invalid resource scheme: {scheme}")
         scheme = scheme.lower()
-        if scheme in self._readers:
+        if scheme in self._resources:
             raise ValueError(f"duplicate resource scheme: {scheme}")
-        if not callable(reader):
-            raise ValueError(f"expected a reader for {scheme}")
-        self._readers[scheme] = reader
+        if not callable(reader) or (lister is not None and not callable(lister)):
+            raise ValueError(f"invalid resource handler for {scheme}")
+        if templates is None:
+            templates = []
+        if not isinstance(templates, list):
+            raise ValueError(f"expected a list of templates for {scheme}")
+        for template in templates:
+            if not isinstance(template, dict) or not _name(template.get("uriTemplate")).lower().startswith(scheme + ":"):
+                raise ValueError(f"invalid resource template for {scheme}")
+            _name(template.get("name"))
+        self._resources[scheme] = _Resource(reader, lister, deepcopy(templates))
+
+    def resource_listers(self) -> dict[str, MethodHandler]:
+        """Keep each scheme's cursor with its own lister when dispatching resources/list."""
+        return {scheme: entry.lister for scheme, entry in self._resources.items() if entry.lister is not None}
+
+    def resource_templates(self) -> list[dict]:
+        return [deepcopy(template) for entry in self._resources.values() for template in entry.templates]
 
     def tools(self) -> list[dict]:
-        return [deepcopy(tool) for tool, _ in self._tools.values()]
+        return [deepcopy(tool.definition) for tool in self._tools.values()]
 
     def capabilities(self) -> dict:
         caps = {}
         if self._tools:
             caps["tools"] = {}
-        if self._readers:
+        if self._resources and all(entry.lister is not None for entry in self._resources.values()):
             caps["resources"] = {}
         if self._extensions:
             caps["extensions"] = deepcopy(self._extensions)
@@ -101,15 +182,18 @@ class MCPRegistry:
 
     def tool_handler(self, name: str) -> ToolHandler | None:
         entry = self._tools.get(name)
-        return entry[1] if entry else None
+        return entry.handler if entry else None
 
     def extension_handler(self, method: str) -> MethodHandler | None:
         return self._methods.get(method)
 
-    def resource_reader(self, uri: str) -> MethodHandler | None:
+    def resource_reader(self, uri: object) -> MethodHandler | None:
         """Select a reader only. The reader must still check the complete URI."""
+        if not isinstance(uri, str):
+            return None
         try:
             scheme = urlsplit(uri).scheme
         except ValueError:
             return None
-        return self._readers.get(scheme)
+        entry = self._resources.get(scheme)
+        return entry.reader if entry else None
