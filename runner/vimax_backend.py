@@ -72,7 +72,7 @@ _ENV_OFF = ("VIMAX_ENABLE_RUN_SHELL", "VIMAX_API_KEY", "VIMAX_IMAGE_API_KEY", "V
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, timeout_seconds=None, agent_doc="", skills=None,
-          input_requests=False, shell=None):
+          input_requests=False, shell=None, autonomous=False):
     """One ViMax turn's command line, its job in the environment (driver_cmd).
 
     `shell` is the runner's word on whether a command may run on this turn (server.py _shell_policy,
@@ -80,7 +80,10 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
 
     `relay(base_url, api_key) -> (relay base, placeholder)` registers the turn's route. The harness's
     instructions travel in the job: ViMax builds its own system prompt, and the driver adds them to it
-    as one more part, so nothing here reads a workspace file for them."""
+    as one more part, so nothing here reads a workspace file for them.
+
+    `input_requests`: the turn takes a question for the person (ask_user, built into the driver). `autonomous`: it
+    takes none, by the owner's word (contract §4), and the driver tells the model to choose for itself."""
     from fastapi import HTTPException
     pr = provider or "openai-api"
     if pr not in PROVIDERS:
@@ -107,8 +110,9 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
            # A server that runs as a command has no address: its command, its arguments and its own env go
            # in the job, and the driver starts it (an SSE server arrives as one: server.py _BRIDGED_TRANSPORTS).
            "mcp_servers": [_job_server(s) for s in others],
-           # whether the turn takes a question for the person (ask_user, built into the driver)
-           "input_requests": bool(input_requests),
+           # whether the turn takes a question for the person (ask_user, built into the driver), and whether
+           # the owner switched asking off
+           "input_requests": bool(input_requests) and not autonomous, "autonomous": bool(autonomous),
            "tools_disabled": [str(t) for t in (tools_disabled or []) if t],
            "timeout_seconds": timeout_seconds, "agent_doc": agent_doc or "",
            # what the runner wrote into the workspace for this turn (server.py _write_skills): each

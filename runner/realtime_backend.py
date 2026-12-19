@@ -127,7 +127,7 @@ def socket_url(base_url: str, model: str) -> str:
 
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, max_turns=None, timeout_seconds=None, agent_doc="",
-          partial=False, skills=None, shell=None, input_requests=False):
+          partial=False, skills=None, shell=None, input_requests=False, autonomous=False):
     """One realtime turn's command line, its job in the environment (driver_cmd).
 
     `relay(base_url, api_key, model) -> (relay base, placeholder)` registers the turn's route, which
@@ -141,7 +141,8 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
     secret reference, which a command's environment leaves out}. Without it the driver offers no shell.
 
     `input_requests` is the gateway's word that the turn takes a question for the person (UHP Tasks §3.2): the driver
-    then offers `ask_user`, and its call ends the turn on the question."""
+    then offers `ask_user`, and its call ends the turn on the question. `autonomous` is the owner's word that it takes
+    none (contract §4): the driver offers no `ask_user` and tells the model to choose for itself."""
     from fastapi import HTTPException
     pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
@@ -172,8 +173,8 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
                        "entry": str(s.get("entry") or ""),
                        **({"title": t} if (t := str(s.get("title") or "").strip()) else {})}
                       for s in (skills or []) if isinstance(s, dict)],
-           # ask_user, which ends the turn on a question (realtime_driver.AskTool)
-           "input_requests": bool(input_requests)}
+           # ask_user, which ends the turn on a question (realtime_driver.AskTool), and its opposite
+           "input_requests": bool(input_requests) and not autonomous, "autonomous": bool(autonomous)}
     if shell is not None:
         job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
                         "withhold": [str(n) for n in shell.get("withhold") or [] if n]}

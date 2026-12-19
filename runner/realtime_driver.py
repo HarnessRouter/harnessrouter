@@ -532,6 +532,20 @@ class Stoppable:
 ASK_SHOWN = f"mcp__harnessrouter__{ask_user_mcp.TOOL_NAME}"
 
 
+def asks(job: dict) -> bool:
+    """Whether the turn takes a question for the person: the job's word, and never on an autonomous turn."""
+    return bool(job.get("input_requests")) and not job.get("autonomous")
+
+
+def instructions_of(job: dict) -> str:
+    """The harness's instructions for the turn, and on an autonomous one the line every base is told then
+    (ask_user_mcp.AUTONOMOUS_LINE; a CLI base reads it in its agent doc)."""
+    doc = str(job.get("agent_doc") or "")
+    if job.get("autonomous"):
+        doc = (doc.rstrip() + "\n\n" if doc.strip() else "") + ask_user_mcp.AUTONOMOUS_LINE
+    return doc
+
+
 class AskTool:
     """A typed turn's tool executor with `ask_user` beside the tools it wraps (see the module's docstring).
 
@@ -680,7 +694,7 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     if dropped:
         emit({"type": "system", "subtype": "mcp_unavailable", "servers": dropped})
     harness = HarnessConfig(
-        id="turn", name="turn", instructions=str(job.get("agent_doc") or ""),
+        id="turn", name="turn", instructions=instructions_of(job),
         mcp_servers=[McpServer(name=s["name"], url=s["url"], transport=s["transport"], headers=s["headers"],
                                enabled=s["enabled"], disabled_tools=s["disabled_tools"]) for s in usable],
         disabled_tools=disabled,
@@ -704,7 +718,7 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     def ask_person(question: dict) -> None:
         asked.append(question)
         halt("input_required")
-    ask = AskTool(skill_tools, offered=bool(job.get("input_requests")), ask=ask_person, disabled=harness.disabled_tools)
+    ask = AskTool(skill_tools, offered=asks(job), ask=ask_person, disabled=harness.disabled_tools)
     executor = realtime_shell.ShellTools(ask, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
                                          why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
                                          disabled=harness.disabled_tools, left=time_left,

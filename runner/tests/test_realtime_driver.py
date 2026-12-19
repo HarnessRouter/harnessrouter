@@ -1007,3 +1007,41 @@ def test_a_secret_answer_stays_out_of_the_record_and_out_of_a_commands_reach(tmp
     kept = (tmp_path / ".harness" / "realtime" / first["session_id"] / "items.json").read_text(encoding="utf-8")
     assert secret not in json.dumps(events) and secret not in kept and secret not in handed
     assert name in kept                                      # the reference is what the conversation holds
+
+
+# ── a form of questions, and an autonomous turn (UEP #944, contract §4) ──
+FORM = {"title": "Before I draft it", "questions": [
+    {"question": "Who reads it?", "options": [{"label": "Engineers", "description": "the team"},
+                                              {"label": "Board", "description": "the directors"}]},
+    {"question": "How many words at most?", "kind": "number", "min": 50, "max": 2000}]}
+
+
+def test_a_form_is_the_turns_one_question(tmp_path, mint):
+    with FakeRealtime([("call", "ask_user", FORM), ("say", "Never asked for.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True)
+    assert result["subtype"] == "incomplete" and result["reason"] == "input_required"
+    assert result["input_request"] == ask_user_mcp.validate_request(FORM)[0]
+    assert result["input_request"]["kind"] == "form" and len(result["input_request"]["questions"]) == 2
+
+
+def test_an_autonomous_turn_offers_no_ask_user_and_is_told_to_choose(tmp_path, mint):
+    with FakeRealtime([("say", "I chose English, since the request was in English.")]) as fake:
+        _events, result = turn(tmp_path, fake, mint, input_requests=True, autonomous=True, agent_doc="Be brief.")
+        offered, told = fake.sessions[0]["tools"], fake.sessions[0]["instructions"]
+    assert "ask_user" not in offered
+    assert told.startswith("Be brief.") and ask_user_mcp.AUTONOMOUS_LINE in told
+    assert result["subtype"] == "success"
+
+
+def test_a_turn_that_is_not_autonomous_is_not_told_so(tmp_path, mint):
+    with FakeRealtime([("say", "ok")]) as fake:
+        turn(tmp_path, fake, mint, input_requests=True, agent_doc="Be brief.")
+        offered, told = fake.sessions[0]["tools"], fake.sessions[0]["instructions"]
+    assert "ask_user" in offered and ask_user_mcp.AUTONOMOUS_LINE not in told
+
+
+def test_the_autonomous_line_is_the_one_every_base_is_told():
+    import server
+    assert drv.instructions_of({"agent_doc": "", "autonomous": True}) == ask_user_mcp.AUTONOMOUS_LINE
+    assert server._AUTONOMOUS_LINE is ask_user_mcp.AUTONOMOUS_LINE
+    assert drv.asks({"input_requests": True}) and not drv.asks({"input_requests": True, "autonomous": True})

@@ -841,3 +841,106 @@ def test_the_driver_ends_every_stdio_server_before_the_turns_result_goes_out(mon
     with pytest.raises(RuntimeError):
         run(drv._run({}, lambda ev: order.append(ev["type"])))
     assert order == ["closed"] and vt._STARTED == []
+
+
+# ── aligning first, forms, and an autonomous turn (UEP #944, contract §4) ─────────────────────
+FORM = {"title": "Before the film", "questions": [
+    {"question": "What is it for?", "options": [{"label": "Launch", "description": "a product launch"},
+                                                {"label": "Training", "description": "for the team"}]},
+    {"question": "How long, in seconds?", "kind": "number", "min": 5, "max": 120}]}
+
+
+def test_a_form_is_the_turns_one_question():
+    import ask_user_mcp
+    spec, asked = vt.ask_spec(Spec, Result)
+    assert spec.handler(FORM).ok is True
+    assert asked == [ask_user_mcp.validate_request(FORM)[0]] and asked[0]["kind"] == "form"
+    assert spec.handler({"prompt": "And the style?"}).ok is False and len(asked) == 1
+
+
+@vimax
+def test_a_turn_that_may_ask_is_told_to_align_first_and_one_that_may_not_is_not(tmp_path):
+    from test_vimax_driver import system_prompt
+    llm = script("ok")
+    turn(tmp_path, llm, input_requests=True)
+    assert drv.ALIGN_FIRST in system_prompt(llm) and "ask_user" in llm.seen[0]["tools"]
+    llm = script("ok")
+    turn(tmp_path, llm)
+    assert drv.ALIGN_FIRST not in system_prompt(llm)
+    # nor one whose setup switched the tool off: it is not told to call a tool it does not have
+    llm = script("ok")
+    turn(tmp_path, llm, input_requests=True, tools_disabled=["ask_user"])
+    assert drv.ALIGN_FIRST not in system_prompt(llm)
+
+
+@vimax
+def test_an_autonomous_vimax_turn_offers_no_ask_user_and_is_told_to_choose(tmp_path):
+    import ask_user_mcp
+    from test_vimax_driver import system_prompt
+    llm = script("ok")
+    turn(tmp_path, llm, input_requests=True, autonomous=True)
+    prompt = system_prompt(llm)
+    assert "ask_user" not in llm.seen[0]["tools"]
+    assert ask_user_mcp.AUTONOMOUS_LINE in prompt and drv.ALIGN_FIRST not in prompt
+
+
+@vimax
+def test_a_form_ends_a_vimax_turn_with_the_form(tmp_path):
+    import ask_user_mcp
+    llm = script(("call", "ask_user", FORM, "call_7"), "This must never be sampled.")
+    events, result = turn(tmp_path, llm, input_requests=True)
+    assert result["subtype"] == "incomplete" and result["reason"] == "input_required"
+    assert result["input_request"] == ask_user_mcp.validate_request(FORM)[0]
+
+
+# ── the parts the driver adds to ViMax's prompt, without ViMax ────────────────────────────────
+class _Part:
+    def __init__(self, id, title, text, *rest):
+        self.id, self.title, self.text = id, title, text
+
+
+class _Builder:
+    def build_parts(self, user_input):
+        return [_Part("vimax.own", "ViMax", "its own"), _Part("request.user", "Request", user_input)]
+
+
+def _parts(**kw):
+    return {p.id: p.text for p in drv.Instructions(_Builder(), "Owner's words.", _Part, **kw).build_parts("hi")}
+
+
+def test_the_align_part_is_there_only_when_the_turn_offers_ask_user():
+    import ask_user_mcp
+    assert _parts(align=True)["harness.ask"] == drv.ALIGN_FIRST
+    assert "harness.ask" not in _parts() and "harness.ask" not in _parts(align=False)
+    assert "harness.autonomous" not in _parts(align=True)
+    assert _parts(autonomous=True)["harness.autonomous"] == ask_user_mcp.AUTONOMOUS_LINE
+    ids = list(_parts(align=True))
+    assert ids.index("harness.ask") < ids.index("request.user"), "before the person's request, which ViMax keeps last"
+
+
+def test_the_align_part_follows_the_jobs_word():
+    """runtime_for registers ask_user on `asks(job)` and tells the turn to align only when the tool is still offered
+    after the setup's disables (the whole path runs on ViMax itself above)."""
+    assert drv.asks({"input_requests": True}) is True
+    assert drv.asks({"input_requests": False}) is False and drv.asks({}) is False
+    assert drv.asks({"input_requests": True, "autonomous": True}) is False
+    import inspect
+    src = inspect.getsource(drv.runtime_for)
+    assert "if asks(job):" in src and "align=asked is not None" in src
+    assert src.index("withhold(registry") < src.index("align=asked is not None")
+
+
+def test_the_align_part_names_no_model_and_no_number_it_cannot_honour():
+    """The brief's model question is left out: nothing here has the media server's models when the prompt is built,
+    and a render cannot name one."""
+    assert "model" not in drv.ALIGN_FIRST.lower()
+    assert "ONE ask_user call" in drv.ALIGN_FIRST and "2 to 4 options" in drv.ALIGN_FIRST
+
+
+def test_a_form_is_kept_in_the_history_question_by_question():
+    import ask_user_mcp
+    words = drv.asked_words(ask_user_mcp.validate_request(FORM)[0])
+    assert words.splitlines() == ["Before the film", "q1. What is it for?", "- Launch (launch)",
+                                  "- Training (training)", "q2. How long, in seconds?"]
+    one = ask_user_mcp.validate_request({"prompt": "Which ending?", "options": ["Happy", "Sad"]})[0]
+    assert drv.asked_words(one) == "Which ending?\n- Happy (happy)\n- Sad (sad)"
