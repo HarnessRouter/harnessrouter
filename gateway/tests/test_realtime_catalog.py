@@ -104,7 +104,8 @@ def test_a_skill_the_base_could_not_offer_is_said_on_the_reply_with_its_reason(m
     assert 'the skill was not offered on this reply: "pdf" (it runs scripts, and this base has no shell)' in one
     two = note([{"name": "a", "reason": "r"}, {"name": "b"}])
     assert 'the skills were not offered on this reply: "a" (r); "b"' in two
-    assert "and 3 more" in note([{"name": f"s{i}", "reason": "r"} for i in range(15)])
+    many = note([{"name": f"s{i}", "reason": "r" * 400} for i in range(15)])           # every skill, each reason whole
+    assert all(f'"s{i}" ({"r" * 400})' in many for i in range(15)) and "more" not in many
     assert note([]) == "" and note([{"reason": "no name"}]) == ""
 
 

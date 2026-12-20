@@ -68,7 +68,6 @@ import setup_compose as sx
 AUTO = sx.AUTO
 TOOL = sx.TOOL                       # configure_harness
 READ, FIND = "read_items", "find_apps"
-JOB_MAX = sx.JOB_MAX
 
 # The builder's model, by the default order (builder_models). Each must answer function tools on chat
 # completions with a required call; the hosted builder runs gpt-5.4 and deepseek-v4-pro that way.
@@ -108,13 +107,13 @@ KEY_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
 NAME_MAX, INSTR_MIN, INSTR_MAX, EXAMPLE_MAX = sx.NAME_MAX, sx.INSTR_MIN, sx.INSTR_MAX, sx.EXAMPLE_MAX
 MAX_SKILLS, MAX_PLUGINS, MAX_APPS, MAX_SERVERS, MAX_NEEDS = 4, 4, 6, 3, 3
 READ_MAX, FIND_MAX = 6, 8
-RESULT_CAP = 8000          # characters of one tool result
+# One tool result goes to the builder's model whole, a skill's whole SKILL.md among them.
 APP = "app:"               # an app's id as the builder sees it (a plugin may share an app's name)
 
 BUILDING, SAVED, FAILED = "building", "saved", "failed"
 READING, WRITING, SAVING = "reading", "writing", "saving"
 
-MEMORY_HINT_MAX = 300      # characters of what the goal says to remember
+MEMORY_HINT_MAX = None     # what the goal says to remember, whole
 R_UNAVAILABLE = "The setup couldn’t be built just now. Nothing was saved. Try again."
 R_TIMEOUT = "Building the setup took too long. Nothing was saved. Try again."
 R_BUDGET = "Many setups were built here in the last hour. Nothing was saved. Try again later."
@@ -123,8 +122,8 @@ R_STOPPED = "Building the setup was interrupted. Nothing was saved. Try again."
 # Said before anything starts when this instance has no model the builder can run on.
 R_NO_MODEL = "Connect a model key first. Your setup is built with one of your models."
 
-JobEmpty, JobTooLong, NotOffered, BadAnswer, Refused, OffLanguage = (
-    sx.JobEmpty, sx.JobTooLong, sx.NotOffered, sx.BadAnswer, sx.Refused, sx.OffLanguage)
+JobEmpty, NotOffered, BadAnswer, Refused, OffLanguage = (
+    sx.JobEmpty, sx.NotOffered, sx.BadAnswer, sx.Refused, sx.OffLanguage)
 
 
 class BadKey(ValueError):
@@ -441,8 +440,6 @@ def _echo(msg: dict, calls: list) -> dict:
 
 def _result(cid: str, payload) -> dict:
     text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    if len(text) > RESULT_CAP:
-        text = text[:RESULT_CAP] + " ...(cut)"
     return {"role": "tool", "tool_call_id": cid, "content": text}
 
 
@@ -477,7 +474,7 @@ async def _read(inv: dict, args: dict | None, skill_text) -> dict:
 
 
 async def _find(inv: dict, args: dict | None, find, seen: dict) -> dict:
-    q = " ".join(str((args or {}).get("query") or "").split())[:60]
+    q = " ".join(str((args or {}).get("query") or "").split())
     if not q:
         return {"error": "Name the app, in a word or two."}
     try:
@@ -492,7 +489,7 @@ async def _find(inv: dict, args: dict | None, find, seen: dict) -> dict:
         connected = slug in (inv.get("apps") or {})
         if not connected:
             seen[slug] = str(r.get("name") or slug)
-        out.append({"id": APP + slug, "name": str(r.get("name") or slug), "about": str(r.get("about") or "")[:200],
+        out.append({"id": APP + slug, "name": str(r.get("name") or slug), "about": str(r.get("about") or ""),
                     "connected": connected})
     return {"apps": out}
 
@@ -724,7 +721,7 @@ async def start(org: str, member: str, key: str, job: str, base: str, model: str
     on: inventory(), skill_text(id), find(query), conn() (the builder's connections, best first: see
     builder_models), client, save(cfg, setup_id), exists(setup_id), and optionally propose(cfg): the memory the
     agent will get, {engine, scope, reason}, said on the record before it is saved (nothing is made by it).
-    Raises BadKey, JobEmpty, JobTooLong, NotOffered, Unrecorded and NoBuilder before anything is
+    Raises BadKey, JobEmpty, NotOffered, Unrecorded and NoBuilder before anything is
     started."""
     key = str(key or "").strip()
     if not KEY_RE.match(key):
@@ -737,8 +734,6 @@ async def start(org: str, member: str, key: str, job: str, base: str, model: str
     text = " ".join(raw.split())
     if not text:
         raise JobEmpty()
-    if len(raw) > JOB_MAX:
-        raise JobTooLong()
     base_req = str(base or AUTO).strip() or AUTO
     model_req = str(model or AUTO).strip() or AUTO
     try:

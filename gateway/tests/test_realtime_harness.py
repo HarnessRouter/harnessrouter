@@ -852,12 +852,12 @@ def test_a_follower_of_a_call_that_is_over_does_nothing(r):
     assert r.rth.calls == [] and len(r.posted) == 1
 
 
-def test_a_call_that_continues_a_session_is_told_what_was_said_in_it_and_no_more_than_the_bound():
+def test_a_call_that_continues_a_session_is_told_all_that_was_said_in_it():
     assert rp.instructions(PROMPT) == f"{PROMPT}\n\n{rp.CALL_NOTE}"
-    long = "user: " + "x" * (rp.CONTEXT_MAX * 2) + "\nassistant: the newest words"
+    long = "user: the oldest words " + "x" * 24_000 + "\nassistant: the newest words"
     out = rp.instructions(PROMPT, long)
     assert out.startswith(f"{PROMPT}\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
-    assert out.endswith("the newest words") and len(out) < len(PROMPT) + len(rp.CALL_NOTE) + rp.CONTEXT_MAX + 200
+    assert out.endswith(long) and "the oldest words" in out                   # whole
     assert rp.instructions("", "  ") == rp.CALL_NOTE
 
 

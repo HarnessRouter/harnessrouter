@@ -708,12 +708,13 @@ def test_a_key_an_api_key_and_an_empty_or_long_job_are_refused(env):
     assert start(env, key="short").status_code == 400
     assert start(env, key="has spaces in it").status_code == 400
     assert start(env, job="   ").status_code == 400
-    assert start(env, job="x" * (sb.JOB_MAX + 1)).status_code == 413
     env["who"]["p"] = {**ADA, "via": "api_key"}
     assert start(env, key="b1test0004").status_code == 403
     env["who"]["p"] = {**ADA, "member": ""}
     assert start(env, key="b1test0005").status_code == 401
     assert env["chat"].calls == []
+    env["who"]["p"] = dict(ADA)
+    assert start(env, job="x" * 20_000, key="b1test0009").status_code == 200     # no length of ours
 
 
 # ── bounded and honest ───────────────────────────────────────────────────────────────────────────
@@ -1038,3 +1039,48 @@ def test_the_output_shape_is_set_by_who_reads_it_and_a_person_talking_gets_no_fo
     assert "when the user talks with the harness, a natural reply in plain sentences, short for a short message" in s
     assert "never headed sections or a fixed form" in s
     assert "what to return and in what shape," not in s
+
+
+# ── nothing the builder reads or writes is cut ───────────────────────────────────────────────────
+LONG_MD = ("---\nname: pdf\ndescription: Read and write PDF files.\n---\n"
+           + "".join(f"Step {i}: check the page and keep its layout.\n" for i in range(400)) + "THE LAST LINE.")
+
+
+def test_a_built_in_skills_description_is_whole(monkeypatch):
+    about = "Reads and writes PDF files: " + "forms, tables, scans, signatures and every page's layout. " * 12
+
+    async def no_images():
+        return {}
+    monkeypatch.setattr(gw, "_effective_image_model_map", no_images)
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {"pdf": {"title": "PDF", "description": about, "default_enabled": True,
+                                                                "files": [{"path": "SKILL.md", "content": LONG_MD}]}})
+    assert asyncio.run(gw._setup_builtin_skills("org")) == {"pdf": {"name": "PDF", "about": about}}
+
+
+def test_a_long_workspace_skill_is_read_whole_by_the_builder(env):
+    long_md = TONE_MD + "\n" + "Sign every reply with the shop's name and the agent's first name. " * 300
+    rows = json.loads(env["store"]["chrn_mine1"]["skills"])
+    rows[0]["files"][0]["content"] = long_md
+    env["store"]["chrn_mine1"]["skills"] = json.dumps(rows)
+    env["chat"].queue = [(200, call("read_items", {"ids": ["skill:reply-tone"]}))]
+    start(env)
+    assert settled(env)["status"] == "saved"
+    items = {x["id"]: x for x in json.loads(env["chat"].calls[1]["json"]["messages"][3]["content"])["items"]}
+    assert len(long_md) > 15_000 and items["skill:reply-tone"]["instructions"] == long_md
+
+
+def test_long_instructions_a_memory_hint_and_a_long_job_are_kept_whole(env):
+    job = JOB + " " + ("Keep a note of every refund asked for and the order it was for. " * 80).strip()
+    instr = INSTR + "\n\n" + "".join(f"Case {i}: when the customer asks about order state {i}, say what it means "
+                                      f"and when it changes.\n" for i in range(150)).rstrip()
+    hint = "each customer's orders, refunds, preferred language and " + "past questions about delivery, " * 20
+    env["chat"].answer = (200, call(sb.TOOL, configure(instructions=instr, memory_hint=hint)))
+    r = start(env, job=job)
+    assert r.status_code == 200, r.text
+    out = settled(env)
+    assert out["status"] == "saved", out
+    assert len(job) > 5_000 and first_message(env["chat"].calls[0])["what_it_should_do_for_users"] == job
+    assert len(instr) > 10_000 and out["config"]["instructions"] == instr
+    assert out["config"]["memoryHint"] == " ".join(hint.split())
+    [h] = built(env)
+    assert h["system_prompt"] == instr

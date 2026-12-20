@@ -643,9 +643,11 @@ def test_the_row_cap_is_applied_and_declared(api, connected):
 
 
 @needs_pg
-def test_a_caller_cannot_ask_for_more_than_the_engine_allows(api, connected):
+def test_a_callers_own_row_cap_is_kept_and_without_one_every_row_comes_back(api, connected):
     r = _query(api, connected, "SELECT * FROM orders", max_rows=10_000_000)
-    assert r.json()["limit_applied"] == sql_plane.DEFAULT_MAX_ROWS
+    assert r.json()["limit_applied"] == 10_000_000
+    whole = _query(api, connected, "SELECT * FROM orders").json()
+    assert whole["limit_applied"] is None and whole["truncated"] is False
 
 
 @needs_pg

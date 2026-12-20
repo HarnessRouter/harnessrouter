@@ -26,12 +26,12 @@ def test_history_is_prefixed_in_order_and_the_new_prompt_survives_verbatim():
     assert "<conversation_so_far>" in out and "</conversation_so_far>" in out
 
 
-def test_newest_turns_win_the_byte_budget():
-    turns = [{"user": f"turn {i}", "assistant": "x" * A._HISTORY_CLIP} for i in range(40)]
+def test_every_turn_goes_whole_and_nothing_falls_off():
+    # no budget of ours: the runner hands the prompt to the CLI by file or standard input, never cut here
+    turns = [{"user": f"turn {i}", "assistant": f"answer {i} " + "x" * 9_000} for i in range(40)]
     out = A._history_prompt(turns, "go")
-    assert "turn 39" in out, "the newest turn must always survive"
-    assert "turn 0" not in out, "the oldest turns fall off first"
-    assert len(out) < A._HISTORY_MAX_BYTES + A._HISTORY_CLIP + 500
+    assert all(f"turn {i}\n" in out and f"answer {i} " + "x" * 9_000 in out for i in range(40))
+    assert out.index("turn 0\n") < out.index("turn 39\n") and out.endswith("go")
 
 
 def test_only_cline_is_a_no_resume_backend():

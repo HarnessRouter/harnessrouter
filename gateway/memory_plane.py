@@ -44,9 +44,10 @@ CORE_TYPES = ("episode", "fact", "note", "procedure", "link", "entity")
 # and its `object`. These are the reference names with a defined meaning; any other is carried.
 REFERENCE_RELS = ("derived_from", "part_of", "about", "subject", "object")
 GRAPH_SCAN = 2000         # records read to answer one graph; past it the answer says it was cut
-GRAPH_NODES = 500
+# A graph answer holds as many nodes as the caller asks for; when more are connected than asked for, `truncated` says so.
 _MID = re.compile(r"hmem_[0-9a-f]{32}")
-_NAME_MAX, _DESC_MAX = 120, 2000
+# A memory's name and description are kept whole. _END_USER_MAX bounds an end user's id, not words anyone wrote.
+_END_USER_MAX = 480
 
 # The store the records of the TREE live in (memories and grants): the gateway's graph backing,
 # bound by app.py at import. Providers keep the records of the memories themselves.
@@ -701,9 +702,9 @@ async def neighbours(org: str, memory: dict, principals: list[str]) -> dict:
 
 def _clean(name, description) -> tuple[str, str]:
     name = str(name or "").strip()
-    if not name or len(name) > _NAME_MAX:
-        raise MemoryError(422, "memory_invalid", "Give the memory a name of at most 120 characters.", "name")
-    return name, str(description or "").strip()[:_DESC_MAX]
+    if not name:
+        raise MemoryError(422, "memory_invalid", "Give the memory a name.", "name")
+    return name, str(description or "").strip()
 
 
 async def create(org: str, member: str, workspace: str, principals: list[str], *, name, description="",
@@ -788,14 +789,14 @@ async def end_user_node(org: str, parent: dict, user: str) -> tuple[dict, str]:
     principal, mid = end_user_principal(pid, user), end_user_mid(pid, user)
     node = await _load(org, mid)
     # named after the person (Richard 11-10): one named by a hash read as an empty stranger to the person it was for
-    named = user[:_NAME_MAX]
+    named = user[:_END_USER_MAX]
     if node is not None and str(node.get("name") or "") == end_user_hash(user):
         await GRAPH.upsert("Memory", mid, {"name": named}, raise_on_fail=True)
         node = {**node, "name": named}
     if node is None:
         node = await _make(org, str(parent.get("created_by") or ""), str(parent.get("workspace") or ""),
                            named, _PERSON_DESC, parent, True, str(parent.get("provider") or ""), mid=mid,
-                           extra={"end_user": user[:_NAME_MAX * 4], "end_user_hash": end_user_hash(user), "end_user_of": pid})
+                           extra={"end_user": user[:_END_USER_MAX], "end_user_hash": end_user_hash(user), "end_user_of": pid})
     if not any(str(g.get("principal") or "") == principal and str(g.get("deleted") or "0") != "1"
                and set(json.loads(g.get("privileges") or "[]")) >= {"read", "write"}
                for g in await GRAPH.find("MemoryGrant", {"org": org, "memory_id": mid})):
@@ -1193,8 +1194,11 @@ def _same_word(a, b) -> bool:
 
 
 async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> list[dict]:
-    out, cursor = [], ""
-    for _ in range(20):
+    """The memory's active facts that hold one value for `subject` and `predicate`, read a page at a time, every page:
+    an older value past a fixed number of pages would stay open. A cursor a provider answers twice ends the read, so a
+    provider that pages wrongly can't hold it forever."""
+    out, cursor, seen = [], "", set()
+    while True:
         page = await prov.list(mid, {"types": ["fact"], "limit": 200, "cursor": cursor, "include": "active"})
         for r in page.get("records") or []:
             a = r.get("attributes") or {}
@@ -1202,8 +1206,9 @@ async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> lis
                     any(x.get("rel") == "subject" and str(x.get("record_id")) == subject for x in r.get("references") or []):
                 out.append(r)
         cursor = str(page.get("next") or "")
-        if not cursor:
+        if not cursor or cursor in seen:
             break
+        seen.add(cursor)
     return out
 
 
@@ -1552,7 +1557,7 @@ async def graph(org: str, memory: dict, principals: list[str], *, around: str = 
     if types:
         keep = {k for k in keep if recs[k].get("type") in types}
     ordered = sorted(keep, key=lambda k: (k != (own, around), k[0] != own, str((recs[k].get("time") or {}).get("written_at") or ""), k[1]))
-    limit = max(1, min(int(limit or 200), GRAPH_NODES))
+    limit = max(1, int(limit or 200))
     truncated = len(ordered) > limit
     shown = set(ordered[:limit])
     seen: dict = {}
@@ -1908,16 +1913,13 @@ def parts_of(content, *, empty_ok: bool = False) -> list[dict]:
     return parts
 
 
-TITLE_MAX = 300
-
-
 def title_of(v) -> str:
     """A record's title: one line naming it (a document's heading, an entity's name, a fact's
-    statement). Optional; a record without one is named by how its content begins."""
+    statement), whole whatever its length. Optional; a record without one is named by how its content begins."""
     if v is None:
         return ""
-    if not isinstance(v, str) or "\n" in v.strip() or len(v.strip()) > TITLE_MAX:
-        raise MemoryError(422, "memory_invalid", f"A title is one line of at most {TITLE_MAX} characters.", "title")
+    if not isinstance(v, str) or "\n" in v.strip():
+        raise MemoryError(422, "memory_invalid", "A title is one line.", "title")
     return v.strip()
 
 

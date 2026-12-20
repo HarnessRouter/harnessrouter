@@ -224,7 +224,7 @@ async def choose(request: Request, name: str = "", description: str = "") -> dic
     it makes nothing and takes no id. `engine` null: none is running here, and `reason` says how to start one."""
     org, _, ws, _ = await _who(request)
     running = list(await _engines_running(org, ws or "default")) if _engines_running else []
-    c = memory_choice.for_memory(running=running, name=name[:mp._NAME_MAX * 2], description=description[:mp._DESC_MAX])
+    c = memory_choice.for_memory(running=running, name=name, description=description)
     return {"engine": c.engine, "scope": c.scope, "reason": c.reason}
 
 

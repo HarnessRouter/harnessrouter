@@ -83,22 +83,21 @@ def test_control_characters_are_cleaned_and_line_breaks_tabs_and_joiners_kept():
     turns[0]["user"].encode("utf-8")                       # always an argument a CLI can be given
 
 
-def test_over_either_cap_nothing_is_imported_the_input_stays_whole_and_it_is_counted(capsys):
-    """No new refusal for an API caller. Over a cap the request is read as before."""
+def test_any_number_and_length_of_earlier_messages_is_imported_whole(capsys):
+    """No count or length of ours: every earlier message is imported and read whole; nothing falls back, nothing is
+    counted over a cap."""
     before = gw._input_history_over_cap["n"]
     many = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
-            for i in range(gw._IMPORT_MAX_MESSAGES + 1)] + [{"role": "user", "content": "go"}]
-    assert gw._input_history(many, "org.many") == ([], many)
-    assert gw._input_history(many[1:])[0]                  # exactly at the cap is taken
-    long = [{"role": "user", "content": "x" * (gw._IMPORT_MAX_CHARS // 2)},
-            {"role": "assistant", "content": "y" * (gw._IMPORT_MAX_CHARS // 2 + 1)},
+            for i in range(41)] + [{"role": "user", "content": "go"}]
+    turns, rest = gw._input_history(many, "org.many")
+    assert len(turns) == 21 and rest == [many[-1]] and turns[-1]["user"] == "m40"
+    long = [{"role": "user", "content": "x" * 30_000},
+            {"role": "assistant", "content": "y" * 40_000},
             {"role": "user", "content": "go"}]
-    assert gw._input_history(long, "org.long") == ([], long)
-    assert gw._input_history_over_cap["n"] == before + 2
-    log = capsys.readouterr().out
-    assert "[input-history] over the messages cap earlier_messages=21" in log and "org.many" not in log   # counts only
-    assert "[input-history] over the characters cap earlier_messages=" in log and "org.long" not in log
-    assert "xxxx" not in log and "m1" not in log            # counts only, never the text
+    turns, rest = gw._input_history(long, "org.long")
+    assert [(t["user"], t["assistant"]) for t in turns] == [("x" * 30_000, "y" * 40_000)] and rest == [long[-1]]
+    assert gw._input_history_over_cap["n"] == before
+    assert "[input-history]" not in capsys.readouterr().out
 
 
 def test_file_data_is_not_text_a_large_image_on_the_first_message_is_imported_not_fallen_back():
@@ -117,21 +116,19 @@ def test_file_data_is_not_text_a_large_image_on_the_first_message_is_imported_no
 
 
 def test_the_whole_accepted_history_reaches_the_prompt_uncut():
-    """The follow-up transcript cuts each message at 4,000 characters; an imported one is read whole,
-    because the caps already bound it under what a CLI argument may hold."""
-    big = "z" * 20_000
+    """Every message is read whole, however long."""
+    big = "z" * 200_000
     turns, _ = gw._input_history([{"role": "user", "content": REQUEST}, {"role": "assistant", "content": big},
                                   {"role": "user", "content": NEW}])
-    out = gw._history_prompt(turns, NEW, max_turns=gw._IMPORT_MAX_MESSAGES, clip=gw._IMPORT_MAX_CHARS,
-                             max_bytes=gw._IMPORT_MAX_CHARS + 20 * gw._IMPORT_MAX_MESSAGES)
-    assert big in out and out.endswith(NEW) and len(out.encode()) < 128 * 1024
-
-
-def test_a_follow_up_transcript_keeps_its_own_caps():
-    """The follow-up on a base that cannot resume is cut as it always was (its defaults unchanged)."""
-    turns = [{"user": "u" * 5000, "assistant": "a"}]
     out = gw._history_prompt(turns, NEW)
-    assert "u" * 4000 in out and "u" * 4001 not in out
+    assert big in out and out.endswith(NEW)
+
+
+def test_a_follow_up_transcript_is_whole_too():
+    """The follow-up on a base that cannot resume reads every message whole, as an imported one is."""
+    turns = [{"user": "u" * 50_000, "assistant": "a"}]
+    out = gw._history_prompt(turns, NEW)
+    assert "user: " + "u" * 50_000 + "\n" in out
 
 
 # ── through the route ────────────────────────────────────────────────────────────────────────────
@@ -279,27 +276,26 @@ def test_a_later_turn_of_the_fork_is_named_as_any_turn(env):
     assert env["turns"].ran[1]["title_text"] is None
 
 
-def test_over_the_caps_a_request_runs_exactly_as_it_did_before(env):
-    """Over either cap: 200, every user message joined into the one turn as before this existed,
-    nothing imported, and the count on /readyz."""
+def test_a_long_and_many_message_history_is_imported_whole_through_the_route(env):
+    """No cap of ours: 41 earlier messages and a 30,000-character answer are each imported as turns, read by the agent
+    whole, and nothing is counted over a cap."""
     hid = _setup(env)
     before = gw._input_history_over_cap["n"]
     many = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
-            for i in range(gw._IMPORT_MAX_MESSAGES + 1)] + [{"role": "user", "content": NEW}]
-    long = fork_input(answer="y" * (gw._IMPORT_MAX_CHARS + 1))
-    for inp in (many, long):
+            for i in range(41)] + [{"role": "user", "content": NEW}]
+    long = fork_input(answer="y" * 30_000)
+    for inp, n in ((many, 21), (long, 1)):
         r = _post(env, hid, inp)
         assert r.status_code == 200, r.text
-        old_prompt, _old_files, _ = gw._parse_input(inp)        # the reading before input_history
         ran = env["turns"].ran[-1]
-        assert ran["user_text"] == old_prompt and "<conversation_so_far>" not in ran["prompt"]
-        assert ran["prompt"].endswith(old_prompt) and ran["title_text"] is None
+        assert ran["user_text"] == NEW and "<conversation_so_far>" in ran["prompt"] and ran["prompt"].endswith(NEW)
         turns = env["c"].get(f"/v1/sessions/{ran['sid']}/turns").json()["turns"]
-        assert len(turns) == 1 and turns[0]["imported"] is False
-    assert "\n\n".join(f"m{i}" for i in range(0, 21, 2)) + f"\n\n{NEW}" == env["turns"].ran[0]["user_text"]
-    assert gw._input_history_over_cap["n"] == before + 2
+        assert len(turns) == n + 1 and all(t["imported"] for t in turns[:-1])
+    assert "assistant: " + "y" * 30_000 + "\n" in env["turns"].ran[-1]["prompt"]
+    assert all(f"m{i}\n" in env["turns"].ran[0]["prompt"] for i in range(41))
+    assert gw._input_history_over_cap["n"] == before
     ready = asyncio.run(gw.readyz(gw.Response()))
-    assert ready["input_history_over_cap"] == before + 2
+    assert ready["input_history_over_cap"] == before
 
 
 def test_an_imported_turn_that_cannot_be_written_ends_the_task_failed_at_once(env, monkeypatch):
@@ -445,8 +441,7 @@ def test_the_runner_is_given_the_history_on_every_backend(monkeypatch, backend):
     monkeypatch.setattr(gw, "RESP_POLL_S", 0)
     monkeypatch.setattr(gw.control_store, "enabled", lambda: False)
     turns, rest = gw._input_history(fork_input())
-    prompt = gw._history_prompt(turns, gw._parse_input(rest)[0], max_turns=gw._IMPORT_MAX_MESSAGES,
-                                clip=gw._IMPORT_MAX_CHARS, max_bytes=gw._IMPORT_MAX_CHARS + 20 * gw._IMPORT_MAX_MESSAGES)
+    prompt = gw._history_prompt(turns, gw._parse_input(rest)[0])
     sid = f"hsesshist{backend}"
     tr = gw._RespTranslator(f"resp_hist{backend}", "m", None, True, time.time(), sid=sid)
     _st, _pr, _rec = asyncio.run(_REAL_EXECUTE(tr, org="org.forks", member="m", sid=sid, backend=backend, chain=["c1"],

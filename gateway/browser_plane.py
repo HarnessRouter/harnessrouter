@@ -52,8 +52,8 @@ ORG_SESSIONS = int(os.environ.get("HR_BROWSER_ORG_SESSIONS", "3"))
 MAX_SESSIONS = int(os.environ.get("HR_BROWSER_MAX_SESSIONS", "9"))
 CALL_CAP_S = float(os.environ.get("HR_BROWSER_CALL_SECONDS", "60"))            # per tool call
 IDLE_S = float(os.environ.get("HR_BROWSER_IDLE_SECONDS", "120"))               # no call for this long: stopped
-TEXT_CAP = 20000                                                               # characters of extracted text
-SNAPSHOT_CAP = 150                                                             # elements in a snapshot
+# A page's whole text and every element of a snapshot, each element's whole name, address and value, unless the agent
+# asks for fewer: nothing here cuts what a page holds.
 
 # The vendor's list prices, no markup (browser-use.com/pricing and the v4 API docs, read
 # 2026-09-24): browser time $0.02 per hour, rounded up to whole minutes, one-minute minimum;
@@ -630,10 +630,10 @@ _tool("navigate", "act", "Open a web address in the current tab and read what is
       {"properties": {"url": {"type": "string", "description": "An http or https address."}}, "required": ["url"]})
 _tool("get_url", "read", "The current tab's address and title.", {})
 _tool("snapshot", "read", "What is on the page: headings, links, buttons and fields, each with a ref to act on.",
-      {"properties": {"max_elements": {"type": "integer", "description": f"At most this many elements (default {SNAPSHOT_CAP})."}}})
+      {"properties": {"max_elements": {"type": "integer", "description": "At most this many elements; all of them when absent."}}})
 _tool("extract_text", "read", "The readable text of the page, or of one element.",
       {"properties": {"selector": {"type": "string", "description": "A CSS selector; the whole page when absent."},
-                      "max_chars": {"type": "integer", "description": f"At most this many characters (default {TEXT_CAP})."}}})
+                      "max_chars": {"type": "integer", "description": "At most this many characters; all of the text when absent."}}})
 _tool("click", "act", "Click an element, by ref or selector.", {"properties": dict(_REF)})
 _tool("type", "act", "Type text into a field, by ref or selector, replacing what is there.",
       {"properties": {**_REF, "text": {"type": "string"}, "submit": {"type": "boolean", "description": "Press Enter afterwards."}},
@@ -674,10 +674,10 @@ _SNAPSHOT_JS = """
   const vis = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el);
     return r.width >= 8 && r.height >= 8 && cs.visibility !== 'hidden' && cs.display !== 'none'; };
   const nameOf = (el) => (el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder')
-    || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('alt') || el.innerText || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+    || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('alt') || el.innerText || el.value || '').trim().replace(/\\s+/g, ' ');
   const sel = 'h1,h2,h3,a[href],button,input,select,textarea,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=textbox],[contenteditable=true],summary';
   for (const el of document.querySelectorAll(sel)) {
-    if (n >= max) { out.push({truncated: true}); break; }
+    if (max && n >= max) { out.push({truncated: true}); break; }
     if (!vis(el) || seen.has(el)) continue;
     seen.add(el);
     const tag = el.tagName.toLowerCase();
@@ -687,8 +687,8 @@ _SNAPSHOT_JS = """
     const row = {role, name: nameOf(el)};
     if (role !== 'heading') { const ref = 'e' + (++n); el.setAttribute('data-hr-ref', ref); row.ref = ref; }
     else row.level = Number(tag[1]);
-    if (tag === 'a') row.href = (el.getAttribute('href') || '').slice(0, 120);
-    if (tag === 'input' || tag === 'textarea') { if (el.value && el.type !== 'password') row.value = String(el.value).slice(0, 60); if (el.disabled) row.disabled = true; }
+    if (tag === 'a') row.href = el.getAttribute('href') || '';
+    if (tag === 'input' || tag === 'textarea') { if (el.value && el.type !== 'password') row.value = String(el.value); if (el.disabled) row.disabled = true; }
     if (el.type === 'checkbox' || el.type === 'radio') row.checked = !!el.checked;
     out.push(row);
   }
@@ -701,7 +701,7 @@ def _fmt_snapshot(rows: list[dict]) -> str:
     lines = []
     for r in rows:
         if r.get("truncated"):
-            lines.append("… more elements below; scroll or ask for a larger snapshot")
+            lines.append("… more elements below: these are as many as max_elements asked for; leave it out for all of them")
             continue
         if r.get("role") == "heading":
             lines.append(f"h{r.get('level', 2)} \"{r.get('name', '')}\"")
@@ -719,8 +719,9 @@ def _fmt_snapshot(rows: list[dict]) -> str:
     return "\n".join(lines) if lines else "(nothing interactive is visible on this page)"
 
 
-async def _snapshot(s: Session, max_elements: int) -> str:
-    rows = await s.page.evaluate(_SNAPSHOT_JS, max(1, min(int(max_elements), 500)))
+async def _snapshot(s: Session, max_elements: int = 0) -> str:
+    """Every visible element, or the first max_elements when the agent asked for fewer (0: all of them)."""
+    rows = await s.page.evaluate(_SNAPSHOT_JS, max(0, int(max_elements)))
     return _fmt_snapshot(rows or [])
 
 
@@ -798,29 +799,32 @@ async def call(s: Session, name: str, args: dict):
         try:
             await page.goto(url, wait_until="domcontentloaded")
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"The page did not open: {str(e).splitlines()[0][:200]}") from None
-        return f"Opened {await _where(s)}\n\n{await _snapshot(s, 80)}"
+            raise BrowserToolError(f"The page did not open: {e}") from None
+        return f"Opened {await _where(s)}\n\n{await _snapshot(s)}"
     if name == "get_url":
         return await _where(s)
     if name == "snapshot":
-        max_elements = _whole(args, "max_elements", SNAPSHOT_CAP)
+        max_elements = _whole(args, "max_elements", 0)
         return f"{await _where(s)}\n\n{await _snapshot(s, max_elements)}"
     if name == "extract_text":
         selector = str(args.get("selector") or "").strip() or "body"
-        cap = max(200, min(_whole(args, "max_chars", TEXT_CAP), TEXT_CAP))
+        asked = _whole(args, "max_chars", 0)
+        cap = max(200, asked) if asked else 0          # whole unless the agent asks for less
         try:
             text = await page.locator(selector).first.inner_text()
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"No readable text at {selector!r}: {str(e).splitlines()[0][:160]}") from None
+            raise BrowserToolError(f"No readable text at {selector!r}: {e}") from None
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        return text[:cap] + (f"\n… {len(text) - cap} more characters" if len(text) > cap else "")
+        if not cap or len(text) <= cap:
+            return text
+        return text[:cap] + f"\n… {len(text) - cap} more characters: leave max_chars out to read all of it"
     if name == "click":
         loc = _target(s, args)
         await _mark(s, loc)
         try:
             await loc.click(timeout=15000)
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"The click did not land: {str(e).splitlines()[0][:160]}") from None
+            raise BrowserToolError(f"The click did not land: {e}") from None
         await _settled(s)
         return f"Clicked. Now at {await _where(s)}"
     if name == "type":
@@ -834,7 +838,7 @@ async def call(s: Session, name: str, args: dict):
                 await loc.press("Enter")
                 await _settled(s)
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"Typing failed: {str(e).splitlines()[0][:160]}") from None
+            raise BrowserToolError(f"Typing failed: {e}") from None
         return f"Typed {len(text)} characters." + (f" Now at {await _where(s)}" if submit else "")
     if name == "press_key":
         key = str(args.get("key") or "").strip()
@@ -870,14 +874,14 @@ async def call(s: Session, name: str, args: dict):
         try:
             png = await page.screenshot(type="png", full_page=full_page)
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"The screenshot failed: {str(e).splitlines()[0][:160]}") from None
+            raise BrowserToolError(f"The screenshot failed: {e}") from None
         await registry.bump(s.sid, screenshots=1)
         return ("image", png, f"Screenshot of {await _where(s)}")
     if name == "back":
         try:
             await page.go_back(wait_until="domcontentloaded")
         except Exception as e:  # noqa: BLE001
-            raise BrowserToolError(f"Could not go back: {str(e).splitlines()[0][:160]}") from None
+            raise BrowserToolError(f"Could not go back: {e}") from None
         return f"Back at {await _where(s)}"
     if name == "list_tabs":
         rows = []

@@ -91,7 +91,7 @@ def test_what_the_runner_reports_is_kept_to_the_fields_and_types_a_client_reads(
                       "secret_sauce": "x", "header": "h" * 99,
                       "options": [{"id": "a", "label": "A", "description": 5}, {"label": "no id"}, "b"]})
     assert "multiple" not in item and "allow_other" not in item and "min" not in item and "secret_sauce" not in item
-    assert len(item["header"]) == 40 and item["options"] == [{"id": "a", "label": "A"}]
+    assert item["header"] == "h" * 99 and item["options"] == [{"id": "a", "label": "A"}]     # whole
     one, _ = _asked({"kind": "form", "title": "T", "questions": [{"kind": "free_text", "prompt": "Only one?"},
                                                                   {"kind": "form", "prompt": "nested"}]})
     assert one["kind"] == "free_text" and one["prompt"] == "Only one?" and one["title"] == "T"   # a form of one is that one

@@ -213,7 +213,7 @@ class Page:
     async def evaluate(self, js, arg=None):
         rows = []
         for n, (sel, el) in enumerate(self.dom.items(), start=1):
-            if n > arg:
+            if arg and n > arg:                          # 0: every element, as _SNAPSHOT_JS reads it
                 rows.append({"truncated": True})
                 break
             rows.append({"ref": f"e{n}", "role": el.get("role", "link"), "name": el.get("name", ""),
@@ -536,10 +536,11 @@ def test_whole_number_tool_arguments_are_validated_before_the_browser_acts(clien
     error("snapshot", "max_elements must be a whole number", max_elements="all")
     snapshot = _call(client, tok, "snapshot", max_elements="5")
     assert snapshot["isError"] is False and snapshot["content"][0]["text"].startswith("https://example.com/")
-    # "0" is read as 0 and clamped to one element; a numeric 0 or no value is the default
-    assert "\ne2 " not in _call(client, tok, "snapshot", max_elements="0")["content"][0]["text"]
+    # 0, "0" or no value: every element; a number asks for fewer
+    assert "\ne2 " in _call(client, tok, "snapshot", max_elements="0")["content"][0]["text"]
     assert "\ne2 " in _call(client, tok, "snapshot", max_elements=0)["content"][0]["text"]
     assert "\ne2 " in _call(client, tok, "snapshot")["content"][0]["text"]
+    assert "\ne2 " not in _call(client, tok, "snapshot", max_elements=1)["content"][0]["text"]
 
     assert browser_plane._whole({"n": ""}, "n", 11) == 11
     assert browser_plane._whole({"n": "   "}, "n", 11) == 11
@@ -1324,3 +1325,53 @@ def test_the_operators_own_browser_takes_the_vendors_place_whole(client, world, 
     assert rec["vendor_id"] == "" and rec["live_url"] == ""
     figures = asyncio.run(browser_plane.close_session_browser(rec, browser_plane.sessions().get(sid1)))
     assert figures["usd"] == 0.0 and figures["usd_source"] == "own" and ven.stopped == []
+
+
+def test_a_long_page_and_a_wide_snapshot_come_back_whole(monkeypatch):
+    """A page's text past the old 20,000 characters, and a snapshot past the old 150 elements with long names and
+    addresses, reach the agent whole; max_chars still asks for less, and says so. A failure's whole sentence too."""
+    import types
+    long = "word " * 30_000
+    rows = [{"ref": f"e{i}", "role": "link", "name": "n" * 300, "href": "https://x.example/" + "p" * 500}
+            for i in range(1, 401)]
+    asked = []
+
+    class Loc:
+        first = property(lambda self: self)
+
+        async def inner_text(self):
+            return long
+
+        async def click(self, timeout=None):
+            raise RuntimeError("first line\n" + "detail " * 100)
+
+        async def bounding_box(self):
+            return None
+
+    class Page:
+        url = "https://example.com/"
+
+        def locator(self, sel):
+            return Loc()
+
+        async def evaluate(self, js, arg=None):
+            asked.append(arg)
+            return rows if not arg else rows[:arg] + [{"truncated": True}]
+
+        async def title(self):
+            return "T"
+
+    async def bump(*a, **k):
+        return None
+    monkeypatch.setattr(browser_plane.registry, "bump", bump)
+    s = types.SimpleNamespace(sid="s1", page=Page(), pointer=None)
+    assert asyncio.run(browser_plane.call(s, "extract_text", {})) == long.strip()
+    cut = asyncio.run(browser_plane.call(s, "extract_text", {"max_chars": 500}))
+    assert cut.startswith(long[:500]) and "leave max_chars out to read all of it" in cut
+    snap = asyncio.run(browser_plane.call(s, "snapshot", {}))
+    assert asked[-1] == 0 and snap.count(" link ") == 400 and "more elements" not in snap
+    assert f'"{"n" * 300}" href=https://x.example/{"p" * 500}' in snap
+    assert ".slice(0" not in browser_plane._SNAPSHOT_JS               # no name, address or value cut in the page
+    with pytest.raises(browser_plane.BrowserToolError) as e:
+        asyncio.run(browser_plane.call(s, "click", {"ref": "e1"}))
+    assert str(e.value) == "The click did not land: first line\n" + "detail " * 100

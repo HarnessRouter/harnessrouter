@@ -1782,7 +1782,7 @@ def provider_said(doc) -> str:
             # sentence that says what to do instead ("must be >= 3000") never reached the agent.
             if isinstance(v, list):
                 said = []
-                for item in v[:3]:
+                for item in v:                 # every failure the provider named
                     if isinstance(item, str) and item.strip():
                         said.append(item.strip())
                     elif isinstance(item, dict):
@@ -2509,8 +2509,8 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
               f"{len(shots)} shots, {len(overlays or [])} layers, {len(audio or [])} sounds, {W}x{H})", flush=True)
         raise FilmTooLarge(FILM_TOO_LARGE)
     if p.returncode != 0 or not os.path.exists(out_path) or not os.path.getsize(out_path):
-        tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
-        raise ExportRefused("The assembly failed: " + (" ".join(tail) or "ffmpeg produced nothing"))
+        said = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()      # all of it, not its last lines
+        raise ExportRefused("The assembly failed: " + (" ".join(said) or "ffmpeg produced nothing"))
 
     got = probe_file(out_path)
     actual = float(got.get("seconds") or 0.0)

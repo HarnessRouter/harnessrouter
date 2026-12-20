@@ -100,7 +100,7 @@ def disabled(names: list | None) -> bool:
 
 def note(reason: str) -> str:
     """The sentence the call's thread opens with when the tool is not offered for a reason; "" for none."""
-    return f"_Note: the {TOOL} tool was not offered on this call: {reason[:200]}._" if reason else ""
+    return f"_Note: the {TOOL} tool was not offered on this call: {reason}._" if reason else ""
 
 
 # Why a call's command did not run, when the setup names an environment it cannot be run with.

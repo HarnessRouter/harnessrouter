@@ -29,11 +29,12 @@ import re
 # A query that has not returned by now is not going to make a dashboard feel alive, and it is
 # holding a connection while it fails to.
 DEFAULT_TIMEOUT_S = 30.0
-# Rows beyond this are of no use to a chart and considerable use to an out-of-memory error. The
-# caller is TOLD when this truncates rather than silently receiving a partial answer.
-DEFAULT_MAX_ROWS = 5000
+# Every row a query answers, by default. A caller may still pass max_rows for fewer, and is then TOLD when that
+# truncates rather than silently receiving a partial answer.
+DEFAULT_MAX_ROWS = None
 
 ENGINES = ("postgres", "mysql")
+_PAGE_ROWS = 1000           # rows read from the driver at a time when there is no cap: all of them, in pages
 
 
 class SqlError(Exception):
@@ -161,13 +162,15 @@ _LIMIT_TAIL = re.compile(rf"(?:\b{_ROW_CLAUSE}\s*)+$", re.I)
 _LIMITS = re.compile(r"\b(?:limit|fetch)\b", re.I)   # an OFFSET alone limits nothing
 
 
-def with_limit(sql: str, max_rows: int, engine: str = "") -> tuple[str, bool]:
+def with_limit(sql: str, max_rows: int | None, engine: str = "") -> tuple[str, bool]:
     """The statement with a row cap, and whether one was added.
 
     Wrapping in a subquery would be the robust way and it breaks ORDER BY semantics in enough
     engines to be worse. A trailing LIMIT is appended only when the statement does not already end
-    in one; a query with its own smaller LIMIT keeps it.
+    in one; a query with its own smaller LIMIT keeps it. No cap (max_rows None): the statement as it is.
     """
+    if max_rows is None:
+        return sql, False
     bare = _strip(sql, engine).strip().rstrip(";").strip()
     tail = _LIMIT_TAIL.search(bare)
     if tail and _LIMITS.search(tail.group(0)):
@@ -177,9 +180,9 @@ def with_limit(sql: str, max_rows: int, engine: str = "") -> tuple[str, bool]:
 
 # ── engines ───────────────────────────────────────────────────────────────────────
 
-def _rows_out(columns: list[str], records: list, max_rows: int) -> dict:
-    truncated = len(records) > max_rows
-    rows = [[_jsonable(v) for v in rec] for rec in records[:max_rows]]
+def _rows_out(columns: list[str], records: list, max_rows: int | None) -> dict:
+    truncated = max_rows is not None and len(records) > max_rows
+    rows = [[_jsonable(v) for v in rec] for rec in (records if max_rows is None else records[:max_rows])]
     return {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": truncated}
 
 
@@ -235,7 +238,7 @@ async def _vet_peer(conn) -> None:
         raise SqlError(f"This server cannot use that database: {why}.")
 
 
-async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
+async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int | None) -> dict:
     try:
         import asyncpg
     except ModuleNotFoundError as e:                                   # pragma: no cover
@@ -257,7 +260,14 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
             # is bound to this read-only transaction and is destroyed when the block exits.)
             async def first_rows():
                 cur = await conn.cursor(sql)          # prepares and binds: under the timeout too
-                return await cur.fetch(max_rows + 1)
+                if max_rows is not None:
+                    return await cur.fetch(max_rows + 1)
+                got = []                              # every row, a page at a time
+                while True:
+                    page = await cur.fetch(_PAGE_ROWS)
+                    got += page
+                    if len(page) < _PAGE_ROWS:
+                        return got
             recs = await asyncio.wait_for(first_rows(), timeout=timeout)
         cols = list(recs[0].keys()) if recs else []
         return _rows_out(cols, [tuple(r.values()) for r in recs], max_rows)
@@ -272,7 +282,7 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
             await conn.close()
 
 
-async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
+async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int | None) -> dict:
     try:
         import aiomysql
     except ModuleNotFoundError as e:                                   # pragma: no cover
@@ -298,7 +308,14 @@ async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dic
 
         async def first_rows():
             await cur.execute(sql)
-            return await cur.fetchmany(max_rows + 1)   # rows stream now: under the timeout too
+            if max_rows is not None:
+                return await cur.fetchmany(max_rows + 1)   # rows stream now: under the timeout too
+            got = []                                   # every row, a page at a time
+            while True:
+                page = list(await cur.fetchmany(_PAGE_ROWS))
+                got += page
+                if len(page) < _PAGE_ROWS:
+                    return got
         recs = await asyncio.wait_for(first_rows(), timeout=timeout)
         cols = [d[0] for d in (cur.description or [])]
         return _rows_out(cols, list(recs), max_rows)
@@ -337,18 +354,18 @@ def _clean_db_error(e: Exception) -> str:
     Drivers put the DSN in connection errors, and this message is shown to a person and handed to
     an agent — both places a password must not appear."""
     msg = str(e).strip() or e.__class__.__name__
-    return _CRED.sub("://***@", msg)[:600]
+    return _CRED.sub("://***@", msg)
 
 
 async def run_query(engine: str, dsn: str, sql: str, *, timeout: float = DEFAULT_TIMEOUT_S,
-                    max_rows: int = DEFAULT_MAX_ROWS) -> dict:
+                    max_rows: int | None = DEFAULT_MAX_ROWS) -> dict:
     """Check, cap, execute. The only way a statement reaches a customer database from here."""
     if engine not in ENGINES:
         raise SqlRefused(f"Unsupported database: {engine}. This build supports {', '.join(ENGINES)}.")
     checked = check_readonly(sql, engine)
-    # One row past the cap is asked for, so _rows_out can see that there was more and say
-    # `truncated`; with LIMIT max_rows the database never returns the row that would tell it.
-    capped, added = with_limit(checked, max_rows + 1, engine)
+    # One row past the cap, when there is one, is asked for, so _rows_out can see that there was more
+    # and say `truncated`; with LIMIT max_rows the database never returns the row that would tell it.
+    capped, added = with_limit(checked, None if max_rows is None else max_rows + 1, engine)
     out = await (_pg_query if engine == "postgres" else _mysql_query)(dsn, capped, timeout, max_rows)
     out["limit_applied"] = added and max_rows or None
     return out
@@ -377,15 +394,16 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position
 
 
 async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
-                     max_tables: int = 200, timeout: float = DEFAULT_TIMEOUT_S) -> dict:
-    """The shape of the database, and optionally a few real rows per table.
+                     max_tables: int | None = None, timeout: float = DEFAULT_TIMEOUT_S) -> dict:
+    """The shape of the database, and optionally a few real rows per table: every table and every column, unless the
+    caller asks for at most `max_tables` tables (then `truncated` says some were left out).
 
     `sample_rows` is 0 unless the person turned sampling on when they launched the kit. Column
     names are one thing; the values in them are the customer's data, and sending them to a model
     provider is a decision only the person who owns them can make.
     """
     sql = _PG_SCHEMA if engine == "postgres" else _MYSQL_SCHEMA
-    raw = await run_query(engine, dsn, sql, timeout=timeout, max_rows=20000)
+    raw = await run_query(engine, dsn, sql, timeout=timeout, max_rows=None)       # every column of every table
 
     tables: dict[tuple[str, str], dict] = {}
     for schema, table, column, dtype, nullable in raw["rows"]:
@@ -394,9 +412,8 @@ async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
         t["columns"].append({"name": column, "type": dtype, "nullable": nullable == "YES"})
 
     out = list(tables.values())[:max_tables]
-    # Either cut loses schema. The table cap drops whole tables off the end; the row cap inside
-    # run_query cuts the column list itself, and because the query orders by ordinal_position the
-    # cut lands INSIDE a table — a real table with a short column list. Both must say so.
+    # A table cap the caller asked for drops whole tables off the end, and says so; so does a row cap that cut the column
+    # list itself (none is set here: the query orders by ordinal_position, so a cut would land INSIDE a table).
     truncated_tables = len(tables) > len(out) or bool(raw["truncated"])
 
     if sample_rows > 0:
@@ -409,7 +426,7 @@ async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
             except SqlError as e:
                 # One unreadable table must not cost the whole schema — a view over a missing
                 # foreign server is common and says nothing about the other 40 tables.
-                t["sample_error"] = str(e)[:160]
+                t["sample_error"] = str(e)
 
     return {"engine": engine, "tables": out, "table_count": len(tables),
             "truncated": truncated_tables, "sampled": sample_rows > 0}

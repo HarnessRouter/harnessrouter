@@ -410,9 +410,10 @@ a typed turn on it). The body is optional:
 - **A new task** (no `session_id`) is listed at once, as a running task titled "Voice call",
   while the call runs.
 - **A task continued** (`session_id`): the model starts from what was said in it, typed turns and
-  earlier calls alike. The session's turns, oldest first and the newest kept within 12,000
-  characters, are added to the call's instructions; the call's first turn follows the task's
-  last response.
+  earlier calls alike. The session's turns, all of them and oldest first, are added to the call's
+  instructions; the call's first turn follows the task's last response. A call whose instructions
+  are longer than its model takes (16,384 tokens on `gpt-realtime-2.1`) answers **422**
+  `invalid_input` (`param: "session_id"`), naming both numbers, before anything is made.
 - **Each call picks its model**, as each typed turn does: a task may hold a call on `gpt-realtime-2.1` and
   then one on `gemini-3.8-live`. A call continuing a task on another model than its last call starts from
   what was said in it all the same, and its turns, its live events and its bill carry its own model.
@@ -546,8 +547,8 @@ both has the same id, and the client keeps one.
 
 Each spoken exchange is a turn of the task, written **as it completes**, not at the hang-up. Its
 `user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
-called (the same fields a typed turn uses), each with what it answered as `output`: its first
-8 KiB, with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
+called (the same fields a typed turn uses), each with what it answered as `output`: whole,
+with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
 no other tool's; a share link shows none), `model` the realtime model the call asked for and
 `served_model` the model the harness reported for the turn, or `null` with a
 `served_model_reason` (`not_reported` or `unconfirmed`; see

@@ -12,7 +12,7 @@ instructions. The rules are the typed turn's, so a skill is offered or left out 
   has `run_command` (call_shell.py): its scripts are among the files read_skill_resource reads, load_skill names the
   folder the runner writes it to in the task's workspace (the folder a typed turn's skills are in), and the scripts
   run there; without the tool it is not offered, since nothing could run them;
-- nor is one whose SKILL.md is missing or holds no instructions, nor one the list has no room for;
+- nor is one whose SKILL.md is missing or holds no instructions;
 - disabling `load_skill` on the setup withdraws every skill.
 
 Each skill left out is named with the reason (`left_out`), and the call says so in its thread (`note`), as a
@@ -30,16 +30,13 @@ import posixpath
 import re
 
 LOAD, READ = "load_skill", "read_skill_resource"
-# One tool answer. The Realtime Harness cuts a tool's output at 16,000 characters; a longer skill is handed over in
-# parts, each asked for by number, so nothing is cut in silence.
-PART_CHARS = 12000
-DESCRIPTION_MAX = 1024          # the format's own ceiling on a description
-TITLE_MAX = 80
-# The list rides in the call's instructions. A realtime session's instructions and tools share one ceiling
-# (16,384 tokens on gpt-realtime-2.1), which the setup's own instructions and its MCP tools also draw on.
-CATALOG_CHARS = 6000
-RESOURCE_BYTES = 256 * 1024     # a reference file larger than this is listed as too large to read
-RESOURCES_LISTED = 40
+# One tool answer, at most what the provider takes in one item: 256,000 characters (measured on gpt-realtime-2.1, the
+# Realtime Harness's own note beside SEED_PART), less room for the part's own line. A longer skill or file is handed
+# over in parts, each asked for by number, so nothing is cut. Nothing else here has a length or count of ours: every
+# skill is listed with its description and title whole, and every reference file is readable and named. The list rides
+# in the call's instructions; a call whose instructions are longer than its model takes is refused when it is placed,
+# naming both (realtime_plane.call_fits).
+PART_CHARS = 250_000
 _FRONTMATTER = re.compile(r"^﻿?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.S)
 _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl",
                               ".php", ".ps1", ".bat", ".cmd", ".exe", ".jar", ".go", ".rs"))
@@ -48,7 +45,6 @@ _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cj
 NO_ENTRY = "its SKILL.md could not be read"
 NO_BODY = "its SKILL.md holds no instructions"
 HAS_SCRIPTS = "it runs scripts, and this base has no shell"
-NO_ROOM = "the list of skills this base can carry is full"
 SWITCHED_OFF = "the load_skill tool is disabled on this harness"
 # Where the runner writes a Realtime setup's skills in the task's workspace (runner/server.py _write_skills, the base's
 # root), each in a folder named by its rule (_skill_dir_name): what the author called it, less anything that could leave
@@ -73,7 +69,7 @@ class Skill:
     description: str
     body: str
     resources: tuple[tuple[str, str], ...] = ()   # (path, text) of each reference file the model may read
-    unreadable: tuple[str, ...] = ()              # files it holds that are not text, or are too large
+    unreadable: tuple[str, ...] = ()              # files it holds that are not text
     folder: str = ""                              # where the runner writes it in the task's workspace
     scripted: bool = False                        # it carries scripts, which run with run_command
     title: str = ""                               # an image built-in's name as Settings shows it ("Word, Excel and PowerPoint")
@@ -107,7 +103,7 @@ def _clean(path) -> str:
 
 
 def _text(f: dict) -> str | None:
-    """A file's text, or None when it is not text or is too large to hand to the model."""
+    """A file's text, or None when it is not text."""
     if f.get("content_b64") is not None:
         try:
             raw = base64.b64decode(str(f["content_b64"]), validate=False)
@@ -117,7 +113,7 @@ def _text(f: dict) -> str | None:
         raw = f["content"].encode("utf-8", "surrogatepass")
     else:
         return None
-    if len(raw) > RESOURCE_BYTES or b"\x00" in raw:
+    if b"\x00" in raw:
         return None
     try:
         return raw.decode("utf-8")
@@ -145,16 +141,16 @@ def _description(text: str, body: str, frontmatter) -> str:
     """What the skill says it is for: its frontmatter's description, else the first line of prose of its body."""
     d = " ".join(str((frontmatter or _plain_frontmatter)(text).get("description") or "").split())
     if d:
-        return d[:DESCRIPTION_MAX]
+        return d
     for line in body.splitlines():
         s = line.strip().lstrip("#").strip()
         if s:
-            return s[:200]
+            return s
     return ""
 
 
 def _title(raw) -> str:
-    return " ".join(str(raw or "").split())[:TITLE_MAX]
+    return " ".join(str(raw or "").split())
 
 
 def _line(name: str, description: str, title: str = "") -> str:
@@ -172,7 +168,6 @@ def read(skills: list | None, disabled: list | None = None, frontmatter=None,
     scripts is offered."""
     out: list[Skill] = []
     left_out: list[dict] = []
-    room = CATALOG_CHARS - len(INTRO)
     seen: set[str] = set()
     for sk in skills or []:
         if not isinstance(sk, dict):
@@ -210,11 +205,6 @@ def read(skills: list | None, disabled: list | None = None, frontmatter=None,
                 resources.append((r, t))
         description = _description(text, body, frontmatter)
         title = _title(sk.get("title"))
-        cost = len(_line(name, description, title))
-        if cost > room:
-            left_out.append({"name": name, "reason": NO_ROOM})
-            continue
-        room -= cost
         out.append(Skill(name=name, description=description, body=body, resources=tuple(resources),
                          unreadable=tuple(unreadable), folder=folder_of(name), scripted=scripted, title=title))
     if out and LOAD in {str(t) for t in disabled or []}:
@@ -243,10 +233,9 @@ def note(left_out: list[dict]) -> str:
             if isinstance(s, dict) and s.get("name")]
     if not left:
         return ""
-    said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
-    more = f", and {len(left) - 12} more" if len(left) > 12 else ""
+    said = "; ".join(f'"{n}" ({why})' if why else f'"{n}"' for n, why in left)
     word = "skill was" if len(left) == 1 else "skills were"
-    return f"_Note: the {word} not offered on this call: {said}{more}._"
+    return f"_Note: the {word} not offered on this call: {said}._"
 
 
 def tools(skills: list[Skill]) -> list[dict]:
@@ -310,17 +299,15 @@ def run(skills: list[Skill], name: str, arguments, shell: bool = False) -> tuple
         if shell and skill.folder:
             text += folder_line(skill.folder)
         if skill.resources:
-            listed = [p for p, _ in skill.resources[:RESOURCES_LISTED]]
+            listed = [p for p, _ in skill.resources]
             text += f"\n\nReference files of this skill, read with `{READ}`:\n" + "".join(f"- {p}\n" for p in listed)
-            if len(skill.resources) > len(listed):
-                text += f"- and {len(skill.resources) - len(listed)} more\n"
         if skill.unreadable:
-            text += ("\n\nFiles of this skill that cannot be read here (not text, or too large): "
-                     + ", ".join(skill.unreadable[:RESOURCES_LISTED]) + "\n")
+            text += ("\n\nFiles of this skill that cannot be read here (not text): "
+                     + ", ".join(skill.unreadable) + "\n")
         return _part_of(text, arguments, "this skill")
     rel = _clean(str(arguments.get("path") or "").strip().removeprefix("./"))
     found = next((t for p, t in skill.resources if p == rel), None)
     if found is None:
         return (f"the skill {skill.name} has no file at that path; its files are "
-                + (", ".join(p for p, _ in skill.resources[:RESOURCES_LISTED]) or "none")), True
+                + (", ".join(p for p, _ in skill.resources) or "none")), True
     return _part_of(found, arguments, "this file")

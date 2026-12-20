@@ -2678,7 +2678,7 @@ async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harn
         # "Change primary color to brown".
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
-        "user_prompt": user_text[:1500], "status": "running",
+        "user_prompt": user_text, "status": "running",          # whole, as the person wrote it
         "trace_blob": tr.get("prefix"), "chunks": [],
         "finished_at": time.time(), "schema_version": 1,
         "credits": prior_credits, "usage": prior_usage,
@@ -2915,11 +2915,12 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
         "backend": rec.get("backend"), "model": rec.get("model") or "",
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
-        "user_prompt": prompt[:1500], "status": rec.get("status"),
+        # the message and the answer whole, as GET /v1/sessions/{id} reads them
+        "user_prompt": prompt, "status": rec.get("status"),
         "connection": rec.get("connection"), "cli_session_id": rec.get("cli_session_id"),
         "served_model": rec.get("served_model") or None,
         "served_model_reason": rec.get("served_model_reason") or None,
-        "result": (rec.get("result") or "")[:4000],
+        "result": rec.get("result") or "",
         "elapsed": rec.get("elapsed") or (round(time.time() - rec["started"], 1) if rec.get("started") else None),
         "event_count": real_count, "trace_blob": tr.get("prefix"),
         "chunks": [f"events/{cid.rsplit('/', 1)[-1]}" for cid in _chunk_ids],
@@ -3431,25 +3432,22 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
-# server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
-# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
-# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
+# server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). Each whole, redacted
+# as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a call's turn keeps every
+# tool's answer the same way (its steps are what was said and done in a call no one can replay, and the thread showed
+# them while it went on), whole and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
-_TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
 
 def _turn_tool_output(text) -> str:
-    out = _memory_redact(str(text or ""))
-    raw = out.encode()
-    return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
+    return _memory_redact(str(text or ""))
 
 
 def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
     render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
-    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, whole and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -6901,7 +6899,7 @@ async def patch_session(sid: str, body: SessionPatch, request: Request) -> dict:
     title = (body.title or "").strip()
     if not title:
         raise uhp_error(400, "invalid_title", "A title is required.", "title")
-    title = title[:120]
+    # kept as the person wrote it
     # The vertex for anything reading the session directly, AND the trace manifest, because that
     # blob is what every LIST renders. Writing only the vertex looks like it worked and reverts on
     # the next load. `title_custom` is what stops the next turn regenerating it from your message.
@@ -8723,7 +8721,7 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
         # as the reply's own text rather than as an answer the model gave.
         text = str(ev.get("text") or "").strip()
         if text:
-            out.append(("text", f"\n\n_Note: {text[:500]}_\n"))
+            out.append(("text", f"\n\n_Note: {text}_\n"))
     elif t == "system" and ev.get("subtype") == "mcp_unavailable":
         # A CLI that runs the turn without an MCP server it could not reach, and says nothing (Kimi
         # Code CLI does exactly that), leaves a person wondering why the agent never used their
@@ -8749,10 +8747,10 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
         left = [(str(s.get("name") or ""), str(s.get("reason") or "")) for s in ev.get("skills") or []
                 if isinstance(s, dict) and s.get("name") and str(s.get("name")) not in builtin]
         if left:
-            said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
-            more = f", and {len(left) - 12} more" if len(left) > 12 else ""
+            # every skill left out, each with its whole reason
+            said = "; ".join(f'"{n}" ({why})' if why else f'"{n}"' for n, why in left)
             word = "skill was" if len(left) == 1 else "skills were"
-            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}{more}._\n"))
+            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}._\n"))
     return out
 
 
@@ -9227,14 +9225,12 @@ def _parse_input(inp) -> tuple[str, list[dict], list[dict]]:
 
 
 # ── a question for the person, and its answer (Tasks §3.2, capability input_requests) ──────────
-# What a question may carry (Tasks §3.2, and since #944 a form of several, with richer fields), and how long each
-# text may be. The runner validated what the model gave (runner/ask_user_mcp.py); this keeps only these fields, of
-# these types, whatever reaches the gateway, so what a client reads and what an answer is checked against agree.
+# What a question may carry (Tasks §3.2, and since #944 a form of several, with richer fields). The runner validated
+# what the model gave (runner/ask_user_mcp.py); this keeps only these fields, of these types, whatever reaches the
+# gateway, so what a client reads and what an answer is checked against agree. The question, its texts, its options
+# and its questions have no length or count of ours: each is kept whole.
 _IR_KINDS = ("choice", "confirm", "free_text", "secret", "number")
-_IR_TEXTS = {"title": 300, "header": 40, "description": 1000, "placeholder": 200}
-_IR_PROMPT_MAX = 4000
-_IR_QUESTIONS_MAX = 8
-_IR_OPTIONS_MAX = 32
+_IR_TEXTS = ("title", "header", "description", "placeholder")
 
 
 def _ir_num(v) -> float | int | None:
@@ -9245,17 +9241,17 @@ def _ir_num(v) -> float | int | None:
 
 def _ir_question(q: dict, kind: str) -> dict:
     """One question's fields, as a client reads them and an answer is checked against them."""
-    out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")[:_IR_PROMPT_MAX]}
-    for f, n in _IR_TEXTS.items():
+    out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")}
+    for f in _IR_TEXTS:
         if f != "title" and isinstance(q.get(f), str) and q[f].strip():
-            out[f] = q[f].strip()[:n]
+            out[f] = q[f].strip()
     if kind in ("choice", "confirm") and isinstance(q.get("options"), list):
         opts = []
-        for o in q["options"][:_IR_OPTIONS_MAX]:
+        for o in q["options"]:
             if isinstance(o, dict) and str(o.get("id") or "").strip():
                 opt = {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
                 if isinstance(o.get("description"), str) and o["description"].strip():
-                    opt["description"] = o["description"].strip()[:_IR_TEXTS["description"]]
+                    opt["description"] = o["description"].strip()
                 opts.append(opt)
         out["options"] = opts
     if kind == "choice":
@@ -9274,15 +9270,15 @@ def _ir_clean(req: dict) -> dict:
     """The question the runner reported, as the item's fields (no id): a single question, or a `form` of 1 to 8."""
     kind = str(req.get("kind") or "free_text")
     title = req.get("title")
-    head = {"title": title.strip()[:_IR_TEXTS["title"]]} if isinstance(title, str) and title.strip() else {}
+    head = {"title": title.strip()} if isinstance(title, str) and title.strip() else {}
     if kind == "form" and isinstance(req.get("questions"), list):
         qs = []
-        for i, q in enumerate(req["questions"][:_IR_QUESTIONS_MAX], 1):
+        for i, q in enumerate(req["questions"], 1):
             k = str(q.get("kind") or "free_text") if isinstance(q, dict) else ""
             if k in _IR_KINDS:
                 qs.append({"id": str(q.get("id") or f"q{i}")[:40], **_ir_question(q, k)})
         if len(qs) > 1:
-            return {"kind": "form", "prompt": str(req.get("prompt") or head.get("title") or qs[0]["prompt"])[:_IR_PROMPT_MAX],
+            return {"kind": "form", "prompt": str(req.get("prompt") or head.get("title") or qs[0]["prompt"]),
                     **head, "questions": qs}
         if qs:      # a form of one is that one question
             return {**head, **{k: v for k, v in qs[0].items() if k != "id"}}
@@ -9565,9 +9561,6 @@ _RESUME_WORKSPACE = {
 }
 
 
-_RESUME_REQUEST_MAX = 4000      # characters of the cut turn's request repeated in a resume's instruction
-
-
 def _interrupted_request(rec: dict) -> str:
     """The words of the request the cut turn was running, from its own record (`_input`, the way a
     branch reads its history). A harness whose conversation did not survive needs them to know what it
@@ -9582,7 +9575,7 @@ def _interrupted_request(rec: dict) -> str:
             parts.extend(str(p.get("text") or "") for p in content
                          if isinstance(p, dict) and p.get("type") == "input_text")
     text = "\n".join(x for x in parts if x.strip()).strip()
-    return text if len(text) <= _RESUME_REQUEST_MAX else text[:_RESUME_REQUEST_MAX].rstrip() + " …"
+    return text                     # whole
 
 
 def _resume_prompt(rec: dict, note: str | None) -> str:
@@ -9647,14 +9640,9 @@ async def _resume_release(org: str, prev_id: str) -> None:
 # the last user message is the turn's own. Instructions (system, developer) apply to the turn as
 # before, and a continuation's input is read exactly as it always was.
 #
-# Bounded, because the agent receives them inside its prompt and the prompt reaches every base's CLI
-# as one argument, which Linux caps at 128 KiB (MAX_ARG_STRLEN): 24,000 characters are at most 96 KB
-# of UTF-8. Over either cap nothing is imported and the request is read exactly as it was before
-# this existed, every user message joined into the one turn: no request an API caller sent before is
-# refused for it now. Counted on /readyz (input_history_over_cap) and logged with counts alone, never
-# the text.
-_IMPORT_MAX_MESSAGES = 20
-_IMPORT_MAX_CHARS = 24_000
+# No count or length of ours: every earlier message is imported and the agent reads all of it. The runner hands a
+# prompt to a base's CLI by file or standard input, never as one command-line argument, so its length is not bounded
+# by the command line. input_history_over_cap on /readyz stays, at 0.
 _input_history_over_cap = {"n": 0}
 # what nobody reads and a terminal may act on: C0 and C1 controls (not the tab or the line break), DEL,
 # lone surrogates (no UTF-8 for them, so no argument either) and the direction overrides; listings'
@@ -9675,20 +9663,11 @@ def _message_role(it) -> str:
     return str(it.get("role") or "user")
 
 
-def _input_history_as_before(inp, org: str, cap: str, earlier: int) -> tuple[list[dict], object]:
-    """Over a cap: nothing imported, the input read whole as before; counted and logged (counts only)."""
-    _input_history_over_cap["n"] += 1
-    print(f"[input-history] over the {cap} cap earlier_messages={earlier}: "
-          f"read as one turn, nothing imported", flush=True)
-    return [], inp
-
-
 def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
     """→ (earlier turns, the rest of the input) of a request that starts a task. Each earlier turn is
     {"user", "assistant", "files"}: a user message, the assistant messages that followed it, and the
     user message's input_file/input_image parts. ([], inp) when there are none: a string, a single
-    user message, or nothing before the last user message but instructions; and over a cap, when the
-    request is read as before (_input_history_as_before)."""
+    user message, or nothing before the last user message but instructions. Every one is imported, whole."""
     if not isinstance(inp, list):
         return [], inp
     roles = [_message_role(it) for it in inp]
@@ -9696,10 +9675,7 @@ def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
     earlier = [i for i in range(last) if roles[i] in ("user", "assistant")]
     if not earlier:
         return [], inp
-    if len(earlier) > _IMPORT_MAX_MESSAGES:
-        return _input_history_as_before(inp, org, "messages", len(earlier))
     turns: list[dict] = []
-    chars = 0
     for i in earlier:
         content = inp[i].get("content")
         texts = [content] if isinstance(content, str) else []
@@ -9712,9 +9688,6 @@ def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
             elif p.get("type") in ("input_file", "input_image") and roles[i] == "user":
                 files.append(p)
         text = _import_text("\n\n".join(t for t in texts if isinstance(t, str) and t))
-        chars += len(text)
-        if chars > _IMPORT_MAX_CHARS:
-            return _input_history_as_before(inp, org, "characters", len(earlier))
         if roles[i] == "user" or not turns:
             turns.append({"user": "", "assistant": "", "files": []})
         if roles[i] == "user":
@@ -13290,11 +13263,11 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     runner_prompt = prompt
     if not resume and (_session_trace.get(sid) or {}).get("branched_from"):
         # A lost first native turn must not silently lose the branch's transcript either.
-        _hist = (await _session_turns_data(sid, limit=_HISTORY_MAX_TURNS, strict=True)).get("turns") or []
+        _hist = (await _session_turns_data(sid, strict=True)).get("turns") or []
         runner_prompt = _history_prompt([t for t in _hist if t["id"] != translator.resp_id], prompt)
     elif backend in _NO_RESUME_BACKENDS and resume:
         try:
-            _hist = (await _session_turns_data(sid, limit=_HISTORY_MAX_TURNS)).get("turns") or []
+            _hist = (await _session_turns_data(sid)).get("turns") or []
             runner_prompt = _history_prompt(_hist, prompt)
         except Exception:  # noqa: BLE001
             pass
@@ -13637,9 +13610,9 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                          # event's message); its `result` is the answer so far, which a failed turn
                                          # may still carry. Reason first: a Gemini CLI turn that failed as a
                                          # substitution showed its finished answer as the error (2026-09-07).
-                                         # 2000, not 200: a CLI panic names its file after the first 200
-                                         # characters and 200 cut goose's tmp-dir panic at its path (2026-09-13).
-                                         "error": (s.get("error") or s.get("result") or "")[:2000]})
+                                         # Whole: a CLI panic names its file after its first lines, and a
+                                         # cut one lost the cause.
+                                         "error": s.get("error") or s.get("result") or ""})
                 if terminal != "cancelled" and await _turn_cancelled(sid, org, translator.resp_id):
                     # A cancel the client was answered `cancelled` wins over the runner's own end: the
                     # latch is read every tenth interval, so a turn can finish before it is seen, and
@@ -14767,9 +14740,8 @@ async def create_response(body: CreateResponseBody, request: Request):
             {"type": "input_text", "text": _t["user"]}, *_t.pop("files", [])]}])
         files_in = _t_files + files_in
     if history:
-        # the conversation so far, read by the agent on every base, all of it (the caps bound it)
-        prompt = _history_prompt(history, prompt, max_turns=_IMPORT_MAX_MESSAGES, clip=_IMPORT_MAX_CHARS,
-                                 max_bytes=_IMPORT_MAX_CHARS + 20 * _IMPORT_MAX_MESSAGES)
+        # the conversation so far, read by the agent on every base, all of it
+        prompt = _history_prompt(history, prompt)
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
     await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
@@ -15981,8 +15953,10 @@ async def list_input_items(response_id: str, request: Request, limit: int = 20, 
     data = list(rec.get("_input") or [])
     if order == "desc":
         data.reverse()
+    more = len(data) > limit
     data = data[:limit]
-    return {"object": "list", "data": data, "first_id": None, "last_id": None, "has_more": False,
+    # has_more says when the caller's `limit` left items out: ask again with a larger limit
+    return {"object": "list", "data": data, "first_id": None, "last_id": None, "has_more": more,
             **({"imported": True} if rec.get("_imported") else {})}     # a turn the task was started with
 
 
@@ -16516,36 +16490,27 @@ async def _put_tombstone(sid: str, path: str,
 # a prompt in every form (argument, =form, piped stdin — each verified live, and the identical
 # argv without --id runs), so the CLI starts every turn fresh. The GATEWAY owns the conversation
 # (the response records), so the gateway hands it back: a follow-up turn's runner prompt carries
-# a bounded transcript of the session so far. The user-facing record stays the raw message — the
+# a transcript of the session so far. The user-facing record stays the raw message: the
 # transcript rides ONLY the runner prompt, never the trace card or the turn list.
+# The whole conversation, every turn and every word of it: the runner hands the prompt to the CLI by file or standard
+# input, so no command-line length bounds it.
 _NO_RESUME_BACKENDS = {"cline"}
-_HISTORY_MAX_TURNS = 12
-_HISTORY_CLIP = 4000          # per message; a pasted novel is context, not a transcript
-_HISTORY_MAX_BYTES = 16000    # whole block; beyond this the oldest turns fall off first
 
 
-def _history_prompt(turns: list[dict], new_prompt: str, *, max_turns: int = _HISTORY_MAX_TURNS,
-                    clip: int = _HISTORY_CLIP, max_bytes: int = _HISTORY_MAX_BYTES) -> str:
-    """The runner prompt for a follow-up on a backend that cannot resume, and for a new task that
-    brought its earlier turns (_input_history, which passes its own caps so that all of it is read).
-
-    Most recent turns win: the block is built newest-first against the byte budget, then emitted
-    oldest-first so the model reads it in order. Empty history returns the prompt unchanged."""
+def _history_prompt(turns: list[dict], new_prompt: str) -> str:
+    """The runner prompt for a follow-up on a backend that cannot resume, for a branch's first turn, for a new task
+    that brought its earlier turns (_input_history), and the conversation a voice call continues: every turn, whole,
+    oldest first. Empty history returns the prompt unchanged."""
     rows: list[str] = []
-    used = 0
-    for t in reversed(turns[-max_turns:]):
-        u = (t.get("user") or "").strip()[:clip]
-        a = (t.get("assistant") or "").strip()[:clip]
+    for t in turns:
+        u = (t.get("user") or "").strip()
+        a = (t.get("assistant") or "").strip()
         piece = (f"user: {u}\n" if u else "") + (f"assistant: {a}\n" if a else "")
-        if not piece:
-            continue
-        if used + len(piece) > max_bytes:
-            break
-        rows.append(piece)
-        used += len(piece)
+        if piece:
+            rows.append(piece)
     if not rows:
         return new_prompt
-    body = "".join(reversed(rows))
+    body = "".join(rows)
     return ("<conversation_so_far>\n"
             "This is the conversation in this session so far. Continue it; do not repeat it.\n"
             f"{body}"
@@ -17687,7 +17652,7 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
     tl = _parse_jsonrpc(text2)
     if tl.get("error"):
         return {"ok": False, "error": str(tl["error"])[:160], "server": server}
-    tools = [{"name": t.get("name", ""), "description": (t.get("description") or "")[:200]}
+    tools = [{"name": t.get("name", ""), "description": t.get("description") or ""}
              for t in ((tl.get("result") or {}).get("tools") or [])]
     return {"ok": True, "server": server, "tools": tools}
 
@@ -17903,9 +17868,7 @@ _DB_SCHEMES = {"postgres": ("postgres", "postgresql"), "mysql": ("mysql", "maria
 # Rows per table the agent sees when sampling is ON. Enough to tell an id from a status string
 # and a cents column from a dollars one; not enough to be an export of anyone's customer list.
 _DB_SAMPLE_ROWS = 5
-# The cap on an agent's own SELECT. Far below the app's, because an agent is checking that a
-# query works before it writes it into a panel — 5000 rows of that is tokens, not information.
-_DB_AGENT_MAX_ROWS = 200
+# An agent's own SELECT answers every row it asks for: the agent bounds it with its own LIMIT.
 
 
 def _db_engine(engine: str) -> str:
@@ -18497,8 +18460,8 @@ async def run_server_query(hid: str, sid: str, body: SqlQueryBody, request: Requ
     org = _caller["org"]
     v = await _harness_for_route(hid, _caller)
     _entry, rec = await _hosted_resolve("database", hid, org, _mcp_list(v), entry_id=sid)
-    want = int(body.max_rows or sql_plane.DEFAULT_MAX_ROWS)
-    max_rows = max(1, min(want, sql_plane.DEFAULT_MAX_ROWS))
+    # every row unless the caller asks for fewer
+    max_rows = max(1, int(body.max_rows)) if body.max_rows else None
     try:
         return await sql_plane.run_query(rec["engine"], rec["dsn"], body.sql or "", max_rows=max_rows)
     except sql_plane.SqlError as e:
@@ -18537,7 +18500,7 @@ _DB_MCP_TOOLS = [
                      "it is the only way to learn what can be charted."),
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "query",
-     "description": (f"Run one read-only SELECT and see the rows (up to {_DB_AGENT_MAX_ROWS}). "
+     "description": ("Run one read-only SELECT and see every row it returns (add a LIMIT to see fewer). "
                      "Use it to check a query works before putting it in a dashboard panel. "
                      "Only SELECT is accepted; anything that would modify data is refused."),
      "inputSchema": {"type": "object", "required": ["sql"],
@@ -18665,8 +18628,7 @@ async def database_mcp(request: Request):
                                "check a specific figure.")
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
         if name == "query":
-            out = await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""),
-                                            max_rows=_DB_AGENT_MAX_ROWS)
+            out = await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""), max_rows=None)
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
     except sql_plane.SqlError as e:
         # The database's own sentence, back to the agent as a tool error so it can fix the query
@@ -23568,8 +23530,8 @@ async def plugs_mcp(request: Request):
     # The audit row names the resource the call addressed (a site, a person, a path, a folder, a
     # repository, the searches and page addresses sent to a web plug), so access is accounted for
     # by resource and not only by tool.
-    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id",
-                                                "queries", "urls")
+    resource = {k: str(args[k]) for k in ("site", "user", "path", "folder", "repo", "query", "id",
+                                          "queries", "urls")
                 if isinstance(args, dict) and args.get(k) not in (None, "")} or None
     if plug == plugs_plane.MICROSOFT365:
         # A delegated identity is the person this session runs for: the plane reads their own
@@ -26441,7 +26403,7 @@ async def _memory_agent_words(org: str, hid: str, v: dict, hint: str = "") -> di
     except Exception:  # noqa: BLE001 - its plugins are one more hint, never a reason to fail
         pass
     skills = [str((s or {}).get("name") or "") for s in _json_list(v.get("skills")) if isinstance(s, dict)]
-    return {"name": str(v.get("name") or ""), "instructions": str(v.get("system_prompt") or ""), "hint": str(hint or "")[:1000],
+    return {"name": str(v.get("name") or ""), "instructions": str(v.get("system_prompt") or ""), "hint": str(hint or ""),
             "tools": [t for t in tools if t], "skills": [s for s in skills if s]}
 
 
@@ -26513,7 +26475,7 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
     async def none(reason: str) -> None:
         await _memory_detach(org, hid, current)
         await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": reason, "memory_scope": "", "memory_default": "",
-                                          **({"memory_hint": str(hint)[:1000]} if hint else {})})
+                                          **({"memory_hint": str(hint)} if hint else {})})
 
     if kind == "none":
         return await none(_MEMORY_OFF)
@@ -26543,8 +26505,8 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
             # named after the agent, made by the person who made it: they manage it like any memory of theirs. It
             # says which agent it was made for, so it goes with that agent, when the retention sweep removes the agent
             # for good and nothing else uses it (_memories_gone_with).
-            m = await memory_plane.create(org, member, ws, who, name=str(v.get("name") or "Agent")[:120],
-                                          description=f"What {str(v.get('name') or 'this agent')[:80]} remembers from its work.",
+            m = await memory_plane.create(org, member, ws, who, name=str(v.get("name") or "Agent"),
+                                          description=f"What {str(v.get('name') or 'this agent')} remembers from its work.",
                                           provider=choice.engine, extra={"provisioned_for": hid})
             made = m
     mid = str(m["id"])
@@ -26558,7 +26520,7 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
         info = {"id": mid, "name": str(m.get("name") or ""), "engine": str(m.get("provider") or ""), "scope": choice.scope,
                 "provisioned": str(m.get("provisioned_for") or "") == hid}
         await _vg_upsert("Harness", hid, {"memory_info": json.dumps(info, separators=(",", ":")), "memory_reason": reason,
-                                          "memory_scope": choice.scope, **({"memory_hint": str(hint)[:1000]} if hint else {})})
+                                          "memory_scope": choice.scope, **({"memory_hint": str(hint)} if hint else {})})
     except Exception:
         if made is not None:
             # nothing made here is left behind for nobody: the agent's grant, the memory, and its place as the default
@@ -26594,7 +26556,7 @@ async def _memory_provision_new(org: str, p: dict, hid: str, ask: tuple[str, str
                getattr(e, "message", "") or str(getattr(e, "detail", "") or "")) or type(e).__name__
         print(f"[memories] {hid}: no memory was given: {type(e).__name__}: {why}"[:300], flush=True)
         said = why if why == _MEMORY_NO_PERSON else f"The memory couldn't be made just now: {memory_plane.clean_text(str(why))}"
-        await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": " ".join(said.split())[:300]})
+        await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": " ".join(said.split())})
 
 
 async def _harness_memory_live(org: str, v: dict) -> dict:
@@ -27016,7 +26978,7 @@ def _memory_save_failed(said: str) -> str:
     wasn't kept" read twice there. Redacted as the memory's last_error is; never empty, since a failed save always
     has a note that says so."""
     said = " ".join(memory_plane.clean_text(str(said or "")).split()).rstrip(". ")
-    return (said or _MEMORY_SAVE_NO_REASON)[:300]
+    return said or _MEMORY_SAVE_NO_REASON
 
 
 async def _memories_kept(sid: str) -> list[dict]:
@@ -28887,7 +28849,7 @@ async def _setup_builtin_skills(org: str) -> dict:
             continue                  # a skill a harness would have to switch on is not offered here
         if n == _IMAGE_SKILL and not image_ok:
             continue
-        skills[n] = {"name": str(m.get("title") or n), "about": str(m.get("description") or "")[:240]}
+        skills[n] = {"name": str(m.get("title") or n), "about": str(m.get("description") or "")}
     return skills
 
 
@@ -28971,10 +28933,11 @@ async def _setup_build_wires(org: str) -> list[dict]:
 
 
 def _setup_build_plugin(t: str) -> dict:
-    """A connected plugin as the builder reads it: its tools, each with what it does."""
+    """A connected plugin as the builder reads it: every tool, each with what it does, whole. `about` names the first
+    twelve and says how many more the list holds."""
     label = plugs_plane.TYPES.get(t, t)
     tools = [{"name": str(x.get("name") or ""), "risk": str(x.get("risk") or ""),
-              "description": str(x.get("description") or "")[:200]} for x in plugs_plane.tools_of(t)][:40]
+              "description": str(x.get("description") or "")} for x in plugs_plane.tools_of(t)]
     names = [x["name"] for x in tools]
     about = ("Tools: " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")) if names else label
     return {"name": label, "about": about, "tools": tools}
@@ -28985,16 +28948,11 @@ def _setup_skill_md(files) -> str:
     return str((md or {}).get("content") or "")
 
 
-def _setup_build_skill_md(files) -> str:
-    return _setup_skill_md(files)[:1500]
-
-
 def _setup_skill_about(sk: dict) -> str:
-    """A skill's description, from its SKILL.md's frontmatter when it is inline ('' when it is not).
-    The whole SKILL.md, not the builder's 1,500-character excerpt, so a long frontmatter still ends."""
+    """A skill's description, whole, from its SKILL.md's frontmatter when it is inline ('' when it is not)."""
     files = sk.get("files") if isinstance(sk.get("files"), list) else None
     md = _setup_skill_md(files) if files else str(sk.get("content") or "")
-    return " ".join(str(_plugin_frontmatter(md).get("description") or "").split())[:240]
+    return " ".join(str(_plugin_frontmatter(md).get("description") or "").split())
 
 
 def _setup_build_mcp_id(url: str) -> str:
@@ -29053,7 +29011,7 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
                 if iid in servers:
                     continue
                 host = urllib.parse.urlparse(url).hostname or ""
-                servers[iid] = {"name": str(e.get("name") or host or url)[:60],
+                servers[iid] = {"name": str(e.get("name") or host or url),
                                 "about": f"Served at {host}." if host else ""}
                 ctx["mcp"][iid] = e
                 ctx.setdefault("mcp_ws", {})[iid] = r.get("workspace")
@@ -29074,8 +29032,8 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
             if not str(r.get("active_version") or "").isdigit():
                 continue                             # nothing built yet: a task could not read it
             e = _environment_out(r)
-            pk = [str(x.get("name") or x.get("spec") or "") if isinstance(x, dict) else str(x) for x in e.get("packages") or []][:12]
-            out[str(e["id"])] = {"name": str(e["name"] or e["slug"]), "about": str(e.get("description") or "")[:240],
+            pk = [str(x.get("name") or x.get("spec") or "") if isinstance(x, dict) else str(x) for x in e.get("packages") or []]
+            out[str(e["id"])] = {"name": str(e["name"] or e["slug"]), "about": str(e.get("description") or ""),
                                  "packages": [x for x in pk if x]}
         return out
 
@@ -29098,7 +29056,7 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
     if media_r is True:
         plugins[setup_compose.MEDIA_ID] = dict(setup_compose.MEDIA)
     skills = {} if isinstance(builtin_r, BaseException) else {
-        k: {**v, "instructions": _setup_build_skill_md((builtin.get(k) or {}).get("files"))} for k, v in builtin_r.items()}
+        k: {**v, "instructions": _setup_skill_md((builtin.get(k) or {}).get("files"))} for k, v in builtin_r.items()}
     ws_skills, servers = setups_r if not isinstance(setups_r, BaseException) else ({}, {})
     return {"bases": cat["bases"], "default_base": cat["default_base"], "skills": {**skills, **ws_skills},
             "plugins": plugins, "apps": {}, "mcp": servers,
@@ -29107,9 +29065,9 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
 
 
 async def _setup_build_skill_text(ctx: dict, item_id: str) -> str:
-    """A workspace skill's own instructions (its SKILL.md), for the builder that asked to read it."""
+    """A workspace skill's own instructions, its whole SKILL.md, for the builder that asked to read it."""
     sk = (ctx.get("skills") or {}).get(item_id)
-    return _setup_build_skill_md(await _skill_bundle_files(sk)) if sk else ""
+    return _setup_skill_md(await _skill_bundle_files(sk)) if sk else ""
 
 
 async def _setup_build_exists(org: str, hid: str) -> bool:
@@ -29228,8 +29186,8 @@ def _setup_build_hint(cfg: dict) -> str:
     builder model's own words for it otherwise. The builder writes the agent's name and instructions afresh each
     time, and "Personal relationship notes" chose a shared Graphiti memory where "Personal relationship updates", for
     the same request, chose one kept apart per person (2026-11-10)."""
-    goal = str(cfg.get("goal") or "")[:1000]
-    return goal if memory_choice.named_clearly(goal) else str(cfg.get("memoryHint") or "")[:1000]
+    goal = str(cfg.get("goal") or "")
+    return goal if memory_choice.named_clearly(goal) else str(cfg.get("memoryHint") or "")
 
 
 async def _setup_build_memory(p: dict, cfg: dict) -> dict:
@@ -29289,8 +29247,6 @@ async def setup_build_start(body: SetupBuildBody, request: Request) -> dict:
         raise HTTPException(400, "A build needs a key of its own: 8 to 80 letters, digits, underscores or hyphens.") from None
     except setup_builder.JobEmpty:
         raise HTTPException(400, "Say what it should do first.") from None
-    except setup_builder.JobTooLong:
-        raise HTTPException(413, f"Keep it under {setup_builder.JOB_MAX:,} characters.") from None
     except setup_builder.NotOffered as e:
         raise HTTPException(400, "That agent harness isn’t offered here." if e.what == "base"
                             else "That model doesn’t run on this agent harness here.") from None
@@ -29980,7 +29936,7 @@ def _cloud_refusal(status: int, j: dict, text: str) -> str:
     param = str(err.get("param") or "").strip()
     what = {"base": "the agent harness", "default_model": "the model"}.get(param, param)
     lead = f"HarnessRouter Cloud did not take {what}" if (status == 422 and what) else f"cloud answered {status}"
-    return f"{lead}: {msg}"[:300] if msg else lead[:300]
+    return f"{lead}: {msg}" if msg else lead
 
 
 def _cloud_status(hid: str, records: dict, fp: str | None, target: dict) -> dict:
@@ -31553,7 +31509,7 @@ async def _runner_shell(session_id: str) -> tuple[bool, str]:
         doc = None
     if not isinstance(doc, dict):
         return False, call_shell.UNREACHABLE
-    on, why = bool(doc.get("available")), str(doc.get("reason") or "")[:300]
+    on, why = bool(doc.get("available")), str(doc.get("reason") or "")
     _RUNNER_SHELL.update(at=time.monotonic(), on=on, why=why or ("" if on else call_shell.NO_SANDBOX))
     return on, _RUNNER_SHELL["why"]
 
@@ -31682,7 +31638,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
             doc = {}
         if r.status_code != 200 or not isinstance(doc, dict):
             detail = str((doc or {}).get("detail") or "") if isinstance(doc, dict) else ""
-            return f"The command was not run: {detail[:300] or f'HTTP {r.status_code}'}.", True
+            return f"The command was not run: {detail or f'HTTP {r.status_code}'}.", True
         return str(doc.get("text") or ""), False
 
 
@@ -31763,16 +31719,15 @@ async def _realtime_call_open(sid: str) -> bool:
 
 # What a relayed call's turn keeps of each item the harness recorded. A turn is what was SAID and which tools
 # were called, so it is read in the session's conversation as a text turn is; audio is never kept.
-_REALTIME_TURNS_MAX = 400               # turns of one call (a 30 minute call has far fewer)
-_REALTIME_TEXT_MAX = 20000              # characters of one thing said, one tool's arguments or one tool's answer
+# Every turn of a call, and each thing said, each tool's arguments and each tool's answer whole.
 _REALTIME_TURN_STATUS = {"completed": "completed", "incomplete": "incomplete", "failed": "failed"}
 
 
 def _realtime_said(content, kinds: tuple[str, ...]) -> str:
     if isinstance(content, str):
-        return content[:_REALTIME_TEXT_MAX]
+        return content
     return "".join(str(c.get("text") or "") for c in content or []
-                   if isinstance(c, dict) and c.get("type") in kinds)[:_REALTIME_TEXT_MAX]
+                   if isinstance(c, dict) and c.get("type") in kinds)
 
 
 SERVED_MODEL_NOT_REPORTED = realtime_plane.SERVED_MODEL_NOT_REPORTED
@@ -31856,7 +31811,7 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
     """(input, output) of one turn as this gateway's response records hold them: the person's words as input
     text, the model's as output text, each tool call and its answer. Anything else an item carries is dropped."""
     said = "".join(_realtime_said(i.get("content"), ("input_text", "text")) for i in turn.get("input") or []
-                   if isinstance(i, dict) and i.get("type", "message") == "message")[:_REALTIME_TEXT_MAX]
+                   if isinstance(i, dict) and i.get("type", "message") == "message")
     inp = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": said}]}] if said else []
     out: list[dict] = []
     for n, i in enumerate(turn.get("output") or []):
@@ -31871,11 +31826,11 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
         elif kind == "function_call":
             args = i.get("arguments")
             out.append({"type": "function_call", "call_id": str(i.get("call_id") or "")[:200], "name": str(i.get("name") or "")[:200],
-                        "arguments": (args if isinstance(args, str) else json.dumps(args, default=str))[:_REALTIME_TEXT_MAX]})
+                        "arguments": args if isinstance(args, str) else json.dumps(args, default=str)})
         elif kind == "function_call_output":
             # the tool's own answer, as the call's stream shows it (realtime_plane.answer_of)
             out.append({"type": "function_call_output", "call_id": str(i.get("call_id") or "")[:200],
-                        "output": realtime_plane.answer_of(i.get("output"))[:_REALTIME_TEXT_MAX]})
+                        "output": realtime_plane.answer_of(i.get("output"))})
     return inp, out
 
 
@@ -32001,7 +31956,7 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
     session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
     at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
-    turns = [t for t in (responses or [])[:_REALTIME_TURNS_MAX] if isinstance(t, dict)]
+    turns = [t for t in (responses or []) if isinstance(t, dict)]
     notice = str(rec.get("rt_notice") or "")
     if notice:
         # the call's note (the skills it left out, and why) opens its thread, as the call's stream opens with it
@@ -32157,7 +32112,7 @@ async def _realtime_context(sid: str) -> tuple[str, str | None]:
     """What was said in a session before a call that continues it, as the block a follow-up on a base that cannot
     resume reads (_history_prompt), and its last response: the call's first turn follows it."""
     data = await _session_turns_data(sid, strict=True)
-    block = _history_prompt(data.get("turns") or [], "", max_bytes=realtime_plane.CONTEXT_MAX)
+    block = _history_prompt(data.get("turns") or [], "")   # whole: a call its model can't take is refused (instructions_fit)
     return block.strip(), (str(data.get("last_response_id") or "") or None)
 
 

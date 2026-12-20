@@ -132,11 +132,11 @@ def test_mem0_says_the_same_fact_once_however_it_is_cased_or_ended(monkeypatch):
     assert _lines(block) == ["User is allergic to sesame", "User's name is Bob"] and n == 2
 
 
-def test_a_raw_conversation_is_placed_only_when_nothing_else_was_found_and_each_line_is_short():
+def test_a_raw_conversation_is_placed_only_when_nothing_else_was_found_and_each_line_is_whole():
     talk = {"record": {"id": "ep1", "type": "episode", "title": "episode-a1488c7e", "content": [{"type": "text", "text": TALK}]}}
     block, n = mt.known_block([talk])
     assert n == 1 and _lines(block)[0].startswith("user: Quick update") and "episode-" not in block
-    assert len(_lines(block)[0]) <= mt.RECALL_AT_START_EXCERPT
+    assert _lines(block)[0] == " ".join(TALK.split())        # whole, never cut to an excerpt
     # an entity that is only a name says nothing; a title its words begin with is said once
     named = {"record": {"id": "x", "type": "entity", "title": "Globex", "content": []}}
     titled = {"record": {"id": "y", "type": "entity", "title": "Dana", "content": [{"type": "text", "text": "Dana runs the Lisbon office."}]}}

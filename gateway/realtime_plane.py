@@ -155,11 +155,20 @@ VOICES = OPENAI_VOICES               # the instance's own model's (MODEL is an O
 # The voice of a call that names none, on a setup that names none its model has: where it is one of the model's voices
 # (default_voice). The voice an instance sets here that a model does not have leaves that model on its own default.
 DEFAULT_VOICE = os.environ.get("HR_REALTIME_VOICE", OPENAI_DEFAULT_VOICE).strip() or OPENAI_DEFAULT_VOICE
-MAX_TOOLS = 128                 # the provider's ceiling on a session's tools
-MAX_CLIENT_TOOLS = 8             # page tools a call may carry beside the harness's
-CLIENT_PARAMS_MAX = 8000         # characters of one page tool's parameters, as JSON
-DESC_MAX = 1024                  # characters of a tool's description handed to a speech model
-OUTPUT_MAX = 16000               # characters of a tool's answer handed back for the model to speak from
+MAX_TOOLS = 128                 # the provider's ceiling on a session's tools: a call over it is refused (tools_fit)
+# A tool's description, its parameters, its answer, a call's page tools and the conversation a call continues have no
+# length or count of ours. What the provider cannot take is refused before the call starts, naming its limit and the
+# size asked (tools_fit, instructions_fit), never cut.
+TOOLS_TOO_MANY = ("This call would carry {n} tools, and the voice model takes at most {most} in one session. Turn some of "
+                  "the agent's tools off, or send fewer client_tools.")
+# What a model takes of a session's instructions at most, in tokens: over it the provider drops the set-up whole and the
+# model runs with none of it and no tools. The conversation a call continues goes there whole (instructions), so a call
+# whose instructions are over it is refused (instructions_fit), naming both. A model not named here has no such check of
+# ours: the voice service and its provider say what they refuse.
+INSTRUCTIONS_TOKENS = {MODEL: 16_384}
+INSTRUCTIONS_TOO_LONG = ("This call's instructions are longer than its model takes: about {asked} tokens, and the model takes "
+                         "{most}: the agent's instructions, its skills and the conversation the call continues among them. "
+                         "Start the call in a new task, or shorten the agent's instructions.")
 SWEEP_EVERY_S = 60               # a call nobody hung up on the gateway's side ends within this of its limit
 # A relayed call with a max_cost_usd is hung up once the tokens its harness has recorded reach it. Each sweep reads
 # the harness's record of at most SPEND_CHECKS such calls (the ones read least lately first), each read given at
@@ -201,12 +210,9 @@ TURN_FINAL = ("completed", "cancelled", "failed", "incomplete")
 HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost": "device_lost",
                       "provider_closed": "provider_closed", "error": "error"}
 FOLLOW_RETRY_MAX_S = 30.0        # the longest a follower waits before it reads the harness's events again
-# The most of the conversation before a call that the call starts with, in characters, newest kept first.
-CONTEXT_MAX = 12000
 # A call's note (the skills it left out, and why) opens its thread as a turn of its own, under this id of the call's
 # (turn_id): a harness's turns are named resp_..., so none is named this.
 NOTICE_TURN = "notice"
-NOTICE_MAX = 2000
 # How many provider credentials one relayed call may be given, and how often. A connection asks for one: the first, the
 # harness's replacements when the provider drops (it makes at most two), and on GPT-Live a new voice each time the caller
 # cuts in while the old one still talks (Realtime Harness 0.4.2), which no fixed count covers. So the bound grows with
@@ -1571,13 +1577,53 @@ def instructions(system_prompt: str, context: str = "", skills: str = "", now: s
     ctx = (context or "").strip()
     if ctx:
         out += ("\n\nThis call continues a conversation you already had with the caller in this session. Do not "
-                "repeat it; take it up from where it stands.\n" + ctx[-CONTEXT_MAX:])
+                "repeat it; take it up from where it stands.\n" + ctx)
     return out
+
+
+_TOKEN_PIECES = re.compile(r"[A-Za-z]+|[0-9]{1,3}|[\u0400-\u052f]+|[\u0370-\u03ff\u0530-\u1fff]+|[\u3040-\u30ff]+|[\uac00-\ud7ff]+"
+                           r"|[\u2e80-\u9fff\uf900-\ufaff]+|[^\sA-Za-z0-9]|\n+|[ \t]{2,}")
+
+
+def tokens_about(text: str) -> int:
+    """About how many tokens a text is to the model, and not fewer: against the provider's own tokenizer (o200k_base) on
+    prose, code, JSON, ids, names and many languages, 1.01 to 1.7 times the real count."""
+    n = 0.0
+    for piece in _TOKEN_PIECES.findall(text):
+        c, size = piece[0], len(piece)
+        if c.isascii():
+            n += 1 + (size - 1) // 6 if c.isalpha() else 1
+        elif "\u0400" <= c <= "\u052f":
+            n += max(1.0, size * 0.28)
+        elif "\u0370" <= c <= "\u1fff":
+            n += max(1.0, size * 0.45)
+        elif "\u3040" <= c <= "\u30ff":
+            n += size * 0.8
+        elif "\uac00" <= c <= "\ud7ff":
+            n += size * 0.65
+        elif "\u2e80" <= c <= "\u9fff" or "\uf900" <= c <= "\ufaff":
+            n += size * 0.9
+        else:
+            n += 3 if c > "\uffff" else 1.2
+    return int(n * 1.12) + 1
+
+
+def instructions_fit(instructions: str, model: str) -> None:
+    """Refuses (422) a call whose instructions are longer than its model takes of them (INSTRUCTIONS_TOKENS): the
+    provider would drop the set-up whole and the model would answer with none of it. A token is a byte or more, so
+    instructions within that many bytes fit without counting. Nothing is cut to fit."""
+    most = INSTRUCTIONS_TOKENS.get(model or MODEL)
+    if most is None or len(instructions.encode()) <= most:
+        return
+    asked = tokens_about(instructions)
+    if asked > most:
+        raise _err(422, "invalid_input", INSTRUCTIONS_TOO_LONG.format(asked=f"{asked:,}", most=f"{most:,}"), "session_id")
 
 
 def function_tools(mcp_tools: list[dict]) -> list[dict]:
     """The plugs server's tools as the realtime API's function definitions, in its order: a name the API
-    cannot take is left out, a long description is cut, at most MAX_TOOLS."""
+    cannot take is left out (the provider's own rule for a name); every description whole, every tool (tools_fit
+    refuses a call over the provider's MAX_TOOLS)."""
     out: list[dict] = []
     for t in mcp_tools or []:
         if not isinstance(t, dict):
@@ -1589,22 +1635,27 @@ def function_tools(mcp_tools: list[dict]) -> list[dict]:
         params = {k: v for k, v in params.items() if k != "$schema"} or {"type": "object", "properties": {}}
         params.setdefault("type", "object")
         out.append({"type": "function", "name": name,
-                    "description": str(t.get("description") or "")[:DESC_MAX], "parameters": params})
-        if len(out) >= MAX_TOOLS:
-            break
+                    "description": str(t.get("description") or ""), "parameters": params})
     return out
 
 
+def tools_fit(tools: list[dict]) -> None:
+    """Refuses a call with more tools than the provider takes in one session (422 naming `client_tools`), rather than
+    leave some out without a word."""
+    if len(tools) > MAX_TOOLS:
+        raise _err(422, "invalid_input", TOOLS_TOO_MANY.format(n=len(tools), most=MAX_TOOLS), "client_tools")
+
+
 def client_tools_of(raw: list | None) -> list[dict]:
-    """The caller's page tools as function definitions: at most MAX_CLIENT_TOOLS, each named page_<name>, its
-    parameters a JSON schema object. They are the caller's page's to run: the call's tool calls route never runs
+    """The caller's page tools as function definitions, as many as it sends (with the harness's, at most the
+    provider's MAX_TOOLS: tools_fit), each named page_<name>, its parameters a JSON schema object of any size, its
+    description whole. They are the caller's page's to run: the call's tool calls route never runs
     one (only the harness's plug tools are recorded as the call's). A session.update of `tools` from the browser
     replaces the whole list, the harness's tools with it, which is why they are put in at the mint."""
     if not raw:
         return []
-    if not isinstance(raw, list) or len(raw) > MAX_CLIENT_TOOLS:
-        raise _err(422, "invalid_input", f"client_tools is a list of at most {MAX_CLIENT_TOOLS} function tools.",
-                   "client_tools")
+    if not isinstance(raw, list):
+        raise _err(422, "invalid_input", "client_tools is a list of function tools.", "client_tools")
     out: list[dict] = []
     for t in raw:
         name = str((t or {}).get("name") or "") if isinstance(t, dict) else ""
@@ -1614,11 +1665,9 @@ def client_tools_of(raw: list | None) -> list[dict]:
         if str(t.get("type") or "function") != "function":
             raise _err(422, "invalid_input", "A client tool is a function tool.", "client_tools")
         params = t.get("parameters") if t.get("parameters") is not None else {"type": "object", "properties": {}}
-        if not isinstance(params, dict) or str(params.get("type") or "object") != "object" \
-                or len(json.dumps(params)) > CLIENT_PARAMS_MAX:
-            raise _err(422, "invalid_input", f"A client tool's parameters are a JSON schema object of at most "
-                                             f"{CLIENT_PARAMS_MAX} characters.", "client_tools")
-        out.append({"type": "function", "name": name, "description": str(t.get("description") or "")[:DESC_MAX],
+        if not isinstance(params, dict) or str(params.get("type") or "object") != "object":
+            raise _err(422, "invalid_input", "A client tool's parameters are a JSON schema object.", "client_tools")
+        out.append({"type": "function", "name": name, "description": str(t.get("description") or ""),
                     "parameters": {"type": "object", **params}})
     return out
 
@@ -1687,7 +1736,7 @@ def result_text(result: dict) -> str:
             parts.append(str(c.get("text") or ""))
         elif isinstance(c, dict):
             parts.append(f"[{c.get('type') or 'content'}]")
-    return "\n".join(parts)[:OUTPUT_MAX]
+    return "\n".join(parts)
 
 
 def tool_answer(result: dict, parked: dict | None) -> dict:
@@ -1865,7 +1914,8 @@ class Service:
             raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         try:
             listed, _ = await self.ports.plugs(hid, sid, "tools/list", {})
-            tools = function_tools((listed or {}).get("tools") or [])[:MAX_TOOLS - len(page)]
+            tools = function_tools((listed or {}).get("tools") or [])
+            tools_fit(tools + page)
             if any(t["name"] == c["name"] for t in tools for c in page):
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
@@ -1899,19 +1949,17 @@ class Service:
                 if not await self.ports.put(sid, kept):
                     raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
                 rec.update(kept)
-            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
-                                                                    str(kit.get("catalog") or ""),
-                                                                    now_line(body.time_zone),
-                                                                    str(shell.get("environment") or "")
-                                                                    if shell.get("server") else ""), tools + page,
-                                                       voice, limit, session_id=sid, harness_id=hid,
-                                                       harness_name=str(hv.get("name") or ""), servers=tuple(servers),
-                                                       model=model,
-                                                       tool_timeout_seconds=(shell.get("tool_timeout_seconds")
-                                                                             if shell.get("server") else None),
-                                                       languages=languages,
-                                                       ask_user=str(hv.get("ask_user") or "true").strip().lower()
-                                                       != "false", brain=brain))
+            spec = CallSpec(instructions(str(hv.get("system_prompt") or ""), context, str(kit.get("catalog") or ""),
+                                         now_line(body.time_zone),
+                                         str(shell.get("environment") or "") if shell.get("server") else ""),
+                            tools + page, voice, limit, session_id=sid, harness_id=hid,
+                            harness_name=str(hv.get("name") or ""), servers=tuple(servers), model=model,
+                            tool_timeout_seconds=(shell.get("tool_timeout_seconds") if shell.get("server") else None),
+                            languages=languages,
+                            ask_user=str(hv.get("ask_user") or "true").strip().lower() != "false", brain=brain)
+            # instructions the model can't take are refused in words (the provider would drop them whole), never cut
+            instructions_fit(spec.instructions, spec.model)
+            minted = await self.provider.mint(spec)
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None
@@ -1921,7 +1969,7 @@ class Service:
         names = [t["name"] for t in tools]
         # rt_tools: the tools the tool calls route may run, the harness's alone; page tools are only listed.
         # None for a relayed call: the harness runs them, at the plugs server, and that route runs nothing.
-        note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)[:NOTICE_MAX]
+        note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)
         live = {"status": LIVE, "rt_deployment": minted.deployment, "rt_voice": minted.voice,
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),

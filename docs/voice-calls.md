@@ -100,7 +100,7 @@ takes no call.
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
-| `client_tools` | none | Up to 8 function tools the caller's own page runs, each named `page_…`. See [Tools](#tools). |
+| `client_tools` | none | Function tools the caller's own page runs, each named `page_…`, any number within the model's own most of 128 tools a call. See [Tools](#tools). |
 
 Answers `201`:
 
@@ -184,7 +184,7 @@ It answers `200` with one of:
 {"status": "refused", "detail": "…"}
 ```
 
-`output` and `detail` are text for the model to speak from, at most 16,000 characters. A call is
+`output` and `detail` are text for the model to speak from, whole. A call is
 refused, in words, when the call has ended or passed its limit, the tool is not one of the
 call's, the arguments are not a JSON object, or the plugs server refused it. A `call_id` sent twice
 is answered from the first answer and the tool is not run again (on the replica that ran it).
@@ -225,8 +225,10 @@ so a client that runs tools does not use it.
 
 A call's tools are the harness's plugs. They are listed and run through the plugs server itself,
 with the credential a text turn's agent is given for it, so a tool is listed, refused, recorded and
-run exactly as on a text turn. A harness with no plugs has a call with no tools. At most 128 tools
-reach the model, and a description is cut to 1,024 characters.
+run exactly as on a text turn. A harness with no plugs has a call with no tools. Each description
+reaches the model whole. The model takes at most 128 tools in one call: a call that would carry
+more, its plugs and its `client_tools` together, answers **422** `invalid_input`
+(`param: "client_tools"`), naming the number, before anything is made.
 
 A direct call's tools are the plugs alone: the harness's other MCP servers, its skills and its files are not
 part of it. A **relayed** call is also given the harness's own MCP servers, the ones its text turns are

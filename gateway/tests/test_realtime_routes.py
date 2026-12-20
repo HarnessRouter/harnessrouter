@@ -438,12 +438,13 @@ def test_a_call_on_a_session_continues_it_from_what_was_said_in_it(w):
     assert len([k for k in w.graph if k.startswith("hsess")]) == 1        # no new task
 
 
-def test_what_a_continued_call_starts_from_is_bounded_newest_kept(w):
+def test_what_a_continued_call_starts_from_is_the_whole_conversation_oldest_first(w):
     sid = _typed_session(w)
-    _said(w, sid, *[(f"question {n} " + "q" * 400, f"answer {n} " + "a" * 400) for n in range(60)])
+    _said(w, sid, *[(f"question {n} " + "q" * 400, f"answer {n} " + "a" * 400) for n in range(20)])
     w.create(session_id=sid)
     h = w.rth.body()["harness"]["instructions"]
-    assert "answer 59" in h and "question 0 " not in h and len(h) < rp.CONTEXT_MAX + 1000
+    assert "question 0 " + "q" * 400 in h and "answer 19 " + "a" * 400 in h          # whole
+    assert h.index("question 0 ") < h.index("answer 19 ")
 
 
 @pytest.mark.parametrize("make", [
@@ -964,11 +965,11 @@ def test_a_relayed_calls_turns_read_in_the_sessions_conversation_as_a_text_tasks
 def test_after_the_hang_up_every_tool_step_of_a_call_still_has_its_answer(w):
     """A call's turns read back with each tool's answer, not only a memory tool's. Seen 12-01: once the call was hung
     up, "Ran <command>" showed no output, and a plugin's tool that takes no arguments (deskclock__uhp_time) drew as a
-    row with nothing to open. Each answer is capped and redacted as a typed turn's memory answers are; a typed turn
+    row with nothing to open. Each answer is kept whole and redacted as a typed turn's memory answers are; a typed turn
     still keeps only those (test_memory_provisioning), and a share link shows none of them."""
     call, rec = rp.SID_PREFIX + "4" * 32, _call_rec(sid="hsess" + "4" * 32)
     sid = rec["session_id"]
-    long = "line\n" * 3000                                             # 15,000 bytes, over the 8 KiB a step keeps
+    long = "line\n" * 3000                                             # 15,000 bytes, kept whole
     asyncio.run(gw._realtime_turns(call, rec, [{
         "id": "resp_h1", "status": "completed", "created_at": 1_900_000_010, "model": "gpt-realtime-2.1", "usage": None,
         "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Time, then the files"}]}],
@@ -987,7 +988,7 @@ def test_after_the_hang_up_every_tool_step_of_a_call_still_has_its_answer(w):
     clock, cat, big, echo = t["tools"]
     assert clock == {"name": "deskclock__uhp_time", "arguments": "{}", "output": "12:04 UTC"}
     assert cat["output"].startswith("notes.txt says key=") and "sk-live-abcdef1234567890" not in cat["output"]
-    assert len(big["output"].encode()) == 8 * 1024 and big["output"].startswith("line\nline")
+    assert big["output"] == long
     assert echo["output"] == "refused: Not allowed here."
     shared = gw._turns_for_a_link(asyncio.run(gw._session_turns_data(sid)))["turns"][0]
     assert [x.get("output") for x in shared["tools"]] == [None] * 4 and shared["assistant"] == "It is 12:04."
@@ -1031,23 +1032,26 @@ def test_a_turn_this_process_kept_as_it_now_reads_is_not_read_again(w, monkeypat
     assert reads == [rp.turn_id(call, "resp_h2")]                     # only the turn that changed
 
 
-def test_what_was_said_is_cut_to_a_length_and_a_call_to_a_number_of_turns(w, monkeypatch):
+def test_what_was_said_is_kept_whole_and_every_turn_of_a_call_is_kept(w, monkeypatch):
     call, rec = rp.SID_PREFIX + "9" * 32, _call_rec()
-    monkeypatch.setattr(gw, "_REALTIME_TEXT_MAX", 10)
-    monkeypatch.setattr(gw, "_REALTIME_TURNS_MAX", 3)
-    long = {"status": "completed", "input": [{"type": "message", "content": "x" * 50}],
-            "output": [{"type": "function_call", "call_id": "c", "name": "n", "arguments": {"q": "y" * 50}},
-                       {"type": "function_call_output", "call_id": "c", "output": {"rows": "z" * 50}},
-                       {"type": "message", "content": [{"type": "output_text", "text": "w" * 50}]},
+    long = {"status": "completed", "input": [{"type": "message", "content": "x" * 50_000}],
+            "output": [{"type": "function_call", "call_id": "c", "name": "n", "arguments": {"q": "y" * 50_000}},
+                       {"type": "function_call_output", "call_id": "c", "output": {"rows": "z" * 50_000}},
+                       {"type": "message", "content": [{"type": "output_text", "text": "w" * 50_000}]},
                        {"type": "reasoning", "summary": "not a thing a call's record keeps"}]}
-    asyncio.run(gw._realtime_turns(call, rec, [dict(long, id=f"t{n}") for n in range(5)]))
+    asyncio.run(gw._realtime_turns(call, rec, [dict(long, id=f"t{n}") for n in range(2)]))
     stored = [json.loads(b) for k, b in w.blobs.items() if k.startswith("responses/")]
-    assert len(stored) == 3
+    assert len(stored) == 2
     one = stored[0]
-    assert one["_input"][0]["content"][0]["text"] == "x" * 10
+    assert one["_input"][0]["content"][0]["text"] == "x" * 50_000
     assert [o["type"] for o in one["output"]] == ["function_call", "function_call_output", "message"]
-    assert len(one["output"][0]["arguments"]) == 10 and len(one["output"][1]["output"]) == 10
-    assert one["output"][2]["content"][0]["text"] == "w" * 10
+    assert "y" * 50_000 in one["output"][0]["arguments"] and "z" * 50_000 in one["output"][1]["output"]
+    assert one["output"][2]["content"][0]["text"] == "w" * 50_000
+    short = {"status": "completed", "input": [{"type": "message", "content": "hi"}],
+             "output": [{"type": "message", "content": [{"type": "output_text", "text": "hello"}]}]}
+    call2, rec2 = rp.SID_PREFIX + "5" * 32, _call_rec(sid="hsess" + "e" * 32)
+    asyncio.run(gw._realtime_turns(call2, rec2, [dict(short, id=f"s{n}") for n in range(450)]))
+    assert len(w.turns(rec2["session_id"])) == 450                               # every turn of a long call
 
 
 def test_a_turn_that_cannot_be_written_is_an_error_the_plane_logs(w):

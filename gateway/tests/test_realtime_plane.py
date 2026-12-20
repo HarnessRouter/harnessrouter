@@ -548,11 +548,37 @@ def test_page_tools_join_the_call_at_the_mint_and_are_never_run_here(w):
 
 def test_page_tools_are_checked(w):
     ok = {"name": "page_a", "parameters": {"type": "object"}}
-    for bad in ([{"name": "create"}], [ok, ok], [{**ok, "type": "mcp"}], [{**ok, "parameters": {"type": "array"}}],
-                [{**ok, "parameters": {"x": "y" * rp.CLIENT_PARAMS_MAX}}],
-                [{"name": f"page_{i}"} for i in range(rp.MAX_CLIENT_TOOLS + 1)]):
+    for bad in ([{"name": "create"}], [ok, ok], [{**ok, "type": "mcp"}], [{**ok, "parameters": {"type": "array"}}]):
         assert _refused(lambda: w.create(client_tools=bad)).status_code == 422
     assert w.az.calls == []
+
+
+def test_page_tools_go_whole_in_any_number_and_past_the_providers_ceiling_are_refused_naming_it(w):
+    """Any number of page tools, each schema and description whole; over the provider's own ceiling on a session's
+    tools, the call is refused naming it and nothing is minted."""
+    many = [{"name": f"page_{i}", "description": "d" * 3000, "parameters": {"type": "object", "description": "x" * 9000}}
+            for i in range(12)]
+    w.create(client_tools=many)
+    sent = {t["name"]: t for t in w.az.body()["session"]["tools"]}
+    assert sent["page_11"]["description"] == "d" * 3000 and sent["page_11"]["parameters"]["description"] == "x" * 9000
+    calls = len(w.az.calls)
+    e = _refused(lambda: w.create(client_tools=[{"name": f"page_{i}"} for i in range(rp.MAX_TOOLS + 1)]))
+    assert e.status_code == 422 and str(rp.MAX_TOOLS) in str(e.detail) and "client_tools" in str(e.detail)
+    assert len(w.az.calls) == calls
+
+
+def test_a_call_whose_instructions_its_model_cannot_take_is_refused_naming_both_numbers(w, monkeypatch):
+    """Over what the model takes of a session's instructions, the provider would drop them whole: the call is refused
+    before anything is minted, naming the model's most and about how many were asked. One that fits goes whole."""
+    rp.instructions_fit(rp.instructions(PROMPT, "user: hi\nassistant: hello"), rp.MODEL)
+    long = rp.instructions(PROMPT, "user: " + " ".join(f"word{i}" for i in range(40_000)) + "\nassistant: ok")
+    e = _refused(lambda: rp.instructions_fit(long, rp.MODEL))
+    assert e.status_code == 422 and "16384" in str(e.detail).replace(",", "") and "tokens" in str(e.detail)
+    rp.instructions_fit(long, "some-other-model")          # a model with no ceiling of ours named: not ours to refuse
+    calls = len(w.az.calls)
+    monkeypatch.setitem(HV, "system_prompt", PROMPT + " x" * 40_000)
+    e = _refused(lambda: w.create())
+    assert e.status_code == 422 and "16384" in str(e.detail).replace(",", "") and len(w.az.calls) == calls
 
 
 def test_input_transcription_follows_its_setting(w):

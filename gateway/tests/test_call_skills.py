@@ -55,11 +55,42 @@ def test_disabling_load_skill_withdraws_every_skill_and_says_so():
     assert cs.read([{"name": "codeword", "content": CODE}], disabled=["mcp__fixture__uhp_time"])[1] == []
 
 
-def test_the_list_has_a_ceiling_and_a_skill_past_it_is_left_out():
-    many = [{"name": f"s{i:03d}", "content": f"---\ndescription: {'x' * 500}\n---\nBody {i}."} for i in range(20)]
+def test_every_skill_is_listed_with_its_description_whole():
+    # no ceiling of ours on the list: a call whose instructions its model can't take is refused (realtime_plane)
+    many = [{"name": f"s{i:03d}", "content": f"---\ndescription: {'x' * 1500}\n---\nBody {i}."} for i in range(20)]
     offered, left = cs.read(many)
-    assert 0 < len(offered) < 20 and len(cs.catalog(offered)) <= cs.CATALOG_CHARS
-    assert left and all(x["reason"] == cs.NO_ROOM for x in left)
+    assert len(offered) == 20 and left == []
+    assert all(s.description == "x" * 1500 for s in offered)
+    assert cs.catalog(offered).count("x" * 1500) == 20
+    titled, _ = cs.read([{"name": "t", "title": "T " * 100, "content": "Body."}])
+    assert titled[0].title == ("T " * 100).strip()
+
+
+def _all_parts(offered, tool, args):
+    got, n = "", 1
+    while True:
+        text, err = cs.run(offered, tool, {**args, "part": n})
+        assert not err
+        head, _, rest = text.partition("]\n") if text.startswith("[part ") else ("", "", text)
+        got += rest
+        if "This is the last." in head or not head:
+            return got, n
+        n += 1
+
+
+def test_a_long_skill_and_a_long_reference_file_are_read_whole_in_parts():
+    body = "word " * 120_000                                   # 600,000 characters: three parts
+    ref = "line\n" * 80_000                                   # a 400 KB reference file, once too large to read
+    many = [f"ref{i:02d}.md" for i in range(45)]               # more files than the 40 once listed
+    sk = {"name": "big", "files": [{"path": "SKILL.md", "content": f"---\ndescription: big\n---\n{body}"},
+                                   {"path": "ref.md", "content": ref}] + [{"path": p, "content": "x"} for p in many]}
+    offered, _ = cs.read([sk])
+    assert ("ref.md", ref) in offered[0].resources and not offered[0].unreadable
+    got, n = _all_parts(offered, cs.LOAD, {"name": "big"})
+    assert body.strip() in got and n >= 3
+    assert all(f"- {p}\n" in got for p in many) and "more\n" not in got.rsplit("</skill_content>", 1)[-1]
+    got, _ = _all_parts(offered, cs.READ, {"name": "big", "path": "ref.md"})
+    assert got == ref
 
 
 def test_the_description_falls_back_to_the_first_line_of_prose_and_a_reader_of_the_callers_is_used():
@@ -103,7 +134,7 @@ def test_a_skill_with_no_reference_file_offers_load_skill_alone():
 
 
 def test_a_long_skill_comes_in_numbered_parts_and_nothing_is_cut():
-    body = "".join(f"line {i:05d}\n" for i in range(3000))           # 33,000 characters
+    body = "".join(f"line {i:06d}\n" for i in range(50_000))         # 600,000 characters: three parts of PART_CHARS
     offered, _ = cs.read([{"name": "long", "content": body}])
     got, n = "", 1
     while True:
@@ -132,8 +163,11 @@ def test_the_note_names_each_skill_left_out_with_its_reason_as_a_typed_reply_doe
     assert cs.note([{"name": "dice-roller", "reason": cs.HAS_SCRIPTS}]) == (
         '_Note: the skill was not offered on this call: "dice-roller" (it runs scripts, and this base has no shell)._')
     many = [{"name": f"s{i}", "reason": "r"} for i in range(14)]
-    said = cs.note(many)
-    assert said.startswith("_Note: the skills were not offered on this call: ") and said.endswith(", and 2 more._")
+    said = cs.note(many)                       # every one named, with its reason whole
+    assert said.startswith("_Note: the skills were not offered on this call: ") and said.endswith('"s13" (r)._')
+    assert all(f'"s{i}" (r)' in said for i in range(14))
+    long_why = "w" * 500
+    assert f'"s" ({long_why})' in cs.note([{"name": "s", "reason": long_why}])
 
 
 OFFICE = ("---\nname: officecli\ndescription: Create, analyze, proofread, and modify Office documents (.docx, .xlsx, "
