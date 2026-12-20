@@ -13,7 +13,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  getHarnessMemories, grant, listGrants, listMemories, revokeGrant, setHarnessMemories,
+  countText, getHarnessMemories, grant, listGrants, listMemories, revokeGrant, setHarnessMemories,
   type HarnessMemories, type Memory,
 } from '@/lib/memories';
 import { partIcon } from '../bricks';
@@ -55,7 +55,7 @@ function LayerSkel() {
   );
 }
 
-interface Row { id: string; name: string; provider: string; records: number | null; privileges: string[]; parent: string; from: string; first: boolean }
+interface Row { id: string; name: string; provider: string; records: number | null; atLeast: boolean; privileges: string[]; parent: string; from: string; first: boolean }
 
 /** The memory above this one that already gives it to the agent: a grant reaches everything below it, down to the
  *  first restricted one (§3.2). */
@@ -103,12 +103,12 @@ export function MemoryLayer({ hid, onRead }: { hid: string; onRead?: (d: Harness
     const heldIds = new Set(held.keys());
     const wasOn = first.current?.on || new Set<string>();
     const seen: Row[] = (all || []).map((m) => ({
-      id: m.id, name: m.name, provider: m.provider, records: m.records?.count ?? null, privileges: m.privileges || [],
+      id: m.id, name: m.name, provider: m.provider, records: m.records?.count ?? null, atLeast: !!m.records?.at_least, privileges: m.privileges || [],
       parent: (m.parent_id && by.get(m.parent_id)?.name) || '', from: reachedThrough(m, by, heldIds)?.name || '',
       first: wasOn.has(m.id) || !!reachedThrough(m, by, wasOn),
     }));
     const unseen: Row[] = (d?.data || []).filter((x) => !by.has(x.id)).map((x) => ({
-      id: x.id, name: x.name, provider: '', records: x.records?.count ?? null, privileges: [], parent: '', from: '', first: wasOn.has(x.id),
+      id: x.id, name: x.name, provider: '', records: x.records?.count ?? null, atLeast: !!x.records?.at_least, privileges: [], parent: '', from: '', first: wasOn.has(x.id),
     }));
     return [...seen, ...unseen].sort((a, b) => Number(b.first) - Number(a.first) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }, [all, d, held]);
@@ -169,7 +169,7 @@ export function MemoryLayer({ hid, onRead }: { hid: string; onRead?: (d: Harness
           {shown.map((m) => {
             const mine = held.get(m.id), on = !!mine || !!m.from;
             const mayChange = m.privileges.includes('delete');
-            const sub = [m.parent ? `In ${m.parent}` : '', m.records != null ? plural(m.records, 'record') : '', m.provider ? vendorName(m.provider) : ''].filter(Boolean).join(' · ');
+            const sub = [m.parent ? `In ${m.parent}` : '', m.records != null ? (m.atLeast ? `${countText(m.records, true)} records` : plural(m.records, 'record')) : '', m.provider ? vendorName(m.provider) : ''].filter(Boolean).join(' · ');
             const why = m.from ? `Comes with ${m.from}` : !mayChange ? 'Only someone who manages this memory can change who holds it' : undefined;
             return (
               <div className={`cap-row cap-mcp mm-sl${on ? '' : ' off'}`} key={m.id}>

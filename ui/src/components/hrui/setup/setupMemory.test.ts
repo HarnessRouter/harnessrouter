@@ -36,6 +36,18 @@ test('delete: its memory, and each person’s, are kept 30 days with it, then de
   expect(memoryOnDeleteLine(x)).toBe('Its memory, and each person\'s memory, are kept for 30 days with it, then deleted (5 facts in all).');
 });
 
+test('delete: where a count is a lower bound, the line says the memory holds that many or more', async () => {
+  use({
+    [`GET /v1/harnesses/${H}`]: harness(OWN),
+    'GET /v1/memories/hmem_a': mem(),
+    'GET /v1/memories': { data: [{ ...mem(), id: 'hmem_p1', records: { count: 1000, at_least: true } }, { ...mem(), id: 'hmem_p2', records: { count: 1 } }] },
+  });
+  const x = await memoryOnDelete(H);
+  expect(x).toEqual({ name: 'Support', engine: 'mem0', count: 1001, atLeast: true, others: [] });
+  expect(memoryOnDeleteLine(x)).toBe('Its memory, and each person\'s memory, are kept for 30 days with it, then deleted (1,001+ facts in all).');
+  expect(memoryOnDeleteLine({ name: 'Notes', engine: 'graphiti', count: 1, atLeast: true, others: [] })).toBe('Its memory, and each person\'s memory, are kept for 30 days with it, then deleted (1+ records in all).');
+});
+
 test('delete: a memory another harness uses stays, and the dialog says who', async () => {
   use({ [`GET /v1/harnesses/${H}`]: harness(OWN), 'GET /v1/memories/hmem_a': mem({ children: { count: 0 }, records: { count: 3 }, used_by: [{ harness_id: H, name: 'Support' }, { harness_id: 'chrn_b', name: 'Billing' }] }) });
   expect(memoryOnDeleteLine(await memoryOnDelete(H))).toBe('Its memory, Support, stays: Billing uses it too.');

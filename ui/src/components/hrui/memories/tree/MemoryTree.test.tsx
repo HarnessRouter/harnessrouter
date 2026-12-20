@@ -441,6 +441,12 @@ test('real folders, a new one, and a new record that lands in the folder chosen'
   await click(menuItem('New Note'));
   expect(t.props.onNew).toHaveBeenCalledWith('note', 'plans/q4/drafts');
 });
+test('a sub memory whose count is a lower bound says 1,000+; an exact one says its number', async () => {
+  const t = open({ subs: [sub({ id: 'hmem_l', name: 'Large', records: { count: 1000, at_least: true } }), sub({ id: 'hmem_e', name: 'Exact', records: { count: 1000 } })] });
+  await mount(t.props);
+  expect(row('Large').querySelector('.mt-count')?.textContent).toBe('1,000+');
+  expect(row('Exact').querySelector('.mt-count')?.textContent).toBe('1,000');
+});
 test('load more: the row asks the page for the next records', async () => {
   const more = jest.fn();
   const t = open({ records: [record({ id: 'a', title: 'First' })], read: { more } });

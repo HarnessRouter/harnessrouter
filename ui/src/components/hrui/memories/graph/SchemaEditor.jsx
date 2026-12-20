@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmSheet } from '../../Sheet';
 import { toast } from '../../toast';
+import { countText } from '@/lib/memories';
 import { plural } from '../../setup/settingsModel';
 import { builtinOf, hasProperties, hasRelations, NO_RELATIONS_LINE, RELATIONS_LINE, relText, schemaGuides, schemaLabels, TYPES_LINE } from '../caps';
 import { MM_COLORS, MM_PTYPES, MM_STARTS, propNameOf, schemaProblem, startSchema, typeLabel, typeNameOf, uid } from '../schemaModel';
@@ -812,7 +813,7 @@ function SchemaPane({ memory, provider, graph, saved, doc, caps, loading, failed
               caps.add ? (
                 <div className="mm-sch-empty mgv-live">
                   <h2>{memory?.records?.count ? 'No types yet' : 'Design what this memory keeps'}</h2>
-                  <p>{`${memory?.records?.count ? `It already holds ${plural(memory.records.count, 'record')}. ` : ''}A type is a kind of thing, like a person, a company or a product. ${hasProperties(provider) ? 'Give it properties.' : 'Give it a name and say what it is.'}${hasRelations(provider) ? ' Relating types is optional.' : ''}`}</p>
+                  <p>{`${memory?.records?.count ? `It already holds ${memory.records.at_least ? `${countText(memory.records.count, true)} records` : plural(memory.records.count, 'record')}. ` : ''}A type is a kind of thing, like a person, a company or a product. ${hasProperties(provider) ? 'Give it properties.' : 'Give it a name and say what it is.'}${hasRelations(provider) ? ' Relating types is optional.' : ''}`}</p>
                   {schemaGuides(provider) ? (
                     <div className="mm-starts">
                       {MM_STARTS.map(([n, sub], i) => (

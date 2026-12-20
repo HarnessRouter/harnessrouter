@@ -309,6 +309,11 @@ describe('the round trip', () => {
     expect((puts[0].relations as unknown[])[1]).toMatchObject({ name: 'EMPLOYS_PEOPLE', from: 'Company', to: 'Person', color: '#EC4899' });
     expect(panel().textContent).toContain('Endpoints');
   });
+  it('a memory whose count is a lower bound says it holds that many or more', async () => {
+    stored = { types: [], relations: [] };
+    await open(CAPS.graphiti, { m: { records: { count: 1000, at_least: true } } });
+    expect(el.textContent).toContain('It already holds 1,000+ records.');
+  });
   it('starts from an empty schema with the same starting points', async () => {
     stored = { types: [], relations: [] };
     await open(CAPS.graphiti);

@@ -39,6 +39,10 @@ test('a sub memory with nothing in it has no way in; one whose count is unknown 
   const none = rows(tree({ root: { children: [m('a', { records: { count: 0 } }), m('b', { records: { count: null } })] } }));
   expect(none.map((x) => (x.kind === 'memory' ? x.expandable : null))).toEqual([false, true]);
 });
+test('a sub memory carries whether its count is a lower bound', () => {
+  const l = rows(tree({ root: { children: [m('a', { records: { count: 1000, at_least: true } }), m('b', { records: { count: 1000 } })] } }));
+  expect(l.map((x) => (x.kind === 'memory' ? [x.count, x.plus] : null))).toEqual([[1000, true], [1000, false]]);
+});
 test('a search keeps a match and the way to it, and nothing else', () => {
   const view = tree({ root: { children: [m('sub'), m('other')], records: [r('n1')] }, sub: { children: [m('deep')], records: [r('s1')] }, deep: { records: [r('needle')] }, other: { records: [r('o1')] } });
   const found = rows(view, { filtering: true, needle: 'needle', match: (x) => x.id === 'needle' });

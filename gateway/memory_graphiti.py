@@ -48,6 +48,8 @@ LINK = "hr_link"     # on an edge made for a record's reference, not for a fact
 # untouched while any remain: asking again finishes it.
 SETTLE_S = 120.0     # HR_GRAPHITI_SETTLE_S sets another, for a server that reads more slowly
 SETTLE_NAP = 1.0
+# The most of a memory's nodes, and of its edges, one count lists. A count that reaches it says it is a lower bound.
+COUNT_MOST = 1000
 BUSY = "It is still being read just now, so nothing was changed. Ask again in a moment."
 ERASE_LEFT = "It couldn't all be erased just now. Erase it again."
 # A server that can't say how much it has still to read (built before /groups/{group}/pending) is never taken for one
@@ -336,11 +338,14 @@ class Graphiti(mp.Provider):
         await self._call("DELETE", f"/groups/{mid}")
 
     async def count(self, mid):
-        total = 0
+        total, full = 0, False
         for kind in ("nodes", "edges"):
-            r = await self._call("GET", f"/groups/{mid}/{kind}", params={"limit": 1000})
-            total += sum(1 for x in r.json() if not _is_link(x)) if r.status_code == 200 else 0
-        return total
+            r = await self._call("GET", f"/groups/{mid}/{kind}", params={"limit": COUNT_MOST})
+            rows = r.json() if r.status_code == 200 else []
+            total += sum(1 for x in rows if not _is_link(x))
+            full = full or len(rows) >= COUNT_MOST
+        # a list that came back at the most it was asked for may stop short: the memory holds this many or more
+        return mp.AtLeast(total) if full else total
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def _edges_for(self, mid: str, source: str, refs: list) -> None:

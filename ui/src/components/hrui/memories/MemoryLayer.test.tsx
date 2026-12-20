@@ -173,6 +173,13 @@ test('what the agent holds and this person can’t list is still shown, on', asy
   expect(sw('Their secret').disabled).toBe(true);
   expect(rowOf('Their secret').querySelector('button[aria-label="Open Their secret"]')).toBeNull();
 });
+test('a count the service says is a lower bound reads 1,000+ records; an exact one its number', async () => {
+  const big = { ...held('big', 'Big', true), records: { count: 1000, at_least: true } };
+  backend({ data: [big as ReturnType<typeof held>, held('small', 'Small', true)], all: [] });
+  await draw();
+  expect(rowOf('Big').querySelector('small')?.textContent).toBe('1,000+ records');
+  expect(rowOf('Small').querySelector('small')?.textContent).toBe('3 records');
+});
 test('with several, a search with the real count; it keeps to the names and who keeps them', async () => {
   const many = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'].map((n, i) => memory({ id: `x${i}`, name: n, provider: i ? 'graphiti' : 'mem0' }));
   backend({ data: [], all: many, providers: [CAPS.graphiti, CAPS.mem0] });

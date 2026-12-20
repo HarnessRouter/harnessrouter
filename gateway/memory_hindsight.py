@@ -56,6 +56,8 @@ TURN = "hr_turn"    # the strategy a finished turn is retained with: the bank's 
 # A record's history keeps its newest MAX_KEPT_VERSIONS versions, each whole: retention of how a record read before,
 # never its content now. A record revised more often than that drops its oldest versions first.
 MAX_KEPT_VERSIONS = 500
+# The most of a memory's entities one listing asks for. A count that reaches it says it is a lower bound.
+ENTITIES_MOST = 500
 UNIT_PAGE, UNIT_PAGES = 500, 20    # how a bank's facts are read to name what an observation came from: up to 10,000
 ACTIVE = "valid"
 # Tests set an httpx transport here so every call is exercised without a server.
@@ -125,7 +127,7 @@ class Hindsight(mp.Provider):
     def __init__(self, base_url: str = "", api_key: str = ""):
         self.base, self.key = base_url.rstrip("/"), api_key
         self._ready: set[str] = set()
-        self._entities: dict[str, tuple[float, dict[str, str]]] = {}
+        self._entities: dict[str, tuple[float, dict[str, str], bool]] = {}     # when, names, listed at its most
         self._units: dict[str, tuple[float, dict[str, str]]] = {}
 
 # What Hindsight itself makes and how it links it: the part of a memory's schema nobody sets. The console draws it locked
@@ -298,9 +300,10 @@ class Hindsight(mp.Provider):
         hit = self._entities.get(mid)
         if hit and time.time() - hit[0] < 30:
             return hit[1]
-        r = await self._call("GET", self._bank(mid) + "/entities", params={"limit": 500})
-        names = {str(e.get("canonical_name")): str(e["id"]) for e in ((r.json() or {}).get("items") or []) if not self._is_label(e.get("canonical_name"))} if r.status_code == 200 else {}
-        self._entities[mid] = (time.time(), names)
+        r = await self._call("GET", self._bank(mid) + "/entities", params={"limit": ENTITIES_MOST})
+        items = ((r.json() or {}).get("items") or []) if r.status_code == 200 else []
+        names = {str(e.get("canonical_name")): str(e["id"]) for e in items if not self._is_label(e.get("canonical_name"))}
+        self._entities[mid] = (time.time(), names, len(items) >= ENTITIES_MOST)
         return names
 
     @staticmethod
@@ -382,8 +385,10 @@ class Hindsight(mp.Provider):
         if facts.status_code != 200:
             return None
         eps = await self._call("GET", self._bank(mid) + "/documents", params={"tags": "t:episode", "limit": 1})
-        return int((facts.json() or {}).get("total") or 0) + len(await self._entity_ids(mid)) + \
+        n = int((facts.json() or {}).get("total") or 0) + len(await self._entity_ids(mid)) + \
             (int((eps.json() or {}).get("total") or 0) if eps.status_code == 200 else 0)
+        # the entities are listed, not totalled: a list that came back at its most may stop short of them all
+        return mp.AtLeast(n) if self._entities.get(mid, (0.0, {}, False))[2] else n
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def remember(self, mid, record, writer):

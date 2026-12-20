@@ -587,7 +587,7 @@ export function MemoryTree({ memory, provider, schema, read, activeId, pulse, fi
     if (r.kind === 'folder') { name = r.name; title = r.path; icon = <span className="mt-ic">{isOn ? FOLDER_OPEN : FOLDER}</span>; }
     if (r.kind === 'memory') { name = shownName(r.memory); title = r.memory.description ? `${name}: ${r.memory.description}` : name; icon = <span className="mt-ic">{isOn ? FOLDER_OPEN : FOLDER}</span>; }
     if (r.kind === 'more') name = r.action === 'all' ? `Show all (${r.hidden.toLocaleString()} more)` : 'Show more';
-    const count = r.kind === 'group' || r.kind === 'folder' ? `${r.count.toLocaleString()}${r.plus ? '+' : ''}` : r.kind === 'memory' && r.count !== null ? r.count.toLocaleString() : '';
+    const count = r.kind === 'group' || r.kind === 'folder' ? `${r.count.toLocaleString()}${r.plus ? '+' : ''}` : r.kind === 'memory' && r.count !== null ? `${r.count.toLocaleString()}${r.plus ? '+' : ''}` : '';
     const inGroup = r.kind === 'group' && items.length === 1 ? items[0] : null;
     return (
       <div key={r.key} data-key={r.key} className={cls} style={{ '--d': r.depth } as CSSProperties} role="treeitem" aria-level={r.depth + 1}
@@ -715,7 +715,7 @@ export function MemoryTree({ memory, provider, schema, read, activeId, pulse, fi
         <NewRecordSheet memory={sheet.m} label={sheet.label} type={sheet.type} attributes={sheet.attributes} onClose={closeSheet} onDone={(r) => {
           const mid = sheet.m.id;
           patch(mid, (c) => ({ records: [r, ...(c.records || [])] }));
-          bump(mid, (m) => ({ ...m, records: { count: (m.records?.count || 0) + 1 } }));
+          bump(mid, (m) => ({ ...m, records: { ...m.records, count: (m.records?.count || 0) + 1 } }));
           setOpen((o) => ({ ...o, [memoryKey(mid)]: true }));
           closeSheet();
           onOpen(r.id, mid, r);

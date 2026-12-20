@@ -40,6 +40,8 @@ import memory_plane as mp
 TIMEOUT_S = 120
 ROOT = "digest"
 HISTORY = ".history"
+# The most of a memory's files one listing asks for. A count that reaches it says it is a lower bound.
+FILES_MOST = 2000
 LINKS = "<!-- hr:links -->"
 RECENT_S = 20
 SEARCH_WIDTH = 100
@@ -158,9 +160,12 @@ class ReMe(mp.Provider):
     def _dir(mid: str) -> str:
         return f"{ROOT}/{mid}"
 
+    async def _listed(self, mid: str) -> list[str]:
+        d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": FILES_MOST})
+        return (d.get("metadata") or {}).get("items") or []
+
     async def _files(self, mid: str) -> list[str]:
-        d = await self._call("list", {"path": self._dir(mid), "recursive": True, "extensions": ["md"], "limit": 2000})
-        return [p for p in ((d.get("metadata") or {}).get("items") or []) if f"/{HISTORY}/" not in p]
+        return [p for p in await self._listed(mid) if f"/{HISTORY}/" not in p]
 
     async def _path_of(self, mid: str, rid: str) -> str | None:
         if not re.fullmatch(r"hrec_[0-9a-f]{32}", rid or ""):
@@ -260,7 +265,10 @@ class ReMe(mp.Provider):
         self._recent.pop(mid, None)
 
     async def count(self, mid):
-        return len(await self._files(mid))
+        listed = await self._listed(mid)
+        n = sum(1 for p in listed if f"/{HISTORY}/" not in p)
+        # a list that came back at the most it was asked for may stop short: the memory holds this many or more
+        return mp.AtLeast(n) if len(listed) >= FILES_MOST else n
 
     # ── writes ────────────────────────────────────────────────────────────────────────────────
     async def remember(self, mid, record, writer):

@@ -665,6 +665,8 @@ class Mem0Server(Mem0):
             return hit[1]
         items, ents = await asyncio.gather(self._all(mid), self._entities(mid))
         n = len(items) + len(ents)
+        if len(items) >= SERVER_ALL_MOST:
+            n = mp.AtLeast(n)          # the server lists no more facts than this: the memory may hold more
         self._counts[mid] = (time.time(), n)
         return n
 

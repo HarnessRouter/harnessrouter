@@ -11,7 +11,7 @@ import type { LSchema } from '../schemaModel';
 export const CAP = 100;
 
 interface RowBase { key: string; depth: number; parent: string; memoryId: string }
-export interface MemoryRow extends RowBase { kind: 'memory'; memory: Memory; count: number | null; expandable: boolean; open: boolean }
+export interface MemoryRow extends RowBase { kind: 'memory'; memory: Memory; count: number | null; plus: boolean; expandable: boolean; open: boolean }
 export interface GroupRow extends RowBase { kind: 'group'; group: Kind; count: number; plus: boolean; open: boolean }
 export interface FolderRow extends RowBase { kind: 'folder'; path: string; name: string; count: number; plus: boolean; open: boolean }
 export interface RecordRow extends RowBase { kind: 'record'; record: MemoryRecord; info: Kind }
@@ -81,19 +81,20 @@ export function buildRows(a: BuildArgs): Row[] {
     for (const child of kids) {
       const key = memoryKey(child.id);
       const count = child.records?.count ?? null;
+      const plus = !!child.records?.at_least;          // it holds this many or more: shown as 1,000+
       const inner = () => visit(child.id, depth + 1, key);
       if (filtering) {
         const found = inner();
         const named = !!needle && shownName(child).toLowerCase().includes(needle);
         if (!found.length && !named) continue;
-        out.push({ kind: 'memory', key, depth, parent, memoryId: child.id, memory: child, count, expandable: found.length > 0, open: found.length > 0 });
+        out.push({ kind: 'memory', key, depth, parent, memoryId: child.id, memory: child, count, plus, expandable: found.length > 0, open: found.length > 0 });
         out.push(...found);
         continue;
       }
       // a count the service could not say is no reason to hide the way in
       const expandable = (child.children?.count || 0) > 0 || count === null || count > 0;
       const open = expandable && isOpen(key, !!child.yours);       // one's own stands open until closed
-      out.push({ kind: 'memory', key, depth, parent, memoryId: child.id, memory: child, count, expandable, open });
+      out.push({ kind: 'memory', key, depth, parent, memoryId: child.id, memory: child, count, plus, expandable, open });
       if (open) out.push(...inner());
     }
     if (v.childrenFailed) out.push({ kind: 'note', key: `kidsfail:${mid}`, depth, parent, memoryId: mid, tone: 'failed', text: 'What is below this could not be read just now.', retry: 'children' });

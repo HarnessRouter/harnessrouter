@@ -224,6 +224,12 @@ def _now_ms() -> str:
     return str(int(time.time() * 1000))
 
 
+class AtLeast(int):
+    """A record count read from a listing that came back at its engine's most: the memory holds this many or more.
+    It is a number wherever it is used as one; the memory object keeps the number and says it is a lower bound
+    (`records.at_least`), so no reader takes it for the exact count."""
+
+
 # ── the provider seam ─────────────────────────────────────────────────────────────────────────
 class Provider:
     """What a memory provider answers for the memories bound to it. `mid` is the memory's id: the
@@ -261,6 +267,8 @@ class Provider:
         return None
 
     async def count(self, mid: str) -> int:
+        """How many records the memory holds: None where it can't be read, an AtLeast where the engine's listing
+        stopped at its most and the memory may hold more."""
         return 0
 
     async def observe(self, mid: str, episodes: list[dict], writer: dict) -> dict:
@@ -669,7 +677,9 @@ async def out(org: str, memory: dict, principals: list[str], privs: list[str] | 
             "parent_id": parent if parent and parent in anc else None, "ancestors": anc,
             "restricted": str(memory.get("restricted") or "0") == "1",
             "provider": memory.get("provider") or "", "engine": memory.get("provider") or "", "privileges": privs,
-            "records": {"count": n}, "children": {"count": kids},
+            # a count the engine's listing stopped short of keeps its number and says it is a lower bound
+            "records": {"count": int(n), "at_least": True} if isinstance(n, AtLeast) else {"count": n},
+            "children": {"count": kids},
             "createdAt": int(memory.get("created_at") or 0), "updatedAt": int(memory.get("updated_at") or 0),
             "last_used_at": _ms_or_none(memory.get("last_used_at")), "last_ok_at": _ms_or_none(memory.get("last_ok_at")),
             "last_error": str(memory.get("last_error") or "") or None, "last_error_at": _ms_or_none(memory.get("last_error_at")),

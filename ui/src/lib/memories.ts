@@ -8,10 +8,17 @@ import { LOCAL_MEMBER } from '@/lib/edition';
 
 export type Privilege = 'read' | 'write' | 'create' | 'delete';
 
+/** How many records a memory holds: null where it couldn't be read. `at_least` where the memory's engine lists no more
+ *  than that at once, so it holds that many or more: shown with a plus (countText). */
+export interface RecordCount { count: number | null; at_least?: boolean }
+
+/** A record count as people read it: "1,000+" where it is a lower bound, else the number. */
+export const countText = (n: number, atLeast?: boolean): string => `${n.toLocaleString('en-US')}${atLeast ? '+' : ''}`;
+
 export interface Memory {
   id: string; object: 'memory'; name: string; description: string; provider: string;
   parent_id: string | null; ancestors: string[]; restricted: boolean; privileges: Privilege[];
-  records: { count: number | null }; children?: { count: number }; createdAt?: number; updatedAt?: number;
+  records: RecordCount; children?: { count: number }; createdAt?: number; updatedAt?: number;
   /** In a list: what the memory's provider makes itself, as the memory's own workspace reaches it (null: nothing). */
   builtin?: BuiltinSchema | null;
   // From 0.40 (the memories contract, A7 and A9). A gateway before it leaves them out, and the pages then say nothing of them.
@@ -85,7 +92,7 @@ export interface SchemaType { name: string; description?: string; properties?: S
 export interface SchemaRelation { name: string; description?: string; from: string; to: string }
 export interface MemorySchema { types: SchemaType[]; relations?: SchemaRelation[] }
 
-export interface HarnessMemoryRow { id: string; name: string; description: string; records: { count: number | null }; children?: { count: number }; privileges: Privilege[]; default: boolean }
+export interface HarnessMemoryRow { id: string; name: string; description: string; records: RecordCount; children?: { count: number }; privileges: Privilege[]; default: boolean }
 export interface HarnessMemories { object: 'harness.memories'; principal: string; default_memory_id: string | null; observe: boolean; data: HarnessMemoryRow[] }
 
 /** A refusal of the service, with its code (`memory_not_found`, `memory_forbidden`,
