@@ -57,6 +57,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
+import body_ceiling          # a request body read whole, held to its door's most as it arrives
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
@@ -18690,6 +18691,21 @@ def _jsonrpc_result(rid, result: dict) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+# The most one call's body may be at an MCP door of ours (/v1/mcp/*): each reads its body whole into this process, so its
+# stated length is checked first and the body is read no further than one chunk past this (body_ceiling). A longer call is
+# refused 413 request_too_large, naming the most and the size sent, never cut. A tool's arguments ride whole up to it.
+_MCP_BODY_MAX = 32 * 1024 * 1024
+
+
+async def _mcp_body(request: Request) -> bytes:
+    """An MCP call's body, whole, when it is at most _MCP_BODY_MAX bytes; else 413 naming the most and the size sent."""
+    try:
+        return await body_ceiling.read_within(request, _MCP_BODY_MAX)
+    except body_ceiling.TooLarge as e:
+        raise uhp_error(413, "request_too_large", e.said("call"), None,
+                        {"max_bytes": e.most, "sent_bytes": e.sent}) from None
+
+
 def _jsonrpc_request(body: bytes) -> tuple[str, object, dict]:
     """The JSON-RPC body of a hosted MCP call as (method, id, params); 400 when it is not an object or its params is not one."""
     try:
@@ -18723,7 +18739,7 @@ async def database_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, _sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -21873,7 +21889,7 @@ async def media_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -22041,21 +22057,13 @@ async def media_agent_upload(request: Request) -> dict:
     organization's storage.
     """
     _hid, sid, _org, _sv = await _media_agent(request, "upload")
-    limit = _MEDIA_AGENT_UPLOAD_MAX
+    limit = min(_MEDIA_AGENT_UPLOAD_MAX, _MCP_BODY_MAX)      # an MCP door's body is never past _MCP_BODY_MAX
     too_large = uhp_error(413, "file_too_large", f"A picture may be at most {limit} bytes.", None,
                           {"max_bytes": limit})
     try:
-        declared = int(request.headers.get("content-length") or 0)
-    except ValueError:
-        declared = 0
-    if declared > limit:
-        raise too_large
-    buf = bytearray()
-    async for chunk in request.stream():
-        buf.extend(chunk)
-        if len(buf) > limit:
-            raise too_large
-    data = bytes(buf)
+        data = await body_ceiling.read_within(request, limit)
+    except body_ceiling.TooLarge:
+        raise too_large from None
     if not data:
         raise uhp_error(400, "empty_upload", "There were no bytes in that upload.")
     mime, _ext = media_plane.sniff(data)
@@ -23629,7 +23637,7 @@ async def plugs_mcp(request: Request):
         # a voice call's credential is good while its call is: a harness, or whoever holds what it was handed,
         # runs no plug tool after the hang-up (a text turn's session is not read here)
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -26897,7 +26905,7 @@ async def memories_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "memories", "version": "1"}})
@@ -31737,7 +31745,7 @@ async def call_skills_mcp(request: Request):
         rec = None
     if not rec or str(rec.get("harness_id") or "") != hid:
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "skills", "version": "1"}})
@@ -31935,7 +31943,7 @@ async def call_shell_mcp(request: Request):
     if (not rec or str(rec.get("harness_id") or "") != hid or str(rec.get("rt_shell") or "") != "1"
             or str(rec.get("rt_relayed") or "") != "1"):
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "shell", "version": "1"}})

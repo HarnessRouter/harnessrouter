@@ -14,6 +14,7 @@ import uuid
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+import body_ceiling
 import memory_choice
 import memory_live
 import memory_plane as mp
@@ -80,9 +81,25 @@ def _writer(request: Request) -> dict:
     return mp.writer_of_caller(getattr(request.state, "hr_caller", {}) or {})
 
 
-async def _json(request: Request) -> dict:
+# The most one memory request's body may be: each is read whole into this process, so its stated length is checked first
+# and the body is read no further than one chunk past this (body_ceiling). A longer one is refused 413 memory_too_large,
+# naming the most and the size sent, never cut. An observe call's text keeps its own total inside it (OBSERVE_TEXT_MAX);
+# a cover keeps its own (_cover_bytes).
+BODY_MAX = 512 * 1024
+
+
+async def _body(request: Request) -> bytes:
     try:
-        body = await request.json()
+        return await body_ceiling.read_within(request, BODY_MAX)
+    except body_ceiling.TooLarge as e:
+        raise _uhp_error(413, "memory_too_large", e.said("memory request"), None,
+                         {"max_bytes": e.most, "sent_bytes": e.sent}) from None
+
+
+async def _json(request: Request) -> dict:
+    raw = await _body(request)
+    try:
+        body = json.loads(raw or b"null")
     except (ValueError, RecursionError):        # a body nested past the parser's depth is not a body either
         body = None
     if not isinstance(body, dict):
@@ -240,17 +257,12 @@ _TOO_BIG = "A cover is at most 512 KB. Send a smaller picture."
 
 
 async def _cover_bytes(request: Request) -> bytes:
-    """The body, read no further than one byte past the most a cover may be, and nothing read at all when its length
-    says it is more. Nothing is decoded until this has answered."""
-    said = request.headers.get("content-length") or ""
-    if said.isdigit() and int(said) > mp.COVER_MAX:
-        raise _uhp_error(422, "memory_invalid", _TOO_BIG, "cover")
-    out = bytearray()
-    async for chunk in request.stream():
-        out += chunk[:mp.COVER_MAX + 1 - len(out)]
-        if len(out) > mp.COVER_MAX:
-            raise _uhp_error(422, "memory_invalid", _TOO_BIG, "cover")
-    return bytes(out)
+    """The body, read no further than one chunk past the most a cover may be, and nothing read at all when its length
+    says it is more (body_ceiling). Nothing is decoded until this has answered."""
+    try:
+        return await body_ceiling.read_within(request, mp.COVER_MAX)
+    except body_ceiling.TooLarge:
+        raise _uhp_error(422, "memory_invalid", _TOO_BIG, "cover") from None
 
 
 @router.put("/v1/memories/{mid}/cover")
@@ -841,7 +853,7 @@ async def consolidate(mid: str, request: Request) -> dict:
     org, _, _, pr = await _who(request)
     m, _ = await mp.need(org, mid, pr, "write")
     # no body asks for a run with the memory's own budget; a body is an object whose budget is an object or null
-    raw = await request.body()
+    raw = await _body(request)
     b = await _json(request) if raw.strip() else {}
     if b.get("budget") is not None and not isinstance(b["budget"], dict):
         raise _uhp_error(422, "memory_invalid", "`budget` is an object.", "budget")
