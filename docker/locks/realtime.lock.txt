@@ -1815,8 +1815,8 @@ pyyaml==6.0.5 \
     #   pipecat-ai
     #   realtime-harness
     #   uvicorn
-realtime-harness @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v0.4.11/realtime_harness-0.4.11-py3-none-any.whl \
-    --hash=sha256:2da5cc91cb93208bdac834a46e6dc4fdccb8f0fd21d56cb7d8e8e8b61cffa8b7
+realtime-harness @ https://github.com/HarnessRouter/RealtimeHarness/releases/download/v0.4.12/realtime_harness-0.4.12-py3-none-any.whl \
+    --hash=sha256:edc1e93902c0a9b17b62456f14878ab45e663d05fd8415cd3ba99f8d65a8b08f
     # via -r docker/locks/realtime.in
 referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \

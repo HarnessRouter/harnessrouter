@@ -127,10 +127,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.11, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.12, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.11 change for an operator.**
+**What 0.4.8 to 0.4.12 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -154,7 +154,8 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
   the model is speaking, or while it answers the caller's next question, is asked for once that
   answer ends. Each result's line in the log says how it was answered (`call.tool_result
   answered_by=response|rth`), and the session record counts the ones the harness asked for
-  (`answered_by_harness`).
+  (`answered_by_harness`). From 0.4.12, an answer cut off before it says anything leaves its results
+  owed again (`call.tool_result_requeued`), for the next answer to take in.
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.
