@@ -1685,6 +1685,41 @@ def remember_secret(value: str) -> None:
         _SECRETS.add(s)
 
 
+# Vendor keys, one family a row: its prefixes, the characters that follow, and the shortest run of them that is
+# one, or the exact length when the vendor fixes one ((16, 16)). All on one anchor: no key character ([A-Za-z0-9_-])
+# stands just before the prefix or just after the run, so a run inside a longer token is not a key, and a word that
+# merely starts the same way ("hf_hub", "npm_config", "xai-sdk") is too short to be one.
+_KEY_CHAR = "A-Za-z0-9_-"
+_VENDOR_KEYS = (
+    (("hf_",), "A-Za-z0-9", (30, None)),                                       # Hugging Face
+    (("xai-",), "A-Za-z0-9_", (40, None)),                                     # xAI
+    (("gsk_",), "A-Za-z0-9", (40, None)),                                      # Groq
+    (("r8_",), "A-Za-z0-9_-", (30, None)),                                     # Replicate
+    (("nvapi-",), "A-Za-z0-9_-", (40, None)),                                  # NVIDIA
+    (("ghp_", "gho_", "ghs_", "ghu_", "ghr_"), "A-Za-z0-9", (30, None)),       # GitHub
+    (("github_pat_",), "A-Za-z0-9_", (40, None)),                              # GitHub, fine-grained
+    (("xoxb-", "xoxp-", "xoxa-", "xoxr-"), "A-Za-z0-9-", (20, None)),          # Slack
+    (("AKIA", "ASIA"), "A-Z0-9", (16, 16)),                                    # AWS
+    (("AIza",), "A-Za-z0-9_-", (35, 35)),                                      # Google API
+    (("sk-ant-",), "A-Za-z0-9_-", (40, None)),                                 # Anthropic
+    (("sk-proj-",), "A-Za-z0-9_-", (40, None)),                                # OpenAI project
+    (("glpat-",), "A-Za-z0-9_-", (20, None)),                                  # GitLab
+    (("sk_live_", "rk_live_", "pk_live_", "sk_test_", "rk_test_", "pk_test_"), "A-Za-z0-9", (20, None)),  # Stripe
+    (("npm_",), "A-Za-z0-9", (36, None)),                                      # npm
+    (("pplx-",), "A-Za-z0-9", (40, None)),                                     # Perplexity
+    (("xoxe.xoxp-", "xoxe-", "xoxo-", "xoxs-", "xapp-"), "A-Za-z0-9-", (20, None)),  # Slack: refresh, legacy, app
+)
+_VENDOR_KEY_FORMS = (r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",)          # SendGrid: the shape is the rule
+
+
+def _vendor_key_shape() -> re.Pattern:
+    rows = [("(?:" + "|".join(re.escape(p) for p in prefixes) + ")"
+             + f"[{chars}]{{{low},{'' if high is None else high}}}") for prefixes, chars, (low, high) in _VENDOR_KEYS]
+    return re.compile(f"(?<![{_KEY_CHAR}])(?:" + "|".join([*rows, *_VENDOR_KEY_FORMS]) + f")(?![{_KEY_CHAR}])")
+
+
+_VENDOR_KEY_SHAPE = _vendor_key_shape()
+
 _SECRET_SHAPES = (
     # A token with a recognisable prefix and a separator: sk-…, sk_live_…, ghp_…, xoxb-….
     # The 8-character tail is what keeps "api-version", "key-value" and "secret-manager" intact.
@@ -1692,14 +1727,8 @@ _SECRET_SHAPES = (
                 r"[-_][A-Za-z0-9][A-Za-z0-9\-_.]{7,}"), _REDACTED),
     (re.compile(r"(?i)\bAIza[0-9A-Za-z\-_]{20,}"), _REDACTED),
     (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _REDACTED),
-    # Vendor keys whose prefix the rule above does not know, each at its published length or longer, so a word that
-    # merely starts the same way ("hf_hub", "npm_config", "xai-sdk") is left alone: Hugging Face, Replicate, Groq,
-    # xAI, Perplexity, NVIDIA, a GitHub fine-grained token, GitLab, a Slack app or legacy token, SendGrid, npm.
-    (re.compile(r"\b(?:hf_[A-Za-z0-9]{34,}|r8_[0-9A-Za-z_-]{37,}|gsk_[A-Za-z0-9]{52,}|xai-[0-9A-Za-z_]{80,}"
-                r"|pplx-[A-Za-z0-9]{48,}|nvapi-[A-Za-z0-9_-]{64,}|github_pat_\w{82,}"
-                r"|glpat-[0-9A-Za-z_-]{20,}(?:\.[0-9a-z]{2}[0-9a-z]{7})?|xoxo-\d+-\d+-\d+-[0-9A-Fa-f]+"
-                r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})"), _REDACTED),
-    (re.compile(r"(?i)\b(?:xapp-\d-[A-Z0-9]+-\d+-[A-Z0-9]+|npm_[A-Z0-9]{36})"), _REDACTED),
+    # Vendor keys the rules above do not know, or know only in part (the table above).
+    (_VENDOR_KEY_SHAPE, _REDACTED),
     # A bearer the provider quoted back at us, in a sentence or in a curl line.
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/=]{12,}"), r"\1" + _REDACTED),
     # Credentials in a URL: the userinfo, and the query parameters that carry a signature.
@@ -1723,7 +1752,8 @@ def scrub(text: str) -> str:
     shape half is a net, not a guarantee: a bare hex string, a JWT and a vendor prefix not in the
     list are not caught, so a THIRD PARTY's token of that kind quoted in a field nobody treats as
     an error (a progress string, a transcript) can survive. A shape is added only with its vendor's
-    prefix and its published length, because a provider's task id is made of the same characters,
+    prefix, a run long enough to be a key, and no key character at either end (_VENDOR_KEYS),
+    because a provider's task id is made of the same characters,
     and this same function cleans the task id we poll with: a redaction that eats one is a render
     nobody can ever collect. The tests pin both halves, and the task-id forms the list leaves alone.
     """

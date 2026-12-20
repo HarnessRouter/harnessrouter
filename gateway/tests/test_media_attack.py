@@ -1124,8 +1124,8 @@ def test_v39d_the_scrub_removes_our_keys_and_names_the_shape_it_cannot(client, k
 
     Our own credentials are exact-matched and are removed from anywhere in a provider document.
     A THIRD PARTY's token, in a field that is not an error, survives unless its shape happens to
-    be in the pattern list, and the list holds a vendor's shape only with its prefix and its
-    published length, because the same characters are what a provider's task ids are made of and a
+    be in the pattern list, and the list holds a vendor's shape only with its prefix and a run long
+    enough to be a key, because the same characters are what a provider's task ids are made of and a
     redacted task id is a render nobody can poll. A bare hex string is outside it. This test holds
     both halves: the guarantee, and its edge.
     """
