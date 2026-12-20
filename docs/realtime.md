@@ -114,11 +114,11 @@ docker run -e HR_BACKENDS=claude,codex,realtime ...
 ```
 
 The installer builds a virtual environment of its own at
-`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 76 distributions,
+`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 74 distributions,
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.2.7, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.0, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
