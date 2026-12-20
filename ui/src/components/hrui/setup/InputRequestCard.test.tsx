@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { inputRequestOf, type InputRequest } from '@/lib/conversation';
 import { incompleteWhy, viewTurn } from './AgentTurns';
-import { InputRequestCard, rangeOf, requestExpired, shownOf } from './InputRequestCard';
+import { InputRequestCard, rangeOf, refusedQuestion, requestExpired, shownOf } from './InputRequestCard';
 
 const ask = (over: Partial<InputRequest>): InputRequest => ({ id: 'inreq_1', kind: 'free_text', prompt: 'Which one?', ...over });
 
@@ -256,5 +256,65 @@ describe('what the thread shows', () => {
     expect(rangeOf({ kind: 'number', prompt: '', min: 2 })).toBe('2 or more');
     expect(rangeOf({ kind: 'number', prompt: '', max: 5 })).toBe('Up to 5');
     expect(rangeOf({ kind: 'number', prompt: '' })).toBe('');
+  });
+});
+
+// A call hands the card back what became of its answer (call/CallBar.tsx): refused, or taken.
+describe('what became of the answer', () => {
+  it('a refusal says why under the answer, as an alert, until the answer is changed', () => {
+    const { rerender } = render(<InputRequestCard request={ask({ placeholder: 'e.g. blue' })} onAnswer={jest.fn()} />);
+    expect(document.querySelector('.ir-refused')).toBeNull();
+    rerender(<InputRequestCard request={ask({ placeholder: 'e.g. blue' })} onAnswer={jest.fn()} refused={{ message: 'Say one colour.', param: 'answer' }} />);
+    const why = document.querySelector('.ir-refused')!;
+    expect([why.textContent, why.getAttribute('role'), why.className]).toEqual(['Say one colour.', 'alert', 'ir-hint bad ir-refused']);
+    // the question still stands: its answer can be written again
+    fireEvent.change(screen.getByLabelText('Which one?'), { target: { value: 'blue' } });
+    expect(document.querySelector('.ir-refused')).toBeNull();
+    expect(btn('Submit').disabled).toBe(false);
+  });
+
+  it('a refusal with no words still says the answer did not fit', () => {
+    render(<InputRequestCard request={ask({ kind: 'choice', options: [{ id: 'l', label: 'Left' }] })} onAnswer={jest.fn()} refused={{ message: ' ' }} />);
+    expect(screen.getByRole('alert').textContent).toBe('That answer didn’t fit. Try another.');
+  });
+
+  it('a number refused takes the range’s line, as an out-of-range number does', () => {
+    render(<InputRequestCard request={{ ...FORM, questions: [FORM.questions![3]] }} onAnswer={jest.fn()} refused={{ message: 'At most 6 tonight.', param: 'answers.q4' }} />);
+    const box = screen.getByLabelText('How many people?') as HTMLInputElement;
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+    const line = document.getElementById(box.getAttribute('aria-describedby')!)!;
+    expect([line.textContent, line.className]).toEqual(['At most 6 tonight.', 'ir-hint bad']);
+    expect(screen.queryByText('1–10')).toBeNull();
+  });
+
+  it('a refusal naming one of a form’s questions brings that question back, its answers kept', () => {
+    const { rerender } = render(<InputRequestCard request={FORM} onAnswer={jest.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: /Team/ }));
+    fireEvent.click(btn('Skip'));
+    expect(prompt()).toBe('What first?');
+    rerender(<InputRequestCard request={FORM} onAnswer={jest.fn()} refused={{ message: 'Pick a plan you can buy.', param: 'input[0].answers.q1' }} />);
+    expect(prompt()).toBe('Which plan?');
+    expect(screen.getByRole('radio', { name: /Team/ }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe('Pick a plan you can buy.');
+    // its words stay with that question
+    fireEvent.click(btn('Next question'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(refusedQuestion(FORM, 'answers.q3')).toBe('q3');
+    expect(refusedQuestion(FORM, 'answers')).toBe('');
+    expect(refusedQuestion(ask({}), 'answer')).toBe('');
+  });
+
+  it('answered: the chip says so, the question with the answer in words, and nothing to press', () => {
+    const { rerender } = render(<InputRequestCard request={FORM} onAnswer={jest.fn()} answered={'Plan: Team\nSources: Skipped'} />);
+    expect(screen.getByRole('status').textContent).toBe('Answered');
+    expect(document.querySelector('.ir-chip')!.className).toBe('ir-chip ok');
+    expect(document.querySelector('.ir-title')?.textContent).toBe('A quick tour of every question type');
+    expect(prompt()).toBe('A few questions');
+    expect(document.querySelector('.ir-said')?.textContent).toBe('Plan: Team\nSources: Skipped');
+    expect(screen.queryByRole('button')).toBeNull();
+    // taken without a tap here: it says only that
+    rerender(<InputRequestCard request={ask({ title: 'Which one?' })} onAnswer={jest.fn()} answered="" />);
+    expect(document.querySelector('.ir-title')).toBeNull();
+    expect(document.querySelector('.ir-said')).toBeNull();
   });
 });

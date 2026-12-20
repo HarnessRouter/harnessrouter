@@ -8,6 +8,8 @@
 #hrui .ir-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 3px 10px 3px 8px; border-radius: 999px;
   background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 500; line-height: 18px; }
 #hrui .ir-chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+/* answered (a call's question the call took an answer to): the same chip, in the ok colours */
+#hrui .ir-chip.ok { background: var(--ok-soft); color: var(--ok); }
 
 #hrui .ir-card { display: flex; flex-direction: column; gap: 14px; width: 100%; min-width: 0; margin: 0; padding: 18px 18px 14px;
   border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--fg); }
@@ -57,6 +59,10 @@
 #hrui .ir-in[aria-invalid="true"] { border-color: var(--bad); }
 #hrui .ir-hint { margin: 0; font-size: 12px; color: var(--muted); }
 #hrui .ir-hint.bad { color: var(--bad); }
+/* an answer that did not fit, under the choices or the words: as far below them as a number's line is below its box */
+#hrui .ir-refused { margin-top: 6px; overflow-wrap: anywhere; }
+/* the answer, once taken: in the choices' place, one line per question of a form */
+#hrui .ir-said { margin: 12px 0 0; font-size: 14px; line-height: 20px; color: var(--fg); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* the footer: the pager and the count on the left, Skip then the primary action on the right; it wraps on a phone */
 #hrui .ir-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
