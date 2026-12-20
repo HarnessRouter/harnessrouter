@@ -4420,6 +4420,15 @@ def _pi_usage_add(state: dict, u: dict | None) -> None:
 _MODEL_SNAPSHOT_DATE = re.compile(r"-\d{8}$")
 
 
+# A model a provider answers under the repo id its open weights are published as: the asked model, under another name.
+# One exact id per model, never a rule over a size suffix (the gateway's _SERVED_REPO_IDS, the same table). Vercel serves
+# meta/muse-glimmer-1.5 through DeepInfra, which answers meta-models/Muse-Glimmer-1.5-30B; a CLI that puts the provider's
+# name on its message would have failed the turn as a substitution of the asked model by itself.
+_SERVED_REPO_IDS: dict[str, frozenset[str]] = {
+    "muse-glimmer-1.5": frozenset({"meta-models/muse-glimmer-1.5-30b"}),
+}
+
+
 def _same_model(requested: str, served: str) -> bool:
     """Whether two ids name the same model. The check is about substitution (Richard: the models
     are honest, no fallback), not spelling: a vendor names its model its own way in the response,
@@ -4434,6 +4443,8 @@ def _same_model(requested: str, served: str) -> bool:
     def canon(m: str) -> str:
         m = (m or "").strip().lower().rsplit("/", 1)[-1].replace(".", "-")
         return _MODEL_SNAPSHOT_DATE.sub("", m)
+    if (served or "").strip().lower() in _SERVED_REPO_IDS.get((requested or "").strip().lower().rsplit("/", 1)[-1], ()):
+        return True        # the asked model under its open weights' repo id (_SERVED_REPO_IDS)
     return bool(requested) and bool(served) and canon(requested) == canon(served)
 
 

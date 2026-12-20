@@ -5977,13 +5977,28 @@ def _served_canonical(m: str) -> str:
     return f"{hit.group(1)}/{hit.group(2)}" if hit else s
 
 
+# A model a provider answers under the repo id its open weights are published as, which is no catalog name: the asked
+# model, under another name. One exact id per model, read from the aggregators' own catalogs (OpenRouter's
+# hugging_face_id), never a rule over a suffix: a rule taking any size suffix would hide a swap to another size of the
+# family. Vercel serves meta/muse-glimmer-1.5 through DeepInfra, which answers with meta-models/Muse-Glimmer-1.5-30B, so
+# the "-30b" read as another model: a substitution logged, and the call counted under a name no table has. The older
+# meta/muse-glimmer-30b is another model (meta-models/Muse-Glimmer-30B, no 1.5) and stays one. Keyed by the catalog name,
+# ids lowercased; the runner and scripts/support-matrix/samemodel.py carry the same table.
+_SERVED_REPO_IDS: dict[str, frozenset[str]] = {
+    "muse-glimmer-1.5": frozenset({"meta-models/muse-glimmer-1.5-30b"}),
+}
+
+
 def _same_model(asked: str, served: str) -> bool:
     """Whether two names are one model, allowing the vendor prefix an aggregator adds or drops (google/gemini-3.8-flash
-    is gemini-3.8-flash), a regional inference-profile prefix (global.openai.gpt-6-luna is openai/gpt-6-luna) and a dated
-    or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001)."""
+    is gemini-3.8-flash), a regional inference-profile prefix (global.openai.gpt-6-luna is openai/gpt-6-luna), a dated
+    or versioned suffix a provider appends (claude-haiku-4-5-20251001, gemini-3.5-flash-001), and the one repo id a
+    model's open weights are published as (_SERVED_REPO_IDS)."""
     def norm(m: str) -> str:
         m = _served_canonical((m or "").strip().lower()).split("/")[-1]
         return m.replace(".", "-")
+    if (served or "").strip().lower() in _SERVED_REPO_IDS.get((asked or "").strip().lower().split("/")[-1], ()):
+        return True        # the asked model under its open weights' repo id (_SERVED_REPO_IDS)
     a, s = norm(asked), norm(served)
     if not a or not s:
         return False
