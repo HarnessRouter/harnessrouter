@@ -38,7 +38,7 @@ async def test_task_that_ends_is_restarted_and_flags_the_subscriber(capsys):
     t = gw._spawn_forever("redis-listen", fn)
     await asyncio.sleep(0.05)
     assert t.done() and gw._redis_ok["sub"] is False
-    assert "task redis-listen ended: RuntimeError('boom'); restarting" in capsys.readouterr().out
+    assert "task redis-listen ended: type=RuntimeError len=4; restarting" in capsys.readouterr().out
     await asyncio.sleep(1.2)
     t2 = gw._BG_TASKS["redis-listen"]
     assert t2 is not t and not t2.done() and len(starts) == 2

@@ -865,7 +865,8 @@ def _spawn_forever(name: str, fn) -> asyncio.Task:
         _BG_TASKS.pop(name, None)
         if t.cancelled():
             return                                   # shutdown
-        print(f"[bus] task {name} ended: {t.exception()!r}; restarting", flush=True)
+        print(f"[bus] task {name} ended: {_error_shape(t.exception()) if t.exception() else 'returned'}; restarting",
+              flush=True)
         if name == "redis-listen":
             _redis_ok["sub"] = False                 # until the new listener subscribes
         if not loop.is_closed():
@@ -5371,6 +5372,26 @@ def _with_gemini_schemas(body: bytes) -> bytes:
     return json.dumps(doc).encode() if changed else body
 
 
+# A model id as providers write them: letters, digits and . _ : / @ - (claude-sonnet-4-5, openai/gpt-5, gemini-2.5@001).
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}")
+
+
+def _model_label(name: str) -> str:
+    """A model a request named, as a log line says it: the id itself when it is shaped like one and nothing in it is a
+    credential's shape, else its length (the field is the caller's to fill, and a log line holds ids, never a caller's
+    text)."""
+    name = str(name or "")
+    if _MODEL_ID.fullmatch(name) and _error_words(name) == name:
+        return repr(name)
+    return f"(a model name of {len(name)} characters)"
+
+
+def _route_label(request) -> str:
+    """The route a request matched, as its template (/v1/sessions/{sid}/files/{path:path}): never the path itself,
+    which can carry a file's name or a value the caller chose; "-" when no route matched."""
+    return str(getattr(request.scope.get("route"), "path", "") or "-")
+
+
 def _body_model_name(body: bytes) -> str:
     """The model a chat request names, or "" (the body is not a JSON object)."""
     try:
@@ -6462,7 +6483,7 @@ async def llm_broker(path: str, request: Request):
         if _effort_shape_refused(refused):
             body = _without_field(body, "reasoning_effort")
             print(f"[broker] {_provider_label(provider)} refused reasoning_effort's thinking shape for "
-                  f"{_body_model_name(body)!r}; sent again without it sid={sid}", flush=True)
+                  f"{_model_label(_body_model_name(body))}; sent again without it sid={sid}", flush=True)
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:
@@ -6660,7 +6681,7 @@ async def _secrets_not_configured(request: Request, exc: backing.SecretsNotConfi
 async def _store_too_long(request: Request, exc: backing.StoreTooLong):
     """A write the store refused as too long to keep in one record (its own limit): 413 too_long naming the record's size
     and the most, nothing written. The one length a record's text has: nothing of ours cuts or refuses it before."""
-    print(f"[store] too_long on {request.method} {request.url.path}", flush=True)
+    print(f"[store] too_long on {request.method} {_route_label(request)}", flush=True)
     err = {"type": "invalid_request_error", "code": "too_long", "message": exc.said, "param": None, "detail": None}
     return JSONResponse({"error": err, "detail": err["message"]}, status_code=413, headers={"UHP-Version": UHP_VERSION})
 
@@ -14039,7 +14060,7 @@ async def _principal(request: Request) -> dict:
                 if ver["org"] != hdr["org"] or ver["member"] != hdr["member"]:
                     _identity_obs.bump("mismatch")
                     print(f"[identity] header/jwt mismatch hdr_org={hdr['org']} jwt_org={ver['org']} "
-                          f"hdr_member={hdr['member']} jwt_member={ver['member']} path={request.url.path}",
+                          f"hdr_member={hdr['member']} jwt_member={ver['member']} route={_route_label(request)}",
                           flush=True)
                 if HR_IDENTITY_MODE == "enforce":
                     if not ver["org"]:
@@ -19790,10 +19811,9 @@ class MediaFetchTransient(media_plane.MediaEmpty):
 
 
 def _media_fetch_why(e: BaseException) -> str:
-    """A fetch failure's reason for the log: its type and its words, with any address taken out
-    (a file address carries a signature, which is a credential like any other)."""
-    words = re.sub(r"\S*://\S+", "<address>", str(e))[:200]
-    return f"{type(e).__name__}: {words}" if words else type(e).__name__
+    """A fetch failure's reason for the log: its shape (_error_shape), never its words, which can quote the file's
+    address, and a file address carries a signature, which is a credential like any other."""
+    return _error_shape(e)
 
 
 async def _media_fetch_once(url: str) -> bytes:

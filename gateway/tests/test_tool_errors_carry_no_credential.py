@@ -1,7 +1,7 @@
 """Words an agent or a person reads from a failed tool, media job, connection test or schema go through _error_words
-with the connection's own secrets in reach; a log line names a workspace file by its length and extension. Each test
-plants a key and a URL-query token (and, where the call has one, the connection's own address or the text it was
-entering) where the failing call can put them, and reads everything that comes out."""
+with the connection's own secrets in reach; a log line names a workspace file by its length and extension and a route
+by its template. Each test plants a key and a URL-query token (and, where the call has one, the connection's own
+address or the text it was entering) where the failing call can put them, and reads everything that comes out."""
 import asyncio
 import json
 import sys
@@ -12,6 +12,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402
@@ -353,3 +354,31 @@ def test_a_moved_apps_copy_not_carried_is_logged_without_either_name(monkeypatch
     out = capsys.readouterr().out
     assert "capture not carried sid=s1" in out and "ext=.xlsx" in out
     _clean(out, "acme-payroll", "acme-old")
+
+
+# ── the sweep: log lines with an error's or a request's words ───────────────────────────────
+
+def test_a_media_fetch_retry_is_logged_by_its_errors_shape():
+    why = gw._media_fetch_why(RuntimeError(f"pool closed for {SIGNED_URL} with {KEY}"))
+    assert why.startswith("type=RuntimeError len=")
+    _clean(why)
+
+
+def test_a_record_too_long_is_logged_by_its_route_and_not_the_path_it_came_on(capsys):
+    route = type("Route", (), {"path": "/v1/sessions/{sid}/files/{path:path}"})()
+    request = Request({"type": "http", "method": "PUT", "path": f"/v1/sessions/s1/files/{PERSON_FILE}",
+                       "query_string": f"token={QTOKEN}".encode(), "headers": [], "route": route})
+    asyncio.run(gw._store_too_long(request, backing.StoreTooLong("too long")))
+    out = capsys.readouterr().out
+    assert "too_long on PUT /v1/sessions/{sid}/files/{path:path}" in out
+    _clean(out, "acme-payroll")
+
+
+@pytest.mark.parametrize("name, logged", [
+    ("claude-sonnet-4-5", "'claude-sonnet-4-5'"),
+    ("openai/gpt-5.1", "'openai/gpt-5.1'"),
+    (f"sk-proj-{'Ab3' * 16}", "(a model name of 56 characters)"),
+    (f"use {KEY} please", f"(a model name of {len(KEY) + 11} characters)"),
+])
+def test_a_model_a_request_named_is_logged_as_an_id_or_by_its_length(name, logged):
+    assert gw._model_label(name) == logged
