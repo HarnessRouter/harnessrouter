@@ -37,6 +37,19 @@ That is its own rule and is left as it is. Its third workflow, from a novel, is 
 needs an embedding model and a reranker on keys of their own, which no connection of an
 instance serves. The system prompt says so.
 
+### Asking before it spends
+
+When the setup lets its agent ask (**Settings › Environment & limits › Ask before going on**, on by
+default), ViMax settles what is open before it spends anything on pictures, video, voices or music. For a new
+piece it asks one set of questions on the conversation's question card, and only about what the message
+leaves open: what the piece is for and who will watch it, its length, the aspect ratio, the visual style, and
+whether it needs a voice-over and music. Each question has two to four options with a line under each, and the
+person can answer in their own words or skip. ViMax asks once per piece, and again on a revision only when the
+change is unclear and costly. It does not ask which model to use: the media server picks the models when it
+renders.
+
+With the switch off, ViMax works on its own. It asks nothing, makes the choices itself, and says what it chose.
+
 ## Connections
 
 - **Model calls** go through the runner's model relay, like every other base. ViMax holds no
