@@ -130,6 +130,8 @@ speaks in, in both views:
 - A model that does not speak has no `voices`. A client MUST NOT read an absent list as "no
   voices to choose from, so any will do".
 
+An entry may also carry the model's `price` ([§3.3](#33-price)).
+
 `fallback` is deprecated, and is removed no earlier than the second version after this one. It names
 the model a server would run in place of one it cannot serve, which
 [Tasks §1.3](tasks.md#13-model-selection-and-substitution) makes the harness's `default`, so it only
@@ -184,7 +186,7 @@ that serves this route returns this shape (`BaseCatalog` in the [schema](schema.
 - `models` is the same computed view as [`GET /v1/models`](#3-models) for the base's `backend`;
   `available` is the promise of [§3.1](#31-available-is-a-promise). `reasoning` lists the levels a
   model takes, lowest first, and is empty when none is known. `voices`, on a model that speaks, is the
-  list of [§3](#3-models).
+  list of [§3](#3-models). `price` is the one of [§3.3](#33-price).
 - `tools[].name` is the value `disabled_tools` takes ([§4.3](#43-disabled-tools)). `enforcement` is
   `hard` when a disabled tool is withheld from the agent, `instruction` when the agent is only told
   not to use it.
@@ -202,6 +204,42 @@ that serves this route returns this shape (`BaseCatalog` in the [schema](schema.
 
 The casing is the harness object's (`camelCase`), one of this version's known compromises
 ([VERSIONING](../../VERSIONING.md)). As everywhere, a client ignores fields it does not know.
+
+### 3.3 Price
+
+A server MAY say what a model's tokens cost, so a client can estimate a task before it runs. The
+model's entry in `GET /v1/models`, `GET /v1/harnesses/{harness_id}/models` and `GET /v1/bases` then
+carries a `price`:
+
+```json
+{ "id": "gpt-6.3-astra", "available": true, "default": false,
+  "price": { "currency": "USD", "input": 8.0, "output": 40.0, "cache_read": 0.4, "cache_write": 10.0,
+             "connection": "my-openrouter", "source": "https://openrouter.ai/api/v1/models",
+             "read_at": 1797552000 } }
+```
+
+- `input`, `output`, `cache_read` and `cache_write` are per **million** tokens, in `currency`. They
+  are exact as published: a server that reads a price per token MUST convert it without rounding,
+  in decimal arithmetic rather than binary floating point.
+- They are the vendor's **base** prices. A vendor may charge more above a certain input length, by
+  region, by service tier or for audio, so a client presents its figure as an estimate.
+- `null` means unknown, and `0` is a published price of zero. A server MUST NOT report `0` for a
+  price it does not know, nor a rate its vendor says is not what every request pays. `price` is
+  `null` when nothing is known, and one rate is `null` when the vendor publishes the others. A server that does not report prices leaves `price` out.
+- The same model can cost a different amount on each connection. `price` is for one, named in
+  `connection`: the one a task on this model by the same caller runs on first. A fallback connection
+  may cost something else. When no connection of the caller serves the model, `price` is `null`.
+- A server MUST resolve the connection for the caller, as it does for the caller's tasks, and MUST
+  NOT name one that belongs to another workspace.
+- `source` is the address of the price list the rates came from, and `read_at` when the server last
+  read it successfully, in Unix seconds. A server reads a vendor's list at the vendor's published
+  address only. A connection that points anywhere else has prices the server does not know, so its
+  `price` is `null`.
+- Reading a price list MUST NOT delay or fail these routes. A server keeps the last list it read,
+  with its `read_at`, and answers `null` when it has never read one.
+
+The reference server reads the lists of OpenRouter and Vercel AI Gateway, and answers `null` for a
+model on any other connection.
 
 ## 4. Tools and skills
 
