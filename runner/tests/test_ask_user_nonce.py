@@ -425,3 +425,30 @@ def test_codex_own_request_user_input_gets_no_answers_on_a_turn_that_does_not_as
 ])
 def test_codex_questions_map_onto_the_tools_own_rules(params, want):
     assert rs._codex_user_input_question(params) == want
+
+
+def test_a_turn_stopped_at_its_question_never_shows_the_stop_as_the_answer(tmp_path):
+    """The runner stops the CLI once the question is in, and a base whose stream has no terminal event (opencode,
+    kilo, goose) then reports its own exit: "opencode exited -9 without reporting an error". That is the stop's
+    account, not the agent's words, and it reached the person ahead of the question (0.46.0-rc.14, 2026-12-20)."""
+    use = {"type": "text", "sessionID": "ses_1", "part": {"id": "prt_0", "type": "text", "text": "One thing first."}}
+    line = {"type": "tool_use", "sessionID": "ses_1", "part": {
+        "id": "prt_1", "tool": "harnessrouter_ask_user",
+        "state": {"status": "completed", "input": FORM_IN, "output": ANSWER,
+                  "time": {"start": 1_760_000_000_000, "end": 1_760_000_001_000}}}}
+    script = "\n".join(["import json,sys,time", f"print({json.dumps(json.dumps(use))}, flush=True)",
+                        f"print({json.dumps(json.dumps(line))}, flush=True)", "time.sleep(30)"]) + "\n"
+    rec = _run(tmp_path, script, normalize=rs._opencode_to_claude, backend="opencode")
+    assert rec["status"] == "incomplete" and rec["reason"] == "input_required" and rec["input_request"] == ASKED
+    final = [e for e in rec["events"] if e.get("type") == "result"][-1]
+    assert "exited" not in str(final.get("result")) and "exited" not in rec["result"]
+    assert final["is_error"] is False and not rec.get("error")
+
+
+def test_a_silent_turn_stopped_at_its_question_has_no_answer_text(tmp_path):
+    script = "\n".join(["import json,sys,time", "print(json.dumps({'type':'tool_use','sessionID':'ses_1','part':"
+                        f"{{'id':'prt_1','tool':'harnessrouter_ask_user','state':{{'status':'completed','input':{FORM_IN!r},"
+                        f"'output':{ANSWER!r},'time':{{'start':1,'end':2}}}}}}}}), flush=True)", "time.sleep(30)"]) + "\n"
+    rec = _run(tmp_path, script, normalize=rs._opencode_to_claude, backend="opencode")
+    assert rec["status"] == "incomplete" and rec["input_request"] == ASKED
+    assert rec["result"] == "" and [e for e in rec["events"] if e.get("type") == "result"][-1]["result"] == ""

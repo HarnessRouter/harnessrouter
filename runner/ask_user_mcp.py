@@ -23,7 +23,7 @@ also written to `--record`, a file the runner reads where the stream cannot show
 Stdlib only, with no MCP SDK: this runs as the session's own uid inside the sandbox, where the
 runner's environment is not the agent's, and the protocol needed here is three methods.
 
-    python3 ask_user_mcp.py [--turn NONCE] [--record PATH]    # speaks MCP over stdin/stdout
+    python3 ask_user_mcp.py [--turn NONCE] [--record PATH] [--name NAME]    # speaks MCP over stdin/stdout
 """
 from __future__ import annotations
 
@@ -92,6 +92,13 @@ INPUT_SCHEMA = {
 # it to their own instructions (realtime_driver, vimax_driver), so it is said once and worded once.
 AUTONOMOUS_LINE = ("Work on your own: do not stop to ask the person anything. When something is unclear, make the "
                    "reasonable choice, go on, and say in your answer what you chose.")
+# What an asking turn's agent is told, beside the tool's own description: a base that lists MCP tools only behind a
+# search (codex's tool_search) or a model that never reads the description asked in plain text and ended its turn as
+# done, so the person's answer had nowhere to go (0.46.0-rc.14, 2026-12-20: codex with gpt-5.5). {tool} is the name the
+# base's model sees.
+ASKING_LINE = ("When you need the person's answer or choice before you can go on, ask with the {tool} tool: it puts "
+               "the question in front of them and ends your turn until they answer. Never ask such a question in "
+               "plain text. Do not ask about anything you can find out or reasonably choose yourself.")
 _MAX_PROMPT = 4000
 _MAX_TITLE = 200
 _MAX_HEADER = 40
@@ -333,18 +340,20 @@ def _tool_result(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
-def _args(argv: list[str]) -> tuple[str, str]:
-    """(--turn, --record) from the command line; "" for one not given."""
-    out = {"--turn": "", "--record": ""}
+def _args(argv: list[str]) -> tuple[str, str, str]:
+    """(--turn, --record, --name) from the command line; "" for one not given."""
+    out = {"--turn": "", "--record": "", "--name": ""}
     it = iter(argv)
     for a in it:
         if a in out:
             out[a] = next(it, "")
-    return out["--turn"], out["--record"]
+    return out["--turn"], out["--record"], out["--name"]
 
 
-def serve(stdin=None, turn: str = "", record: str = "") -> None:
-    """One MCP server over newline-delimited JSON-RPC: initialize, tools/list, tools/call."""
+def serve(stdin=None, turn: str = "", record: str = "", name: str = "") -> None:
+    """One MCP server over newline-delimited JSON-RPC: initialize, tools/list, tools/call. The tool is `ask_user`,
+    or `name` for a base that removes a tool of that name (Gemini CLI, server.py _ASK_TOOL_SERVED_AS)."""
+    name = name or TOOL_NAME
     for line in (stdin or sys.stdin):
         line = line.strip()
         if not line:
@@ -362,15 +371,15 @@ def serve(stdin=None, turn: str = "", record: str = "") -> None:
                 "serverInfo": {"name": "harnessrouter", "version": "1"}}})
         elif method == "tools/list":
             _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": [
-                {"name": TOOL_NAME, "description": DESCRIPTION, "inputSchema": INPUT_SCHEMA}]}})
+                {"name": name, "description": DESCRIPTION, "inputSchema": INPUT_SCHEMA}]}})
         elif method == "tools/call":
             params = msg.get("params") or {}
-            if params.get("name") != TOOL_NAME:
+            if params.get("name") != name:
                 _send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}})
                 continue
             req, why = validate_request(params.get("arguments"))
             if req is None:
-                _send({"jsonrpc": "2.0", "id": mid, "result": _tool_result(f"{TOOL_NAME}: {why}", True)})
+                _send({"jsonrpc": "2.0", "id": mid, "result": _tool_result(f"{name}: {why}", True)})
                 continue
             # No prose for the model to interpret: the turn ends here, by the runner's hand. Started
             # without a nonce (by hand, or by an older runner) it says only that.
@@ -383,5 +392,5 @@ def serve(stdin=None, turn: str = "", record: str = "") -> None:
 
 
 if __name__ == "__main__":
-    _turn, _rec = _args(sys.argv[1:])
-    serve(turn=_turn, record=_rec)
+    _turn, _rec, _name = _args(sys.argv[1:])
+    serve(turn=_turn, record=_rec, name=_name)
