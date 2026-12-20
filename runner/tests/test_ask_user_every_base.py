@@ -144,6 +144,11 @@ def test_the_withheld_tool_reaches_the_cli_as_its_own_switch(start):
     assert '"question": "deny"' in text
     _, text, _ = start("opensquilla", autonomous=True)
     assert "request_user_input" in text, "opensquilla's has no switch: it is asked off in its instructions"
+    for kw in ({"input_requests": True}, {"autonomous": True}):
+        _, text, _ = start("hermes", **kw)
+        assert re.search(r"disabled_toolsets:\n(\s*- \S+\n)*\s*- clarify\n", text), "hermes switches toolsets"
+    _, text, _ = start("hermes")
+    assert not re.search(r"- clarify\n", text), "a turn that neither asks nor is autonomous keeps hermes' own"
 
 
 def test_every_own_question_tool_is_a_name_its_base_knows():
@@ -151,6 +156,8 @@ def test_every_own_question_tool_is_a_name_its_base_knows():
     assert set(server._OWN_QUESTION_TOOLS["kimi"]) <= set(server._KIMI_TOOLS)
     assert set(server._OWN_QUESTION_TOOLS["grok"]) <= set(server._GROK_TOOL_POLICY_IDS)
     assert set(server._OWN_QUESTION_TOOLS["opensquilla"]) <= set(server.OPENSQUILLA_TOOLS)
+    # hermes 0.19.0's toolsets.py: "clarify": {"tools": ["clarify"]}
+    assert server._hermes_toolsets_off(list(server._OWN_QUESTION_TOOLS["hermes"])) == ["clarify"]
     assert "opensquilla" in server._TOOLS_OFF_BY_REQUEST
     assert set(server._OWN_QUESTION_TOOLS) <= set(server.BACKENDS)
 
@@ -183,8 +190,9 @@ def test_a_turn_that_does_not_ask_is_not_told_to(start, backend):
     assert "ends your turn until they answer" not in texts
 
 
-def test_codex_is_told_its_own_listed_tool_first():
-    assert "request_user_input" in server._asking_line("codex") and "ask_user" in server._asking_line("codex")
+def test_codex_is_told_to_ask_with_ask_user_and_that_its_own_tool_does_not_work_here():
+    line = server._asking_line("codex")
+    assert "ask with the ask_user tool" in line and line.endswith("Your own request_user_input tool does not work here.")
     assert "request_user_input" not in server._asking_line("claude") and "`" not in server._asking_line("claude")
 
 

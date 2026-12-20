@@ -9634,7 +9634,9 @@ _HERMES_OWN_MEMORY_TOOLSETS = ("memory", "session_search")
 _HERMES_TOOLSETS_OFF = (("file", ("read_file", "write_file", "patch", "search_files")),
                         ("terminal", ("terminal",)),
                         ("web", ("web_search", "web_extract")),
-                        ("search", ("web_search",)))
+                        ("search", ("web_search",)),
+                        # hermes' own question tool, withheld while ask_user is served (_OWN_QUESTION_TOOLS)
+                        ("clarify", ("clarify",)))
 
 
 def _hermes_toolsets_off(tools_disabled: list[str] | None) -> list[str]:
@@ -18507,7 +18509,10 @@ _ASK_RESULT_UNSTREAMED = frozenset({"fx"})
 #   * claude and kimi: AskUserQuestion (the deny list; disallowedTools). grok: ask_user_question
 #     (--disallowed-tools). opencode, kilo and mimo: the `question` permission, denied. cline: ask_question
 #     (disabledTools, which takes the team tools with it: _cline_disabled_tools). opensquilla: request_user_input,
-#     which has no switch and is asked off in the agent doc (_TOOLS_OFF_BY_REQUEST).
+#     which has no switch and is asked off in the agent doc (_TOOLS_OFF_BY_REQUEST). hermes: clarify, its toolset
+#     off (agent.disabled_toolsets, _HERMES_TOOLSETS_OFF). Left on, hermes asked with it on a turn that asks: with
+#     nobody at its prompt it answered "the user did not provide a response" and hermes chose the colour itself
+#     (0.46.0-rc.16, 2 of 3 turns).
 # Withheld on every turn already: zcode's AskUserQuestion (_ZCODE_NEVER), zeroclaw's ask_user (_ZEROCLAW_NEVER),
 # cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD), roder's request_user_input
 # (roder_backend.WITHHELD), and jiuwenswarm's ask_user on a turn without an MCP server (its allowlist).
@@ -18524,14 +18529,16 @@ _ASK_RESULT_UNSTREAMED = frozenset({"fx"})
 # call to dcode's own fails the turn with the outcome the driver names ("ACP limitation"), as on every turn today.
 _OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "kimi": ("AskUserQuestion",), "grok": ("ask_user_question",),
                        "opencode": ("question",), "kilo": ("question",), "mimo": ("question",),
-                       "cline": ("ask_question",), "opensquilla": ("request_user_input",)}
+                       "cline": ("ask_question",), "opensquilla": ("request_user_input",), "hermes": ("clarify",)}
 # What an autonomous turn's agent is told (contract §4: the harness's owner switched asking off), added to its
 # instructions through the door each base already reads them by (the agent doc, _start_turn).
 _AUTONOMOUS_LINE = ask_user_mcp.AUTONOMOUS_LINE
-# The question tool as an asking turn's agent doc names it (ask_user_mcp.ASKING_LINE): `ask_user` on every base, and on
-# codex its own request_user_input first, which it lists directly and the runner maps (_codex_user_input_question),
-# where its MCP tools sit behind tool_search.
-_ASK_TOOL_AS_NAMED = {"codex": "request_user_input (or ask_user)"}
+# What an asking turn's agent doc adds after the asking line, by base. codex lists its own request_user_input, which
+# Default mode refuses ("unavailable in this mode"); named first, it was the tool codex reached for, and the turn ended
+# on that refusal with no question (0.46.0-rc.16: 2 of 3 turns, and every turn that asked called
+# harnessrouter.ask_user). So codex is told ask_user, and that its own does not work here. The runner still maps
+# request_user_input where codex sends it (_codex_user_input_question).
+_ASK_LINE_AFTER = {"codex": " Your own request_user_input tool does not work here."}
 # The question tool under another name on a base that removes a tool called `ask_user`. Gemini CLI 0.58.0 in headless
 # mode excludes its own interactive ask_user tool by name (loadCliConfig: extraExcludes.push(ASK_USER_TOOL_NAME)), and
 # its registry matches an MCP tool's unqualified name against the excludes too (ToolRegistry.isActiveTool), so the
@@ -18542,7 +18549,7 @@ _ASK_TOOL_SERVED_AS = {"gemini": "ask_person"}
 
 def _asking_line(backend: str) -> str:
     return ask_user_mcp.ASKING_LINE.format(
-        tool=_ASK_TOOL_AS_NAMED.get(backend) or _ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME))
+        tool=_ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME)) + _ASK_LINE_AFTER.get(backend, "")
 # The most of a recorded question the runner reads: a form of eight long questions is far below it.
 _ASK_RECORD_MAX = 1 << 20
 
