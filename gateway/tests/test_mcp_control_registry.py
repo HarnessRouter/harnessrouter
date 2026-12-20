@@ -9,7 +9,7 @@ import pytest
 from fastapi import Request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from mcp_control import InvalidToolResult, MCPRegistry, text_result  # noqa: E402
+from mcp_control import InvalidToolResult, MCPRegistry, text_result
 
 
 def tool(name):

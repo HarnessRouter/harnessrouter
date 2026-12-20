@@ -59,11 +59,18 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       'content-security-policy': relayContentSecurityPolicy(null, 'application/json') } });
   }
   const target = `${GATEWAY.replace(/\/$/, '')}/${segs.join('/')}${req.nextUrl.search}`;
+  const isControlPlaneMcp = segs.join('/') === 'v1/mcp';
   const headers: Record<string, string> = {};
   const ct = req.headers.get('content-type');
   if (ct) headers['content-type'] = ct;
   const auth = req.headers.get('authorization');
   if (auth) headers['authorization'] = auth;
+  if (isControlPlaneMcp) {
+    for (const name of ['accept', 'origin']) {
+      const value = req.headers.get(name);
+      if (value) headers[name] = value;
+    }
+  }
   // A kit app (served at /kits/<id> on this origin) sends no workspace of its own: the active workspace
   // comes from the cookie the console keeps beside its session (lib/workspace.tsx writeWorkspaceCookie),
   // as the console's own calls carry it in a header. Without it a kit app listed every workspace's
@@ -168,7 +175,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     // uhp-version is part of the protocol's contract ("on every response", UHP V-01): the
     // gateway stamps it and this allow-list was silently eating it.
     for (const h of ['content-disposition', 'content-length', 'content-range', 'accept-ranges',
-      'etag', 'cache-control', 'last-modified', 'vary', 'uhp-version']) {
+      'etag', 'cache-control', 'last-modified', 'vary', 'uhp-version',
+      ...(isControlPlaneMcp ? ['mcp-session-id'] : [])]) {
       const v = res.headers.get(h);
       if (v) out[h] = v;
     }

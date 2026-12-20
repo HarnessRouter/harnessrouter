@@ -44,6 +44,7 @@ _CORE_PREFIXES = ("tools/", "resources/", "prompts/", "logging/", "completion/",
 class _Tool:
     definition: dict
     handler: ToolHandler
+    inputs: Draft202012Validator
     output: Draft202012Validator | None
 
 
@@ -62,6 +63,17 @@ def _name(value: str) -> str:
     if not isinstance(value, str) or not value.strip() or value.strip() != value:
         raise ValueError(f"invalid MCP name: {value!r}")
     return value
+
+
+def _validator(schema: dict, field: str, name: str) -> Draft202012Validator:
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        raise ValueError(f"expected an object {field} for {name}")
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ValueError(f"invalid {field} for {name}") from exc
+    # Allow local references, but never fetch a schema over the network.
+    return Draft202012Validator(schema, registry=Registry())
 
 
 class MCPRegistry:
@@ -84,27 +96,28 @@ class MCPRegistry:
                 raise ValueError(f"invalid tool name: {name!r}")
             if name in self._tools or name in pending:
                 raise ValueError(f"duplicate tool: {name}")
-            schema = tool.get("inputSchema")
-            if not isinstance(schema, dict) or schema.get("type") != "object":
-                raise ValueError(f"expected an object inputSchema for {name}")
             if not isinstance(tool.get("description"), str) or not tool["description"].strip():
                 raise ValueError(f"expected a description for {name}")
             if not isinstance(tool.get("annotations"), dict):
                 raise ValueError(f"expected annotations for {name}")
             definition = deepcopy(tool)
+            inputs = _validator(definition.get("inputSchema"), "inputSchema", name)
             output = None
             if "outputSchema" in definition:
-                schema = definition["outputSchema"]
-                if not isinstance(schema, dict) or schema.get("type") != "object":
-                    raise ValueError(f"expected an object outputSchema for {name}")
-                try:
-                    Draft202012Validator.check_schema(schema)
-                except SchemaError as exc:
-                    raise ValueError(f"invalid outputSchema for {name}") from exc
-                # Allow local references, but never fetch a schema over the network.
-                output = Draft202012Validator(schema, registry=Registry())
-            pending[name] = _Tool(definition, handler, output)
+                output = _validator(definition["outputSchema"], "outputSchema", name)
+            pending[name] = _Tool(definition, handler, inputs, output)
         self._tools.update(pending)
+
+    async def call_tool(self, request: Request, name: str, arguments: dict) -> CallToolResult:
+        """The dispatcher checks the call envelope and tool name before invoking this method."""
+        tool = self._tools[name]
+        error = next(tool.inputs.iter_errors(arguments), None)
+        if error is not None:
+            # A validation message can quote the caller's input, including credentials.
+            return text_result(f"Invalid tool arguments: check {error.validator} in inputSchema", True)
+        result = await tool.handler(request, name, arguments)
+        self.validate_tool_result(name, result)
+        return result
 
     def validate_tool_result(self, name: str, result: CallToolResult) -> None:
         """Check the handler's result before the dispatcher sends it to the client."""
