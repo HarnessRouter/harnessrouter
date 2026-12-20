@@ -422,6 +422,20 @@ mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what
 microphone is let go with it. A socket that drops mid-call goes back to the same call with its resume
 token, three times, before the call is said to be lost.
 
+**A question during a call.** When the setup lets its agent ask (**Settings › Environment & limits › Ask before
+going on**, on by default), the voice can put a question on the caller's screen while it asks it aloud. It arrives on
+the call's socket as `realtime.input_request {item}`, the same item a task's question uses: a choice, a yes or no, a
+number, a short answer, or a set of them. The console shows it on the task's own question card, right above the call
+bar, and the call's controls stay usable. A tap sends `realtime.input_response {input_request_id, answer}`, or
+`{input_request_id, answers}` for a set, with Skip sent as `null`. The caller may also just say the answer.
+- `realtime.input_response.done` means the answer was taken. The card shows it answered, then closes.
+- `realtime.input_response.refused` means it did not fit, and the card says why.
+- `realtime.input_request.closed` means the voice asked something else in its place, and the card goes.
+- The card also goes when the call ends.
+
+With the switch off, the voice gets no way to put a question on the screen. A call never asks for a password or a
+key.
+
 What the browser needs:
 
 - **The microphone.** The console's pages send `Permissions-Policy: microphone=(self)`; the relays, a
