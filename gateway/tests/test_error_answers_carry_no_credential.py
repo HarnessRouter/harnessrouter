@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402
 import sql_plane  # noqa: E402
 
-KEY = "hf_kp7vq2planted91c4e3b0"      # a vendor prefix the shape list leaves alone: only an exact match removes it
+KEY = "hf_kp7vq2planted91c4e3b0"      # shorter than any key shape the scrubber knows: only an exact match removes it
 QTOKEN = "qt-planted-0d8e5b7a2f6c"
 QUERY_URL = f"https://hooks.example.com/in?token={QTOKEN}"
 

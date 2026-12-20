@@ -1688,10 +1688,18 @@ def remember_secret(value: str) -> None:
 _SECRET_SHAPES = (
     # A token with a recognisable prefix and a separator: sk-…, sk_live_…, ghp_…, xoxb-….
     # The 8-character tail is what keeps "api-version", "key-value" and "secret-manager" intact.
-    (re.compile(r"(?i)\b(?:sk|pk|rk|ak|api|apikey|key|token|tok|secret|ghp|gho|ghs|xox[abprs])"
+    (re.compile(r"(?i)\b(?:sk|pk|rk|ak|api|apikey|key|token|tok|secret|gh[pousr]|xox[abeprs])"
                 r"[-_][A-Za-z0-9][A-Za-z0-9\-_.]{7,}"), _REDACTED),
     (re.compile(r"(?i)\bAIza[0-9A-Za-z\-_]{20,}"), _REDACTED),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), _REDACTED),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _REDACTED),
+    # Vendor keys whose prefix the rule above does not know, each at its published length or longer, so a word that
+    # merely starts the same way ("hf_hub", "npm_config", "xai-sdk") is left alone: Hugging Face, Replicate, Groq,
+    # xAI, Perplexity, NVIDIA, a GitHub fine-grained token, GitLab, a Slack app or legacy token, SendGrid, npm.
+    (re.compile(r"\b(?:hf_[A-Za-z0-9]{34,}|r8_[0-9A-Za-z_-]{37,}|gsk_[A-Za-z0-9]{52,}|xai-[0-9A-Za-z_]{80,}"
+                r"|pplx-[A-Za-z0-9]{48,}|nvapi-[A-Za-z0-9_-]{64,}|github_pat_\w{82,}"
+                r"|glpat-[0-9A-Za-z_-]{20,}(?:\.[0-9a-z]{2}[0-9a-z]{7})?|xoxo-\d+-\d+-\d+-[0-9A-Fa-f]+"
+                r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})"), _REDACTED),
+    (re.compile(r"(?i)\b(?:xapp-\d-[A-Z0-9]+-\d+-[A-Z0-9]+|npm_[A-Z0-9]{36})"), _REDACTED),
     # A bearer the provider quoted back at us, in a sentence or in a curl line.
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/=]{12,}"), r"\1" + _REDACTED),
     # Credentials in a URL: the userinfo, and the query parameters that carry a signature.
@@ -1712,12 +1720,12 @@ def scrub(text: str) -> str:
 
     WHAT THIS GUARANTEES, AND WHERE IT STOPS. The exact half is a guarantee: a credential THIS
     DEPLOYMENT sends is removed from anywhere in a provider document, error field or not. The
-    shape half is a net, not a guarantee — `hf_`, `xai-`, `gsk_`, `r8_`, `nvapi-`, a bare hex
-    string and a JWT are not in the list, so a THIRD PARTY's token quoted in a field nobody treats
-    as an error (a progress string, a transcript) can survive. The list is deliberately not grown
-    to cover every vendor's prefix: a provider's task id is made of the same characters, and this
-    same function cleans the task id we poll with — a redaction that eats one is a render nobody
-    can ever collect. Widening it means proving that first. See the test that pins both halves.
+    shape half is a net, not a guarantee: a bare hex string, a JWT and a vendor prefix not in the
+    list are not caught, so a THIRD PARTY's token of that kind quoted in a field nobody treats as
+    an error (a progress string, a transcript) can survive. A shape is added only with its vendor's
+    prefix and its published length, because a provider's task id is made of the same characters,
+    and this same function cleans the task id we poll with: a redaction that eats one is a render
+    nobody can ever collect. The tests pin both halves, and the task-id forms the list leaves alone.
     """
     out = str(text or "")
     for secret in _SECRETS:

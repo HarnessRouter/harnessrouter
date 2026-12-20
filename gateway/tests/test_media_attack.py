@@ -1124,16 +1124,17 @@ def test_v39d_the_scrub_removes_our_keys_and_names_the_shape_it_cannot(client, k
 
     Our own credentials are exact-matched and are removed from anywhere in a provider document.
     A THIRD PARTY's token, in a field that is not an error, survives unless its shape happens to
-    be in the pattern list — and the list is deliberately not grown to catch every vendor prefix,
-    because the same characters are what a provider's task ids are made of and a redacted task id
-    is a render nobody can poll. This test holds both halves: the guarantee, and its edge.
+    be in the pattern list, and the list holds a vendor's shape only with its prefix and its
+    published length, because the same characters are what a provider's task ids are made of and a
+    redacted task id is a render nobody can poll. A bare hex string is outside it. This test holds
+    both halves: the guarantee, and its edge.
     """
     hid = _launch(client, kit)
     sid = _session(hid)
     hostile.video_bytes = _mp4()
     jid = _ok(_call(client, _cred(hid, sid), "generate_video",
                     {"prompt": "r", "seconds": 6}))["job_id"]
-    foreign = "hf_QeRtYuIoPaSdFgHjKlZxCvBnM1234567890"
+    foreign = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
     hostile.poll_answer = httpx.Response(200, json={"code": "success", "data": {
         "status": "IN_PROGRESS",
         "progress": f"30% for {PROVIDER_KEY} (worker {foreign})"}})
@@ -1142,7 +1143,7 @@ def test_v39d_the_scrub_removes_our_keys_and_names_the_shape_it_cannot(client, k
     assert PROVIDER_KEY not in tool and PROVIDER_KEY not in json.dumps(_vertex(jid)), (
         f"OUR OWN key survived a non-error field: {tool[:300]}")
     assert media_plane.scrub(foreign) == foreign, (
-        "the pattern list grew to cover third-party prefixes — check it cannot eat a task id, "
+        "the pattern list grew to cover a bare hex string; check it cannot eat a task id, "
         "then update the note in media_plane.scrub that says it does not")
 
 
