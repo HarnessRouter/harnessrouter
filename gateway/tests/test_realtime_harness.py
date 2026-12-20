@@ -117,7 +117,12 @@ class Relay(World):
 
 @pytest.fixture
 def r(monkeypatch):
-    return Relay(monkeypatch)
+    relay = Relay(monkeypatch)
+
+    async def pause(s):                     # the pace between a call's credentials passes on the test's clock
+        relay.now[0] += s
+    monkeypatch.setattr(rp, "pause", pause)
+    return relay
 
 
 def _refused(fn) -> HTTPException:
@@ -222,11 +227,44 @@ def test_the_harness_is_given_a_provider_credential_per_connection_and_only_so_m
     sess = r.az.body()["session"]
     assert sess["instructions"] == "" and "tools" not in sess       # the harness sets both on its connection
     assert sess["audio"]["output"]["voice"] == "cedar" and r.az.calls[0].headers["api-key"] == AZURE_KEY
-    for _ in range(rp.MAX_UPSTREAM_MINTS - 1):
+    first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
+    for _ in range(first_minute - 1):
         r.upstream(sid)
     e = _refused(lambda: r.upstream(sid))
-    assert e.status_code == 429 and len(r.az.calls) == rp.MAX_UPSTREAM_MINTS
-    assert r.records[sid]["rt_upstream"] == str(rp.MAX_UPSTREAM_MINTS)
+    assert e.status_code == 429 and len(r.az.calls) == first_minute
+    assert r.records[sid]["rt_upstream"] == str(first_minute)
+
+
+def test_the_bound_grows_with_every_minute_the_call_has_started(r):
+    """A GPT-Live call opens a new voice each time the caller cuts in while the old one talks (Realtime Harness
+    0.4.2): no fixed count covers a long call, and a refused credential ends it."""
+    sid = r.create(max_minutes=5)["session_id"]
+    first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
+    for _ in range(first_minute):
+        r.upstream(sid)
+    assert _refused(lambda: r.upstream(sid)).status_code == 429
+    r.now[0] = T0 + 61                                     # the second minute has started
+    for _ in range(rp.UPSTREAM_PER_MINUTE):
+        r.upstream(sid)
+    assert _refused(lambda: r.upstream(sid)).status_code == 429
+    assert r.records[sid]["rt_upstream"] == str(first_minute + rp.UPSTREAM_PER_MINUTE)
+
+
+def test_a_credential_asked_for_too_soon_waits_its_turn_and_is_never_refused_for_it(r, monkeypatch):
+    waited = []
+
+    async def pause(s):
+        waited.append(round(s, 2))
+        r.now[0] += s
+    monkeypatch.setattr(rp, "pause", pause)
+    sid = r.create()["session_id"]
+    r.upstream(sid)
+    r.now[0] += 0.5
+    assert r.upstream(sid)["client_secret"] == SECRET       # given, after the rest of the pace
+    assert waited == [rp.UPSTREAM_PACE_S - 0.5]
+    r.now[0] += rp.UPSTREAM_PACE_S + 1
+    r.upstream(sid)
+    assert waited == [rp.UPSTREAM_PACE_S - 0.5]              # one that comes after the pace does not wait
 
 
 def test_no_credential_for_a_call_that_is_over_past_its_time_unknown_or_not_relayed(r, monkeypatch):
@@ -264,13 +302,13 @@ def test_requests_that_arrive_together_are_not_given_more_than_a_call_can_need(r
     given = [o for o in answers if isinstance(o, dict)]
     refused = [o for o in answers if isinstance(o, HTTPException)]
     assert len(given) + len(refused) == len(answers)
-    for _ in range(rp.MAX_UPSTREAM_MINTS):
+    for _ in range(rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE):
         try:
             given.append(r.upstream(sid))
         except HTTPException as e:
             refused.append(e)
-    # the count holds: at most four were ever given, and the record counts exactly those given
-    assert 1 <= len(given) <= rp.MAX_UPSTREAM_MINTS and len(r.az.calls) == len(given)
+    # the count holds: at most a first minute's were ever given, and the record counts exactly those given
+    assert 1 <= len(given) <= rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE and len(r.az.calls) == len(given)
     assert r.records[sid]["rt_upstream"] == str(len(given))
     assert {e.status_code for e in refused} <= {409, 429}
     assert f"realtime-upstream::{sid}" not in r.locks        # and the claim was let go

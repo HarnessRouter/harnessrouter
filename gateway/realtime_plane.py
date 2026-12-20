@@ -198,9 +198,15 @@ CONTEXT_MAX = 12000
 # (turn_id): a harness's turns are named resp_..., so none is named this.
 NOTICE_TURN = "notice"
 NOTICE_MAX = 2000
-# How many provider credentials one relayed call may be given: its first connection, and the harness's
-# replacements when the provider drops (it makes at most two), with one to spare.
-MAX_UPSTREAM_MINTS = 4
+# How many provider credentials one relayed call may be given, and how often. A connection asks for one: the first, the
+# harness's replacements when the provider drops (it makes at most two), and on GPT-Live a new voice each time the caller
+# cuts in while the old one still talks (Realtime Harness 0.4.2), which no fixed count covers. So the bound grows with
+# the call: UPSTREAM_BASE, and UPSTREAM_PER_MINUTE more for every minute it has started, and one comes at most every
+# UPSTREAM_PACE_S, a request sooner waiting for its turn rather than being refused (a refused one ends the call).
+UPSTREAM_BASE = 2
+UPSTREAM_PER_MINUTE = 4
+UPSTREAM_PACE_S = 2.0
+pause = asyncio.sleep                                # tests replace it
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
@@ -230,6 +236,16 @@ GEMINI_LIVE_URL = (f"wss://{GEMINI_HOST}/ws/google.ai.generativelanguage.v1beta.
                    "BidiGenerateContentConstrained")
 
 clock = time.time                                     # tests move it
+
+
+def _upstream_allowed(v: dict) -> int:
+    """How many provider credentials the call `v` may have been given by now (UPSTREAM_BASE and UPSTREAM_PER_MINUTE for
+    each minute it has started), from its own record: when it started is its deadline less its length."""
+    length = _f(v.get("rt_max_minutes"))
+    if not length:
+        return UPSTREAM_BASE + UPSTREAM_PER_MINUTE
+    started = _f(v.get("rt_deadline")) - length * 60
+    return UPSTREAM_BASE + UPSTREAM_PER_MINUTE * (int(max(clock() - started, 0) // 60) + 1)
 sleep = asyncio.sleep                                 # tests: a follower's wait before it reads the harness again
 transport: httpx.AsyncBaseTransport | None = None     # tests: the provider's API
 
@@ -1870,9 +1886,12 @@ class Service:
                     or str(v.get("status")) != LIVE or clock() >= _f(v.get("rt_deadline"))):
                 raise _err(403, "call_ended", ENDED_DETAIL)
             asked = int(_f(v.get("rt_upstream")))
-            if asked >= MAX_UPSTREAM_MINTS:
+            if asked >= _upstream_allowed(v):
                 raise _err(429, "rate_limited", "This call has been given every provider credential a call can need.")
-            if not await self.ports.put(sid, {"rt_upstream": str(asked + 1)}):
+            last = _f(v.get("rt_upstream_at"))
+            if last and clock() - last < UPSTREAM_PACE_S:
+                await pause(UPSTREAM_PACE_S - (clock() - last))
+            if not await self.ports.put(sid, {"rt_upstream": str(asked + 1), "rt_upstream_at": str(clock())}):
                 raise _err(503, "server_error", "The call could not be recorded just now. Try again.")
         finally:
             try:
