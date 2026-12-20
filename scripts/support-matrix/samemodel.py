@@ -59,6 +59,11 @@ _TABLE_IDS: dict[str, set[str]] | None = None
 # is DeepSeek's own name for v4.1-flash alone.
 _SERVED_NAMES: dict[str, frozenset[str]] = {"deepseek-v4.1-flash": frozenset({"deepseek-flash"})}
 
+# The repo id a model's open weights are published as, which a provider may answer with: the whole id, exact (the
+# gateway's _SERVED_REPO_IDS, the same table). Vercel serves meta/muse-glimmer-1.5 through DeepInfra, which answers
+# meta-models/Muse-Glimmer-1.5-30B; never a rule over a size suffix, which would hide a swap to another size.
+_SERVED_REPO_IDS: dict[str, frozenset[str]] = {"muse-glimmer-1.5": frozenset({"meta-models/muse-glimmer-1.5-30b"})}
+
 
 def same_model(asked: str, served: str) -> bool:
     global _TABLE_IDS
@@ -74,6 +79,8 @@ def same_model(asked: str, served: str) -> bool:
         _TABLE_IDS = _table_ids()
     sv = (served or "").strip().lower()
     if sv.split("/")[-1] in _SERVED_NAMES.get((asked or "").strip().lower(), frozenset()):
+        return True
+    if sv in _SERVED_REPO_IDS.get((asked or "").strip().lower().split("/")[-1], frozenset()):
         return True
     if sv in _TABLE_IDS.get((asked or "").strip().lower(), set()) or sv.split("/")[-1] in {x.split("/")[-1] for x in _TABLE_IDS.get((asked or "").strip().lower(), set())}:
         return True
