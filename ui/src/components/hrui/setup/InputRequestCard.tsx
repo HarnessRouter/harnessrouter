@@ -11,7 +11,9 @@
 //
 // It knows nothing of where the question came from or where the answer goes: it takes the item and hands back
 // `{answer}` or `{answers}` (with the summary), so a task's conversation sends it as an input_response and a call can
-// send the same as its realtime.input_response.
+// send the same as its realtime.input_response (call/CallBar.tsx). A call also hands it back what became of the
+// answer: `refused` (it did not fit: the words go under the question the refusal names, as an out-of-range number's
+// do, and the question stands), and `answered` (taken: the card says so, with the summary, and offers nothing more).
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { InputAnswer, InputOption, InputQuestion, InputReply, InputRequest } from '@/lib/conversation';
 import './input-request.css';
@@ -139,11 +141,22 @@ const PREV = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke=
 const NEXT = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>;
 const ARROW = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
 
-export function InputRequestCard({ request, disabled, onAnswer }: {
+/** The form question a refusal's `param` names ("answers.q2", "input[0].answers.q2"), or '' when it names none. */
+export function refusedQuestion(r: InputRequest, param: string): string {
+  if (!isForm(r) || !param) return '';
+  const ids = new Set(questionsOf(r).map((q) => q.id));
+  return param.split(/[^A-Za-z0-9_-]+/).find((p) => ids.has(p)) || '';
+}
+
+export function InputRequestCard({ request, disabled, onAnswer, refused, answered }: {
   request: InputRequest;
   disabled?: boolean;
   /** `reply` goes to the server in the input_response; `shown` is what the thread shows as the person's message. */
   onAnswer: (reply: InputReply, shown: string) => void;
+  /** the answer did not fit: the words to show, and the field the refusal named; the question still stands */
+  refused?: { message: string; param?: string } | null;
+  /** the answer was taken: the card says so, with the answer in words (shownOf; '' to say only that) */
+  answered?: string;
 }) {
   const uid = useId();
   const qs = questionsOf(request);
@@ -151,6 +164,8 @@ export function InputRequestCard({ request, disabled, onAnswer }: {
   const [at, setAt] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [skipped, setSkipped] = useState<Record<string, boolean>>({});
+  // the refusal the person has since changed their answer after: its words are put away
+  const [settled, setSettled] = useState<object | null>(null);
   const body = useRef<HTMLDivElement | null>(null);
   // where focus goes once the next render has drawn it: the new question's first control, or the own-words box
   const focusTo = useRef<'' | 'question' | 'other'>('');
@@ -163,6 +178,31 @@ export function InputRequestCard({ request, disabled, onAnswer }: {
     const el = want === 'other' ? find('[data-ir-own]') : find('[data-ir-row][tabindex="0"]') || find('[data-ir-field]') || find('[data-ir-row]');
     el?.focus();
   });
+  // a refusal that names one of a form's questions brings that question back, to answer again
+  const refusedId = refused ? refusedQuestion(request, refused.param || '') : '';
+  useEffect(() => {
+    if (!refusedId) return;
+    const k = qs.findIndex((x) => x.id === refusedId);
+    if (k >= 0) { focusTo.current = 'question'; setAt(k); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refused]);
+
+  if (answered !== undefined) {
+    // taken: what was asked, and the answer in words; nothing more to press
+    const title = request.title && request.title !== request.prompt ? request.title : '';
+    return (
+      <div className="input-request">
+        <p className="ir-chip ok" role="status"><i aria-hidden="true" />Answered</p>
+        <div className="ir-card">
+          <div className="ir-body">
+            {title ? <p className="ir-title">{title}</p> : null}
+            <p className="ir-q">{request.prompt}</p>
+            {answered ? <p className="ir-said">{answered}</p> : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (requestExpired(request)) {
     return <div className="input-request" role="status"><div className="ir-card"><p className="ir-note">This question has expired. Write a message to go on.</p></div></div>;
@@ -176,11 +216,15 @@ export function InputRequestCard({ request, disabled, onAnswer }: {
   const last = i === n - 1;
   const ready = valueOf(q, d) !== undefined;
   const ids = { title: `${uid}t`, prompt: `${uid}p`, desc: `${uid}d`, range: `${uid}r` };
+  // the refusal's words, under the question it names (any question, when it names none), until the answer is changed
+  const refusedHere = refused && refused !== settled && (!refusedId || refusedId === q.id)
+    ? refused.message.trim() || 'That answer didn’t fit. Try another.' : '';
 
-  /** Change this question's draft; an edit takes back a skip. */
+  /** Change this question's draft; an edit takes back a skip, and puts a refusal's words away. */
   const edit = (patch: Partial<Draft>) => {
     setDrafts((all) => ({ ...all, [q.id]: { ...(all[q.id] || EMPTY), ...patch } }));
     if (skipped[q.id]) setSkipped((s) => ({ ...s, [q.id]: false }));
+    if (refusedHere && refused) setSettled(refused);
   };
   const go = (k: number) => { focusTo.current = 'question'; setAt(Math.max(0, Math.min(n - 1, k))); };
   const submit = (ds: Record<string, Draft>, sk: Record<string, boolean>) => {
@@ -317,17 +361,19 @@ export function InputRequestCard({ request, disabled, onAnswer }: {
       edit({ text: String(+next.toFixed(places)) });
     };
     const shown = numberOf(q, d.text);
+    // a refusal's words take the range's line, as a number out of range does
+    const wrong = bad || !!refusedHere;
     answer = (
       <div className="ir-field">
         <input data-ir-field className="ir-in" type="text" inputMode={whole && !(fin(q.min) && q.min < 0) ? 'numeric' : 'decimal'} role="spinbutton"
-          aria-labelledby={ids.prompt} aria-describedby={range || bad ? ids.range : undefined} aria-invalid={bad || undefined}
+          aria-labelledby={ids.prompt} aria-describedby={range || wrong ? ids.range : undefined} aria-invalid={wrong || undefined}
           aria-valuemin={fin(q.min) ? q.min : undefined} aria-valuemax={fin(q.max) ? q.max : undefined} aria-valuenow={shown}
           value={d.text} placeholder={q.placeholder} autoComplete="off" disabled={disabled}
           onChange={(e) => edit({ text: e.target.value })}
           onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(e.key === 'ArrowUp' ? 1 : -1); } }} />
-        {range || bad ? (
-          <p className={`ir-hint${bad ? ' bad' : ''}`} id={ids.range}>
-            {bad ? (fin(q.min) && fin(q.max) ? `Enter a number from ${q.min} to ${q.max}.` : fin(q.min) ? `Enter a number, ${q.min} or more.` : fin(q.max) ? `Enter a number, up to ${q.max}.` : 'Enter a number.') : range}
+        {range || wrong ? (
+          <p className={`ir-hint${wrong ? ' bad' : ''}`} id={ids.range} role={!bad && refusedHere ? 'alert' : undefined}>
+            {bad ? (fin(q.min) && fin(q.max) ? `Enter a number from ${q.min} to ${q.max}.` : fin(q.min) ? `Enter a number, ${q.min} or more.` : fin(q.max) ? `Enter a number, up to ${q.max}.` : 'Enter a number.') : refusedHere || range}
           </p>
         ) : null}
       </div>
@@ -365,6 +411,7 @@ export function InputRequestCard({ request, disabled, onAnswer }: {
           <p className="ir-q" id={ids.prompt}>{q.prompt}</p>
           {q.description ? <p className="ir-desc" id={ids.desc}>{q.description}</p> : null}
           {answer}
+          {refusedHere && kind !== 'number' ? <p className="ir-hint bad ir-refused" role="alert">{refusedHere}</p> : null}
         </div>
         <div className="ir-foot">
           {form || (kind === 'choice' && q.multiple) ? (

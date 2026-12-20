@@ -9,8 +9,8 @@ jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'applica
 
 import { BRANCH_REFUSED } from '@/lib/conversation';
 import type { CallAudio } from './callAudio';
-import type { CallAction, ServerEvent } from './callState';
-import { LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
+import { callReducer, initialCall, type CallAction, type ServerEvent } from './callState';
+import { ANSWERED_MS, LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -448,6 +448,105 @@ test('a call placed after the task was left is ended at once', async () => {
   await started;
   expect(w.ended).toEqual(['sess_late']);
   expect(FakeSocket.all).toHaveLength(0);
+});
+
+// ── a question on the caller's screen (UEP #944) ──
+
+const ITEM = { id: 'inreq_1', kind: 'choice', prompt: 'Which day?', options: [{ id: 'mon', label: 'Monday' }, { id: 'tue', label: 'Tuesday' }] };
+const FORM_ITEM = { id: 'inreq_f', kind: 'form', prompt: 'Two things', questions: [
+  { id: 'q1', kind: 'confirm', prompt: 'Start now?' }, { id: 'q2', kind: 'free_text', prompt: 'Which day?' }] };
+async function liveCall() {
+  const w = world();
+  await w.call.start();
+  const ws = FakeSocket.all[0];
+  ws.open();
+  ws.text({ type: 'realtime.session.resume_token', token: 'r1' });
+  ws.text({ type: 'realtime.session.live' });
+  const sent = () => ws.sent.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d));
+  return { ...w, ws, sent, state: () => w.actions.reduce(callReducer, callReducer(initialCall(), { type: 'local.start' })) };
+}
+
+test('each of the call’s four question events reaches the bar, and the question stands, is refused, is answered and is closed', async () => {
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  expect(w.types().at(-1)).toBe('realtime.input_request');
+  expect(w.state().ask).toMatchObject({ request: { id: 'inreq_1', prompt: 'Which day?' }, state: 'open' });
+  w.ws.text({ type: 'realtime.input_response.refused', input_request_id: 'inreq_1', code: 'input_response_invalid', param: 'answer', message: 'Pick one of the days.' });
+  expect(w.types().at(-1)).toBe('realtime.input_response.refused');
+  expect(w.state().ask?.refused).toEqual({ message: 'Pick one of the days.', param: 'answer' });
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' });
+  expect(w.types().at(-1)).toBe('realtime.input_response.done');
+  expect(w.state().ask?.state).toBe('answered');
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_2' } });
+  w.ws.text({ type: 'realtime.input_request.closed', input_request_id: 'inreq_2', reason: 'replaced' });
+  expect(w.types().at(-1)).toBe('realtime.input_request.closed');
+  expect(w.state().ask).toBeNull();
+  // none of it is a turn of the conversation's, and the call is still on
+  expect(w.turns).toEqual([]);
+  expect(w.ended).toEqual([]);
+});
+
+test('the caller’s answer goes out on the call as realtime.input_response: a single answer, a form’s answers, and Skip as null', async () => {
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  expect(w.call.answer('inreq_1', { answer: 'tue' }, 'Tuesday')).toBe(true);
+  w.ws.text({ type: 'realtime.input_request', item: FORM_ITEM });
+  expect(w.call.answer('inreq_f', { answers: { q1: 'yes', q2: null } }, 'Start now?: Yes\nWhich day?: Skipped')).toBe(true);
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_3' } });
+  expect(w.call.answer('inreq_3', { answer: null }, 'Skipped')).toBe(true);
+  expect(w.sent()).toEqual([
+    { type: 'realtime.input_response', input_request_id: 'inreq_1', answer: 'tue' },
+    { type: 'realtime.input_response', input_request_id: 'inreq_f', answers: { q1: 'yes', q2: null } },
+    { type: 'realtime.input_response', input_request_id: 'inreq_3', answer: null },
+  ]);
+  // each tap is on its way, in words for the card
+  expect(w.actions.filter((a) => a.type === 'local.asked')).toEqual([
+    { type: 'local.asked', id: 'inreq_1', shown: 'Tuesday' },
+    { type: 'local.asked', id: 'inreq_f', shown: 'Start now?: Yes\nWhich day?: Skipped' },
+    { type: 'local.asked', id: 'inreq_3', shown: 'Skipped' },
+  ]);
+  expect(w.state().ask?.state).toBe('sending');
+});
+
+test('an answer is sent only on a live connection: not while it is being brought back, nor once the call is over', async () => {
+  jest.useFakeTimers();
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  w.ws.drop(1006);
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);
+  jest.advanceTimersByTime(1000);
+  const back = FakeSocket.all.at(-1)!;
+  back.open();
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);     // its new resume token not in yet
+  expect(back.sent).toEqual([]);
+  back.text({ type: 'realtime.session.resume_token', token: 'r2' });
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(true);
+  w.call.hangUp();
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);
+  expect(w.call.answer('', { answer: 'mon' }, 'Monday')).toBe(false);
+});
+
+test('an answered question closes a moment after the call took it; the call’s end takes it at once, and no close follows', async () => {
+  jest.useFakeTimers();
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  w.call.answer('inreq_1', { answer: 'tue' }, 'Tuesday');
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' });
+  expect(w.state().ask).toMatchObject({ state: 'answered', shown: 'Tuesday' });
+  jest.advanceTimersByTime(ANSWERED_MS - 1);
+  expect(w.state().ask).not.toBeNull();
+  jest.advanceTimersByTime(1);
+  expect(w.actions.at(-1)).toEqual({ type: 'local.ask_closed', id: 'inreq_1' });
+  expect(w.state().ask).toBeNull();
+
+  // a question still standing when the call ends goes with it
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_2' } });
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_2', answers: {}, told: '' });
+  w.ws.text({ type: 'realtime.session.ended', reason: 'hangup' });
+  expect(w.state().ask).toBeNull();
+  const n = w.actions.length;
+  jest.advanceTimersByTime(ANSWERED_MS);
+  expect(w.actions).toHaveLength(n);
 });
 
 // ── the service ──
