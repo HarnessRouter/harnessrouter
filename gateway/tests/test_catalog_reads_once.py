@@ -105,17 +105,20 @@ def test_catalog_routes_match_uncached_per_base_views(monkeypatch, scenario):
     data = {} if scenario == "empty" else _seed(org, include_org_chain=(scenario == "rich_org_chain"))
     _mount(monkeypatch, org, _CountingSecrets(data))
 
+    async def view(b):
+        return await gw._with_prices(org, b, await gw._harness_models_view({}, b, await gw._servable_models(org, b)))
+
     async def uncached():
         bases = {
             bid: [{"id": m["id"], "available": m["available"], "default": m["default"],
-                   "reasoning": list(gw.reasoning.levels_for(m["id"])),
+                   "reasoning": list(gw.reasoning.levels_for(m["id"])), "price": m["price"],
                    **({"voices": m["voices"]} if m.get("voices") else {})}
-                  for m in (await gw._harness_models_view({}, b["backend"], await gw._servable_models(org, b["backend"])))["models"]]
+                  for m in (await view(b["backend"]))["models"]]
             for bid, b in gw._BASE_CATALOG.items()
         }
         models = {
             b: {"default": c["default"],
-                "models": (await gw._harness_models_view({}, b, await gw._servable_models(org, b)))["models"]}
+                "models": (await view(b))["models"]}
             for b, c in gw._MODEL_CATALOG.items()
         }
         setup = {}
