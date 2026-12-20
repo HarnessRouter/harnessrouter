@@ -84,6 +84,12 @@ except ImportError:  # pragma: no cover
     resource = None
 
 # ── errors ────────────────────────────────────────────────────────────────────────
+def _error_shape(e: BaseException) -> str:
+    """What a log line says of an error: its type and the length of its words, never the words, which can echo a
+    request, an address or a key (app.py's _error_shape, without its status and code)."""
+    return f"type={type(e).__name__} len={len(str(e))}"
+
+
 class MediaError(Exception):
     """A failure with a sentence the agent can act on."""
 
@@ -276,7 +282,7 @@ def catalog() -> dict:
     try:
         doc = json.loads(pathlib.Path(_CATALOG_PATH).read_text())
     except Exception as e:  # noqa: BLE001
-        print(f"[media] catalog at {_CATALOG_PATH} is unreadable ({e}) — no capability is "
+        print(f"[media] catalog at {_CATALOG_PATH} is unreadable ({_error_shape(e)}); no capability is "
               f"available until it is fixed", flush=True)
         return {"providers": {}, "capabilities": {}}
     caps = doc.get("capabilities") or {}

@@ -201,7 +201,7 @@ async def _refresh_pricing_table() -> None:
             else:
                 why = "the response carried no table"
     except Exception as e:  # noqa: BLE001 — a refresh must never take a turn down with it
-        why = f"{type(e).__name__}: {str(e)[:120]}"
+        why = _error_shape(e)
     if why and not _pricing_warned:
         _pricing_warned = True
         print(f"[pricing] WARNING: could not load the price table ({why}). Every credit figure "
@@ -4049,7 +4049,7 @@ async def _start_secrets_at_rest() -> None:
     try:
         n = await reencrypt()
     except Exception as e:  # noqa: BLE001 — the store still reads both forms; not a reason not to start
-        print(f"[secrets] could not re-encrypt stored records ({e}); they are read as before", flush=True)
+        print(f"[secrets] could not re-encrypt stored records ({_error_shape(e)}); they are read as before", flush=True)
         return
     if n:
         print(f"[secrets] {n} record(s) stored before this install had a key are now encrypted", flush=True)
@@ -4067,7 +4067,7 @@ async def _start_media_policy() -> None:
     try:
         await _media_policy_load()
     except Exception as e:  # noqa: BLE001 — a missing preference is not a reason not to start
-        print(f"[media] could not read the routing preference ({e}); using the catalog order",
+        print(f"[media] could not read the routing preference ({_error_shape(e)}); using the catalog order",
               flush=True)
 
 
@@ -6710,14 +6710,14 @@ async def readyz(response: Response) -> dict:
         await asyncio.wait_for(BACKING.blob.probe(), timeout=5)
         checks["blob"] = True
     except Exception as e:  # noqa: BLE001
-        checks["blob"] = f"down: {str(e)[:80]}"; ok = False
+        checks["blob"] = f"down: {_error_shape(e)}"; ok = False
     # Durable control store (idempotency/lease/cancel authority).
     if control_store.enabled():
         try:
             checks["control_store"] = await asyncio.wait_for(control_store.healthcheck(), timeout=8)
             ok = ok and bool(checks["control_store"])
         except Exception as e:  # noqa: BLE001
-            checks["control_store"] = f"down: {type(e).__name__}: {str(e)[:200]}"; ok = False
+            checks["control_store"] = f"down: {_error_shape(e)}"; ok = False
     else:
         checks["control_store"] = "disabled"
     checks["redis"] = {"configured": bool(REDIS_URL), **_redis_ok}   # reported, not gating
@@ -8452,7 +8452,7 @@ async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
         return rec                               # signing in is checked where the connection is used
 
     def note(model: str, verdict: str, status: int) -> None:
-        print(f"[key-test] connection={name!r} provider={provider} model={model} status={status} "
+        print(f"[key-test] connection={name!r} provider={_provider_label(provider)} model={model} status={status} "
               f"verdict={verdict or 'unread'}", flush=True)
 
     if media_plane.provider_meta(provider).get("key_check"):
@@ -15103,7 +15103,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                                    "billing_org": funding_org, "heartbeat": str(time.time()),
                                    "turn_at": str(time.time()), "end_reason": ""})
     except Exception as e:  # noqa: BLE001 — this write is load-bearing for cross-replica cancel: log it
-        print(f"[cancel] accept-time running_response_id write failed sid={sid} resp={resp_id}: {str(e)[:120]}",
+        print(f"[cancel] accept-time running_response_id write failed sid={sid} resp={resp_id}: {_error_shape(e)}",
               flush=True)
     # From reserve through the point we ENTER execution, guard the idempotency reservation: if
     # anything raises before the turn starts running (so no response record will ever be
@@ -16662,7 +16662,7 @@ async def _put_tombstone(sid: str, path: str,
             print(f"[workspace] tombstone rejected sid={sid} path={path}", flush=True)
             return False
     except Exception as e:  # noqa: BLE001
-        print(f"[workspace] tombstone failed sid={sid} path={path}: {e}", flush=True)
+        print(f"[workspace] tombstone failed sid={sid} path={path}: {_error_shape(e)}", flush=True)
         return False
     caps, tombs = state or ({}, {})
     keys = [f"containers/{sid}/{backing.app_capture_id(path)}{x}" for x in ("", ".meta")]
@@ -17314,7 +17314,7 @@ async def _carry_captures(sid: str, src: str, dst: str, state=None) -> None:
             if got:
                 await backing.put_app_capture(BACKING.blob, RESP_BLOB_KB, sid, dst + name[len(src):], got[0])
         except Exception as e:  # noqa: BLE001 — the move is done; the source's tombstone must still land
-            print(f"[workspace] capture not carried sid={sid} {name} -> {dst}: {e}", flush=True)
+            print(f"[workspace] capture not carried sid={sid} {name} -> {dst}: {_error_shape(e)}", flush=True)
 
 
 @app.get("/v1/containers/{container_id}/files/{file_id}/content")
@@ -20058,7 +20058,7 @@ async def _media_job_advance(job: dict, budget: _MediaBudget) -> dict:
             # returns by; if anything in here raised instead, nobody did — and every caller of
             # this function (the sweeper, check_jobs, the browser's jobs route) swallows the
             # exception. Whatever raised, the backoff still applies and JOB_MAX_S still ends it.
-            print(f"[media] poll of {fresh.get('id')} raised {type(e).__name__}: {e}", flush=True)
+            print(f"[media] poll of {fresh.get('id')} raised {_error_shape(e)}", flush=True)
             return await _media_job_stalled(fresh)
 
 
@@ -24006,7 +24006,7 @@ async def _browser_close(sid: str, reason: str) -> None:
     try:
         rec = await browser_plane.registry.get(sid)
     except Exception as e:  # noqa: BLE001
-        print(f"[browser] {sid}: record not read at {reason}: {type(e).__name__}: {e}", flush=True)
+        print(f"[browser] {sid}: record not read at {reason}: {_error_shape(e)}", flush=True)
         return
     if rec is None or not await browser_plane.registry.delete(sid):
         # Stopped by another process (or never opened): that one writes the row; ours is only an

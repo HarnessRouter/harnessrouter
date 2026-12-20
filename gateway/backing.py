@@ -47,6 +47,12 @@ from typing import Protocol
 import httpx
 
 
+def _error_shape(e: BaseException) -> str:
+    """What a log line says of an error: its type and the length of its words, never the words, which can echo a
+    request, an address or a key (app.py's _error_shape, without its status and code)."""
+    return f"type={type(e).__name__} len={len(str(e))}"
+
+
 # ── interfaces ────────────────────────────────────────────────────────────────────
 class GraphStore(Protocol):
     async def get(self, vid: str, label: str | None = None) -> dict | None: ...
@@ -989,7 +995,7 @@ class RunnerWorkspaceFiles:
         except Exception as e:   # noqa: BLE001
             if not live:
                 return WS_FAILED
-            why = f"{type(e).__name__}: {e}"
+            why = _error_shape(e)
         # The live change stands, but a restore from this checkpoint would undo it. Say so.
         print(f"[workspace] checkpoint {op} not applied sid={sid} path={member}: {why}", flush=True)
         return WS_OK
@@ -1026,7 +1032,7 @@ async def put_app_capture(blob, kb: str, sid: str, member: str, data: bytes) -> 
             await blob.put(kb, f"containers/{sid}/{cfile}.meta", meta)
             return True
     except Exception as e:   # noqa: BLE001
-        print(f"[workspace] durable capture failed sid={sid} path={member}: {e}", flush=True)
+        print(f"[workspace] durable capture failed sid={sid} path={member}: {_error_shape(e)}", flush=True)
         return False
     # A live write that was not captured is the old silent-loss shape. Say so rather than
     # letting it look like a clean save.
@@ -1063,7 +1069,7 @@ class CheckpointWorkspaceFiles:
             try:
                 await self.on_rewrite(sid, hashlib.sha256(tar).hexdigest())
             except Exception as e:   # noqa: BLE001
-                print(f"[workspace] checkpoint sha not recorded sid={sid}: {e}; not rewritten", flush=True)
+                print(f"[workspace] checkpoint sha not recorded sid={sid}: {_error_shape(e)}; not rewritten", flush=True)
                 return False
         return bool(await self.blob.put(self.kb, key, tar))
 
