@@ -5650,6 +5650,39 @@ def _error_shape(err=None, *, text=None, status=None) -> str:
             + (f" code={code}" if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", code) else ""))
 
 
+_TURN_INTERNAL_ERROR = "The turn stopped on an internal error. Try again."
+
+
+def _turn_stop_words(e: BaseException) -> str:
+    """What a turn that stopped on an exception tells its caller. An HTTPException's detail is the sentence this service
+    wrote for the caller, said through _error_words. Any other exception is this service's own fault and is said as
+    that (_TURN_INTERNAL_ERROR, as the synchronous path says it), never by its text, which can name an internal address
+    or echo what the turn sent; the log line beside it has its shape and the response id."""
+    if isinstance(e, HTTPException):
+        return _error_words(_uhp_message(e))
+    return _TURN_INTERNAL_ERROR
+
+
+def _dsn_secrets(dsn) -> list[str]:
+    """The credential values in a database connection string, for _error_words: the password in its userinfo, and the
+    value of every parameter named like a credential, in its query or written key=value (password=, sslpassword=), each
+    as written and decoded."""
+    dsn, out = str(dsn or ""), []
+    try:
+        u = urllib.parse.urlsplit(dsn)
+        out += [u.password or "", urllib.parse.unquote(u.password or "")]
+        out += [v for k, v in urllib.parse.parse_qsl(u.query)
+                if _CREDENTIAL_FIELD.search(k) or re.search(r"(?i)pass|pwd|secret|token", k)]
+    except ValueError:
+        pass
+    # key=value, its value bare or single-quoted (libpq's form, where a quoted value may hold spaces and \' or \\),
+    # a quoted one both as written and unescaped, since a driver may echo either
+    for quoted, bare in re.findall(r"(?i)\b\w*(?:pass|pwd|secret|token)\w*\s*=\s*(?:'((?:[^'\\]|\\.)*)'|([^\s'&]+))",
+                                   dsn):
+        out += [bare, quoted, re.sub(r"\\(.)", r"\1", quoted)]
+    return [v for v in dict.fromkeys(out) if v]
+
+
 # The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
 # provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
 # hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
@@ -15201,7 +15234,8 @@ async def create_response(body: CreateResponseBody, request: Request):
             except Exception as e:  # noqa: BLE001
                 # Emit the terminal failure to the bus too (parity with streaming) so an open
                 # Workbench settles instead of showing the turn stuck 'running'.
-                for ev in tr.fail(_error_words(str(e))):
+                print(f"[responses] a turn stopped resp={resp_id} on {_error_shape(e)}", flush=True)
+                for ev in tr.fail(_turn_stop_words(e)):
                     await bus_emit_bg(ev)
                 try:
                     await persist("failed")
@@ -15251,7 +15285,8 @@ async def create_response(body: CreateResponseBody, request: Request):
                     await _settle_drained(persist, tr, emit, end)   # HR-INF-019 drain (see run_bg)
                     raise
                 except Exception as e:  # noqa: BLE001
-                    for ev in tr.fail(_error_words(str(e))):
+                    print(f"[responses] a turn stopped resp={resp_id} on {_error_shape(e)}", flush=True)
+                    for ev in tr.fail(_turn_stop_words(e)):
                         await emit(ev)
                     try:
                         await persist("failed")
@@ -15311,7 +15346,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         # The exception's text can name internal addresses or echo what the turn sent; the log has its shape, the
         # caller the fact.
         print(f"[responses] a turn stopped on {_error_shape(e)}", flush=True)
-        tr.error = {"type": "server_error", "code": "unhandled_exception", "message": "The turn stopped on an internal error. Try again."}
+        tr.error = {"type": "server_error", "code": "unhandled_exception", "message": _TURN_INTERNAL_ERROR}
         obj = tr._response_obj("failed")
         status = "failed"
     await persist(status)
@@ -18828,8 +18863,10 @@ async def database_mcp(request: Request):
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
     except sql_plane.SqlError as e:
         # The database's own sentence, back to the agent as a tool error so it can fix the query
-        # itself. This is the loop that makes the tool worth having.
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        # itself. This is the loop that makes the tool worth having. Through _error_words with the
+        # record's own credentials: a driver that echoes its connection string says its password,
+        # and sql_plane removes only a URL's userinfo (not a password= parameter, not the password alone).
+        return _jsonrpc_result(rid, _tool_text(_error_words(e, *_dsn_secrets(rec.get("dsn"))), True))
     except HTTPException as e:
         return _jsonrpc_result(rid, _tool_text(_uhp_message(e), True))
     return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
@@ -21959,7 +21996,7 @@ async def media_mcp(request: Request):
         out = await _media_tool_call(name, args, hid, sid, org,
                                      str(entry.get("id") or "mcp.media"))
     except media_plane.MediaError as e:
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        return _jsonrpc_result(rid, _tool_text(_error_words(e), True))
     except HTTPException as e:
         return _jsonrpc_result(rid, _tool_text(_uhp_message(e), True))
     except Exception as e:  # noqa: BLE001 — the promise, made structural: see this route's note
