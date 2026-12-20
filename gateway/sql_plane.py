@@ -342,6 +342,9 @@ def _parse_mysql_dsn(dsn: str) -> dict:
         "user": unquote(u.username or ""), "password": unquote(u.password or ""),
         "db": (u.path or "/").lstrip("/") or None,
         "autocommit": True,
+        # Said, not left to the driver's default: the client never offers to send a local file (the reply a server
+        # asks for one with is refused as well, _refuse_local_files).
+        "local_infile": False,
     }
 
 
