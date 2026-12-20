@@ -1842,6 +1842,20 @@ def test_a_command_whose_task_could_not_be_restored_does_not_run(w, monkeypatch)
     assert w.checkpoints == []                       # nothing ran, so nothing overwrites the task's last checkpoint
 
 
+def test_a_restore_that_failed_is_logged_by_its_code_and_not_its_words(w, monkeypatch, capsys):
+    key, qtoken = "hf_kp7vq2planted91c4e3b0", "qt-planted-0d8e5b7a2f6c"
+
+    async def failed(sid, rec, force=False):
+        rec.update(hydrated=False, hydrate_failed_with_checkpoint=True, hydrate_code="HTTP 500",
+                   hydrate_error=f"HTTP 500 untar of https://blobs.example.com/ws.tgz?token={qtoken} failed ({key})")
+    monkeypatch.setattr(gw, "_hydrate", failed)
+    w.create()
+    assert _run(_shell_cred(w), "touch x")["content"][0]["text"] == gw.call_shell.RESTORE_FAILED
+    out = capsys.readouterr().out
+    assert key not in out and qtoken not in out, out
+    assert "the workspace was not restored (HTTP 500)" in out
+
+
 def test_a_calls_commands_are_paced_and_refused_arguments_run_nothing(w, monkeypatch):
     real = gw.call_shell.Pace
     monkeypatch.setattr(gw.call_shell, "Pace", lambda: real(per_minute=2))

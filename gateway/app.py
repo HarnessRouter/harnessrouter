@@ -1489,7 +1489,7 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
     if provider not in _BROKERABLE_PROVIDERS or not sid or not _sandbox_broker_origin():
         log_reason = ("provider not brokerable" if provider not in _BROKERABLE_PROVIDERS
                       else "no session id" if not sid else "HARNESS_PUBLIC_BASE_URL unset")
-        print(f"[broker] refusing to build sandbox auth for provider={provider!r}: {log_reason}",
+        print(f"[broker] refusing to build sandbox auth for provider={_provider_label(provider)}: {log_reason}",
               flush=True)
         return None
     out["api_key"] = _mint_turn_cred(sid, str(conn.get("name") or ""), effort)
@@ -3057,6 +3057,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
                 rec["hydrated"] = False
                 rec["hydrate"] = None
                 rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+                rec["hydrate_code"] = type(e).__name__
                 why_log = _error_shape(e)
             else:
                 rec["hydrated"] = r.status_code < 400
@@ -3064,6 +3065,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
                 if rec["hydrated"]:
                     break
                 rec["hydrate_error"] = f"HTTP {r.status_code} {_error_words(r.text or '')}"
+                rec["hydrate_code"] = f"HTTP {int(r.status_code)}"
                 why_log = _error_shape(text=r.text or "", status=r.status_code)
                 refused = r.status_code == 429
             print(f"[hydrate] restore failed sid={sid} attempt={attempt + 1} {why_log}", flush=True)
@@ -3085,6 +3087,7 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             rec["hydrate_failed_with_checkpoint"] = True
     except Exception as e:  # noqa: BLE001
         rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+        rec["hydrate_code"] = type(e).__name__
         print(f"[hydrate] restore raised sid={sid} {_error_shape(e)}", flush=True)
         if str(v.get("ws_sha") or ""):
             rec["hydrate_failed_with_checkpoint"] = True
@@ -4360,7 +4363,10 @@ async def _resolve_mcp_auth(org: str, auth: str, *, use: str, ws, any_ws: bool =
         key = auth[len("vault:"):]
         tenant = _org_tenant(org)
         if not tenant or not key.startswith(_MCP_SECRET_PREFIX) or key.startswith(_HOSTED_SECRET_PREFIX):
-            print(f"[mcp] refusing to resolve {key[:40]!r} for {org}: not an MCP secret of this org", flush=True)
+            # The text after "vault:" is whatever was written in an auth or environment field, so the line names it by
+            # its length and fingerprint (_mcp_sha8), as the refusal below does, never by its characters.
+            print(f"[mcp] refusing to resolve a reference ({len(key)} characters, {_mcp_sha8(key)}) for {org}: "
+                  f"not an MCP secret of this org", flush=True)
             return ""
         bound = await _mcp_binding_get(tenant, key)
         why = ("not bound" if bound is None else "not stored for this use" if (not use or use not in bound["uses"])
@@ -4946,13 +4952,19 @@ _CONN_HEADERS_CUSTOMER_PREFIX = ("cf-aig-", "cf-access-client-")
 _CONN_HEADERS_REFUSED_PROVIDERS = frozenset({"bedrock", "vertex", "qoder", "elevenlabs"})
 
 
+def _conn_header_reserved(name: str) -> bool:
+    """Whether `name` is a header name the gateway sets itself, by name or by prefix, in any case."""
+    low = name.lower()
+    return bool(_HEADER_NAME_RE.match(name)) and (
+        low in _CONN_HEADERS_RESERVED or (low.startswith(_CONN_HEADERS_RESERVED_PREFIX)
+                                          and not low.startswith(_CONN_HEADERS_CUSTOMER_PREFIX)))
+
+
 def _conn_header_problem(name: str, value, carried_ok: bool) -> str:
     """Why one header cannot be sent, "" when it can."""
     if not _HEADER_NAME_RE.match(name):
         return f"{name!r} is not a header name"
-    low = name.lower()
-    if low in _CONN_HEADERS_RESERVED or (low.startswith(_CONN_HEADERS_RESERVED_PREFIX)
-                                         and not low.startswith(_CONN_HEADERS_CUSTOMER_PREFIX)):
+    if _conn_header_reserved(name):
         return f"the {name} header is set by the gateway, not by a connection"
     if not isinstance(value, str):
         return f"the {name} header's value is text"
@@ -5001,10 +5013,14 @@ def _conn_headers(conn: dict | None) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
     out: dict[str, str] = {}
-    for k, v in raw.items():
+    for i, (k, v) in enumerate(raw.items(), 1):
         name = str(k).strip()
         if _conn_header_problem(name, v, carried_ok=False) or name.lower() in {n.lower() for n in out}:
-            print(f"[broker] connection {str((conn or {}).get('name') or '')!r}: header {name!r} not sent "
+            # A name the gateway reserves is said as written. Any other is said by its place and length, never its
+            # text: a name that is not a header name is most often a whole header line, value and all, pasted into
+            # the name, and a name refused for its value can be a key typed into the name instead of the value.
+            said = repr(name) if _conn_header_reserved(name) else f"{i} of {len(raw)} ({len(name)} characters)"
+            print(f"[broker] connection {str((conn or {}).get('name') or '')!r}: header {said} not sent "
                   f"(not a header the gateway lets a connection set)", flush=True)
             continue
         out[name] = v.strip()
@@ -5642,6 +5658,16 @@ _PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": 
                     "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
                     "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
                     "bedrock": "AWS Bedrock", "deepseek": "DeepSeek", "harnessrouter": "HarnessRouter"}
+
+
+# Every provider id this gateway knows, for a log line: a connection's provider is a name by contract, but it is typed
+# onto the record that holds the key and nothing stops a key being typed into it, so a line names it only when it is one.
+_KNOWN_PROVIDERS = tuple(sorted({*_PROVIDER_BRANDS, *_BROKERABLE_PROVIDERS, *_PROVIDER_BASE}))
+
+
+def _provider_label(provider) -> str:
+    """`provider` as a log line says it: the known id it equals (_KNOWN_PROVIDERS), else "other"."""
+    return next((known for known in _KNOWN_PROVIDERS if known == provider), "other")
 
 
 def _provider_brand(label: str) -> str:
@@ -15282,8 +15308,9 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await bus_emit(ev)
             obj = tr._response_obj(status)
     except Exception as e:  # noqa: BLE001
-        # The exception's text can name internal addresses. It goes to this log; the caller gets the fact.
-        print(f"[responses] a turn stopped on {type(e).__name__}: {str(e)[:300]}", flush=True)
+        # The exception's text can name internal addresses or echo what the turn sent; the log has its shape, the
+        # caller the fact.
+        print(f"[responses] a turn stopped on {_error_shape(e)}", flush=True)
         tr.error = {"type": "server_error", "code": "unhandled_exception", "message": "The turn stopped on an internal error. Try again."}
         obj = tr._response_obj("failed")
         status = "failed"
@@ -21938,7 +21965,7 @@ async def media_mcp(request: Request):
     except Exception as e:  # noqa: BLE001 — the promise, made structural: see this route's note
         # Named for the operator, not for the agent: what raised is ours to fix and not something
         # a model can act on, and a stack trace is not a sentence.
-        print(f"[media] {name}: {type(e).__name__}: {e}", flush=True)
+        print(f"[media] {name}: {_error_shape(e)}", flush=True)
         return _jsonrpc_result(rid, _tool_text(
             f"{name} did not finish — something went wrong on this side, not in the way you "
             f"called it. Try it once more; if it fails the same way, tell the person rather than "
@@ -31893,7 +31920,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
                 await _hydrate(session_id, restored)
             if restored.get("hydrate_failed_with_checkpoint") or not restored.get("hydrated"):
                 print(f"[realtime] a call's command did not run sid={call}: the workspace was not restored "
-                      f"({_hydrate_reason(restored)})", flush=True)
+                      f"({restored.get('hydrate_code') or 'unknown'})", flush=True)
                 return call_shell.RESTORE_FAILED, True
             st["ready"] = True
         # the setup's literal variables only: a value from a secret reference never reaches a command, which has no
