@@ -596,7 +596,7 @@ async def unlock(name: str) -> None:
 
 
 # ── API-key hot-read cache (HR-INF-010) ────────────────────────────────────────────────
-# The public Bearer auth read (_apikey_resolve) hit the graph on EVERY public
+# The public Bearer auth read (_key_principal) hit the graph on EVERY public
 # request. These make the control store the hot-path read: a SELF-KEYED doc (pk == id == the token
 # hash — the org is unknown pre-auth, so an org partition can't serve it) that is a write-through
 # cache of the graph key record. The graph stays the source of truth (list/durable); dual-writes on
@@ -613,7 +613,7 @@ def _apikey_id(sha: str) -> str:
 _APIKEY_TTL_S = int(os.environ.get("HR_APIKEY_TTL_S", "3600"))
 
 
-async def apikey_get(sha: str) -> dict | None:
+async def key_doc_get(sha: str) -> dict | None:
     """Point-read a key doc by hash. Returns None on miss OR on ANY error (incl. a missing SDK /
     misconfig) — the caller falls back to the graph (the source of truth), so nothing here can
     ever fail-close public auth."""
@@ -628,9 +628,9 @@ async def apikey_get(sha: str) -> dict | None:
         return None
 
 
-async def apikey_put(sha: str, org: str, member: str, workspace: str,
-                     workspace_default: bool, revoked: bool = False,
-                     create_only: bool = False) -> None:
+async def key_doc_put(sha: str, org: str, member: str, workspace: str,
+                      workspace_default: bool, revoked: bool = False,
+                      create_only: bool = False) -> None:
     """Write the key doc, TTL-bounded. mint uses upsert (authoritative fresh key). The lazy
     BACKFILL uses create_only=True: a create_item that 409s (a doc already exists — possibly a
     revoke tombstone written in the race window) leaves it untouched. A plain upsert here would
@@ -650,7 +650,7 @@ async def apikey_put(sha: str, org: str, member: str, workspace: str,
         await _retryable(lambda: cont.upsert_item(item))
 
 
-async def apikey_revoke(sha: str) -> None:
+async def key_doc_revoke(sha: str) -> None:
     """Mark a key revoked (dual-write on revoke). Upserts a revoked marker even for a key never
     backfilled, so the hot read returns None immediately without consulting the graph. The revoked
     marker gets a LONGER TTL than a live doc so it can't expire back to a graph re-read before the

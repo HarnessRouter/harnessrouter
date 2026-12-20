@@ -89,7 +89,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   // all), unconditional stamping would have authenticated ANY bearer as the local org. So: a
   // caller with a valid session cookie (the signed-in console) gets internal trust and the
   // pinned local identity; anyone else forwards their Authorization bare, and the gateway's
-  // _apikey_resolve is the judge — an invalid key gets the gateway's own 401.
+  // _key_principal is the judge: an invalid key gets the gateway's own 401.
   const selfhostTrusted = SELF_HOSTED
     && (AUTH_DISABLED || await sessionValid(req.cookies.get(SESSION_COOKIE)?.value));
   if (INTERNAL_KEY && (SELF_HOSTED ? selfhostTrusted : auth)) {

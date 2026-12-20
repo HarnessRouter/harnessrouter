@@ -278,10 +278,10 @@ def test_a_revoked_key_is_removed_at_once_and_no_longer_opens_anything():
     sha = gw._hash_key(tok)
     run(gw.BACKING.graph.upsert("HarnessApiKey", sha, {"kind": "harness_api_key", "org": ORG, "member": "owner",
                                                        "name": "laptop", "revoked": "0"}))
-    assert run(gw._apikey_resolve(tok))["org"] == ORG
+    assert run(gw._key_principal(tok))["org"] == ORG
     assert run(gw.revoke_key(ORG, sha, _Req())) == {"id": sha, "revoked": True}
     assert run(gw.BACKING.graph.get(sha)) is None and _rows_naming(sha) == []
-    assert run(gw._apikey_resolve(tok)) is None
+    assert run(gw._key_principal(tok)) is None
     assert _status(gw.retention_restore(gw.RetentionRestoreBody(kind="api_keys", id=sha))) == 409
 
 

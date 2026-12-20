@@ -141,7 +141,7 @@ def test_an_api_key_cannot_manage_chat_connections(g, monkeypatch):
     async def resolve(tok):
         return {"org": ORG, "member": OWNER, "workspace": "", "workspace_default": False, "via": "api_key",
                 "key_id": "k1"} if tok == "sk-hr-test" else None
-    monkeypatch.setattr(gw, "_apikey_resolve", resolve)
+    monkeypatch.setattr(gw, "_key_principal", resolve)
     r = g.c.post(f"/v1/tag/harnesses/{HID}/telegram", json={"token": TOKEN}, headers={"authorization": "Bearer sk-hr-test"})
     assert r.status_code == 403 and r.json()["detail"] == console.SIGN_IN and not g.tg
 

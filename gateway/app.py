@@ -13864,7 +13864,9 @@ def _touch_apikey(sha: str) -> None:
         pass
 
 
-async def _apikey_resolve(tok: str) -> dict | None:
+async def _key_principal(tok: str) -> dict | None:
+    """The principal an API key stands for: its org, member and workspace, and the key's id (its sha256, the
+    record's name). Never the key itself, so what a caller reads from it is ids."""
     if not tok:
         return None
     sha = _hash_key(tok)
@@ -13873,7 +13875,7 @@ async def _apikey_resolve(tok: str) -> dict | None:
     # authoritative (revocation dual-writes it). A MISS (or store-down) falls back to the graph and
     # backfills, so pre-existing keys migrate on first use and the graph is never read for them again.
     if control_store.enabled():
-        doc = await control_store.apikey_get(sha)
+        doc = await control_store.key_doc_get(sha)
         if doc is not None:
             if doc.get("revoked"):
                 return None
@@ -13892,8 +13894,8 @@ async def _apikey_resolve(tok: str) -> dict | None:
             try:
                 # create_only: never overwrite an existing doc — a revoke tombstone may have landed
                 # in the race window between the graph read above and this write (review #1).
-                await control_store.apikey_put(sha, p["org"], p["member"], p["workspace"],
-                                               p["workspace_default"], create_only=True)
+                await control_store.key_doc_put(sha, p["org"], p["member"], p["workspace"],
+                                                p["workspace_default"], create_only=True)
             except Exception:  # noqa: BLE001 — backfill is best-effort; the graph read already succeeded
                 pass
         return p
@@ -13970,7 +13972,7 @@ async def _principal(request: Request) -> dict:
                 raise uhp_error(403, "forbidden", "This credential drives one harness: it starts that "
                                 "harness's runs, reads them, and publishes its package. Nothing else.")
             return {"org": c["org"], "member": f"calibrator:{c['sid']}", "calibration": c}
-        p = await _apikey_resolve(tok)
+        p = await _key_principal(tok)
         if p:
             return p
     raise HTTPException(401, "missing or invalid API key")
@@ -14714,8 +14716,8 @@ async def create_response(body: CreateResponseBody, request: Request):
     # replays, never 402s) and before any session resolve / reserve / lease / hydrate — a 402 here
     # allocates nothing. (The caller-pays-the-builder's-price / platform-fee / revenue-split is a
     # SEPARATE Stripe Connect flow — a different fund system, not this credit gate.)
-    billing_org = (str(hv.get("org") or "") if hv else "") or org
-    await _credit_gate(billing_org)
+    funding_org = (str(hv.get("org") or "") if hv else "") or org
+    await _credit_gate(funding_org)
     branch_info = await _branch_source(body.previous_response_id, org, harness_id, principal) if branching else None
     # Caller-selected model: the top-level OpenAI `model` field (what the console + API users send),
     # then request metadata. When omitted, fall back to the harness's saved default_model so every
@@ -14978,7 +14980,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # session is one harness), so every turn re-stamps the same value.
     _bt = _session_trace.get(sid)
     if _bt is not None:
-        _bt["billing_org"] = billing_org
+        _bt["billing_org"] = funding_org
     resp_id = _rid("resp")
     created_at = time.time()
     # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
@@ -15017,7 +15019,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                 history = await _branch_prepare(branch_info, sid, org, member, backend, harness_id,
                                                 harness_name, branch_info["workspace"], principal,
                                                 created_at, body.store)
-            _session_trace[sid]["billing_org"] = billing_org
+            _session_trace[sid]["billing_org"] = funding_org
         except BaseException:
             if idem_key and idem_sha_v is not None:
                 with contextlib.suppress(Exception):
@@ -15039,7 +15041,7 @@ async def create_response(body: CreateResponseBody, request: Request):
         # (_sweep_seen), so a later heartbeat-less write never ages this turn from an older one.
         await _vertex_upsert(sid, {"status": "running", "turn_status": "starting",
                                    "running_response_id": resp_id, "runner_turn_id": "",
-                                   "billing_org": billing_org, "heartbeat": str(time.time()),
+                                   "billing_org": funding_org, "heartbeat": str(time.time()),
                                    "turn_at": str(time.time()), "end_reason": ""})
     except Exception as e:  # noqa: BLE001 — this write is load-bearing for cross-replica cancel: log it
         print(f"[cancel] accept-time running_response_id write failed sid={sid} resp={resp_id}: {str(e)[:120]}",
@@ -17414,8 +17416,8 @@ async def mint_key(org: str, body: KeyBody, request: Request) -> dict:
     # resolve misses -> reads the graph -> backfills; no 401 window.
     if control_store.enabled():
         try:
-            await control_store.apikey_put(h, org, body.member_id or "", body.workspace or "",
-                                           bool(body.workspace_default))
+            await control_store.key_doc_put(h, org, body.member_id or "", body.workspace or "",
+                                            bool(body.workspace_default))
         except Exception:  # noqa: BLE001 — graph is authoritative; resolve backfills on miss
             pass
     return {"id": h, "org": org, "name": body.name or "default", "created_at": int(time.time()),
@@ -17476,7 +17478,7 @@ async def revoke_key(org: str, kid: str, request: Request) -> dict:
     await _vg_upsert("HarnessApiKey", kid, {"revoked": "1"}, raise_on_fail=True)
     if control_store.enabled():
         try:
-            await control_store.apikey_revoke(kid)
+            await control_store.key_doc_revoke(kid)
         except Exception:  # noqa: BLE001 — graph is authoritative; the store tombstone is a fast-path
             pass
     # Then removed at once, with no undo (Richard's rule, 2026-10-08): the record goes, and with
