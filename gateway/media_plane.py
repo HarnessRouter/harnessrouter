@@ -1733,8 +1733,11 @@ _SECRET_SHAPES = (
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/=]{12,}"), r"\1" + _REDACTED),
     # Credentials in a URL: the userinfo, and the query parameters that carry a signature.
     (re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"), _REDACTED),
-    (re.compile(r"(?i)([?&](?:api[-_]?key|key|token|access[-_]?token|sig|signature|password|"
-                r"secret)=)[^&\s\"']+"), r"\1" + _REDACTED),
+    # A signed link's own: S3's and Cloud Storage's signature, credential and session token, and a SAS's sig (its se, sv
+    # and sp say when and what, and stay).
+    (re.compile(r"(?i)([?&](?:api[-_]?key|key|token|access[-_]?token|sig|signature|password|secret|"
+                r"x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=)"
+                r"[^&\s\"']+"), r"\1" + _REDACTED),
     # Not a credential, but it names the account being billed.
     (re.compile(r"(?i)\borg[-_][A-Za-z0-9]{6,}"), _REDACTED),
 )
