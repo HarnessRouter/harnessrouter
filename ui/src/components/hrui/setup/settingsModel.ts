@@ -32,6 +32,8 @@ export interface Cfg {
   name: string; model: string; thinking: string; agentsMd: string;
   /** the voice its calls speak in, for a setup whose model speaks; '' is the model's default */
   voice: string;
+  /** the brain model a GPT-Live voice model thinks with; '' for none (a model that thinks for itself has none) */
+  brain: string;
   mins: string; turns: string;
   /** whether its agent may stop to ask the person (the record's askUser; absent reads as on) */
   ask: boolean;
@@ -40,9 +42,9 @@ export interface Cfg {
   vars: EnvRow[]; headers: string[];
 }
 export type CfgKey = keyof Cfg;
-export const SET_KEYS: CfgKey[] = ['name', 'model', 'thinking', 'voice', 'agentsMd', 'mins', 'turns', 'ask', 'tools', 'mcp', 'vars', 'headers'];
+export const SET_KEYS: CfgKey[] = ['name', 'model', 'thinking', 'voice', 'brain', 'agentsMd', 'mins', 'turns', 'ask', 'tools', 'mcp', 'vars', 'headers'];
 export const LAYER_KEYS: Record<LayerKey, CfgKey[]> = {
-  instructions: ['agentsMd'], harness: ['name', 'model', 'thinking', 'voice'], caps: ['tools', 'mcp'], memory: [], runtime: ['vars', 'headers', 'mins', 'turns', 'ask'],
+  instructions: ['agentsMd'], harness: ['name', 'model', 'thinking', 'voice', 'brain'], caps: ['tools', 'mcp'], memory: [], runtime: ['vars', 'headers', 'mins', 'turns', 'ask'],
 };
 
 /** The plugins binding is this service's own entry on the record, listed as plugins (setupParts.ts)
@@ -62,7 +64,7 @@ export const storeRef = (v: string) => { const m = REF_IN.exec(v); return m ? `v
  *  server runs it on its harness's default), never a default filled in here. */
 export function cfgOf(h: CustomHarness): Cfg {
   return {
-    name: h.name || '', model: h.defaultModel || '', thinking: h.reasoningEffort || '', voice: h.voice || '', agentsMd: h.systemPrompt || '',
+    name: h.name || '', model: h.defaultModel || '', thinking: h.reasoningEffort || '', voice: h.voice || '', brain: h.brainModel || '', agentsMd: h.systemPrompt || '',
     mins: h.timeoutSeconds ? String(Math.max(1, Math.round(h.timeoutSeconds / 60))) : '',
     turns: h.maxStep ? String(h.maxStep) : '',
     ask: h.askUser !== false,

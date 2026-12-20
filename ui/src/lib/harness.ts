@@ -60,6 +60,9 @@ export interface CustomHarness {
   // The voice its calls speak in, for a setup whose model speaks (the Realtime base): one of its model's voices, as
   // the model catalog lists them (modelVoices). '' = the model's default.
   voice?: string;
+  // The brain model a voice model that only speaks and listens (GPT-Live) thinks and runs its tools with: one of its
+  // model's brains, as the model catalog lists them (modelBrains). null (or absent, from a service before it) for none.
+  brainModel?: string | null;
   // The environment (henv_) every Task of this Harness reads at its mount path, read-only; '' for none.
   environment?: string;
   additionalHeaders?: string[]; // declared header NAMES callers pass per request (app-level auth)
@@ -355,11 +358,18 @@ export type ModelCatalog = Record<string, {
   unavailable: string[];
   /** For each model that speaks (the Realtime base's), the voices it speaks in, as the server lists them. */
   voices?: Record<string, Voice[]>;
+  /** For each voice model that only speaks and listens (GPT-Live), the brain models it can think with here, as the
+   *  server lists them; an empty list when none is set up on this instance. Every other model has no entry. */
+  brains?: Record<string, Brain[]>;
 }>;
 
 /** One voice a model that speaks can speak in (GET /v1/models, a realtime model's `voices`): `id` is what a call and a
  *  setup name, as the vendor writes it; `label` is its name as a person reads it; one per model is its `default`. */
 export interface Voice { id: string; label: string; default: boolean }
+
+/** One brain model a GPT-Live voice model can think with (GET /v1/models, the model's `brains`): `id` is what a setup
+ *  names (`brain_model`), `label` its name as a person reads it. */
+export interface Brain { id: string; label: string }
 
 let _catalog: ModelCatalog | null = null;
 let _catalogInflight: Promise<ModelCatalog> | null = null;
@@ -378,15 +388,19 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
+          // kept even when empty: a GPT-Live model with no brain set up here still needs one, and says so
+          const brains: Record<string, Brain[]> = {};
+          for (const m of rows) { if (Array.isArray(m.brains)) brains[String(m.id)] = brainsOf(m.brains); }
           out[backend] = {
             default: String(c?.default || ''),
             models: rows.map((m) => String(m.id)),
             unavailable: rows.filter((m) => m.available === false).map((m) => String(m.id)),
             ...(Object.keys(voices).length ? { voices } : {}),
+            ...(Object.keys(brains).length ? { brains } : {}),
           };
         }
         if (Object.keys(out).length) { _catalog = out; break; }
@@ -449,6 +463,36 @@ export function modelVoices(backend: string | null | undefined, model: string): 
 export function voiceFor(voices: Voice[], chosen?: string | null, setup?: string | null): Voice | null {
   const find = (n?: string | null) => (n ? voices.find((v) => v.id.toLowerCase() === n.trim().toLowerCase()) : undefined);
   return find(chosen) || find(setup) || voices.find((v) => v.default) || voices[0] || null;
+}
+
+/** A model's brains as the server lists them, well formed or left out. */
+function brainsOf(raw: unknown[]): Brain[] {
+  return raw.filter((b) => b && typeof b === 'object' && typeof (b as Brain).id === 'string' && (b as Brain).id)
+    .map((b) => { const x = b as Partial<Brain>; return { id: String(x.id), label: String(x.label || x.id) }; });
+}
+
+/** Whether a model thinks with a brain model of its own choosing (a GPT-Live voice model, which only speaks and
+ *  listens): the server's catalog lists `brains` on it, empty or not. False for every other model, and before the
+ *  catalog has landed. */
+export function modelTakesBrain(backend: string | null | undefined, model: string): boolean {
+  return !!(backend && model && _catalog?.[backend]?.brains?.[model]);
+}
+
+/** The brain models a GPT-Live voice model can think with on this instance, as the server's catalog lists them; [] for
+ *  a model that thinks for itself, for one with none set up here, and before the catalog has landed. */
+export function modelBrains(backend: string | null | undefined, model: string): Brain[] {
+  return (backend && model && _catalog?.[backend]?.brains?.[model]) || [];
+}
+
+/** The brain a new setup starts with, so it can take calls at once: on the Realtime base, on a model that thinks with a
+ *  brain (its model, or with none the base's default), the first brain the catalog offers for it; '' for any other
+ *  setup, and where none is set up. Reads the catalog first when it has not landed yet. */
+export async function firstBrainFor(base: string, model: string): Promise<string> {
+  if (!isVoiceBase(base)) return '';
+  await fetchModelCatalog();
+  const o = oobById(base);
+  const m = model || oobDefaultModel(o);
+  return modelTakesBrain(o?.backend, m) ? modelBrains(o?.backend, m)[0]?.id || '' : '';
 }
 
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */
@@ -605,14 +649,23 @@ export async function gw<T>(method: string, path: string, body?: unknown, signal
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) {
-    let detail = `${r.status}`;
+    let detail = `${r.status}`, code = '', param = '';
     try {
-      const d = await r.json() as { detail?: unknown; error?: { message?: unknown } } | null;
+      const d = await r.json() as { detail?: unknown; error?: { message?: unknown; code?: unknown; param?: unknown } } | null;
       detail = String(d?.detail || d?.error?.message || detail);
+      code = typeof d?.error?.code === 'string' ? d.error.code : '';
+      param = typeof d?.error?.param === 'string' ? d.error.param : '';
     } catch { /* keep the status */ }
-    throw new Error(detail);
+    // the field the refusal names, and its code, ride with it, so a form can say it on that field (refusedParam)
+    throw Object.assign(new Error(detail), { status: r.status, code, param });
   }
   return r.json() as Promise<T>;
+}
+
+/** The field a refused write names (the service's error `param`, as gw carries it), '' when it named none. */
+export function refusedParam(e: unknown): string {
+  const p = e && typeof e === 'object' ? (e as { param?: unknown }).param : '';
+  return typeof p === 'string' ? p : '';
 }
 
 /** The record as the gateway takes it. Only the fields a harness has: the gateway refuses any other
@@ -636,6 +689,10 @@ function harnessBody(input: Partial<CustomHarness> & { name: string; base: strin
     reasoning_effort: input.reasoningEffort || null,
     // only when chosen: a setup on a base that does not speak has none, and '' is the model's default
     ...(input.voice ? { voice: input.voice } : {}),
+    // the brain a GPT-Live voice model thinks with: sent when it has one; cleared (null) only on the Realtime base, the
+    // one base that has it, and only by a record that carries the field (a service before it has none to clear)
+    ...(input.brainModel ? { brain_model: input.brainModel }
+      : input.brainModel !== undefined && isVoiceBase(input.base) ? { brain_model: null } : {}),
     additional_headers: input.additionalHeaders || [],
     env: input.env || {},
     environment: input.environment || '',

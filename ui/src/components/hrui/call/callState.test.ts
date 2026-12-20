@@ -1,7 +1,7 @@
 // Where a call stands, as the call bar shows it: idle, the microphone, calling, connecting, live, and why it ended
 // or failed, in the caller's words. What was said is the task's conversation, not this.
 import {
-  callReducer, clock, endWords, endingOf, inCall, initialCall, micError, placeError, stateWords,
+  NEEDS_BRAIN, callReducer, clock, endWords, endingOf, inCall, initialCall, micError, placeError, stateWords,
   type CallAction, type CallState, type ServerEvent,
 } from './callState';
 
@@ -198,4 +198,20 @@ test('the question goes when the call closes it (asked again in its place), and 
   expect(callReducer(s, { type: 'local.failed', error: 'x', retry: true, at: 2 }).ask).toBeNull();
   // a dropped connection being brought back keeps it
   expect(callReducer(s, { type: 'local.reconnecting' }).ask).toBe(s.ask);
+});
+
+test('a voice model with no brain model is refused in the service’s words, with Settings as the way on; plain words only', () => {
+  const said = 'Choose a brain model in this agent’s settings to call gpt-live-1.2';
+  expect(placeError(422, 'brain_model_required', said)).toEqual({ error: `${said}.`, retry: true, fix: 'brain' });
+  // no words, or words that name how it is built: the console's own sentence
+  expect(placeError(422, 'brain_model_required').error).toBe(NEEDS_BRAIN);
+  expect(placeError(422, 'brain_model_required', 'The relay has no brain for this tenant.').error).toBe(NEEDS_BRAIN);
+  expect(NEEDS_BRAIN).not.toMatch(/gateway|runner|relay|socket|azure|token|realtime|plane|pipecat|—/i);
+  // the failure keeps the way on; a new call and a reset put it away
+  const s = run([{ type: 'local.start' }, { type: 'local.failed', ...placeError(422, 'brain_model_required', said), at: 5 }]);
+  expect([s.phase, s.fix, s.retry]).toEqual(['failed', 'brain', true]);
+  expect(callReducer(s, { type: 'local.start' }).fix).toBeUndefined();
+  expect(callReducer(s, { type: 'local.reset' })).toEqual(initialCall());
+  // every other refusal has none
+  expect(placeError(422, 'model_unavailable')).not.toHaveProperty('fix');
 });

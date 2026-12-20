@@ -745,3 +745,12 @@ test('a branch’s first call is placed with the reply it branches from, and a c
   harnessFetch.mockResolvedValueOnce(answer(409, { error: { code: 'branch_unavailable', message: 'x' } }));
   await expect(placeCall('h', null, null, null, 'resp_gone')).resolves.toEqual({ ok: false, error: BRANCH_REFUSED, retry: false });
 });
+
+test('a call on a voice model with no brain model is refused in the service’s words, with Settings as the way on; a call never names a brain', async () => {
+  const message = 'Choose a brain model in this agent’s settings before calling on gpt-live-1.2.';
+  harnessFetch.mockResolvedValueOnce(answer(422, { error: { code: 'brain_model_required', param: 'brain_model', message } }));
+  await expect(placeCall('h', 'sess_9', 'gpt-live-1.2')).resolves.toEqual({ ok: false, error: message, retry: true, fix: 'brain' });
+  const sent = JSON.parse(String((harnessFetch.mock.calls[harnessFetch.mock.calls.length - 1][1] as RequestInit).body));
+  expect(sent).toEqual({ session_id: 'sess_9', model: 'gpt-live-1.2', time_zone: 'Europe/Paris' });
+  expect(JSON.stringify(sent)).not.toMatch(/brain/);
+});
