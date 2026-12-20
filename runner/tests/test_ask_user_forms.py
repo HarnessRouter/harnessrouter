@@ -236,6 +236,7 @@ def test_without_a_nonce_the_answer_is_as_before():
 
 
 def test_the_command_line_is_read_in_any_order():
-    assert ask_user_mcp._args(["--record", "/r", "--turn", "abc"]) == ("abc", "/r")
-    assert ask_user_mcp._args([]) == ("", "")
-    assert ask_user_mcp._args(["--turn"]) == ("", "")
+    assert ask_user_mcp._args(["--record", "/r", "--turn", "abc"]) == ("abc", "/r", "")
+    assert ask_user_mcp._args(["--name", "ask_person", "--turn", "abc"]) == ("abc", "", "ask_person")
+    assert ask_user_mcp._args([]) == ("", "", "")
+    assert ask_user_mcp._args(["--turn"]) == ("", "", "")
