@@ -49,17 +49,17 @@ function deps(o: { placed?: Placed; mic?: () => Promise<unknown> } = {}): CallDe
   };
 }
 const pick = { model: '', voice: '', shown: '' };
-function Bar({ d, off }: { d: CallDeps; off?: boolean }) {
+function Bar({ d, off, fix }: { d: CallDeps; off?: boolean; fix?: React.ReactNode }) {
   const v = useVoiceCall({ harnessId: 'chrn_v', sid: () => null, model: () => pick.model, voice: () => pick.voice, deps: d,
     onPlaced: (s, m, vo) => placed.push(`${s} on ${m}${vo ? ` in ${vo}` : ''}`), onOver: (s) => over.push(s) });
-  return <CallBar v={v} off={off} hint="Call Front desk" model={pick.model || 'gpt-realtime-2.1'} voice={pick.shown || undefined}
+  return <CallBar v={v} off={off} hint="Call Front desk" model={pick.model || 'gpt-realtime-2.1'} voice={pick.shown || undefined} brainFix={fix}
     picker={<div className="pg-opts in-bar" data-testid="picker"><button type="button" className="nw-pk">{pick.model || 'Same model'}</button></div>} />;
 }
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
 const q = (id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-async function draw(d: CallDeps, off?: boolean) {
+async function draw(d: CallDeps, off?: boolean, fix?: React.ReactNode) {
   el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
-  await act(async () => { root.render(<Bar d={d} off={off} />); });
+  await act(async () => { root.render(<Bar d={d} off={off} fix={fix} />); });
 }
 const alerts = jest.fn();
 beforeEach(() => {
@@ -350,4 +350,25 @@ test('a question’s card says nothing of how the call is carried', async () => 
   const ws = await onCall();
   await say(ws, { type: 'realtime.input_request', item: FORM });
   expect(card()!.textContent).not.toMatch(/gateway|runner|relay|socket|realtime|engine|sandbox|input_request/i);
+});
+
+test('a call on a voice model with no brain model is refused in the service’s words, with the way to Settings after them', async () => {
+  const said = 'Choose a brain model in this agent’s settings before calling on gpt-live-1.2.';
+  const fix = <a href="/studio/chrn_v?tab=settings&layer=harness" data-testid="fix">Open Settings</a>;
+  await draw(deps({ placed: { ok: false, error: said, retry: true, fix: 'brain' } }), false, fix);
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  // in the bar's own error place, on its top line: the words, then the way on; the picker beside it, Try again green
+  expect(q('call-error')!.textContent).toBe(`${said} Open Settings`);
+  expect(q('call-error')!.contains(q('fix'))).toBe(true);
+  expect(q('call-error')!.parentElement!.className).toBe('call-top');
+  expect(q('picker')).not.toBeNull();
+  expect(q('call-again')).not.toBeNull();
+  act(() => root.unmount()); el.remove();
+  // any other refusal: no way to Settings
+  await draw(deps({ placed: { ok: false, error: 'The call could not be placed.', retry: true } }), false, fix);
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  expect(q('call-error')!.textContent).toBe('The call could not be placed.');
+  expect(q('fix')).toBeNull();
 });

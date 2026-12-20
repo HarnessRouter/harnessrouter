@@ -14,7 +14,9 @@
 //                  model the call is on, as words (no picker during a call), then Mute (neutral, pressed while muted)
 //                  and Hang up (red), round as a phone has them.
 //   failed         the top line says what went wrong, in words; the picker stays, so another model can be chosen,
-//                  with Dismiss and, where calling again can help, Try again as the green button.
+//                  with Dismiss and, where calling again can help, Try again as the green button. A voice model with
+//                  no brain model to think with (GPT-Live) is refused in the service's words, and the line has the
+//                  way to the setup's Settings, where its brain model is chosen (brainFix).
 //
 // A question the call puts on the caller's screen (UEP #944) is the task conversation's own question card
 // (setup/InputRequestCard), right above the bar as it is above a text task's box: one tap answers it, on the call, and
@@ -198,7 +200,7 @@ export function StartCallButton({ v, disabled }: { v: VoiceCallView; disabled?: 
   );
 }
 
-export function CallBar({ v, off, picker, model, voice, hint }: {
+export function CallBar({ v, off, picker, model, voice, hint, brainFix }: {
   v: VoiceCallView;
   /** this instance takes no calls: said in the bar's place */
   off?: boolean;
@@ -210,6 +212,8 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
   voice?: string;
   /** the top line between calls, where a text task's box has its placeholder: what the bar does ("Call Front desk") */
   hint?: string;
+  /** the way to where the setup's brain model is chosen (its Settings), said after a call refused for want of one */
+  brainFix?: ReactNode;
 }) {
   const { s } = v;
   const on = inCall(s);
@@ -264,7 +268,10 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
       </>
     );
   } else if (failed) {
-    top = <span className="call-err" role="alert" data-testid="call-error">{s.phase === 'failed' ? s.error : endWords(s)}</span>;
+    top = (
+      <span className="call-err" role="alert" data-testid="call-error">{s.phase === 'failed' ? s.error : endWords(s)}
+        {s.phase === 'failed' && s.fix === 'brain' && brainFix ? <>{' '}{brainFix}</> : null}</span>
+    );
     left = picker;
     right = (
       <>

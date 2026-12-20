@@ -41,12 +41,16 @@
 //
 // A build is the server's, by its key: a page load asks for it again by that key and picks it up
 // wherever it is, and nothing about it is kept here but what was asked and, once saved, the setup.
+// A Realtime setup saved on a voice model that only speaks and listens (GPT-Live) is saved with the first brain model
+// this instance offers for it, so it can take calls at once (a call on it with none is refused); New setup asks
+// nothing more for it, and its Settings change it.
+//
 // Richard, 2026-10-19 08:12Z: Save started the composer in the page it was leaving, the navigation
 // became a page load (a new console version), the browser cancelled the call, the console saved its
 // old fallback (his sentence as the instructions) and the page that loaded saved that, while the
 // server's good answer arrived for nobody.
 import { useEffect, useSyncExternalStore } from 'react';
-import { createCustom, getCustom, listCustom, type CustomHarness } from '@/lib/harness';
+import { createCustom, firstBrainFor, getCustom, listCustom, saveCustom, type CustomHarness } from '@/lib/harness';
 import { setHarnessPlugs } from '@/lib/plugs';
 import { getCurrentWorkspaceRef } from '@/lib/workspace';
 import { track } from '@/lib/analytics';
@@ -446,13 +450,29 @@ function tellList(id: string): void {
   try { window.dispatchEvent(new CustomEvent(SETUPS_EVENT, { detail: { id } })); } catch { /* no list to tell */ }
 }
 
+/** The brain model a new setup starts with ('' for none): the first this instance offers when it is a Realtime setup on
+ *  a voice model that takes one (lib/harness firstBrainFor). Never in the way of the save: '' when it cannot be told. */
+async function brainFor(base: string, model: string): Promise<string> {
+  try { return await firstBrainFor(base, model); } catch { return ''; }
+}
+
+/** A setup the server saved on a voice model that takes a brain model, with none: it is given the first one offered,
+ *  in one write. When that write fails the setup stays as it was saved (its Settings offer the choice). */
+async function withBrain(h: CustomHarness): Promise<CustomHarness> {
+  if (h.brainModel) return h;
+  const brain = await brainFor(h.base, h.defaultModel || '');
+  if (!brain) return h;
+  try { return await saveCustom({ ...h, brainModel: brain }); } catch { return h; }
+}
+
 /** The server saved the setup: its page takes over, with its example request in the box. */
 async function savedByServer(key: string, r: BuildRecord): Promise<void> {
   const id = r.setupId, cfg = r.config, savedAt = Date.now();
   keep(key, { id, ...(cfg ? { cfg, composed: true } : {}), savedAt, plugins: r.attached, done: true });
   tellList(id);
   // the setup's page opens with it already here (start/seed.ts) when it can be read at once
-  const h = await getCustom(id).catch(() => null);
+  const read = await getCustom(id).catch(() => null);
+  const h = read ? await withBrain(read) : null;
   if (h) seedSetup(id, { h });
   handFirstTest(id, { input: cfg?.exampleTask || '', send: false, free: false });
   track('harness_created', { base: cfg?.base || '', model: cfg?.model || '', workspace_id: getCurrentWorkspaceRef()?.id || null, surface: 'new_setup', composed: true });
@@ -479,7 +499,9 @@ async function create(key: string, i: BuildInput, c0: Composed, source?: string)
     const name = uniqName(i.demo != null ? DEMOS[i.demo].short : c0.name, have);
     if (name !== c0.name) set(key, (b) => ({ asm: b.asm && { ...b.asm, cfg: { ...b.asm.cfg, name } } }));
     keep(key, { name, sentAt: Date.now() });
+    const brain = await brainFor(c0.base, c0.model);
     const c = await createCustom({ name, base: c0.base, defaultModel: c0.model, systemPrompt: c0.instructions,
+      ...(brain ? { brainModel: brain } : {}),
       ...(c0.ownSkills?.length ? { skills: c0.ownSkills } : {}), ...(source ? { source } : {}) });
     track('harness_created', { base: c0.base, model: c0.model, harness_count_before: have.length, workspace_id: getCurrentWorkspaceRef()?.id || null, surface: 'new_setup', composed: !!readKept(key)?.composed });
     return landed(key, c);

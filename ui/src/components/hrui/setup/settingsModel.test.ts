@@ -7,8 +7,8 @@ describe('the Settings layers', () => {
     expect(SET_LAYERS.map(([, label]) => label)).toEqual(['Instructions', 'Agent harness', 'Capabilities', 'Memory', 'Environment & limits']);
   });
 
-  it('keeps the model, and the voice beside it, in the Agent harness layer, so its dot and Save cover them', () => {
-    expect(LAYER_KEYS.harness).toEqual(['name', 'model', 'thinking', 'voice']);
+  it('keeps the model, and the voice and brain model beside it, in the Agent harness layer, so its dot and Save cover them', () => {
+    expect(LAYER_KEYS.harness).toEqual(['name', 'model', 'thinking', 'voice', 'brain']);
     // every field belongs to exactly one layer
     const all = Object.values(LAYER_KEYS).flat();
     expect([...all].sort()).toEqual([...SET_KEYS].sort());

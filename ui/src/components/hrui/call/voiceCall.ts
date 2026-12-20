@@ -65,7 +65,7 @@ export function useVoiceCalls(): boolean | null {
 
 export type Placed =
   | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string; voice?: string }
-  | { ok: false; error: string; retry: boolean };
+  | { ok: false; error: string; retry: boolean; fix?: 'brain' };
 
 /** Plain ws:// is allowed only to the device's own machine (a harness on the same computer); anywhere else the token
  *  and the call's audio would cross the network unencrypted. */
@@ -130,7 +130,7 @@ export async function placeCall(harnessId: string, sessionId?: string | null, mo
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }
   if (!r.ok) {
     const err = obj(d?.error);
-    return { ok: false, ...placeError(r.status, str(err?.code)) };
+    return { ok: false, ...placeError(r.status, str(err?.code), str(err?.message)) };
   }
   const sid = str(d?.session_id);
   const c = obj(d?.connect);
@@ -280,7 +280,7 @@ export class VoiceCall {
         ? await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null, this.opts.voice)
         : await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
     if (this.done) { if (placed.ok) this.d.endCall(placed.sid); return; }
-    if (!placed.ok) { this.fail(placed.error, placed.retry); return; }
+    if (!placed.ok) { this.fail(placed.error, placed.retry, placed.fix); return; }
     this.sid = placed.sid;
     this.connectUrl = placed.connectUrl;
     this.dispatch({ type: 'local.placed', sid: placed.sid, maxMinutes: placed.maxMinutes, ...(placed.model ? { model: placed.model } : {}),
@@ -494,9 +494,9 @@ export class VoiceCall {
     this.fail(opened ? NO_LIVE : NO_CONNECT, true);
   }
 
-  private fail(error: string, retry: boolean): void {
+  private fail(error: string, retry: boolean, fix?: 'brain'): void {
     if (this.done) return;
-    this.dispatch({ type: 'local.failed', error, retry, at: this.d.now() });
+    this.dispatch({ type: 'local.failed', error, retry, ...(fix ? { fix } : {}), at: this.d.now() });
     this.finish();
   }
 
