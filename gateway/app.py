@@ -5638,6 +5638,42 @@ def _url_secrets(url: str) -> list[str]:
     return [v for v in out if len(v) >= _SCRUB_MIN]
 
 
+def _key_secrets(*values) -> list[str]:
+    """A connection's keys, for _error_words: each value long enough to be one (_SCRUB_MIN characters or more). A
+    shorter value is no vendor's key, and _error_words removes a short secret wherever its characters appear."""
+    return [str(v) for v in values if v and len(str(v)) >= _SCRUB_MIN]
+
+
+def _address_secrets(url: str) -> list[str]:
+    """What an address that is itself a credential carries (a browser's connect or live-view address, which lets
+    whoever holds it drive the browser), for _error_words: _url_secrets, and each part of its path and each label of
+    its host that has a digit in it (a session id, a token), at _SCRUB_MIN characters or more."""
+    out = _url_secrets(url)
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return out
+    parts = [p for p in u.path.split("/") if p] + (u.hostname or "").split(".")
+    return out + [p for p in parts if len(p) >= _SCRUB_MIN and any(c.isdigit() for c in p)]
+
+
+def _browser_secrets(rec=None, tool: str = "", args: dict | None = None) -> tuple:
+    """The browser connection's own secrets, for _error_words: the vendor's key, what the operator's browser address
+    and the session's connect and live-view addresses carry (`rec`, a record or an attachment), and the text a `type`
+    call was entering (a password the agent was given)."""
+    def field(k: str) -> str:
+        return str((rec.get(k) if isinstance(rec, dict) else getattr(rec, k, "")) or "") if rec is not None else ""
+    text = str((args or {}).get("text") or "") if tool == "type" else ""
+    return (*_key_secrets(browser_plane.api_key(), text), *_address_secrets(browser_plane.CDP_URL),
+            *_address_secrets(field("cdp_url")), *_address_secrets(field("live_url")))
+
+
+def _media_error_words(e, prov: dict | None = None, url: str = "") -> str:
+    """A media error's words for the job record and the agent: _error_words, with the provider connection's key and
+    what the result's address carries (a signed download link) taken out."""
+    return _error_words(e, *_key_secrets((prov or {}).get("api_key")), *_url_secrets(url))
+
+
 def _error_shape(err=None, *, text=None, status=None) -> str:
     """What a log line says of an error: its type and the length of its words, with an HTTP status or code when there
     is one; never the words themselves (they can echo a request, a key or a person's data)."""
@@ -17771,6 +17807,8 @@ def _checked_transport(always: bool, limits: httpx.Limits | None = None) -> http
 # On a shared deployment that was a way into the private network; GitHub, Vercel and Microsoft are
 # public and pass the same check.
 plugs_plane.checked_transport = lambda: _checked_transport(False)
+# And an error's words that a plug puts inside a result (not raised) are cleaned as every other error is.
+plugs_plane.error_words = _error_words
 # The memory vendors' clients likewise: a vendor's address is one a member typed, kept, and called on every read and
 # write after it, and what it answers is shown to the reader. Checked when saved (put_plug) and again at each connect here.
 # On a self-hosted instance the check refuses nothing (_CheckedNetwork with always=False), so there the client is left
@@ -17826,7 +17864,7 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
     try:
         status, rh, text = await _mcp_probe_post(c, url, headers, init)
     except _McpProbeRefused as e:
-        return {"ok": False, "error": f"initialize: {e}"}
+        return {"ok": False, "error": f"initialize: {_error_words(e, *secrets)}"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": f"unreachable: {_error_words(e, *secrets)}"}
     if status >= 400:
@@ -17841,7 +17879,7 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
         await _mcp_probe_post(c, url, h2, {"jsonrpc": "2.0", "method": "notifications/initialized"})
         _, _, text2 = await _mcp_probe_post(c, url, h2, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     except _McpProbeRefused as e:
-        return {"ok": False, "error": f"tools/list: {e}", "server": server}
+        return {"ok": False, "error": f"tools/list: {_error_words(e, *secrets)}", "server": server}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": f"tools/list failed: {_error_words(e, *secrets)}"}
     tl = _parse_jsonrpc(text2)
@@ -18400,16 +18438,26 @@ async def _mcp_migrate(org: str, hid: str, v: dict | None) -> dict | None:
     return {**v, "mcp_servers": json.dumps(servers), _DS_PROP_LEGACY: ""}
 
 
-def _sql_http(e: Exception) -> HTTPException:
+def _sql_http(e: Exception, dsn: str = "") -> HTTPException:
     """One rule for turning a SQL failure into a response.
 
     Refused means we stopped it before it reached the database — that is the caller's statement,
     so 400. Anything else means the database itself answered with a failure, upstream of us, so
-    502. Both carry the sentence the caller can act on ('column "revenu" does not exist').
-    """
+    502. Both carry the sentence the caller can act on ('column "revenu" does not exist'), through
+    _error_words with the connection's own credentials (`dsn`)."""
+    said = _error_words(e, *_dsn_secrets(dsn))
     if isinstance(e, sql_plane.SqlRefused):
-        return uhp_error(400, "sql_refused", str(e), "sql")
-    return uhp_error(502, "sql_failed", str(e), "sql")
+        return uhp_error(400, "sql_refused", said, "sql")
+    return uhp_error(502, "sql_failed", said, "sql")
+
+
+def _sql_schema_words(schema: dict, dsn: str) -> dict:
+    """A schema whose tables' sample errors (a table that could not be read) went through _error_words with the
+    connection's own credentials: a driver's sentence can quote its connection string."""
+    for t in schema.get("tables") or []:
+        if isinstance(t, dict) and t.get("sample_error"):
+            t["sample_error"] = _error_words(t["sample_error"], *_dsn_secrets(dsn))
+    return schema
 
 
 class DatabaseTestBody(BaseModel):
@@ -18577,7 +18625,7 @@ async def _db_probe(engine: str, conn: str) -> dict:
         # follow the advice to use a read-only account and grant it nothing.
         schema = await sql_plane.introspect(engine, conn, sample_rows=0, timeout=15.0)
     except sql_plane.SqlError as e:
-        return {"ok": False, "engine": engine, "host": host, "database": db, "error": str(e)}
+        return {"ok": False, "engine": engine, "host": host, "database": db, "error": _error_words(e, *_dsn_secrets(conn))}
     return {"ok": True, "engine": engine, "host": host, "database": db,
             "tableCount": schema["table_count"],
             "tables": [f"{t['schema']}.{t['name']}" for t in schema["tables"][:12]]}
@@ -18673,7 +18721,7 @@ async def run_server_query(hid: str, sid: str, body: SqlQueryBody, request: Requ
     try:
         return await sql_plane.run_query(rec["engine"], rec["dsn"], body.sql or "", max_rows=max_rows)
     except sql_plane.SqlError as e:
-        raise _sql_http(e) from e
+        raise _sql_http(e, rec.get("dsn")) from e
 
 
 @app.get("/v1/harnesses/{hid}/servers/{sid}/schema", include_in_schema=False)
@@ -18685,10 +18733,10 @@ async def get_server_schema(hid: str, sid: str, request: Request) -> dict:
     v = await _harness_for_route(hid, _caller)
     _entry, rec = await _hosted_resolve("database", hid, org, _mcp_list(v), entry_id=sid)
     try:
-        return await sql_plane.introspect(rec["engine"], rec["dsn"],
-                                          sample_rows=int(rec.get("sample_rows") or 0))
+        return _sql_schema_words(await sql_plane.introspect(rec["engine"], rec["dsn"],
+                                                            sample_rows=int(rec.get("sample_rows") or 0)), rec["dsn"])
     except sql_plane.SqlError as e:
-        raise _sql_http(e) from e
+        raise _sql_http(e, rec.get("dsn")) from e
 
 
 # ── the agent's side: an MCP server this gateway hosts ────────────────────────────────────────
@@ -18841,8 +18889,8 @@ async def database_mcp(request: Request):
     args = args if isinstance(args, dict) else {}
     try:
         if name == "schema":
-            out = await sql_plane.introspect(rec["engine"], rec["dsn"],
-                                             sample_rows=int(rec.get("sample_rows") or 0))
+            out = _sql_schema_words(await sql_plane.introspect(rec["engine"], rec["dsn"],
+                                                               sample_rows=int(rec.get("sample_rows") or 0)), rec["dsn"])
             # WHICH database this is, from the record that owns it. The kit's skill tells the agent
             # to copy this into the dashboard it writes, and the agent has no other way to know.
             out["connection"] = _connection_out(rec)
@@ -19449,7 +19497,7 @@ async def _media_chain(cap: str, params: dict, providers: dict,
                         raise media_plane.MediaRefused("no link to the starting picture can be made here")
                     params["image_url"] = await link()
             except media_plane.MediaError as e:
-                tally["attempts"].append({"model": model, "error": str(e)})
+                tally["attempts"].append({"model": model, "error": _media_error_words(e, providers.get(cand["provider"]))})
                 continue
         if cand.get("input_image_encoding") == "file" and params.get("image") is not None and not params.get("image_small"):
             # The starting picture inside the request, made small enough once per walk. One that cannot be: nothing is
@@ -19457,7 +19505,7 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             try:
                 params["image_small"] = await media_plane.small_picture_of(str(params["image"]))
             except (media_plane.MediaError, ValueError) as e:
-                tally["attempts"].append({"model": model, "error": str(e) or "the starting picture could not be read"})
+                tally["attempts"].append({"model": model, "error": _error_words(e) or "the starting picture could not be read"})
                 continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
@@ -19466,11 +19514,12 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             stopped = e.stopped
             break
         except media_plane.MediaError as e:
+            said = _media_error_words(e, providers.get(cand["provider"]))
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e),
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, said,
                               str(cand.get("provider") or ""))
             else:
-                tally["attempts"].append({"model": model, "error": str(e)})
+                tally["attempts"].append({"model": model, "error": said})
             continue
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
@@ -20110,7 +20159,7 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             job["last_poll"] = "fetch_failed"
             return await _media_job_stalled(job, back_off=True)
         except media_plane.MediaError as e:
-            status, err = "failed", str(e)
+            status, err = "failed", _media_error_words(e, prov, str(getattr(payload, "url", "") or ""))
 
     if status == "failed":
         if refused:
@@ -20282,7 +20331,7 @@ async def _media_land_payload(job: dict, payload) -> bool:
         await _media_job_land(job, data, getattr(payload, "transcript", ""))
         return True
     except media_plane.MediaError as e:
-        job["error"] = str(e)
+        job["error"] = _media_error_words(e, url=str(getattr(payload, "url", "") or ""))
         return False
 
 
@@ -20414,7 +20463,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
             params["image"], params["image_mime"] = await _media_read_image(
                 str(job["session"]), str(params["from_media"]))
         except media_plane.MediaError as e:
-            job.setdefault("attempts", []).append({"model": "", "error": str(e)})
+            job.setdefault("attempts", []).append({"model": "", "error": _error_words(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
             return False
     if params.get("from_medias") and not params.get("images"):
@@ -20423,7 +20472,7 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
             read = [(await _media_resolve_input_image(str(job["session"]), str(m)))[1:]
                     for m in params["from_medias"]]
         except media_plane.MediaError as e:
-            job.setdefault("attempts", []).append({"model": "", "error": str(e)})
+            job.setdefault("attempts", []).append({"model": "", "error": _error_words(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
             return False
         params["images"], params["image_mimes"] = [r[0] for r in read], [r[1] for r in read]
@@ -20445,10 +20494,11 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         # place round 2 found doing this bookkeeping by hand, and a hand-written copy of a rule is
         # a copy that gets a different subset of it right: a second render that answered 200 with
         # nothing was neither banked nor stood down here, so the next request bought it again.
+        said = _media_error_words(e, providers.get(cand["provider"]))
         if isinstance(e, media_plane.MediaEmpty):
-            _media_billed(job, model, usd, str(e), str(cand.get("provider") or ""))
+            _media_billed(job, model, usd, said, str(cand.get("provider") or ""))
         else:
-            job.setdefault("attempts", []).append({"model": model, "error": str(e)})
+            job.setdefault("attempts", []).append({"model": model, "error": said})
             job["attempts_json"] = json.dumps(job["attempts"])
         return False
     job.update({"model": model, "provider": str(cand.get("provider") or ""), "usd": usd})
@@ -21223,7 +21273,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                     try:
                         med, b64, mime = await _media_resolve_input_image(sid, ref)
                     except media_plane.MediaError as e:
-                        return _tool_text(f"{e} Nothing was generated.", True)
+                        return _tool_text(f"{_error_words(e)} Nothing was generated.", True)
                     size += len(b64)
                     if size > _MEDIA_INPUT_IMAGES_MAX_B64:
                         return _tool_text(
@@ -21236,7 +21286,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             try:
                 med, b64, mime = await _media_resolve_input_image(sid, str(args["from_image"]))
             except media_plane.MediaError as e:
-                return _tool_text(str(e), True)
+                return _tool_text(_error_words(e), True)
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
         only = ""
@@ -21255,7 +21305,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         except _MediaNoModel as e:
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
-            return _tool_text(str(e), True)
+            return _tool_text(_error_words(e), True)
         cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
@@ -21769,7 +21819,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             job = await _media_export_start(hid, sid, org, entry_id,
                                             str(args.get("filename") or ""))
         except media_plane.MediaError as e:
-            return _tool_text(str(e), True)
+            return _tool_text(_error_words(e), True)
         return _media_json_text({"job_id": job["id"], "capability": "export",
                                  "shots": int(job.get("shots") or 0),
                                  "total_seconds": float(job.get("planned_seconds") or 0.0),
@@ -21930,7 +21980,7 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
         print(f"[media] {sid}: exported {len(shots)} shots"
               f"{f' + {len(layers)} layers' if layers else ''}, {info['seconds']}s", flush=True)
     except Exception as e:  # noqa: BLE001
-        job.update({"status": "failed", "error": str(e)})
+        job.update({"status": "failed", "error": _error_words(e)})
         await _media_job_save(job)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -22158,7 +22208,7 @@ async def media_agent_upload(request: Request) -> dict:
             rec = await _media_store(sid, "image", data, {
                 "model": "", "capability": "upload", "job_id": "", "prompt": ""})
         except media_plane.MediaError as e:
-            raise uhp_error(400, "upload_refused", str(e)) from e
+            raise uhp_error(400, "upload_refused", _error_words(e)) from e
         await _vg_upsert("HarnessSession", sid, {
             "media_upload_count": str(count + 1),
             "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
@@ -22360,7 +22410,7 @@ async def post_media_export(hid: str, eid: str, sid: str, request: Request) -> d
     try:
         job = await _media_export_start(hid, sid, org, str(entry.get("id") or eid), "")
     except media_plane.MediaError as e:
-        raise uhp_error(400, "export_refused", str(e)) from e
+        raise uhp_error(400, "export_refused", _error_words(e)) from e
     except backing.BlobUnavailable as e:
         # the export plans from the canvas: one that could not be read is said, as the scene routes say it
         raise uhp_error(503, "server_error", _MEDIA_SCENE_UNREADABLE) from e
@@ -22400,7 +22450,7 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
         rec = await _media_store(sid, kind, data, {
             "model": "", "capability": "import", "job_id": "", "prompt": label})
     except media_plane.MediaError as e:
-        raise uhp_error(400, "import_refused", str(e)) from e
+        raise uhp_error(400, "import_refused", _error_words(e)) from e
 
     # ON THE CANVAS, IN THE SAME CALL. Media that is only in the store is invisible: the agent's
     # one view of a video is describe_canvas, and it said so itself when a reference was imported
@@ -23256,7 +23306,7 @@ async def _m365_connect(org: str, config: dict, refs: dict, given: dict) -> tupl
                 if orgs:
                     config["directory"] = str(orgs[0].get("displayName") or "")
     except plugs_plane.PlugToolError as e:
-        raise uhp_error(400, "invalid_credential", str(e), "secrets")
+        raise uhp_error(400, "invalid_credential", _error_words(e, *_key_secrets(secret)), "secrets")
     if config["mode"] == "application":
         return "connected", "", config
     return ("connected" if accounts else "needs_auth"), ("" if accounts else _M365_SIGNIN_ATTENTION), config
@@ -23906,7 +23956,8 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
     try:
         rec = await browser_plane.registry.get(sid)
     except Exception as e:  # noqa: BLE001
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", f"registry: {type(e).__name__}: {e}")
+        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
         return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
     s = None
     if rec is None:
@@ -23922,7 +23973,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
                     return await refused(e.code, str(e))
                 except Exception as e:  # noqa: BLE001
                     await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                            f"open: {type(e).__name__}: {e}")
+                                            f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
                     return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
                 if s.opened:
                     await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
@@ -23934,7 +23985,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
             s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"attach: {type(e).__name__}: {e}")
+                                    f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
             return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
     if (s.allow, s.deny) != (allow, deny):
         s.allow, s.deny, s.host_cache = list(allow), list(deny), {}      # the workspace changed its lists
@@ -23974,11 +24025,13 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
             return _jsonrpc_result(rid, _tool_text(
                 f"The call took longer than {browser_plane.CALL_CAP_S:.0f} seconds and was stopped.", True))
         except browser_plane.BrowserToolError as e:
-            await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e))
-            return _jsonrpc_result(rid, _tool_text(_error_words(e), True))
+            sec = _browser_secrets(s, tool, args)
+            await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e),
+                                    secrets=sec)
+            return _jsonrpc_result(rid, _tool_text(_error_words(e, *sec), True))
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"{type(e).__name__}: {e}")
+                                    f"{type(e).__name__}: {e}", secrets=_browser_secrets(s, tool, args))
             return _jsonrpc_result(rid, _tool_text(f"The call failed ({type(e).__name__}). Try again.", True))
     viewport = await browser_plane.viewport_of(s)            # the screen's shape, for the card's frame and cursor
     await browser_plane.registry.bump(sid, last_call=time.time(), last_tool=tool, viewport=viewport)
@@ -24021,13 +24074,13 @@ async def _browser_close(sid: str, reason: str) -> None:
         mins = browser_plane.minutes(rec)
         fig = {"minutes": mins, "usd": round(mins * browser_plane.PRICES["browser.minute"], 6),
                "usd_source": "table", "calls": int(rec.get("calls") or 0), "screenshots": int(rec.get("screenshots") or 0),
-               "blocked": [], "stop_error": f"{type(e).__name__}: {str(e)[:120]}"}
+               "blocked": [], "stop_error": f"{type(e).__name__}: {_error_words(e, *_browser_secrets(rec))[:120]}"}
     print(f"[browser] {sid}: stopped ({reason}) after {fig['minutes']} min, ${fig['usd']:.6f} ({fig['usd_source']})", flush=True)
     reserved = float(rec.get("reserved") or 0.0)
     released = round(max(0.0, reserved - float(fig["usd"])), 6)
     await _plug_call_record(str(rec["hid"]), sid, str(rec["org"]), str(rec["workspace"]), plugs_plane.BROWSER, "session", "session",
                             float(rec.get("created") or time.time()), "ok", "",
-                            unit=browser_plane.UNIT, usd=float(fig["usd"]),
+                            unit=browser_plane.UNIT, usd=float(fig["usd"]), secrets=_browser_secrets(rec),
                             detail={"reason": reason, "vendor": browser_plane.VENDOR, "vendor_session": str(rec.get("vendor_id") or ""),
                                     "reserved_usd": reserved, "released_usd": released, **fig})
 

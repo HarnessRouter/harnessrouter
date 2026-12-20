@@ -55,6 +55,17 @@ class PlugToolError(RuntimeError):
     """The vendor refused or the arguments do not make a call; the message is for the agent."""
 
 
+# Set by the gateway to its _error_words. An error whose words go INSIDE a result (not raised, so the call path's
+# own cleaning never sees it) is cleaned here, with the plug's own fields as the secrets; unset, only its type is said.
+error_words = None
+
+
+def _words(e: Exception, fields: dict) -> str:
+    if error_words is None:
+        return type(e).__name__
+    return error_words(e, *(str(v) for v in (fields or {}).values() if v))
+
+
 # ── the registry of tools ─────────────────────────────────────────────────────────────────────
 # One plug type answers under its own name; an alias shares another's tools (the OAuth-consent
 # GitHub plug carries the same `token` field as the provisioned one).
@@ -1190,7 +1201,7 @@ async def _(c, f, cfg, a):
     try:
         health = await _inf(c, f, cfg, "GET", "/api/health")
     except PlugToolError as e:
-        health = {"error": str(e)}
+        health = {"error": _words(e, f)}
     return {**_pick(cfg, ("project", "project_id", "url", "region")), "anon_key": f.get("anon_key") or None, "health": health}
 
 
