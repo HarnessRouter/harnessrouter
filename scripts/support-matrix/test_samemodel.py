@@ -37,3 +37,11 @@ def test_the_models_own_served_name_is_its_alias_when_measured():
     assert same_model("deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash")
     assert not same_model("deepseek-v4-flash", "deepseek-flash")
     assert not same_model("deepseek-v4.1-flash", "deepseek-v4-flash")
+
+
+def test_the_repo_id_of_the_models_open_weights_is_its_alias_exactly():
+    """Vercel serves meta/muse-glimmer-1.5 through DeepInfra, which answers with the weights' repo id."""
+    assert same_model("muse-glimmer-1.5", "meta-models/Muse-Glimmer-1.5-30B")
+    assert not same_model("muse-glimmer-1.5", "meta-models/Muse-Glimmer-30B")       # the older model
+    assert not same_model("muse-glimmer-1.5", "meta-models/Muse-Glimmer-1.5-70B")   # another size
+    assert not same_model("muse-glimmer-1.5", "other-org/Muse-Glimmer-1.5-30B")     # only the exact id
