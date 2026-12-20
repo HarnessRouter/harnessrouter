@@ -720,7 +720,7 @@ device ══ audio ══▶ Realtime Harness ══ ws(s) /v1/realtime/live �
 `brains`, the brain models it takes; it is `available` once a brain is offered too.
 
 **The setup.** A realtime setup on `gpt-live-1.2` names its brain model in `brain_model`
-(`POST /v1/harnesses`, `PUT` or `PATCH`): one of the `brains` `GET /v1/models` lists. A setup read
+(`POST /v1/harnesses` or `PUT /v1/harnesses/{id}`): one of the `brains` `GET /v1/models` lists. A setup read
 says it as `brainModel`. Left out of a write, the stored one stays; `null` or `""` removes it.
 A setup on another base answers **422** `invalid_input`, and a brain this instance does not offer
 **422** `model_unavailable` (`param: "brain_model"`). The setup's `reasoning_effort`, where it is
