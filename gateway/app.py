@@ -61,6 +61,7 @@ import call_skills           # a Realtime setup's skills in a voice call: the li
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
 from mcp_control import MCPRegistry
 from mcp_dispatch import dispatch as dispatch_public_mcp
+import mcp_secret_control    # the control plane's MCP secret tools (#917), on the routes below
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -17436,6 +17437,37 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
     org, p = await _pub_org_principal(request)
     ws, scoped = _mcp_caller_ws(request, p)
     return await _mcp_secret_delete(org, ref, ws=ws, scoped=scoped)
+
+
+class _McpSecretSeam:
+    """mcp_secret_control's seam on this gateway: each tool calls its route with the request it serves, so the
+    key is resolved, the workspace chosen and a reach refused exactly as on PUT and DELETE /v1/mcp-secrets/{ref}."""
+
+    def __init__(self, request: Request):
+        self.request = request
+
+    async def _answering(self, call) -> dict:
+        try:
+            return await call
+        except HTTPException as e:
+            d = e.detail
+            if isinstance(d, dict) and d.get("__uhp__"):
+                raise mcp_secret_control.Refused(str(d.get("code") or ""), str(d.get("message") or "")) from None
+            raise mcp_secret_control.Refused("error", d if isinstance(d, str) else "") from None
+
+    async def store(self, ref: str, token: str, url: str | None, env: bool) -> dict:
+        body = McpSecretBody(token=token, url=url, env=env)
+        return await self._answering(put_mcp_secret_public(ref, body, self.request))
+
+    async def delete(self, ref: str) -> dict:
+        return await self._answering(delete_mcp_secret_public(ref, self.request))
+
+
+async def _mcp_secret_tool(request: Request, name: str, arguments: dict):
+    return await mcp_secret_control.run(_McpSecretSeam(request), name, arguments)
+
+
+_PUBLIC_MCP.register_tools(mcp_secret_control.tools(), _mcp_secret_tool)
 
 
 @app.post("/v1/mcp-test")
