@@ -106,12 +106,12 @@ test('Telegram: its secret token header arrives as sent', async () => {
   expect(Array.from(sent[0].body!)).toEqual(Array.from(raw));
 });
 
-test('control-plane MCP forwards browser and protocol headers, including session response', async () => {
+test('control-plane MCP forwards browser and protocol headers without adding a session header', async () => {
   global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string>; body?: unknown }) => {
     sent.push({ url: String(url), method: init.method, headers: init.headers, body: await bytesOf(init.body) });
     return new Response('{"jsonrpc":"2.0","id":1,"result":{}}', {
       status: 200,
-      headers: { 'content-type': 'application/json', 'mcp-session-id': 'session-test' },
+      headers: { 'content-type': 'application/json' },
     });
   }) as unknown as typeof fetch;
   const raw = enc('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}');
@@ -126,7 +126,7 @@ test('control-plane MCP forwards browser and protocol headers, including session
   expect(sent[0].headers['mcp-protocol-version']).toBe('2026-07-28');
   expect(sent[0].headers['mcp-method']).toBe('tools/list');
   expect(await res.text()).toContain('"jsonrpc":"2.0"');
-  expect(res.headers.get('mcp-session-id')).toBe('session-test');
+  expect(res.headers.get('mcp-session-id')).toBeNull();
 });
 
 test('a caller cannot hand itself the trust key through a hook', async () => {

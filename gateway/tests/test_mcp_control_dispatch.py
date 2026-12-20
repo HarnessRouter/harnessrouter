@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import pathlib
 import sys
 
@@ -146,6 +147,37 @@ async def test_output_and_unexpected_errors_are_sanitized(client, registry):
         assert response.json()["id"] == i and "private-result" not in response.text
     ok = await call(client, "tools/call", {"name": "memory_get", "arguments": {"id": 4}})
     assert ok.json()["result"]["structuredContent"] == {"n": 4}
+
+
+async def test_oversized_body_returns_413_and_does_not_run_the_tool(client, registry):
+    async def handle(request, name, args):
+        pytest.fail("oversized request must not reach the handler")
+
+    registry.register_tools([tool()], handle)
+    body = b"{" + b" " * (1024 * 1024) + b"}"
+    response = await client.post("/v1/mcp", content=body, headers={"content-type": "application/json"})
+    assert response.status_code == 413
+    error(response, -32001)
+    assert "x" * 128 not in response.text
+
+
+async def test_oversized_declared_body_returns_413_without_reading_the_body(client, registry):
+    response = await client.post("/v1/mcp", content=b"", headers={"content-length": str(1024 * 1024 + 1)})
+    assert response.status_code == 413
+    error(response, -32001)
+
+
+async def test_internal_error_logs_method_tool_and_type_only(client, registry, caplog):
+    async def handle(request, name, args):
+        raise RuntimeError("private-result")
+
+    registry.register_tools([tool()], handle)
+    with caplog.at_level(logging.ERROR, logger="mcp_dispatch"):
+        response = await call(client, "tools/call", {"name": "memory_get", "arguments": {"id": 1}})
+    error(response, -32603)
+    records = [r.getMessage() for r in caplog.records if r.name == "mcp_dispatch"]
+    assert any("method=tools/call" in r and "tool=memory_get" in r and "type=RuntimeError" in r for r in records)
+    assert all("private-result" not in r for r in records)
 
 
 async def test_business_error_is_not_a_protocol_error(client, registry):

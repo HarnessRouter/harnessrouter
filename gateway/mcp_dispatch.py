@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 
 from fastapi import Request
@@ -17,6 +18,8 @@ MODERN = "2026-07-28"
 LEGACY = "2025-06-18"
 _VERSION = "io.modelcontextprotocol/protocolVersion"
 _SERVER = {"name": "harnessrouter", "version": "1"}
+_BODY_MAX = 1024 * 1024
+_log = logging.getLogger(__name__)
 
 
 class InvalidParams(Exception):
@@ -167,12 +170,28 @@ def _format_result(method: str, result: dict) -> dict:
     return result
 
 
+async def _read_body(request: Request) -> bytes:
+    """Read the JSON-RPC body with an enforced cap before allocating more than the limit."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > _BODY_MAX:
+        raise _ProtocolError(-32001, "Request body too large", 413)
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > _BODY_MAX:
+            raise _ProtocolError(-32001, "Request body too large", 413)
+    return bytes(buf)
+
+
 async def dispatch(registry: MCPRegistry, request: Request) -> Response:
     """Handle a single, already authenticated Streamable HTTP POST."""
     envelope = {"jsonrpc": "2.0"}
+    method = "-"
+    tool_name = ""
     try:
+        raw = await _read_body(request)
         try:
-            message = json.loads((await request.body()).decode("utf-8"), parse_constant=_reject_constant)
+            message = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
         except (ValueError, RecursionError):
             raise _ProtocolError(-32700, "Parse error", 400) from None
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
@@ -185,6 +204,7 @@ async def dispatch(registry: MCPRegistry, request: Request) -> Response:
         method = message.get("method")
         if not isinstance(method, str) or not method or "result" in message or "error" in message:
             raise _ProtocolError(-32600, "Invalid request", 400)
+        tool_name = message.get("params", {}).get("name", "") if method == "tools/call" and isinstance(message.get("params"), dict) else ""
         if "id" not in message:
             # Never execute a tool or an extension method as a notification.
             return Response(status_code=202)
@@ -200,6 +220,7 @@ async def dispatch(registry: MCPRegistry, request: Request) -> Response:
         return JSONResponse({**envelope, "error": exc.error}, status_code=exc.status)
     except InvalidParams:
         return JSONResponse({**envelope, "error": {"code": -32602, "message": "Invalid params"}})
-    except Exception:
+    except Exception as exc:
         # Handler and schema exceptions can contain request data. Do not echo them to clients.
+        _log.error("MCP internal error method=%s tool=%s type=%s", method, tool_name or "-", type(exc).__name__)
         return JSONResponse({**envelope, "error": {"code": -32603, "message": "Internal error"}})

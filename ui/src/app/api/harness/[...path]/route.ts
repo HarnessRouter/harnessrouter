@@ -175,8 +175,7 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     // uhp-version is part of the protocol's contract ("on every response", UHP V-01): the
     // gateway stamps it and this allow-list was silently eating it.
     for (const h of ['content-disposition', 'content-length', 'content-range', 'accept-ranges',
-      'etag', 'cache-control', 'last-modified', 'vary', 'uhp-version',
-      ...(isControlPlaneMcp ? ['mcp-session-id'] : [])]) {
+      'etag', 'cache-control', 'last-modified', 'vary', 'uhp-version']) {
       const v = res.headers.get(h);
       if (v) out[h] = v;
     }
