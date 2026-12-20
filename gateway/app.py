@@ -4623,8 +4623,8 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
         if not files and not sk.get("content") and not sk.get("blob") and name in builtins:
             files = builtins[name]["files"]
             title = str(builtins[name].get("title") or "")
-        # Large skill bundles (the Agent Skills folders exceed the 64k vertex-prop cap) live in a
-        # blob; the vertex prop carries only {name, enabled, blob}. Resolve the full files here.
+        # Large skill bundles (past _SKILL_INLINE_MAX) live whole in a blob; the record carries only
+        # {name, enabled, blob}. Resolve the full files here.
         if not files and sk.get("blob"):
             raw = await _blob_get(f"skills/{sk['blob']}.json", kb=BLOB_KB)
             if raw:
@@ -6556,6 +6556,15 @@ async def _secrets_not_configured(request: Request, exc: backing.SecretsNotConfi
     err = {k: err.get(k) for k in ("type", "code", "message", "param", "detail")}
     return JSONResponse({"error": err, "detail": err["message"]}, status_code=501,
                         headers={"UHP-Version": UHP_VERSION})
+
+
+@app.exception_handler(backing.StoreTooLong)
+async def _store_too_long(request: Request, exc: backing.StoreTooLong):
+    """A write the store refused as too long to keep in one record (its own limit): 413 too_long naming the record's size
+    and the most, nothing written. The one length a record's text has: nothing of ours cuts or refuses it before."""
+    print(f"[store] too_long on {request.method} {request.url.path}", flush=True)
+    err = {"type": "invalid_request_error", "code": "too_long", "message": exc.said, "param": None, "detail": None}
+    return JSONResponse({"error": err, "detail": err["message"]}, status_code=413, headers={"UHP-Version": UHP_VERSION})
 
 
 @app.exception_handler(HTTPException)
@@ -8737,8 +8746,8 @@ async def _vg_upsert(label: str, vid: str, props: dict, *, raise_on_fail: bool =
         return
     try:
         await BACKING.graph.upsert(label, vid, props, raise_on_fail=raise_on_fail)
-    except HTTPException:
-        raise
+    except (HTTPException, backing.StoreTooLong):
+        raise                                 # a store's too_long reaches the writer in words (_store_too_long)
     except Exception as e:  # noqa: BLE001
         if raise_on_fail:
             raise HTTPException(502, "graph write failed") from e
@@ -25797,7 +25806,9 @@ def _harness_voice(voice: str | None, base: str, default_model: str | None) -> s
 
 
 _WS_WRITE_MAX = 4 * 1024 * 1024   # an app writing its own state, not an upload path
-_SKILL_INLINE_MAX = 48_000   # keep the vertex `skills` prop safely under the 64k value cap
+# A skill bundle past this goes whole to a blob and the record keeps its handle: nothing is refused or cut either way. It
+# keeps a setup with many skills small on its record.
+_SKILL_INLINE_MAX = 48_000
 
 
 def _mcp_servers_prepare(incoming: list | None) -> list[dict]:
@@ -27909,10 +27920,8 @@ _PLUGIN_MANIFEST_FIELDS = {"$schema", "name", "version", "description", "author"
                            "repository", "license", "keywords", "extensions", "requires"}
 _PLUGIN_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PLUGIN_BLOB_RE = re.compile(r"^plg_[0-9a-f]{32}$")
-# The derived object rides on the harness record beside the blob handle; the record has a hard
-# per-property cap on the graph backing, so the manifest and component metadata are bounded here
-# rather than truncated there.
-_PLUGIN_DERIVED_MAX = 24_000
+# The derived object rides on the harness record beside the blob handle, whole: nothing of ours bounds it. A record the
+# store cannot keep is its own too_long, said to the person who saved it (_store_too_long).
 
 
 def _plugin_blob_key(org: str, blob: str) -> str:
@@ -28322,7 +28331,7 @@ async def _plugins_prepare(body: HarnessBody, org: str, previous: list[dict] | N
 
     Everything is checked before anything is stored, so a refused write leaves no orphan package
     behind and the harness unchanged (the caller writes nothing until this returns). Files always
-    go to the blob store under this org: a package is bigger than the vertex prop cap by
+    go to the blob store under this org: a package can be larger than one record holds by
     construction, and one storage path is one fewer to get wrong. What the vertex carries is the
     derived object and the blob handle, which is exactly what a client reads back and PUTs again.
     `previous` is what the harness held before an update; packages the new list no longer refers to
@@ -28375,8 +28384,6 @@ async def _plugins_prepare(body: HarnessBody, org: str, previous: list[dict] | N
         entry = {"name": name, "enabled": enabled, "manifest": derived["manifest"],
                  "mcpServers": derived["mcpServers"], "skills": derived["skills"],
                  "skipped": derived["skipped"]}
-        if len(json.dumps(entry)) > _PLUGIN_DERIVED_MAX:
-            raise _plugin_invalid(name, "plugin.json", "the manifest and component metadata exceed 24 KB")
         staged.append((entry, None if blob else encoded, blob))
     out = [e for e, _, _ in staged]
     _plugin_collisions(out, body.mcp_servers, body.skills, reserved_mcp)

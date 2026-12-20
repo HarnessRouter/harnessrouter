@@ -65,6 +65,22 @@ class GraphStore(Protocol):
         ...
 
 
+class StoreTooLong(Exception):
+    """The store refused a write as too long to keep in one record (its own limit: the local store keeps a record's values
+    as one value, at most SQLite's length limit, 1,000,000,000 bytes unless it was built with another). The caller's
+    content to shorten, never a fault and never cut: `said` names the record's size and the most, in words a person may
+    read. Not a RuntimeError, so no best-effort write swallows it as an outage."""
+
+    def __init__(self, said: str):
+        super().__init__(said)
+        self.said = said
+
+
+def too_long_said(size: int, most: int) -> str:
+    return (f"This is too large to keep in one record: it is {size:,} bytes, and one record holds at most {most:,}. "
+            "Shorten it, or keep it as a file.")
+
+
 class BlobUnavailable(RuntimeError):
     """The blob store could not answer a read (as opposed to: the object is not there)."""
 
@@ -214,12 +230,20 @@ class SqliteGraphStore:
         def _do():
             with self._conn() as c:
                 row = c.execute("SELECT props FROM vertices WHERE vid=?", (vid,)).fetchone()
-                merged = {**(json.loads(row[0]) if row else {}), **clean}
-                c.execute("INSERT INTO vertices(vid,label,props) VALUES(?,?,?) "
-                          "ON CONFLICT(vid) DO UPDATE SET props=excluded.props",
-                          (vid, label, json.dumps(merged)))
+                merged = json.dumps({**(json.loads(row[0]) if row else {}), **clean})
+                try:
+                    c.execute("INSERT INTO vertices(vid,label,props) VALUES(?,?,?) "
+                              "ON CONFLICT(vid) DO UPDATE SET props=excluded.props",
+                              (vid, label, merged))
+                except sqlite3.DataError as e:
+                    # the store's own limit on one value (SQLITE_TOOBIG): the record's values are one value here
+                    if getattr(e, "sqlite_errorname", "") != "SQLITE_TOOBIG" and "too big" not in str(e):
+                        raise
+                    raise StoreTooLong(too_long_said(len(merged.encode()), c.getlimit(sqlite3.SQLITE_LIMIT_LENGTH))) from None
         try:
             await asyncio.to_thread(_do)
+        except StoreTooLong:
+            raise                       # the caller's content, refused by the store: never a dropped best-effort write
         except Exception:
             if raise_on_fail:
                 raise RuntimeError("graph write failed")
