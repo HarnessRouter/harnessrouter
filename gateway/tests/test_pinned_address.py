@@ -148,7 +148,7 @@ def _fake_pg(monkeypatch, peer):
         async def fetch(self, n):
             return []
 
-    async def connect(dsn):
+    async def connect(dsn, **kw):
         return Conn()
     monkeypatch.setitem(sys.modules, "asyncpg", types.SimpleNamespace(connect=connect))
     return ran

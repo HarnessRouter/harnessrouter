@@ -17871,6 +17871,7 @@ async def _sql_peer_check(addr: str) -> str | None:
 
 
 sql_plane.PEER_CHECK = _sql_peer_check
+sql_plane.LOCAL_ALLOWED = _db_local_allowed
 
 _checked_clients: dict[bool | str, httpx.AsyncClient] = {}
 
@@ -18539,6 +18540,8 @@ def _sql_http(e: Exception, dsn: str = "") -> HTTPException:
     502. Both carry the sentence the caller can act on ('column "revenu" does not exist'), through
     _error_words with the connection's own credentials (`dsn`)."""
     said = _error_words(e, *_dsn_secrets(dsn))
+    if isinstance(e, sql_plane.SqlConnectionRefused):
+        return uhp_error(422, "unsupported_connection_option", said, "connection_string")
     if isinstance(e, sql_plane.SqlRefused):
         return uhp_error(400, "sql_refused", said, "sql")
     return uhp_error(502, "sql_failed", said, "sql")
@@ -18570,6 +18573,12 @@ async def _db_validate(engine: str, conn: str) -> tuple[str, str, str, str]:
         raise uhp_error(400, "invalid_connection_string",
                         "A connection string is required.", "connection_string")
     host, hostname, port, db = _db_parse_parts(eng, c)
+    # What the string asks of the driver: only options known to act on the connection alone, and one host.
+    said = sql_plane.option_refused(eng, c)
+    if said:
+        raise uhp_error(422, "unsupported_connection_option", said, "connection_string")
+    if "," in hostname:
+        raise uhp_error(400, "invalid_connection_string", sql_plane.host_refused(c), "connection_string")
     # A connection string is a target this server opens a socket to on a caller's say-so, so its host passes the
     # database address rule (_db_address_refused): a local socket's path as this machine, a name for every address
     # it resolves to.

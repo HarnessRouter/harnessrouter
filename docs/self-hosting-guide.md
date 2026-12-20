@@ -825,11 +825,15 @@ Then `my-postgres:5432` works as a host in the connection string. A database on 
 rather than in a container is reachable at `host.docker.internal` on Docker Desktop, or via
 `--add-host=host.docker.internal:host-gateway` on Linux.
 
-**Where it may be.** A database on your own network (another
+**Where it may be, and what the string may say.** A database on your own network (another
 container, `host.docker.internal`, a machine on your LAN) is allowed; set
 `HR_DATABASE_PRIVATE_NETWORKS=refuse` to turn that off. `localhost`, `127.0.0.1` and local sockets
 are refused unless you set `HR_DATABASE_LOCAL=allow` (inside the container they are the container
-itself, not your host machine). A link-local or cloud metadata address is always refused.
+itself, not your host machine). A link-local or cloud metadata address is always refused. A
+connection string may carry options that act on the connection itself (`sslmode`,
+`application_name`, `options`, `target_session_attrs`); one that names a file on the server, such
+as `sslrootcert` or `passfile`, is refused. To check a server's certificate against your own
+authority, set `PGSSLROOTCERT` on the container instead.
 
 **The connection string is encrypted at rest**, like every stored credential, under a key derived
 from `HR_SECRET_KEY`. An instance given none generates one at its first start and keeps it in

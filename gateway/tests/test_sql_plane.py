@@ -294,7 +294,7 @@ def _stub_asyncpg(monkeypatch, conn):
 
     mod = types.ModuleType("asyncpg")
 
-    async def connect(dsn):
+    async def connect(dsn, **kw):
         return conn
 
     mod.connect = connect

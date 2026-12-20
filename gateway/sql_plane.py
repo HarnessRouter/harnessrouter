@@ -66,6 +66,89 @@ class SqlRefused(SqlError):
     """The statement was refused before it reached the database."""
 
 
+class SqlConnectionRefused(SqlError):
+    """The connection string asks for something this service does not do: nothing was opened."""
+
+
+# ── what a connection string may say ──────────────────────────────────────────────
+# The options a connection string may carry, per driver: the ones known to act on the connection alone. Any other
+# is refused by name before anything is opened, because an option can name a file on this server for the driver to
+# read (a certificate, a key, a password file, a service file, an option file) or send the connection to another
+# host than the one that was checked. asyncpg reads every option it knows from the string and sends the rest to the
+# server as settings; the MySQL path hands its driver none of them (_parse_mysql_dsn), and these are the ones a
+# pasted string commonly carries, passed over as before.
+_PG_OPTIONS = frozenset({"sslmode", "sslnegotiation", "ssl_min_protocol_version", "ssl_max_protocol_version",
+                         "target_session_attrs", "application_name", "options", "user", "password"})
+_MYSQL_OPTIONS = frozenset({"charset", "connect_timeout", "ssl", "ssl-mode", "ssl_mode", "sslmode", "sslaccept"})
+# Names a refusal may say back: the drivers' documented ones. Any other name is something the person typed, said
+# back as "one of its options" so a value pasted in the wrong place is not repeated.
+_NAMED_OPTIONS = _PG_OPTIONS | _MYSQL_OPTIONS | frozenset({
+    "host", "hostaddr", "port", "dbname", "database", "passfile", "require_auth", "channel_binding", "connect_timeout",
+    "client_encoding", "fallback_application_name", "keepalives", "keepalives_idle", "keepalives_interval",
+    "keepalives_count", "tcp_user_timeout", "replication", "gssencmode", "requiressl", "sslcompression", "sslcert",
+    "sslkey", "sslkeylogfile", "sslpassword", "sslcertmode", "sslrootcert", "sslcrl", "sslcrldir", "sslsni",
+    "requirepeer", "krbsrvname", "gsslib", "gssdelegation", "service", "servicefile", "load_balance_hosts",
+    "ssl_ca", "ssl_cert", "ssl_key", "ssl_capath", "ssl_cipher", "ssl-ca", "ssl-cert", "ssl-key", "sslca",
+    "read_default_file", "read_default_group", "init_command", "plugin_dir", "local_infile", "unix_socket",
+    "auth_plugin", "server_public_key", "program_name"})
+
+# Set by the gateway: whether a database on this server's own machine may be used (a loopback address, a local
+# socket). Unset, it may not.
+LOCAL_ALLOWED = None
+
+
+def _local_allowed() -> bool:
+    return bool(LOCAL_ALLOWED and LOCAL_ALLOWED())
+
+
+def option_refused(engine: str, dsn: str) -> str:
+    """Why a connection string's options may not be used, in words a person can act on; "" when they may. A
+    PostgreSQL `host` option naming a local socket's directory passes only where a database on this machine is
+    allowed."""
+    from urllib.parse import parse_qsl, urlsplit
+    allowed = _PG_OPTIONS if engine == "postgres" else _MYSQL_OPTIONS
+    for name, value in parse_qsl(urlsplit(str(dsn or "")).query, keep_blank_values=True):
+        if name in allowed:
+            continue
+        if engine == "postgres" and name == "host" and value.startswith("/") and _local_allowed():
+            continue
+        if name in _NAMED_OPTIONS:
+            return f"This connection option isn't supported: {name}. Remove it from the connection string."
+        return "One of this connection string's options isn't supported. Remove it from the connection string."
+    return ""
+
+
+def host_refused(dsn: str) -> str:
+    """Why a connection string's host may not be used; "" when it may. One network name or address: not a list
+    of hosts, and not a local socket's path unless a database on this machine is allowed."""
+    from urllib.parse import urlsplit
+    if "," in (urlsplit(str(dsn or "")).hostname or ""):
+        return "The connection string must name one host."
+    if socket_path(dsn) and not _local_allowed():
+        return "This server is not set to connect to a database on its own machine."
+    return ""
+
+
+def _connection_check(engine: str, dsn: str) -> None:
+    try:
+        why = option_refused(engine, dsn) or host_refused(dsn)
+    except ValueError:                                 # an address that does not parse (an unclosed bracket)
+        why = "That does not parse as a connection string."
+    if why:
+        raise SqlConnectionRefused(why)
+
+
+def _dsn_password(dsn: str) -> str:
+    """The password a PostgreSQL connection string carries, "" for none. Handed to the driver explicitly, so a
+    string without one is sent without one: never a password the driver would otherwise find on this server (a
+    password file, the environment) for whatever host the string names."""
+    from urllib.parse import parse_qsl, unquote, urlsplit
+    u = urlsplit(str(dsn or ""))
+    if u.password:                                     # as the driver reads it: the address's first, then the option
+        return unquote(u.password)
+    return next((v for k, v in parse_qsl(u.query, keep_blank_values=True) if k == "password"), "")
+
+
 def socket_path(dsn: str) -> bool:
     """Does the string's host name a local socket (a path, as the drivers read it)?"""
     from urllib.parse import unquote, urlsplit
@@ -251,7 +334,7 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int | None) ->
         raise SqlError("PostgreSQL support is not installed in this build.") from e
     conn = None
     try:
-        conn = await asyncio.wait_for(asyncpg.connect(dsn), timeout=timeout)
+        conn = await asyncio.wait_for(asyncpg.connect(dsn, password=_dsn_password(dsn)), timeout=timeout)
         await _vet_peer(conn)
         # A read-only transaction: the gate above is a parser, this is the database's own opinion.
         # Belt and braces, and this one cannot be fooled by clever text.
@@ -371,6 +454,7 @@ async def run_query(engine: str, dsn: str, sql: str, *, timeout: float = DEFAULT
     """Check, cap, execute. The only way a statement reaches a customer database from here."""
     if engine not in ENGINES:
         raise SqlRefused(f"Unsupported database: {engine}. This build supports {', '.join(ENGINES)}.")
+    _connection_check(engine, dsn)
     checked = check_readonly(sql, engine)
     # One row past the cap, when there is one, is asked for, so _rows_out can see that there was more
     # and say `truncated`; with LIMIT max_rows the database never returns the row that would tell it.
