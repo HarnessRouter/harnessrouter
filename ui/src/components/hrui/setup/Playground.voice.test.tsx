@@ -98,7 +98,7 @@ test('the bar has the text composer’s model picker at its left: the realtime m
   expect(pk.getAttribute('aria-label')).toBe('Model for this call: Harness default (gpt-realtime-2.1)');
   expect(el.querySelectorAll('.composer .nw-pk')).toHaveLength(1);              // a call sends no headers: none offered
   await act(async () => { pk.click(); });
-  expect(options().map((o) => o.querySelector('b')!.textContent)).toEqual(['Harness default (gpt-realtime-2.1)', 'gpt-realtime-2.1', 'gemini-3.8-live']);
+  expect(options().map((o) => o.querySelector('b')!.textContent)).toEqual(['Harness default (gpt-realtime-2.1)', 'gpt-realtime-2.1', 'gemini-3.8-live', 'gpt-live-1.2']);
   expect(mockHook.opts!.model()).toBe('');                                      // the setup's own: the call names none
   await act(async () => { options()[2].click(); });
   expect(picker()!.textContent).toBe('gemini-3.8-live');

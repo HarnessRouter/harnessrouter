@@ -587,6 +587,79 @@ On Gemini each turn's input is the whole conversation the model re-read for it, 
 it each turn, so a long call's turns cost more than its first. The clock rate is also where a
 `max_cost_usd` first sets the call's limit; the call's tokens hang it up when they reach the cap.
 
+### GPT-Live: a voice that hands its thinking to a brain model
+
+`gpt-live-1.2` is a voice model that only speaks and listens. What the caller asks is worked out
+by a second model, the setup's **brain model**, which holds the call's tools. The Realtime Harness
+runs both halves of the call; the gateway gives it two connections, each good for that one call
+and nothing else:
+
+- **The brain's**: this gateway's model route (`/v1/llm/responses`) with a credential made for the
+  call. It opens `POST /v1/llm/responses` only, for the call's one brain model, with function
+  tools only, and only while the call is open: it stops working at hang-up and at the call's
+  limit. Every other use answers the same 401. The harness is handed it when the call is created;
+  no answer, record or log line holds it.
+- **The voice's**: a WebSocket on this gateway, `wss://<your address>/v1/realtime/live`, with a
+  token for one connection. The gateway opens the provider's socket on your own Azure OpenAI
+  connection and passes every frame both ways as it came, after reading it: the first frame must
+  start a session on your GPT-Live deployment, and no frame may name another model or hand the
+  session's thinking to the provider. A frame that tries is not sent on, and the socket closes
+  with 4401 "This connection's session is set by the server." A call may hold up to three of these
+  connections at once: the harness opens a new voice each time the caller cuts in, before it
+  closes the old one.
+
+```
+device ══ audio ══▶ Realtime Harness ══ wss /v1/realtime/live ══▶ gateway ══▶ GPT-Live (your deployment)
+                    Realtime Harness ── POST /v1/llm/responses ─▶ gateway ──▶ the brain model (your deployment)
+```
+
+**Turning it on.** All of these, beside the voice-call settings above:
+
+| Variable | |
+|---|---|
+| `HR_REALTIME_LIVE_DEPLOYMENT` | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not listed and no call is placed on it. |
+| `HR_REALTIME_LIVE_INTEGRATION` | The Azure OpenAI connection, by name, that deployment is on. Default: the one calls are placed on (`HR_REALTIME_INTEGRATION`). |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | The brain models offered, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, no brain is offered, so no GPT-Live call is placed. |
+| `HR_REALTIME_BRAIN_INTEGRATION` | The Azure OpenAI connection, by name, the brains run on. Default: the GPT-Live one. |
+| `HR_REALTIME_LIVE_USD_PER_MIN` | The voice's rate, `0.05` a minute. |
+| `HARNESS_PUBLIC_BASE_URL` | Must be `https://`: the voice connection is `wss://` only, and the harness reaches the gateway there, so a proxy in front of the gateway must pass WebSocket upgrades on `/v1/realtime/live`. An instance with no https address places no GPT-Live call (503). |
+
+`GET /v1/models` lists `gpt-live-1.2` on the realtime base only where its deployment is set, with
+`brains`, the brain models it takes; it is `available` once a brain is offered too.
+
+**The setup.** A realtime setup on `gpt-live-1.2` names its brain model in `brain_model`
+(`POST /v1/harnesses`, `PUT` or `PATCH`): one of the `brains` `GET /v1/models` lists. A setup read
+says it as `brainModel`. Left out of a write, the stored one stays; `null` or `""` removes it.
+A setup on another base answers **422** `invalid_input`, and a brain this instance does not offer
+**422** `model_unavailable` (`param: "brain_model"`). The setup's `reasoning_effort`, where it is
+one the brain takes, is how hard the brain thinks; without it, the harness's own (low: the caller
+is waiting on the line).
+
+**A call.** Placed as any other. A setup with no brain model answers **422**
+`brain_model_required` (`param: "brain_model"`), and a brain no longer offered **422**
+`model_unavailable`, both before anything is made. The answer adds `brain_model`. GPT-Live takes no
+typed message: a typed turn on it answers **422** `model_unavailable`.
+
+**What it is billed.** Its two halves apart:
+
+- the voice by its own count of the seconds it ran, at `HR_REALTIME_LIVE_USD_PER_MIN`, posted as
+  the call's spend. Where that count falls more than a minute behind the call's own time (a
+  connection that dropped stops counting), or cannot be read at the end, the clock bills it, never
+  less than the call ran;
+- the brain's tokens as a typed turn's are, on the brain model's own price rows: fresh input,
+  output and cached input, each by the thousand. They are read from the harness's record of the
+  call when it ends; where that record cannot be read, the call says so (`brain_tokens: null`) and
+  bills the voice alone.
+
+The end answer adds `voice_usd`, `brain_model` and `brain_tokens`. A `max_cost_usd` holds the
+voice: the clock sets the call's limit from it, and the call is hung up once its voice reaches it.
+The brain's tokens do not count toward it.
+
+**How often a call is given a connection.** Every relayed call asks the gateway for a credential
+per connection: at most 2, and 4 more for each minute it has started, in bursts of 2 that refill
+one every 2 seconds. Past either, the ask answers **429** and the call goes on: the harness keeps
+the voice it has.
+
 ## Verification
 
 The unit and registration tests need no provider key:
@@ -598,6 +671,7 @@ python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instr
 python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
 python -m pytest gateway/tests/test_call_skills.py gateway/tests/test_call_shell.py
 python -m pytest gateway/tests/test_realtime_gemini.py runner/tests/test_realtime_gemini_route.py
+python -m pytest gateway/tests/test_gpt_live.py
 python -m pytest runner/tests/test_realtime_shell.py
 ```
 

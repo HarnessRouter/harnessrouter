@@ -131,7 +131,7 @@ def test_the_version_covers_every_field_an_update_writes():
     body = gw.HarnessBody(name="n", base="hermes", base_label="l", default_model="", system_prompt="s",
                           mcp_servers=[], skills=[], plugins=[], disabled_tools=[], additional_headers=["X-A"],
                           env={}, calibrates="", environment="", max_step=3, timeout_seconds=9,
-                          reasoning_effort="", ask_user=False)
+                          reasoning_effort="", ask_user=False, brain_model="")
     assert set(gw._harness_props(body)) == set(gw._HARNESS_VERSIONED)
 
 

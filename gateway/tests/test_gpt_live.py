@@ -1,0 +1,757 @@
+"""GPT-Live calls on the realtime base: a voice model that hands its reasoning to the setup's brain model.
+
+The Realtime Harness runs both halves of such a call; this gateway gives it two connections, each good for that one call:
+  - the brain's: this gateway's model door (/v1/llm/responses) with a credential (hrb_) minted per call, which opens
+    POST responses only, for the call's one brain model, only while the call's record is open, and is refused with the
+    same 401 for every other use;
+  - the voice's: a socket on this gateway's relay (/v1/realtime/live) with a token (hrlv_) for that one connection; the
+    gateway opens the provider's socket on the instance's own connection and passes every frame both ways as it came,
+    after reading it, so the session's target is the gateway's alone.
+A GPT-Live call's voice is billed by the voice service's count of its seconds (the clock when that count falls behind),
+its brain's tokens as a typed turn's are, on the brain model's own rows. Every other call is placed exactly as before.
+
+The first half is the plane on ports a test owns (test_realtime_harness's Relay); the second is the gateway's own
+routes and relay, on test_realtime_routes' World.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import pathlib
+import sys
+import threading
+import time
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from starlette.testclient import TestClient, WebSocketDenialResponse
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+os.environ.setdefault("HR_BACKING", "local")
+import app as gw  # noqa: E402
+import realtime_plane as rp  # noqa: E402
+import test_realtime_routes as routes  # noqa: E402
+from test_realtime_harness import Relay  # noqa: E402
+from test_realtime_plane import HID, HV, P, T0  # noqa: E402
+from test_realtime_routes import ORG, _code, _Req, w  # noqa: E402,F401
+
+run = asyncio.run
+LIVE = "gpt-live-1.2"
+DEPLOYMENT = "gpt-live-1-2-deployment"
+BRAIN = "gpt-6.1-sol"
+BRAIN_DEP = "sol-deployment"
+BRAIN_KEY = "SENTINEL-brain-account-key"
+BRAIN_HOST = "brain-res.openai.azure.com"
+BRAIN_INTEG = {"name": "Brain OpenAI", "provider": "azure-foundry",
+               "config": {"base_url": f"https://{BRAIN_HOST}/", "api_key": BRAIN_KEY}}
+CONN = "integration:Brain OpenAI"
+UNIT_CRED = "SENTINEL-unit-brain-credential"
+UPSTREAM_KEY = "SENTINEL-live-account-key"
+
+
+def _live_config(monkeypatch):
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", DEPLOYMENT)
+    monkeypatch.setattr(rp, "BRAIN_INTEGRATION", "Brain OpenAI")
+    monkeypatch.setattr(rp, "BRAIN_DEPLOYMENTS", {BRAIN: BRAIN_DEP})
+
+
+def _refused(fn) -> HTTPException:
+    with pytest.raises(HTTPException) as e:
+        fn()
+    return e.value
+
+
+# ══ the plane, on ports a test owns ═══════════════════════════════════════════════════════════════════════════════════
+class LiveRelay(Relay):
+    """The relayed plane with a GPT-Live call's brain port, and its relay handed out by a stand-in."""
+
+    def __init__(self, monkeypatch):
+        super().__init__(monkeypatch)
+        _live_config(monkeypatch)
+        self.brains: list[tuple[dict, dict]] = []
+        self.svc.ports.brain = self.brain
+        self.provider._live = lambda call, until: ("wss://gw.example/v1/realtime/live", f"relay-token-{call}-{int(until)}")
+
+    async def brain(self, rec, hv):
+        self.brains.append((dict(rec), dict(hv)))
+        return ({"rt_brain_conn": CONN},
+                {"base_url": "https://gw.example/v1/llm", "api_key": UNIT_CRED, "model": rp.brain_of(hv),
+                 "api": rp.BRAIN_API})
+
+    def place(self, hv=None, **body):
+        return run(self.svc.create(P, HID, {**HV, "brain_model": BRAIN, **(hv or {})},
+                                   rp.SessionBody(**{"model": LIVE, **body})))
+
+
+@pytest.fixture
+def lr(monkeypatch):
+    return LiveRelay(monkeypatch)
+
+
+def test_gpt_live_is_named_and_off_until_the_instance_names_its_deployment(monkeypatch):
+    assert rp.LIVE_MODEL == LIVE and rp.is_live(LIVE) and not rp.is_live(rp.MODEL)
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "")
+    assert not rp.live_on() and not rp.placeable(LIVE)
+    e = _refused(lambda: rp.call_model({}, LIVE))
+    assert e.status_code == 422 and e.detail["code"] == "model_unavailable"
+    assert rp.call_model({"default_model": LIVE}) == rp.MODEL          # a setup on it calls on the base's default
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", DEPLOYMENT)
+    assert rp.placeable(LIVE) and rp.call_model({}, LIVE) == LIVE and rp.call_model({"default_model": LIVE}) == LIVE
+    assert rp.usd_per_min(LIVE) == rp.LIVE_USD_PER_MIN
+
+
+def test_a_gpt_live_call_is_created_with_its_brain_and_keeps_no_credential(lr):
+    out = lr.place()
+    body = lr.rth.body()
+    assert body["model"] == LIVE and body["harness"]["brain_model"] == BRAIN
+    assert body["brain"] == {"base_url": "https://gw.example/v1/llm", "api_key": UNIT_CRED, "model": BRAIN, "api": "responses"}
+    rec = lr.records[out["call_id"]]
+    assert rec["rt_brain_model"] == BRAIN and rec["rt_brain_conn"] == CONN and rec["model"] == LIVE
+    assert out["brain_model"] == BRAIN and out["model"] == LIVE
+    # the brain's credential rides in the create body alone: never on the record, a card or the answer
+    assert UNIT_CRED not in json.dumps(lr.records) + json.dumps(lr.cards) + json.dumps(out)
+    (seen, hv), = lr.brains
+    assert seen["id"] == out["call_id"] and hv["brain_model"] == BRAIN
+
+
+def test_every_other_call_is_created_exactly_as_before(lr):
+    lr.place(model=rp.MODEL)
+    body = lr.rth.body()
+    assert "brain" not in body and "brain_model" not in body["harness"] and lr.brains == []
+    assert "rt_brain_model" not in next(iter(lr.records.values()))
+
+
+def test_a_gpt_live_call_without_a_brain_model_is_refused_before_anything_is_made(lr):
+    e = _refused(lambda: lr.place(hv={"brain_model": ""}))
+    assert e.status_code == 422 and e.detail["code"] == "brain_model_required" and e.detail["param"] == "brain_model"
+    assert lr.records == {} and lr.rth.calls == [] and lr.brains == []
+
+
+def test_an_instance_with_no_brain_port_places_no_gpt_live_call(lr):
+    lr.svc.ports.brain = None
+    e = _refused(lambda: lr.place())
+    assert e.status_code == 503 and lr.records == {} and lr.rth.calls == []
+
+
+def test_a_gpt_live_connection_is_the_gateways_relay_with_a_token_for_that_one_connection(lr):
+    out = lr.place()
+    got = lr.upstream(out["call_id"])
+    assert got == {"provider": "openai-live", "url": "wss://gw.example/v1/realtime/live",
+                   "token": f"relay-token-{out['call_id']}-{int(float(lr.records[out['call_id']]['rt_deadline']))}",
+                   "deployment": DEPLOYMENT}
+    assert not [c for c in lr.az.calls if "client_secrets" in str(c.url)]   # Azure mints nothing for it
+    with pytest.raises(rp.ProviderError) as e:                              # nor does the provider's credential
+        run(lr.provider.credential("marin", model=LIVE))
+    assert e.value.status == 503
+
+
+def test_a_gpt_live_calls_connections_are_paced_in_bursts_of_two_and_bounded_by_its_minutes(lr):
+    out = lr.place(max_minutes=5)
+    sid = out["call_id"]
+    assert lr.upstream(sid)["provider"] == "openai-live" and lr.upstream(sid)["provider"] == "openai-live"
+    e = _refused(lambda: lr.upstream(sid))                  # a third at once: the pace's 429, and the call goes on
+    assert e.status_code == 429 and e.detail["message"] == rp.UPSTREAM_PACED and lr.records[sid]["rt_open"] == "1"
+    first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
+    for _ in range(first_minute - 2):
+        lr.now[0] += rp.UPSTREAM_PACE_S
+        assert lr.upstream(sid)["provider"] == "openai-live"
+    lr.now[0] += rp.UPSTREAM_PACE_S
+    e = _refused(lambda: lr.upstream(sid))                  # the first minute's count is reached
+    assert e.status_code == 429 and e.detail["message"] != rp.UPSTREAM_PACED
+    lr.now[0] = T0 + 61                                      # the second minute: four more
+    for _ in range(rp.UPSTREAM_PER_MINUTE):
+        lr.now[0] += rp.UPSTREAM_PACE_S
+        assert lr.upstream(sid)["provider"] == "openai-live"
+
+
+def _ended_with(lr, usage, ran_s=90.0, **record):
+    out = lr.place()
+    lr.rth.turns = []
+    lr.rth.record = {"usage": usage, **record} if usage is not None else record
+    lr.now[0] = T0 + ran_s
+    return out, lr.end(out["session_id"])
+
+
+def test_a_gpt_live_calls_voice_is_billed_by_its_seconds_and_its_brain_as_a_typed_turns_tokens(lr):
+    usage = {"input_tokens": 3000, "output_tokens": 800, "total_tokens": 3800, "cache_read_tokens": 1000,
+             "brain_model": BRAIN, "voice_seconds": 90.0}
+    out, end = _ended_with(lr, usage)
+    voice = round(90.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
+    rec = lr.records[out["call_id"]]
+    assert rec["rt_billed_by"] == "seconds" and float(rec["spend_usd"]) == pytest.approx(voice)
+    # the brain's input in a typed turn's terms: fresh input only, the cached part on its own row
+    assert json.loads(rec["rt_brain_tokens"]) == {"input_tokens": 2000, "output_tokens": 800, "cache_read_tokens": 1000}
+    posted = {m: a for _o, m, a, _k in lr.posted}
+    assert posted == {rp.METRIC: pytest.approx(voice), f"llm.{BRAIN}.input_1k": 2.0, f"llm.{BRAIN}.output_1k": 0.8,
+                      f"llm.{BRAIN}.cache_read_1k": 1.0}
+    assert end["spend_usd"] == pytest.approx(voice) and end["voice_usd"] == pytest.approx(voice)
+    assert end["brain_model"] == BRAIN and end["brain_tokens"] == json.loads(rec["rt_brain_tokens"])
+    # the end answer reads the same again
+    again = lr.end(out["session_id"])
+    assert again["brain_tokens"] == end["brain_tokens"] and again["voice_usd"] == end["voice_usd"]
+    assert len(lr.posted) == 4                                               # billed once
+
+
+def test_the_brain_model_billed_is_the_calls_own_never_the_voice_services_word(lr):
+    usage = {"input_tokens": 1000, "output_tokens": 100, "brain_model": "some-cheaper-model", "voice_seconds": 30.0}
+    _ended_with(lr, usage, ran_s=30.0)
+    assert {m for _o, m, _a, _k in lr.posted} == {rp.METRIC, f"llm.{BRAIN}.input_1k", f"llm.{BRAIN}.output_1k"}
+
+
+def test_a_voice_whose_seconds_fall_behind_the_call_is_billed_by_the_clock(lr):
+    out, end = _ended_with(lr, {"voice_seconds": 10.0, "input_tokens": 500}, ran_s=300.0)
+    rec = lr.records[out["call_id"]]
+    clock = round(300.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
+    assert rec["rt_billed_by"] == "clock" and end["spend_usd"] == pytest.approx(clock)
+    assert [(m, a) for _o, m, a, _k in lr.posted] == [(rp.METRIC, pytest.approx(clock)), (f"llm.{BRAIN}.input_1k", 0.5)]
+
+
+def test_a_record_that_cannot_be_read_at_the_end_bills_the_voice_by_the_clock_and_says_its_brain_unread(lr, capsys):
+    out = lr.place()
+    lr.now[0] = T0 + 120
+    lr.rth.down = True
+    end = lr.end(out["session_id"])
+    rec = lr.records[out["call_id"]]
+    clock = round(120.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
+    assert rec["rt_billed_by"] == "clock" and rec["rt_brain_unread"] == "1" and "rt_brain_tokens" not in rec
+    assert end["brain_tokens"] is None and end["voice_usd"] == pytest.approx(clock)
+    assert [m for _o, m, _a, _k in lr.posted] == [rp.METRIC]
+    assert "brain_tokens=unread" in capsys.readouterr().out
+
+
+def test_a_record_that_counts_no_brain_tokens_bills_none(lr):
+    out, end = _ended_with(lr, {"voice_seconds": 60.0}, ran_s=60.0)
+    assert end["brain_tokens"] == {} and [m for _o, m, _a, _k in lr.posted] == [rp.METRIC]
+
+
+def test_the_voices_own_record_never_prices_tokens_for_gpt_live():
+    said = rp.live_usage({"usage": {"input_tokens": 10_000_000, "output_tokens": 10_000_000, "voice_seconds": 60.0}})
+    assert said.usd == pytest.approx(rp.LIVE_USD_PER_MIN) and said.detail["tokens"] == {}
+    for bad in (True, -1, float("inf"), float("nan"), "60"):
+        assert rp.live_usage({"usage": {"voice_seconds": bad}}).detail["seconds"] is None
+    assert rp.live_usage({"usage": {"input_tokens": True, "output_tokens": -5}}).detail["brain_tokens"] == {}
+    assert rp.live_usage(None) is None
+
+
+def test_the_sweep_ends_a_gpt_live_call_on_its_voice_and_never_on_its_brains_tokens(lr):
+    out = lr.place(max_cost_usd=0.5)
+    sid = out["call_id"]
+    lr.rth.record = {"usage": {"input_tokens": 50_000_000, "output_tokens": 9_000_000, "voice_seconds": 30.0}}
+    lr.now[0] = T0 + 30
+    v = {**lr.records[sid], "id": sid}
+    assert run(lr.svc._stop_spent([v])) == 0 and lr.records[sid]["rt_open"] == "1"
+    lr.rth.record = {"usage": {"voice_seconds": 0.5 / rp.LIVE_USD_PER_MIN * 60 + 1}}
+    assert run(lr.svc._stop_spent([v])) == 1 and lr.records[sid]["rt_open"] == "0"
+
+
+def test_a_gpt_live_calls_voice_so_far_is_its_seconds_or_the_clock_whichever_is_more(lr):
+    out = lr.place()
+    v = lr.records[out["call_id"]]
+    lr.now[0] = T0 + 120
+    clock = round(2.0 * rp.LIVE_USD_PER_MIN, 6)
+    assert rp.Service._live_voice_now(v, None) == pytest.approx(clock)
+    assert rp.Service._live_voice_now(v, rp.live_usage({"usage": {"voice_seconds": 30.0}})) == pytest.approx(clock)
+    more = rp.live_usage({"usage": {"voice_seconds": 600.0}})
+    assert rp.Service._live_voice_now(v, more) == pytest.approx(10 * rp.LIVE_USD_PER_MIN)
+
+
+# ══ the gateway: setups, models, routes, the brain's door and the voice's relay ═══════════════════════════════════════
+LIVE_HID = "chrn_live"
+
+
+@pytest.fixture
+def lw(w, monkeypatch):
+    """The routes' world with this instance serving GPT-Live: its deployment named, a brain connection beside the
+    voice's, a setup on it, and the brain's provider answering here."""
+    _live_config(monkeypatch)
+    w.connections.append(dict(BRAIN_INTEG))
+    w.graph[LIVE_HID] = {**routes._harness(LIVE_HID), "default_model": LIVE, "brain_model": BRAIN}
+    monkeypatch.setattr(gw.REALTIME, "provider", rp.HarnessRealtime(
+        gw._REALTIME_AZURE, key=lambda: routes.OPERATOR_KEY, base=routes.RTH, public=routes.PUBLIC,
+        upstream=lambda sid: gw._realtime_upstream_of(sid), live=lambda call, until: gw._realtime_live_of(call, until)))
+    w.sent: list[httpx.Request] = []
+
+    def provider(r: httpx.Request) -> httpx.Response:
+        w.sent.append(r)
+        return httpx.Response(200, stream=httpx.ByteStream(b"event: response.completed\ndata: {}\n\n"),
+                              headers={"content-type": "text/event-stream"})
+    monkeypatch.setattr(gw, "_relay_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(provider)))
+    monkeypatch.setattr(gw, "_LIVE_WATCH_S", 0.05)
+    return w
+
+
+@pytest.fixture
+def client():
+    return TestClient(gw.app)
+
+
+def _place(lw, **body) -> tuple[dict, dict]:
+    out = lw.create(LIVE_HID, **body)
+    return out, lw.rth.body()
+
+
+def test_the_realtime_base_lists_gpt_live_with_its_brains_only_where_the_instance_serves_it(lw, monkeypatch):
+    def row():
+        view = run(gw._harness_models_view({}, rp.KIND, run(gw._servable_models(ORG, rp.KIND))))
+        return next((m for m in view["models"] if m["id"] == LIVE), None)
+    live = row()
+    assert live["available"] and live["brains"] == [{"id": BRAIN, "label": BRAIN}] and live["voices"]
+    monkeypatch.setattr(rp, "BRAIN_DEPLOYMENTS", {})
+    assert row()["available"] is False and row()["brains"] == []           # listed, and no call is placed on it
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "")
+    assert row() is None                                                      # not served here: not listed at all
+    other = run(gw._harness_models_view({}, rp.KIND, run(gw._servable_models(ORG, rp.KIND))))["models"]
+    assert all("brains" not in m for m in other)
+
+
+def test_a_gpt_live_call_is_placed_with_its_brain_on_this_gateways_model_door(lw):
+    out, body = _place(lw)
+    assert out["model"] == LIVE and out["brain_model"] == BRAIN
+    brain = body["brain"]
+    assert brain["base_url"] == "https://gateway.example/v1/llm" and brain["model"] == BRAIN and brain["api"] == "responses"
+    claims = gw._verify_brain_cred(brain["api_key"])
+    assert claims == {"call": out["call_id"], "session": out["session_id"], "org": ORG, "conn": CONN, "model": BRAIN}
+    rec = lw.graph[out["call_id"]]
+    assert rec["rt_brain_model"] == BRAIN and rec["rt_brain_conn"] == CONN
+    assert brain["api_key"] not in json.dumps(lw.graph) + json.dumps(lw.cards) + json.dumps(out)
+    assert BRAIN_KEY not in json.dumps(body)                                  # the account's key never leaves
+
+
+def test_the_setups_reasoning_effort_is_the_brains_when_it_takes_it(lw):
+    lw.graph[LIVE_HID]["reasoning_effort"] = "high"
+    _, body = _place(lw)
+    assert body["brain"]["reasoning_effort"] == "high"
+    lw.graph[LIVE_HID]["reasoning_effort"] = "turbo"
+    _, body = _place(lw)
+    assert "reasoning_effort" not in body["brain"]
+
+
+@pytest.mark.parametrize("brain,code", [("", "brain_model_required"), ("gpt-unknown", "model_unavailable")])
+def test_a_gpt_live_call_on_a_setup_whose_brain_is_missing_or_not_offered_is_refused_before_anything_is_made(lw, brain, code):
+    lw.graph[LIVE_HID]["brain_model"] = brain
+    e = routes._refused(lambda: lw.create(LIVE_HID))
+    assert e.status_code == 422 and _code(e) == code and e.detail["param"] == "brain_model"
+    assert lw.calls() == {} and lw.rth.requests == []
+
+
+def test_a_typed_message_to_a_gpt_live_setup_is_refused_before_anything_is_reserved_or_run():
+    import inspect
+    src = inspect.getsource(gw.create_response)
+    at = src.index("realtime_plane.LIVE_TYPED_REFUSED")
+    assert src.index("model_req = await _resolve_model_policy(model_req, hv, backend, org)") < at
+    assert at < src.index("control_store.idem_reserve(") and at < src.index("_resp_execute(")
+    assert "backend == realtime_plane.KIND and realtime_plane.is_live(model_req)" in src[at - 300:at]
+
+
+def test_a_brain_model_is_kept_on_a_realtime_setup_and_refused_elsewhere(lw):
+    def prop(base, **kw):
+        body = gw.HarnessBody(name="Neo", base=base, **kw)
+        return gw._harness_brain_prop(body, base)
+    assert prop("realtime", brain_model=BRAIN) == {"brain_model": BRAIN}
+    assert prop("realtime", brain_model="") == {"brain_model": ""} and prop("realtime", brain_model=None) == {"brain_model": ""}
+    assert prop("realtime") == {}                                             # left out: the stored one stays
+    e = routes._refused(lambda: prop("claude-code", brain_model=BRAIN))
+    assert e.status_code == 422 and e.detail["param"] == "brain_model"
+    e = routes._refused(lambda: run(gw._brain_model_check(gw.HarnessBody(name="Neo", base="realtime", brain_model="nope"), "realtime")))
+    assert e.status_code == 422 and _code(e) == "model_unavailable"
+    run(gw._brain_model_check(gw.HarnessBody(name="Neo", base="realtime", brain_model=BRAIN), "realtime"))
+    run(gw._brain_model_check(gw.HarnessBody(name="Neo", base="realtime", brain_model="gone"), "realtime", previous="gone"))
+    assert gw._harness_out({**lw.graph[LIVE_HID], "id": LIVE_HID})["brainModel"] == BRAIN
+    # every write builds its record in _harness_props: the brain model rides in it, and a write that leaves it out
+    # writes nothing of it
+    assert gw._harness_props(gw.HarnessBody(name="Neo", base="realtime", brain_model=BRAIN))["brain_model"] == BRAIN
+    assert "brain_model" not in gw._harness_props(gw.HarnessBody(name="Neo", base="realtime"))
+    assert "brain_model" in gw._HARNESS_VERSIONED
+
+
+# ── the brain's door ──
+def _brain_post(client, tok, body=None, path="/v1/llm/responses", method="POST"):
+    body = {"model": BRAIN, "input": "When does my order ship?", "stream": True,
+            "tools": [{"type": "function", "name": "lookup_order", "parameters": {"type": "object"}}]} if body is None else body
+    return client.request(method, path, headers={"authorization": f"Bearer {tok}"},
+                          json=body if method == "POST" else None)
+
+
+def test_the_brain_credential_runs_the_brains_answers_on_the_instances_deployment(client, lw):
+    out, body = _place(lw)
+    r = _brain_post(client, body["brain"]["api_key"])
+    assert r.status_code == 200 and "response.completed" in r.text
+    (sent,) = lw.sent
+    assert str(sent.url) == f"https://{BRAIN_HOST}/openai/v1/responses"
+    assert json.loads(sent.content)["model"] == BRAIN_DEP                    # its deployment, in the model's place
+    assert sent.headers["api-key"] == BRAIN_KEY and body["brain"]["api_key"] not in json.dumps(dict(sent.headers))
+
+
+def test_the_brain_credential_opens_nothing_else_and_every_refusal_is_the_same(client, lw):
+    out, body = _place(lw)
+    tok = body["brain"]["api_key"]
+    refusals = [
+        _brain_post(client, tok, method="GET", path="/v1/llm/models"),
+        _brain_post(client, tok, path="/v1/llm/chat/completions"),
+        _brain_post(client, tok, body={"model": "gpt-other", "input": "x"}),
+        _brain_post(client, tok, body={"input": "x"}),
+        _brain_post(client, tok, body={"model": BRAIN, "input": "x", "tools": [{"type": "web_search"}]}),
+        _brain_post(client, tok, body={"model": BRAIN, "input": "x", "tools": [{"type": "mcp", "server_url": "https://x"}]}),
+        _brain_post(client, tok[:-4] + "0000"),
+        _brain_post(client, "hrb_junk"),
+    ]
+    assert {r.status_code for r in refusals} == {401} and len({r.content for r in refusals}) == 1
+    # the call's relay token is no credential of the model door's at all
+    assert _brain_post(client, gw._mint_live_token(out["call_id"], T0 + 600)).status_code == 401
+    assert lw.sent == []
+
+
+def test_the_brain_credential_is_dead_at_hang_up_and_past_the_calls_limit(client, lw):
+    out, body = _place(lw)
+    tok = body["brain"]["api_key"]
+    lw.now[0] = T0 + 31 * 60
+    assert _brain_post(client, tok).status_code == 401
+    lw.now[0] = T0
+    assert _brain_post(client, tok).status_code == 200
+    lw.end(out["session_id"])
+    assert _brain_post(client, tok).status_code == 401 and len(lw.sent) == 1
+
+
+def test_the_brain_credential_is_held_to_its_calls_task_organization_model_and_connection(client, lw):
+    out, body = _place(lw)
+    call = out["call_id"]
+    for field, other in (("session_id", "hsess_other"), ("tenant", "org-x"), ("rt_brain_model", "gpt-other"),
+                         ("rt_brain_conn", "integration:Azure OpenAI"), ("model", rp.MODEL), ("rt_relayed", "0")):
+        kept = lw.graph[call][field]
+        lw.graph[call][field] = other
+        assert _brain_post(client, body["brain"]["api_key"]).status_code == 401, field
+        lw.graph[call][field] = kept
+    assert _brain_post(client, body["brain"]["api_key"]).status_code == 200
+
+
+def test_a_brain_credential_whose_connection_is_no_longer_the_brain_connection_is_refused(client, lw, monkeypatch):
+    out, body = _place(lw)
+    monkeypatch.setattr(rp, "BRAIN_INTEGRATION", "Azure OpenAI")
+    assert _brain_post(client, body["brain"]["api_key"]).status_code == 401 and lw.sent == []
+
+
+def test_a_brain_credential_is_no_other_credential_and_no_other_is_it(lw):
+    call = rp.SID_PREFIX + "a" * 32
+    tok = gw._mint_brain_cred(call, "hsess_1", ORG, CONN, BRAIN, T0 + 60)
+    assert tok.startswith("hrb_") and gw._verify_brain_cred(tok)["call"] == call
+    assert gw._verify_live_token(tok) is None and gw._verify_realtime_upstream(tok) == ""
+    assert gw._verify_hosted_cred(tok) is None
+    live = gw._mint_live_token(call, T0 + 60)
+    assert live.startswith("hrlv_") and gw._verify_live_token(live)["call"] == call and gw._verify_brain_cred(live) is None
+    up = gw._mint_realtime_upstream(call)
+    assert gw._verify_brain_cred(up) is None and gw._verify_live_token(up) is None
+    # the other prefix on the same body is not that credential
+    assert gw._verify_live_token("hrlv_" + tok[4:]) is None and gw._verify_brain_cred("hrb_" + live[5:]) is None
+    past = gw._mint_brain_cred(call, "hsess_1", ORG, CONN, BRAIN, time.time() - 1)
+    assert gw._verify_brain_cred(past) is None
+    with pytest.raises(rp.ProviderError):
+        gw._mint_brain_cred(call, "hsess|1", ORG, CONN, BRAIN, T0)          # a part that would split is never minted
+
+
+def test_the_brain_credential_is_on_no_log_line(client, lw, capsys):
+    out, body = _place(lw)
+    tok = body["brain"]["api_key"]
+    _brain_post(client, tok)
+    _brain_post(client, tok, body={"model": "gpt-other"})
+    lw.end(out["session_id"])
+    logged = capsys.readouterr().out
+    assert tok not in logged and tok[4:30] not in logged and "[brain] refused" in logged
+
+
+# ── the voice's relay ──
+SCRIPT = ['{"type":"session.created","session":{"id":"live_1"}}', b"\x00\x01pcm-out"]
+START = json.dumps({"type": "session.start", "session": {"model": DEPLOYMENT, "delegation": {"type": "client"},
+                                                          "instructions": "Ünïcode greeting"}})
+
+
+class Upstream:
+    """The provider's Live socket, on this machine: what it was sent, byte for byte, and how it was signed in to."""
+
+    def __init__(self):
+        from websockets.sync.server import serve
+        self.frames: list = []
+        self.headers: list[dict] = []
+        self.closed = threading.Event()
+        self.server = serve(self.handle, "127.0.0.1", 0)
+        self.port = self.server.socket.getsockname()[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def handle(self, conn):
+        from websockets.exceptions import ConnectionClosed
+        self.headers.append({k.lower(): v for k, v in conn.request.headers.raw_items()})
+        try:
+            self.frames.append(conn.recv())
+            for f in SCRIPT:
+                conn.send(f)
+            for msg in conn:
+                self.frames.append(msg)
+                conn.send(msg)                                    # every later frame comes back as it went
+        except ConnectionClosed:
+            pass
+        finally:
+            self.closed.set()
+
+
+@pytest.fixture
+def up(lw, monkeypatch):
+    u = Upstream()
+
+    async def socket():
+        return f"ws://127.0.0.1:{u.port}/openai/v1/live/sessions", {"api-key": UPSTREAM_KEY}
+    monkeypatch.setattr(gw._REALTIME_AZURE, "live_socket", socket)
+    yield u
+    u.server.shutdown()
+
+
+def _relay_token(lw) -> tuple[dict, dict]:
+    out, body = _place(lw)
+    got = run(gw.realtime_upstream(_Req({"authorization": f"Bearer {body['upstream']['token']}"})))
+    return out, got
+
+
+def _recv(ws, wait=5.0) -> dict:
+    """One message from the relay's socket, or a failure after `wait` seconds (never a hung test)."""
+    got: list = []
+    t = threading.Thread(target=lambda: got.append(ws.receive()), daemon=True)
+    t.start()
+    t.join(wait)
+    assert got, "the relay said nothing"
+    return got[0]
+
+
+def _frame(msg: dict):
+    return msg.get("text") if msg.get("text") is not None else msg.get("bytes")
+
+
+def _denied(client, tok) -> WebSocketDenialResponse:
+    with pytest.raises(WebSocketDenialResponse) as e:
+        with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {tok}"}):
+            pass
+    return e.value
+
+
+def _logged(capsys, what: str) -> str:
+    logged = ""
+    for _ in range(150):                                  # the relay's closing line comes once both sides are closed
+        logged += capsys.readouterr().out
+        if what in logged:
+            break
+        time.sleep(0.02)
+    return logged
+
+
+def test_the_upstream_answer_for_a_gpt_live_call_is_the_relay_and_a_token_for_one_connection(lw, monkeypatch):
+    out, got = _relay_token(lw)
+    assert set(got) == {"provider", "url", "token", "deployment"}
+    assert got["provider"] == "openai-live" and got["deployment"] == DEPLOYMENT
+    assert got["url"] == "wss://gateway.example/v1/realtime/live" and got["token"].startswith("hrlv_")
+    assert gw._verify_live_token(got["token"])["call"] == out["call_id"]
+    assert routes.AZURE_KEY not in json.dumps(got) and lw.azure == []
+
+
+def test_an_instance_with_no_https_address_gives_no_gpt_live_connection(lw, monkeypatch):
+    monkeypatch.setattr(gw, "_own_origins", lambda: ["http://127.0.0.1:8080"])
+    with pytest.raises(rp.ProviderError) as e:
+        gw._realtime_live_of(rp.SID_PREFIX + "b" * 32, T0 + 60)
+    assert e.value.status == 503
+
+
+def test_the_relay_passes_every_frame_both_ways_as_it_came_on_the_instances_own_sign_in(client, up, lw, capsys):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        said = [_frame(_recv(ws)) for _ in SCRIPT]
+        ws.send_bytes(b"\x10\x00pcm\xfe")
+        ws.send_text('{"type":"session.input_audio.append","audio":"AAEC"}')
+        echoed = [_frame(_recv(ws)), _frame(_recv(ws))]
+    assert said == SCRIPT
+    assert echoed == [b"\x10\x00pcm\xfe", '{"type":"session.input_audio.append","audio":"AAEC"}']
+    assert up.frames == [START, b"\x10\x00pcm\xfe", '{"type":"session.input_audio.append","audio":"AAEC"}']
+    (h,) = up.headers
+    assert h["api-key"] == UPSTREAM_KEY and got["token"] not in json.dumps(h)
+    assert up.closed.wait(5)
+    logged = _logged(capsys, "[live] closed")
+    assert "frames_to_provider=3 frames_to_voice=4" in logged
+    assert got["token"] not in logged and "AAEC" not in logged and "Ünïcode" not in logged
+
+
+def test_every_refusal_of_the_relay_is_one_401_and_opens_nothing_upstream(client, up, lw):
+    out, got = _relay_token(lw)
+    tok = got["token"]
+    refusals = [_denied(client, ""), _denied(client, tok[:-4] + "0000"), _denied(client, "hrb_x.y"),
+                _denied(client, gw._mint_brain_cred(out["call_id"], out["session_id"], ORG, CONN, BRAIN, T0 + 60))]
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {tok}"}) as ws:
+        ws.send_text(START)
+        _recv(ws)
+    refusals.append(_denied(client, tok))                                       # its one connection is used
+    again = gw._mint_live_token(out["call_id"], T0 + 600)
+    lw.now[0] = T0 + 31 * 60
+    refusals.append(_denied(client, again))                                     # past the call's limit
+    assert {r.status_code for r in refusals} == {401} and len({r.content for r in refusals}) == 1
+    assert len(up.headers) == 1
+
+
+def test_the_relay_closes_both_sides_when_the_call_is_hung_up(client, up, lw):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        for _ in SCRIPT:
+            _recv(ws)
+        lw.end(out["session_id"])
+        closed = _recv(ws)
+    assert closed["type"] == "websocket.close" and closed["code"] == 1000
+    assert up.closed.wait(5)
+
+
+def test_the_relay_closes_both_sides_at_the_calls_limit(client, up, lw):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        for _ in SCRIPT:
+            _recv(ws)
+        lw.now[0] = float(lw.graph[out["call_id"]]["rt_deadline"]) + 1
+        closed = _recv(ws)
+    assert closed["type"] == "websocket.close" and closed["code"] == 1000
+    assert up.closed.wait(5)
+
+
+@pytest.mark.parametrize("later", [
+    {"type": "session.update", "session": {"model": "another-deployment"}},
+    {"type": "session.update", "model": "another-deployment"},
+    {"type": "session.start", "session": {"model": "another-deployment"}},
+    {"type": "session.start", "session": {"audio": {}}},                              # a fork names no model
+    {"type": "session.update", "session": {"delegation": {"type": "responses", "responses": {"model": "gpt-other"}}}},
+    {"type": "session.update", "session": {"delegation": {"type": "decisions", "decisions": {"model": "x"}}}},
+    {"type": "session.update", "session": {"delegation": "server"}},
+    {"type": "response.create", "model": "gpt-other"},
+])
+def test_a_later_frame_that_moves_the_session_is_refused_and_never_reaches_the_provider(client, up, lw, later):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        for _ in SCRIPT:
+            _recv(ws)
+        ws.send_text(json.dumps(later))
+        closed = _recv(ws)
+    assert closed["type"] == "websocket.close" and closed["code"] == 4401
+    assert closed["reason"] == "This connection's session is set by the server."
+    assert up.frames == [START]
+
+
+def test_the_relay_token_reaches_the_voice_service_alone(client, up, lw, capsys):
+    """It comes only in the upstream answer, to the voice service (the call's own operator token asks for it): no answer
+    an app or a device reads holds it, nor any record or line."""
+    out, got = _relay_token(lw)
+    tok, sid, call = got["token"], out["session_id"], out["call_id"]
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {tok}"}) as ws:
+        ws.send_text(START)
+        _recv(ws)
+    seen = [json.dumps(out), json.dumps(lw.turns(sid), default=str), json.dumps(lw.events(sid), default=str)]
+    ended = lw.end(sid)
+    seen += [json.dumps(ended, default=str), json.dumps(lw.graph, default=str), json.dumps(lw.cards, default=str),
+             json.dumps(lw.usage, default=str), json.dumps(lw.rth.body(), default=str)]
+    seen.append(_logged(capsys, "[live] closed"))
+    blob = "\n".join(seen)
+    assert tok not in blob and gw._LIVE_PREFIX not in blob
+    assert tok.split(".")[0][len(gw._LIVE_PREFIX):] not in blob                  # not even its body
+
+
+def test_each_connection_takes_a_fresh_token_from_the_upstream_mint_and_none_after_hang_up(client, up, lw):
+    """A used token stays dead; a reconnect asks the same upstream mint (the call's operator token, the call open) for a
+    fresh one, and is refused once the call is hung up."""
+    out, body = _place(lw)
+    ask = lambda: run(gw.realtime_upstream(_Req({"authorization": f"Bearer {body['upstream']['token']}"})))  # noqa: E731
+    first = ask()["token"]
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {first}"}) as ws:
+        ws.send_text(START)
+        _recv(ws)
+    assert _denied(client, first).status_code == 401                         # a second use of a token
+    lw.now[0] += rp.UPSTREAM_PACE_S
+    again = ask()["token"]
+    assert again != first
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {again}"}) as ws:
+        ws.send_text(START)
+        assert _frame(_recv(ws)) == SCRIPT[0]
+    lw.end(out["session_id"])
+    lw.now[0] += rp.UPSTREAM_PACE_S
+    e = routes._refused(ask)
+    assert e.status_code == 403 and _code(e) == "call_ended"
+
+
+def test_a_frame_that_names_a_key_twice_is_refused_and_a_frame_that_moves_nothing_goes_on(client, up, lw):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        for _ in SCRIPT:
+            _recv(ws)
+        fine = json.dumps({"type": "session.update", "session": {"model": DEPLOYMENT, "voice": "marin"}})
+        ws.send_text(fine)
+        assert _frame(_recv(ws)) == fine
+        ws.send_text('{"type":"session.update","model":"%s","model":"another"}' % DEPLOYMENT)
+        closed = _recv(ws)
+    assert closed["code"] == 4401 and up.frames == [START, fine]
+
+
+@pytest.mark.parametrize("first", [
+    json.dumps({"type": "session.update", "session": {"model": DEPLOYMENT}}),
+    json.dumps({"type": "session.start", "session": {"model": "another-deployment"}}),
+    json.dumps({"type": "session.start", "session": {}}),
+    b"\x00not-json",
+])
+def test_a_first_frame_that_does_not_start_this_instances_deployment_is_closed_and_never_sent_on(client, up, lw, first):
+    out, got = _relay_token(lw)
+    with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_bytes(first) if isinstance(first, bytes) else ws.send_text(first)
+        closed = _recv(ws)
+    assert closed["type"] == "websocket.close" and closed["code"] == 4401
+    assert up.closed.wait(5) and up.frames in ([], [None])
+
+
+def test_a_call_holds_up_to_three_open_connections_and_a_fourth_is_refused_until_one_closes(client, up, lw):
+    out, _ = _relay_token(lw)
+    call = out["call_id"]
+    toks = [gw._mint_live_token(call, T0 + 600) for _ in range(5)]
+    socks = []
+    try:
+        for t in toks[:3]:
+            cm = client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {t}"})
+            ws = cm.__enter__()
+            ws.send_text(START)
+            _recv(ws)
+            socks.append((cm, ws))
+        fourth = _denied(client, toks[3])
+        assert fourth.status_code == 429
+        cm, ws = socks.pop()
+        cm.__exit__(None, None, None)
+        for _ in range(100):
+            if not any(k.endswith("::2") for k in gw._REALTIME_LOCKS):
+                break
+            time.sleep(0.02)
+        with client.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {toks[4]}"}) as ws:
+            ws.send_text(START)
+            assert _recv(ws)
+    finally:
+        for cm, _ws in socks:
+            cm.__exit__(None, None, None)
+    # a refused fourth did not spend its token's one use
+    assert any(k == f"realtime-live::{gw._verify_live_token(toks[4])['nonce']}" for k in gw._REALTIME_LOCKS)
+    assert not any(k == f"realtime-live::{gw._verify_live_token(toks[3])['nonce']}" for k in gw._REALTIME_LOCKS)
+
+
+def test_the_relays_frame_check_reads_without_changing():
+    ok = json.dumps({"type": "session.start", "session": {"model": "d", "delegation": {"type": "client"}}})
+    orig = rp.LIVE_DEPLOYMENT
+    try:
+        rp.LIVE_DEPLOYMENT = "d"
+        assert gw._live_frame_refusal(ok, first=True) == ""
+        assert gw._live_frame_refusal(b"\x00audio") == ""                    # audio as bytes names nothing
+        assert gw._live_frame_refusal("[1,2]") == ""                          # nor does a frame that is no object
+        assert gw._live_frame_refusal("[1,2]", first=True) != ""
+        gw._live_frame_refusal("[" * 100_000)                                 # deep nesting never raises
+        rp.LIVE_DEPLOYMENT = ""
+        assert gw._live_frame_refusal(ok, first=True) != ""                  # no deployment named: nothing goes on
+    finally:
+        rp.LIVE_DEPLOYMENT = orig

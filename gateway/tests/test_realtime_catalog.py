@@ -35,8 +35,9 @@ def test_each_model_is_on_the_one_provider_that_serves_it_and_nowhere_else():
 
 
 def test_only_the_realtime_base_offers_them_and_it_offers_nothing_else():
-    # gpt-realtime-2.1 stays the default; Gemini Live is offered beside it
-    assert gw._MODEL_CATALOG["realtime"] == {"default": MODEL, "models": [MODEL, GEMINI]}
+    # gpt-realtime-2.1 stays the default; Gemini Live is offered beside it, and GPT-Live where an instance serves it
+    # (listed only then: test_gpt_live)
+    assert gw._MODEL_CATALOG["realtime"] == {"default": MODEL, "models": [MODEL, GEMINI, gw.realtime_plane.LIVE_MODEL]}
     for backend, cat in gw._MODEL_CATALOG.items():
         if backend != "realtime":
             for model in (MODEL, GEMINI):

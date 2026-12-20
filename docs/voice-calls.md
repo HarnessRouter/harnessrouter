@@ -118,7 +118,7 @@ one of its own model's:
 
 | Model | Voices | Default | Source |
 |---|---|---|---|
-| `gpt-realtime-2.1` (and any OpenAI realtime model) | `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` | `marin` | [OpenAI, Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations): "Current voice options are …", and "For best quality, we recommend using `marin` or `cedar`." |
+| `gpt-realtime-2.1`, `gpt-live-1.2` (and any OpenAI realtime model) | `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` | `marin` | [OpenAI, Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations): "Current voice options are …", and "For best quality, we recommend using `marin` or `cedar`." |
 | `gemini-3.8-live` | `Zephyr`, `Puck`, `Charon`, `Kore`, `Fenrir`, `Leda`, `Orus`, `Aoede`, `Callirrhoe`, `Autonoe`, `Enceladus`, `Iapetus`, `Umbriel`, `Algieba`, `Despina`, `Erinome`, `Algenib`, `Rasalgethi`, `Laomedeia`, `Achernar`, `Alnilam`, `Schedar`, `Gacrux`, `Pulcherrima`, `Achird`, `Zubenelgenubi`, `Vindemiatrix`, `Sadachbia`, `Sadaltager`, `Sulafat` | `Puck` | [Google, Live API capabilities](https://aistudio.google.com/docs/live-api/capabilities): native audio models "support any of the voices available for our Text-to-Speech (TTS) models", listed in [speech generation, Voices](https://aistudio.google.com/docs/speech-generation#voices); the default, [Firebase AI Logic](https://firebase.google.com/docs/ai-logic/live-api/configuration): "If you don't specify a response voice, the default is `Puck`." |
 
 The voice cascades from the model, as the model does from the setup:
@@ -464,6 +464,11 @@ What the browser needs:
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
+| `HR_REALTIME_LIVE_DEPLOYMENT` | none | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not offered. See [GPT-Live](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model). |
+| `HR_REALTIME_LIVE_INTEGRATION` | `HR_REALTIME_INTEGRATION` | The Azure OpenAI connection that deployment is on. |
+| `HR_REALTIME_LIVE_USD_PER_MIN` | `0.05` | What a minute of a GPT-Live call's voice is metered at. |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | none | The brain models a GPT-Live call may think with, each to its deployment: `model=deployment,...`. |
+| `HR_REALTIME_BRAIN_INTEGRATION` | the GPT-Live one | The Azure OpenAI connection the brains run on. |
 
 ## What is verified, and what is not
 
@@ -496,6 +501,10 @@ provider:
 - A second call that continued the same task.
 
 Not verified:
+
+- **A GPT-Live call on this instance against the provider.** Its two connections, the frame checks,
+  the brain's credential and its billing are covered by `gateway/tests/test_gpt_live.py`, with the
+  provider stood in.
 
 - **A relayed call's token figure against the provider's bill.**
 - **A browser client of a direct call, over WebRTC.** None ships here; "The browser's part" is written

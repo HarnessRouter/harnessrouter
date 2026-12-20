@@ -48,7 +48,7 @@ import tempfile
 import httpcore
 import httpx
 import redis.asyncio as aioredis
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -6146,6 +6146,8 @@ def _unread(up: httpx.Response, data: bytes) -> httpx.Response:
 
 @app.api_route("/v1/llm/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def llm_broker(path: str, request: Request):
+    if _broker_token(request).startswith(_BRAIN_PREFIX):
+        return await _brain_door(request, path, _broker_token(request))   # a GPT-Live call's brain: its own credential
     if _broker_token(request).startswith(memory_relay.PREFIX):
         return await _memory_relay(_broker_token(request), path, request)
     claims = _verify_turn_cred(_broker_token(request))
@@ -11550,7 +11552,10 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
 # (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
 # provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
 # (_STILL_QUALIFYING): this instance's own provider column has not run.
-_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1", "gemini-3.8-live"]}
+# GPT-Live (realtime_plane.LIVE_MODEL): a voice that hands its reasoning to the setup's brain model, listed only where the
+# instance names its deployment (HR_REALTIME_LIVE_DEPLOYMENT, _live_unserved) and available where a brain is offered too.
+_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1",
+                              "models": ["gpt-realtime-2.1", "gemini-3.8-live", realtime_plane.LIVE_MODEL]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
 # harness (2026-09-13, five scenarios each): llama-4-maverick on OpenRouter under qwen writes the
 # tool call as prose; llama-3.3-70b on OpenRouter fails the recall under goose, the artifact under
@@ -12291,6 +12296,20 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
     return servable
 
 
+def _live_unserved(model: str, backend: str) -> bool:
+    """GPT-Live on the realtime base of an instance that does not serve it (no HR_REALTIME_LIVE_DEPLOYMENT): never listed
+    as one of its models, nor a harness's model there. A call on such a harness runs on the base's default voice instead."""
+    return backend == realtime_plane.KIND and realtime_plane.is_live(model) and not realtime_plane.live_on()
+
+
+def _model_brains(backend: str, model: str, brains: list[str]) -> dict:
+    """The brain models a GPT-Live model on the realtime base takes, the values a harness's `brain_model` takes:
+    {"brains": [{id, label}]}; {} for every other model."""
+    if backend != realtime_plane.KIND or not realtime_plane.is_live(model):
+        return {}
+    return {"brains": [{"id": m, "label": m} for m in brains]}
+
+
 def _model_voices(backend: str, model: str) -> dict:
     """A model's voices, for a model that speaks (the realtime base's): {"voices": [{id, label, default}]}, the values
     a call's and a setup's `voice` take (realtime_plane.voice_catalog); {} for every other model, which has none."""
@@ -12300,13 +12319,19 @@ def _model_voices(backend: str, model: str) -> dict:
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
     `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
-    lists its voices (_model_voices)."""
+    lists its voices (_model_voices), and a GPT-Live model the brain models it takes (`brains`)."""
     cat = _MODEL_CATALOG.get(backend, {})
     default = _harness_model_default(hv, backend)
-    curated = cat.get("models", [])
-    ok = (lambda m: True) if servable is None else (lambda m: m in servable)
+    curated = [m for m in cat.get("models", []) if not _live_unserved(m, backend)]
+    plain = (lambda m: True) if servable is None else (lambda m: m in servable)
+    brains = await _realtime_brains() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
+    live_ok = bool(brains) and await _realtime_live_ready()
+
+    def ok(m: str) -> bool:
+        # GPT-Live is served by its own deployment and a brain, not by a vendor table's row
+        return live_ok if backend == realtime_plane.KIND and realtime_plane.is_live(m) else plain(m)
     models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
-               **_model_voices(backend, m)}
+               **_model_voices(backend, m), **_model_brains(backend, m, brains)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -14620,6 +14645,9 @@ async def create_response(body: CreateResponseBody, request: Request):
     _require_installed(backend)
     # Server-side model permission (CT-124): a model this backend cannot serve is refused here.
     model_req = await _resolve_model_policy(model_req, hv, backend, org)
+    if backend == realtime_plane.KIND and realtime_plane.is_live(model_req):
+        # GPT-Live's voice speaks and listens only: a typed message has nothing to answer it (a call is placed instead)
+        raise uhp_error(422, "model_unavailable", realtime_plane.LIVE_TYPED_REFUSED, "model")
     want_partial = _want_partial(backend, meta)
     # Codex streaming path: run the codex turn via the app-server protocol (the only codex mode that
     # streams assistant text). Flag-gated (env HARNESS_CODEX_APPSERVER or metadata.codex_appserver);
@@ -25134,9 +25162,9 @@ async def _require_offered_model(org: str, base: str, model: str | None, previou
     # a retired model is saved as given and runs on its successor (_RETIRED_MODELS), so it is
     # checked as the successor: a client still sending gemini-4-argon is not refused
     m = _successor(m)
-    if await _model_authorized_async(m, backend, org):
+    if await _model_authorized_async(m, backend, org) and not _live_unserved(m, backend):
         return
-    offered = list(_MODEL_CATALOG.get(backend, {}).get("models", []))
+    offered = [x for x in _MODEL_CATALOG.get(backend, {}).get("models", []) if not _live_unserved(x, backend)]
     raise uhp_error(422, "model_not_available",
                     f"Model '{m}' is not offered on the {base} base. Use one of: {', '.join(offered[:12])}"
                     f"{', …' if len(offered) > 12 else ''} (GET /v1/bases lists every base's models).",
@@ -25232,6 +25260,10 @@ class HarnessBody(BaseModel):
     # question. Left out of a write: the stored value stays (absent everywhere reads as true), so a caller that
     # never heard of it cannot turn asking back on for a harness someone made autonomous.
     ask_user: bool | None = _either("ask_user")
+    # The model a harness on the realtime base thinks with when its call's voice hands its reasoning over (GPT-Live):
+    # one of the brain models GET /v1/models lists under the voice model (`brains`). Left out of a write: the stored one
+    # stays; null or "" removes it. Any other base: 422.
+    brain_model: str | None = _either("brain_model")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -25371,6 +25403,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "voice": str(v.get("voice") or ""),
             # whether its tasks may stop and ask the person; false: autonomous (#944). Absent reads as true
             "askUser": _harness_asks(v),
+            # the model a GPT-Live call of it thinks with (realtime base); null for none
+            "brainModel": realtime_plane.brain_of(v) or None,
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -25458,7 +25492,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user", "brain_model")
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -25509,7 +25543,36 @@ def _harness_props(body: HarnessBody) -> dict:
             "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
             "voice": _harness_voice(body.voice, base, body.default_model),
             # written only when the body says (HarnessBody.ask_user): a write that leaves it out keeps it
-            **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {})}
+            **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {}),
+            **_harness_brain_prop(body, base)}
+
+
+def _harness_brain_prop(body: HarnessBody, base: str) -> dict:
+    """The brain model a harness write stores: {"brain_model": "<model>"} for one it names, "" when it sends null or ""
+    (none again), {} when it leaves the field out (kept, as ask_user is). On a base other than realtime a model is
+    refused 422. Only its shape and base are read here: whether this instance offers it is _brain_model_check's, which
+    every route that writes one asks first."""
+    if "brain_model" not in body.model_fields_set:
+        return {}
+    asked = str(body.brain_model or "").strip()
+    if not asked:
+        return {"brain_model": ""}
+    if len(asked) > 200:
+        raise uhp_error(422, "invalid_input", realtime_plane.BRAIN_SAID, "brain_model")
+    if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+        raise uhp_error(422, "invalid_input", realtime_plane.BRAIN_NOT_HERE, "brain_model")
+    return {"brain_model": asked}
+
+
+async def _brain_model_check(body: HarnessBody, base: str, previous: str = "") -> None:
+    """A brain model a harness write names is one a GPT-Live call can think with here (_realtime_brains), else 422
+    model_unavailable naming brain_model, and nothing is written. One the write leaves as it was is not checked again
+    (as _require_offered_model leaves a default model), so an unrelated edit still saves."""
+    asked = str(_harness_brain_prop(body, base).get("brain_model") or "")    # the shape and the base first
+    if not asked or asked == str(previous or "").strip():
+        return
+    if asked not in await _realtime_brains():
+        raise uhp_error(422, "model_unavailable", realtime_plane.brain_unavailable(asked), "brain_model")
 
 
 def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
@@ -28205,6 +28268,7 @@ async def create_harness(org: str, body: HarnessBody, request: Request) -> dict:
     # a key held to a workspace stamps its own, whatever header it sends; any other caller names it
     workspace = _key_scope(p) or request.headers.get("x-harness-workspace", "")
     await _require_offered_model(org, body.base, body.default_model)
+    await _brain_model_check(body, body.base)
     memory_ws = _plug_workspace(request, p)
     memory_ask = _memory_ask(body.memory)
     await _memory_ask_check(org, memory_ws, memory_ask, {**p, "member": member})
@@ -28318,6 +28382,7 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
                         "base", {"base": cur.get("base")})
     body.base = str(cur.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(cur.get("default_model") or ""))
+    await _brain_model_check(body, body.base, str(cur.get("brain_model") or ""))
     # coalesce-upsert: created_at/org are untouched (only the provided props are set)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, cur, p=_caller, ws=cur.get("workspace"),
@@ -28699,6 +28764,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
     if not org:
         raise uhp_error(401, "invalid_credential", "Missing or invalid API key.")
     await _require_offered_model(org, body.base, body.default_model)
+    await _brain_model_check(body, body.base)
     # what the agent remembers: "auto" when the request says nothing, an engine or a memory checked before anything is made
     memory_ws = ws or _memory_ws_of(p)
     memory_ask = _memory_ask(body.memory)
@@ -30265,7 +30331,9 @@ async def list_bases(request: Request) -> dict:
             # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
                         "reasoning": list(reasoning.levels_for(m["id"])),
-                        **({"voices": m["voices"]} if m.get("voices") else {})}
+                        **({"voices": m["voices"]} if m.get("voices") else {}),
+                        # a GPT-Live model's: the brain models a harness on it may think with
+                        **({"brains": m["brains"]} if "brains" in m else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
@@ -30426,6 +30494,7 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
                         "base", {"base": v.get("base")})
     body.base = str(v.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
+    await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
     body.skills = await _skills_prepare(body.skills)
@@ -30664,6 +30733,445 @@ def _realtime_origin() -> str:
 
 def _realtime_upstream_of(sid: str) -> tuple[str, str]:
     return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
+
+
+# ── a GPT-Live call's two connections (realtime_plane's GPT-LIVE) ─────────────────────────────────────────────────────────
+# Each is good for that one call, until its deadline, and dead at its hang-up: every use is read against the call's open
+# record, and every refusal is one and the same 401. Each is minted under a prefix and a signed domain of its own, so
+# neither verifies as any other credential of this gateway, nor one as the other. Neither is logged (a call's id, never
+# the token) and neither is kept on a record: they ride in the voice service's create body (the brain's) and its upstream
+# answer (the voice's), to the voice service alone.
+#   THE BRAIN'S (hrb_): call | task | organization | connection | model | expiry. It opens the model door
+#     (/v1/llm/..., _brain_door) for POST responses only, on that one connection (the brain connection, an Azure OpenAI
+#     connection of this instance's), and a request naming any other model is refused.
+#   THE VOICE'S (hrlv_): call | connection nonce | expiry. It opens this gateway's relay of the call (realtime_live)
+#     once: its nonce is claimed when the socket opens, and a second socket on it is refused.
+_BRAIN_PREFIX = "hrb_"
+_BRAIN_DOMAIN = b"realtime-brain|"
+_LIVE_PREFIX = "hrlv_"
+_LIVE_DOMAIN = b"realtime-live|"
+_LIVE_PATH = "/v1/realtime/live"
+_CALL_CRED_REFUSED = "invalid or expired credential"       # every refusal of either, in these same words
+
+
+def _call_cred_sig(domain: bytes, body: str) -> str:
+    return hmac.new(_signing_key(), domain + body.encode(), hashlib.sha256).hexdigest()
+
+
+def _call_cred(prefix: str, domain: bytes, parts: list[str]) -> str:
+    """prefix + body.hmac over `parts` joined by "|"; none may be empty or hold a "|" (then nothing is minted)."""
+    if any(not p or "|" in p for p in parts):
+        raise realtime_plane.ProviderError(503, realtime_plane.LIVE_NOT_SET_UP)
+    body = "|".join(parts)
+    return f"{prefix}{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{_call_cred_sig(domain, body)}"
+
+
+def _call_cred_parts(tok: str, prefix: str, domain: bytes, what: str, n: int) -> list[str] | None:
+    """The parts of a valid unexpired credential of this kind (its first part `what`, `n` parts in all, the second a
+    call's id, the last its expiry), else None."""
+    if not tok or not tok.startswith(prefix):
+        return None
+    try:
+        b64, sig = tok[len(prefix):].rsplit(".", 1)
+        body = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode()
+        parts = body.split("|")
+        exp = int(parts[-1])
+    except Exception:  # noqa: BLE001 — a malformed credential is simply invalid
+        return None
+    if (len(parts) != n or parts[0] != what or not hmac.compare_digest(sig, _call_cred_sig(domain, body))
+            or exp < time.time() or not realtime_plane._SID_RE.match(parts[1])):
+        return None
+    return parts
+
+
+def _mint_brain_cred(call: str, session: str, org: str, conn: str, model: str, until: float) -> str:
+    return _call_cred(_BRAIN_PREFIX, _BRAIN_DOMAIN, ["brain", call, session, org, conn, model, str(int(math.ceil(until)))])
+
+
+def _verify_brain_cred(tok: str) -> dict | None:
+    """{call, session, org, conn, model} of a valid unexpired brain credential, else None."""
+    p = _call_cred_parts(tok, _BRAIN_PREFIX, _BRAIN_DOMAIN, "brain", 7)
+    return dict(zip(("call", "session", "org", "conn", "model"), p[1:6])) if p else None
+
+
+def _mint_live_token(call: str, until: float) -> str:
+    return _call_cred(_LIVE_PREFIX, _LIVE_DOMAIN, ["live", call, os.urandom(12).hex(), str(int(math.ceil(until)))])
+
+
+def _verify_live_token(tok: str) -> dict | None:
+    """{call, nonce} of a valid unexpired relay token, else None."""
+    p = _call_cred_parts(tok, _LIVE_PREFIX, _LIVE_DOMAIN, "live", 4)
+    return dict(zip(("call", "nonce"), p[1:3])) if p else None
+
+
+def _realtime_live_of(call: str, until: float) -> tuple[str, str]:
+    """Where the voice service opens one GPT-Live connection of `call`, and the token for that one connection: this
+    gateway's relay, always over TLS (the voice service takes a wss:// address for a GPT-Live connection and nothing
+    else, Realtime Harness 0.4.2 credentials._minted): at the address it reaches this gateway at (_realtime_origin) when
+    that is https, else at this gateway's https one. An instance with neither gives no GPT-Live connection (503)."""
+    origin = _realtime_origin()
+    if not origin.startswith("https://"):
+        origin = next((o for o in _own_origins() if o.startswith("https://")), "")
+    if not origin:
+        raise realtime_plane.ProviderError(503, realtime_plane.LIVE_NOT_SET_UP)
+    return "wss://" + origin[len("https://"):] + _LIVE_PATH, _mint_live_token(call, until)
+
+
+def _realtime_open_record(rec: dict | None) -> bool:
+    """Whether a call's record says it is open: being placed or live, not yet metered, and within its deadline."""
+    return (bool(rec) and str(rec.get("kind") or "") == realtime_plane.KIND and str(rec.get("rt_open") or "") == "1"
+            and str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+            and realtime_plane.clock() < realtime_plane._f(rec.get("rt_deadline")))
+
+
+async def _realtime_brain_integration() -> dict | None:
+    """The Azure OpenAI connection the brains run on (realtime_plane.BRAIN_INTEGRATION, else the voice's own), as a call
+    is minted on one (pick_integration: enabled, with a credential, on an Azure endpoint). None: no brain here."""
+    return realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.BRAIN_INTEGRATION)
+
+
+async def _realtime_brains() -> list[str]:
+    """The brain models a GPT-Live call can think with here: those BRAIN_DEPLOYMENTS names, on the brain connection.
+    [] when there is none."""
+    if not realtime_plane.BRAIN_DEPLOYMENTS or not await _realtime_brain_integration():
+        return []
+    return list(realtime_plane.BRAIN_DEPLOYMENTS)
+
+
+async def _realtime_live_ready() -> bool:
+    """Whether a call can be placed on GPT-Live here: its deployment named, its voice's Azure connection, a brain."""
+    return (realtime_plane.live_on()
+            and realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.LIVE_INTEGRATION) is not None
+            and bool(await _realtime_brains()))
+
+
+async def _realtime_brain(rec: dict, hv: dict) -> tuple[dict, dict]:
+    """Ports.brain: a GPT-Live call's brain. (What its record keeps of it: the connection its credential is held to; the
+    create body's `brain`: this gateway's model door as an OpenAI-compatible base, the credential for this call alone,
+    the model, the Responses API, and the setup's reasoning effort when it names one the brain takes.)"""
+    model = realtime_plane.brain_of(hv)
+    if not model:
+        raise realtime_plane.ProviderError(422, realtime_plane.BRAIN_NEEDED)
+    if model not in await _realtime_brains():
+        raise realtime_plane.ProviderError(422, realtime_plane.brain_unavailable(model))
+    integ = await _realtime_brain_integration() or {}
+    conn = f"integration:{str(integ.get('name') or '')}"
+    tok = _mint_brain_cred(str(rec.get("id") or ""), str(rec.get("session_id") or ""), str(rec.get("tenant") or ""),
+                           conn, model, realtime_plane._f(rec.get("rt_deadline")))
+    # base_url + "/responses" is the door's /v1/llm/responses, which _brain_door sends on to the connection's responses
+    brain = {"base_url": _realtime_origin() + "/v1/llm", "api_key": tok, "model": model, "api": realtime_plane.BRAIN_API}
+    effort = realtime_plane.brain_effort(hv.get("reasoning_effort"))
+    if effort:
+        brain["reasoning_effort"] = effort
+    return {"rt_brain_conn": conn}, brain
+
+
+def _brain_refused(why: str, call: str = "") -> HTTPException:
+    """The one refusal of a GPT-Live call's brain credential, whatever the reason: the same 401 and words for each, so the
+    holder learns nothing of which check it failed. The reason is the log's alone (the call's id, never the credential)."""
+    print(f"[brain] refused: {why} call={call or '-'}", flush=True)
+    return HTTPException(401, _CALL_CRED_REFUSED)
+
+
+def _brain_call_ok(rec: dict, c: dict) -> bool:
+    """Whether a call's record still is what its brain credential was minted for: open, relayed, on GPT-Live, of that
+    task and organization, with that brain model and connection."""
+    return (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
+            and realtime_plane.is_live(str(rec.get("model") or ""))
+            and str(rec.get("session_id") or "") == c["session"] and str(rec.get("tenant") or "") == c["org"]
+            and str(rec.get("rt_brain_model") or "") == c["model"] and str(rec.get("rt_brain_conn") or "") == c["conn"])
+
+
+async def _brain_door(request: Request, path: str, tok: str) -> Response:
+    """The model door for a GPT-Live call's brain. Its credential (hrb_) opens POST responses only, on the one connection
+    and for the one model it names, never a list, another route or a model the request swaps in, never a tool the
+    provider runs itself, and only while the call it was minted for is open, read on every use; anything else is one
+    401. The deployment of the model goes upstream in its place, on the connection's own credential."""
+    c = _verify_brain_cred(tok)
+    if not c:
+        raise _brain_refused("not a valid brain credential")
+    call = c["call"]
+    suffix = path[3:] if path.startswith("v1/") else path
+    if request.method != "POST" or suffix.strip("/").lower() != "responses":
+        raise _brain_refused(f"{request.method} is not its one route", call)
+    try:
+        rec = await _vertex_get(call) or {}
+    except Exception as e:  # noqa: BLE001 — unread is not over, nor open: the brain asks again
+        print(f"[brain] call {call} unread ({type(e).__name__}): refused, the call is retried", flush=True)
+        raise uhp_error(503, "server_error", "This call could not be read just now. Try again in a moment.") from None
+    if not _brain_call_ok(rec, c):
+        raise _brain_refused("the call is over, or the credential is not its own", call)
+    raw = await request.body()
+    try:
+        doc = json.loads(raw) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        doc = None
+    if not isinstance(doc, dict) or str(doc.get("model") or "") != c["model"]:
+        raise _brain_refused("the request names another model", call)
+    tools = doc.get("tools")
+    if tools is not None and (not isinstance(tools, list)
+                              or any(not isinstance(t, dict) or t.get("type") != "function" for t in tools)):
+        # the call's tools are functions the voice service runs; a provider's own tools (a search, a remote server) run
+        # on this instance's account outside the call's tools
+        raise _brain_refused("a tool that is not a function", call)
+    integ = await _realtime_brain_integration()
+    if not integ or f"integration:{str(integ.get('name') or '')}" != c["conn"]:
+        raise _brain_refused("not the brain connection", call)
+    conn = await _broker_resolve(c["conn"], None)
+    provider = str((conn or {}).get("provider") or "").lower()
+    if not conn or provider not in ("azure", "azure-foundry"):
+        raise _brain_refused("its connection is unavailable", call)
+    deployment = realtime_plane.BRAIN_DEPLOYMENTS.get(c["model"], "")
+    base = _provider_base_url(provider, str(conn.get("base_url") or ""))
+    url = _conn_request_url(conn, base, "responses") if base else None
+    if not deployment or not url:
+        raise _brain_refused("the model is not served here", call)
+    headers = await _with_credential(_relay_out_headers(request.headers), conn)
+    _with_conn_headers(headers, conn)
+    body = json.dumps({**doc, "model": deployment}).encode()
+    rc = _relay_client()
+    up = await _broker_send(rc, rc.build_request("POST", url, headers=headers, content=body), False, call)
+
+    async def pump():
+        try:
+            async for chunk in up.aiter_raw():
+                yield chunk
+        finally:
+            await up.aclose()
+    out = {k: val for k, val in up.headers.items() if k.lower() not in ("content-length", "transfer-encoding", "connection")}
+    return StreamingResponse(pump(), status_code=up.status_code, headers=out, media_type=up.headers.get("content-type"))
+
+
+# ── a GPT-Live call's voice, relayed here ─────────────────────────────────────────────────────────────────────────────
+# Azure mints no credential narrower than the account's own sign-in for the Live API (measured 2026-12-19:
+# /openai/v1/live/client_secrets 404; the realtime client-secret mint refuses a GPT-Live deployment, 400), and that
+# sign-in, a key or an Entra token, opens every deployment of the account for as long as it lives. So it never leaves
+# this process: the voice service opens a socket HERE with a token for that one connection of that one call
+# (_mint_live_token, from its upstream ask), and this gateway opens the provider's (AzureRealtime.live_socket) and passes
+# the frames both ways as they are. The socket is the call's and no longer: refused unless the call's record is open,
+# read again every _LIVE_WATCH_S, and closed at its deadline or the moment its record says it ended. EVERY frame from the
+# voice service is read before it goes on (_live_frame_refusal), so the session's target stays this gateway's, and
+# nothing of a frame or the token is logged: counts, on the line that says it closed.
+_LIVE_WATCH_S = 2.0              # how often an open relay reads its call's record: a hang-up closes it within this
+_LIVE_OPEN_S = 15.0              # the longest the provider's socket may take to open
+_LIVE_FIRST_S = 15.0             # the longest the voice service's first frame (session.start) may take
+_LIVE_REFUSED = 4401             # a refusal once the socket is open (before it, every refusal is the one 401)
+_LIVE_ENDED = 1000               # the call ended, or reached its deadline: both sides closed
+_LIVE_FIXED = "This connection's session is set by the server."   # the close reason of a frame refused
+_LIVE_TOO_MANY = "This call has as many connections open as it may. Close one, then connect again."
+
+
+async def _live_connect(url: str, headers: dict):
+    """The provider's socket for one connection (websockets' client, as the voice service opens it): no size limit on a
+    frame, which carries audio."""
+    from websockets.asyncio.client import connect as websocket_connect
+    return await websocket_connect(url, additional_headers=dict(headers), max_size=None, open_timeout=_LIVE_OPEN_S)
+
+
+async def _live_let_go(place: str) -> None:
+    """A call's open-connection place given back when its socket closes (or never opened). Never raises: it lapses."""
+    if place:
+        with contextlib.suppress(BaseException):
+            await _realtime_unlock(place)
+
+
+def _live_unique(pairs: list) -> dict:
+    """A JSON object with each key once: a frame that names a key twice is ambiguous (a provider may read either copy)."""
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a key named twice")
+    return dict(pairs)
+
+
+def _live_frame_refusal(data, first: bool = False) -> str:
+    """Why a frame from the voice service may not go on to the provider, "" when it goes on as it came (it is read, never
+    changed). The session's target is this gateway's alone: its address and sign-in are the instance's connection
+    (AzureRealtime.live_socket), and nothing a frame says may move it:
+      - the first must be session.start, naming this instance's deployment (LIVE_DEPLOYMENT) as its session.model;
+      - a model a frame names anywhere it can (top level, or in its session) is that deployment;
+      - a session's delegation is the client's or none: a delegation to the provider's own backend (responses,
+        decisions) would run a model of its choosing on this instance's account, past the model door;
+      - a frame that names a key twice is refused as ambiguous.
+    A frame that is not a JSON object (audio sent as bytes, say) names nothing and goes on; on the first, it is refused."""
+    raw = data
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8")
+        except UnicodeDecodeError:
+            return "its first frame is not session.start" if first else ""
+    try:
+        doc = json.loads(raw, object_pairs_hook=_live_unique)
+    except ValueError as e:
+        if "twice" in str(e):
+            return "a frame names a key twice"
+        return "its first frame is not session.start" if first else ""
+    except RecursionError:
+        return "a frame nests too deep"
+    if not isinstance(doc, dict):
+        return "its first frame is not session.start" if first else ""
+    deployment = realtime_plane.LIVE_DEPLOYMENT
+    kind, sess = str(doc.get("type") or ""), doc.get("session")
+    if first and kind != "session.start":
+        return "its first frame is not session.start"
+    if not deployment:
+        return "this instance names no GPT-Live deployment"
+    if "model" in doc and doc["model"] != deployment:
+        return "a frame names another model"
+    if kind == "session.start" and not (isinstance(sess, dict) and sess.get("model") == deployment):
+        return "a session.start names another deployment, or none"
+    if isinstance(sess, dict):
+        if "model" in sess and sess["model"] != deployment:
+            return "a session frame names another deployment"
+        delegation = sess.get("delegation")
+        if delegation is not None and not (isinstance(delegation, dict) and delegation.get("type") == "client"):
+            return "a session asks for a delegation other than the client's"
+    return ""
+
+
+@app.websocket(_LIVE_PATH)
+async def realtime_live(ws: WebSocket) -> None:
+    """One GPT-Live connection of a relayed call: the voice service's socket, passed through to the provider's."""
+    auth = ws.headers.get("authorization") or ""
+    tok = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+    async def deny(status: int, why: str, call: str = "") -> None:
+        print(f"[live] refused: {why} call={call or '-'}", flush=True)
+        words = (_CALL_CRED_REFUSED if status == 401 else _LIVE_TOO_MANY if status == 429
+                 else "The call could not be connected just now.")
+        code = "invalid_credential" if status == 401 else "rate_limited" if status == 429 else "server_error"
+        try:
+            await ws.send_denial_response(JSONResponse({"error": {"code": code, "message": words}}, status_code=status))
+        except RuntimeError:                       # a server without denial responses: refused at the handshake
+            await ws.close(code=_LIVE_REFUSED)
+
+    c = _verify_live_token(tok)
+    if not c:
+        return await deny(401, "not a valid relay token")
+    call = c["call"]
+    try:
+        rec = await _vertex_get(call) or {}
+    except Exception as e:  # noqa: BLE001
+        return await deny(503, f"the call could not be read ({type(e).__name__})", call)
+    if not (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
+            and realtime_plane.is_live(str(rec.get("model") or ""))):
+        return await deny(401, "the call is over, or not a GPT-Live call", call)
+    # at most realtime_plane.LIVE_OPEN_MAX of the call's connections open at once: a place held while the socket is open,
+    # let go when it closes, and lapsing with the call's time should this process stop
+    hold_s = int(max(realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock(), 0)) + 120
+    place = ""
+    try:
+        for i in range(realtime_plane.LIVE_OPEN_MAX):
+            if await _realtime_lock(f"realtime-live-open::{call}::{i}", hold_s):
+                place = f"realtime-live-open::{call}::{i}"
+                break
+    except Exception as e:  # noqa: BLE001 — a place that cannot be counted is not given
+        return await deny(503, f"its open connections could not be counted ({type(e).__name__})", call)
+    if not place:
+        return await deny(429, f"{realtime_plane.LIVE_OPEN_MAX} of the call's connections are open", call)
+    try:
+        first = await _realtime_lock(f"realtime-live::{c['nonce']}", _REALTIME_UPSTREAM_TTL_S)
+    except Exception as e:  # noqa: BLE001 — a use that cannot be counted is not given
+        await _live_let_go(place)
+        return await deny(503, f"its token's use could not be counted ({type(e).__name__})", call)
+    if not first:
+        await _live_let_go(place)
+        return await deny(401, "its token already opened a connection", call)
+    try:
+        url, headers = await _REALTIME_AZURE.live_socket()
+        up = await _live_connect(url, headers)
+    except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote the request
+        await _live_let_go(place)
+        return await deny(502, f"the provider's socket did not open ({type(e).__name__})", call)
+    await ws.accept()
+    n = {"to_provider": 0, "to_voice": 0, "bytes_to_provider": 0, "bytes_to_voice": 0}
+    refused: dict = {}
+    print(f"[live] opened call={call}", flush=True)
+
+    async def to_provider(msg: dict, first: bool = False) -> str:
+        """The frame on to the provider as it came, or why not (then nothing of it is sent)."""
+        data = msg.get("text") if msg.get("text") is not None else msg.get("bytes")
+        if data is None:
+            return ""
+        why = _live_frame_refusal(data, first)
+        if why:
+            return why
+        await up.send(data)
+        n["to_provider"] += 1
+        n["bytes_to_provider"] += len(data)
+        return ""
+
+    async def from_voice() -> str:
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return "the voice service closed"
+            why = await to_provider(msg)
+            if why:
+                refused["why"] = why
+                return why
+
+    async def from_provider() -> str:
+        async for data in up:
+            if isinstance(data, str):
+                await ws.send_text(data)
+            else:
+                await ws.send_bytes(data)
+            n["to_voice"] += 1
+            n["bytes_to_voice"] += len(data)
+        return "the provider closed"
+
+    async def watch() -> str:
+        deadline = realtime_plane._f(rec.get("rt_deadline"))
+        while True:
+            left = deadline - realtime_plane.clock()
+            if left <= 0:
+                return "the call's limit"
+            await asyncio.sleep(min(_LIVE_WATCH_S, left))
+            try:
+                now = await _vertex_get(call)
+            except Exception:  # noqa: BLE001 — unread is not ended: read again, and the deadline holds
+                continue
+            if not _realtime_open_record(now):
+                return "the call ended"
+            deadline = realtime_plane._f((now or {}).get("rt_deadline"))
+
+    reason, code = "", _LIVE_ENDED
+    tasks: list[asyncio.Task] = []
+    try:
+        msg = await asyncio.wait_for(ws.receive(), _LIVE_FIRST_S)
+        if msg.get("type") == "websocket.disconnect":
+            reason = "the voice service closed"
+        else:
+            why = await to_provider(msg, first=True)
+            if why:
+                reason, code = why, _LIVE_REFUSED
+            else:
+                tasks = [asyncio.ensure_future(t) for t in (from_voice(), from_provider(), watch())]
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                first_done = next(iter(done))
+                reason = (first_done.result() if not first_done.exception()
+                          else f"a socket failed ({type(first_done.exception()).__name__})")
+                if refused:
+                    code = _LIVE_REFUSED
+    except asyncio.TimeoutError:
+        reason, code = "no first frame", _LIVE_REFUSED
+    except Exception as e:  # noqa: BLE001 — either socket gone: both are closed below
+        reason = f"a socket failed ({type(e).__name__})"
+    finally:
+        # said first, with no await before it: a handler cancelled here (its server going down) still says it closed
+        for t in tasks:
+            t.cancel()
+        print(f"[live] closed call={call} reason={reason or 'ended'} frames_to_provider={n['to_provider']} "
+              f"frames_to_voice={n['to_voice']} bytes_to_provider={n['bytes_to_provider']} "
+              f"bytes_to_voice={n['bytes_to_voice']}", flush=True)
+        with contextlib.suppress(BaseException):
+            await up.close()
+        with contextlib.suppress(BaseException):
+            # a refusal says, in the close, that the session is this gateway's to set; never which check it failed
+            await ws.close(code=code, reason=_LIVE_FIXED if code == _LIVE_REFUSED else "")
+        with contextlib.suppress(BaseException):
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await _live_let_go(place)
 
 
 def _realtime_disabled(v: dict | None) -> list[str]:
@@ -31399,7 +31907,8 @@ if realtime_plane.PROVIDER not in ("azure", "harness"):
 REALTIME = realtime_plane.Service(
     _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
     realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
-                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI),
+                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI,
+                                   live=lambda call, until: _realtime_live_of(call, until)),
     realtime_plane.Ports(
         plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
         card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",
@@ -31408,7 +31917,8 @@ REALTIME = realtime_plane.Service(
         live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
         servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
         spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
-        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a)))
+        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a),
+        brain=lambda *a: _realtime_brain(*a)))
 _REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
 
 
@@ -31470,7 +31980,7 @@ async def _realtime_call_model(asked: str | None, org: str) -> str:
     if not m:
         return ""
     kind = realtime_plane.KIND
-    offered = m in realtime_plane.PRICES and any(
+    offered = realtime_plane.placeable(m) and any(
         x.get("id") == m and x.get("available")
         for x in (await _harness_models_view({}, kind, await _servable_models(org, kind))).get("models") or [])
     if not offered:
@@ -31518,6 +32028,14 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
+    if realtime_plane.is_live(realtime_plane.call_model(hv, body.model)):
+        # a GPT-Live call thinks with the setup's brain model, one this instance offers, or is not placed: refused here
+        # with no task made and no lock taken
+        brain = realtime_plane.brain_of(hv)
+        if not brain:
+            raise uhp_error(422, "brain_model_required", realtime_plane.BRAIN_NEEDED, "brain_model")
+        if brain not in await _realtime_brains():
+            raise uhp_error(422, "model_unavailable", realtime_plane.brain_unavailable(brain), "brain_model")
     # the caller's languages, checked as the voice is: a call refused for one makes no task and takes no lock
     body = body.model_copy(update={"languages": realtime_plane.call_languages(body.languages) or None})
     asked = str(body.session_id or "").strip()

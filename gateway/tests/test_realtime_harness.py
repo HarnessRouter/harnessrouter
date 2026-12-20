@@ -117,12 +117,7 @@ class Relay(World):
 
 @pytest.fixture
 def r(monkeypatch):
-    relay = Relay(monkeypatch)
-
-    async def pause(s):                     # the pace between a call's credentials passes on the test's clock
-        relay.now[0] += s
-    monkeypatch.setattr(rp, "pause", pause)
-    return relay
+    return Relay(monkeypatch)
 
 
 def _refused(fn) -> HTTPException:
@@ -229,7 +224,9 @@ def test_the_harness_is_given_a_provider_credential_per_connection_and_only_so_m
     assert sess["audio"]["output"]["voice"] == "cedar" and r.az.calls[0].headers["api-key"] == AZURE_KEY
     first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
     for _ in range(first_minute - 1):
+        r.now[0] += rp.UPSTREAM_PACE_S                       # each at the pace: only the count is reached
         r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
     e = _refused(lambda: r.upstream(sid))
     assert e.status_code == 429 and len(r.az.calls) == first_minute
     assert r.records[sid]["rt_upstream"] == str(first_minute)
@@ -237,34 +234,45 @@ def test_the_harness_is_given_a_provider_credential_per_connection_and_only_so_m
 
 def test_the_bound_grows_with_every_minute_the_call_has_started(r):
     """A GPT-Live call opens a new voice each time the caller cuts in while the old one talks (Realtime Harness
-    0.4.2): no fixed count covers a long call, and a refused credential ends it."""
+    0.4.2): no fixed count covers a long call."""
     sid = r.create(max_minutes=5)["session_id"]
     first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
     for _ in range(first_minute):
+        r.now[0] += rp.UPSTREAM_PACE_S
         r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
     assert _refused(lambda: r.upstream(sid)).status_code == 429
     r.now[0] = T0 + 61                                     # the second minute has started
     for _ in range(rp.UPSTREAM_PER_MINUTE):
+        r.now[0] += rp.UPSTREAM_PACE_S
         r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
     assert _refused(lambda: r.upstream(sid)).status_code == 429
     assert r.records[sid]["rt_upstream"] == str(first_minute + rp.UPSTREAM_PER_MINUTE)
 
 
-def test_a_credential_asked_for_too_soon_waits_its_turn_and_is_never_refused_for_it(r, monkeypatch):
-    waited = []
-
-    async def pause(s):
-        waited.append(round(s, 2))
-        r.now[0] += s
-    monkeypatch.setattr(rp, "pause", pause)
+def test_credentials_come_in_bursts_of_two_and_one_asked_for_too_soon_is_refused_without_ending_the_call(r):
     sid = r.create()["session_id"]
+    assert rp.UPSTREAM_BURST == 2
     r.upstream(sid)
     r.now[0] += 0.5
-    assert r.upstream(sid)["client_secret"] == SECRET       # given, after the rest of the pace
-    assert waited == [rp.UPSTREAM_PACE_S - 0.5]
-    r.now[0] += rp.UPSTREAM_PACE_S + 1
+    assert r.upstream(sid)["client_secret"] == SECRET       # a burst of two: the second at once (a cut-in's voice)
+    r.now[0] += 0.5
+    e = _refused(lambda: r.upstream(sid))                   # the third, before the bucket's next one
+    assert e.status_code == 429 and e.detail["code"] == "rate_limited" and e.detail["message"] == rp.UPSTREAM_PACED
+    assert r.records[sid]["rt_upstream"] == "2" and r.records[sid]["rt_open"] == "1"     # not counted; the call goes on
+    r.now[0] += 1.0                                          # one pace after the first: the bucket's next one
+    assert r.upstream(sid)["client_secret"] == SECRET and r.records[sid]["rt_upstream"] == "3"
+
+
+def test_a_record_written_before_the_burst_refills_from_empty(r):
+    sid = r.create()["session_id"]
     r.upstream(sid)
-    assert waited == [rp.UPSTREAM_PACE_S - 0.5]              # one that comes after the pace does not wait
+    r.records[sid].pop("rt_upstream_bucket", None)            # as the last release wrote it: no bucket
+    r.now[0] += 0.5
+    assert _refused(lambda: r.upstream(sid)).status_code == 429
+    r.now[0] += rp.UPSTREAM_PACE_S
+    assert r.upstream(sid)["client_secret"] == SECRET
 
 
 def test_no_credential_for_a_call_that_is_over_past_its_time_unknown_or_not_relayed(r, monkeypatch):
