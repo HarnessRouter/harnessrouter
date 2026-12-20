@@ -65,12 +65,22 @@ class Seam(Protocol):
         {"records", "tokens", "truncated"}, records presented to this reader."""
 
 
-# A tool result, a standing record's line and a revision's reason are whole. Which standing records go into the
-# instructions is chosen within a budget, and when more are kept than fit the section says so and memory_recall finds
-# them; none of them is cut (a cut instruction can read as a different one).
+# A tool result and a revision's reason are whole. Which standing records go into the instructions is chosen within a
+# budget, and when more are kept than fit the section says so and memory_recall finds them.
 PRIME_BUDGET = 2_000       # tokens of standing records placed in the instructions, across every memory
 PRIME_FLOOR = 250          # the least one memory is given, however many there are
+# A standing record placed in the instructions is held to STANDING_CAP characters there: a standing line reaches every
+# later task of everyone who reads its memory, and uncapped a planted one could carry a far longer payload. Never cut in
+# silence: a longer one ends with STANDING_MORE, and the record itself is kept whole and read whole by memory_recall.
+STANDING_CAP = 300
+STANDING_MORE = " … (longer: recall it to read it whole)"
 GRAPH_LIMIT = 60           # records one memory_graph answer holds unless the agent asks for more (`limit`)
+
+
+def _standing_fit(words: str) -> str:
+    """A standing line's words as the instructions place them: whole up to STANDING_CAP, else its first STANDING_CAP
+    characters and STANDING_MORE, so a reader knows there is more and where to read it."""
+    return words if len(words) <= STANDING_CAP else words[:STANDING_CAP].rstrip() + STANDING_MORE
 
 _MEM = {"type": "string", "description": "A memory id: one you were given, or one a previous answer named as a parent or child."}
 
@@ -800,10 +810,11 @@ async def doc_section(seam: Seam, *, kept_after: bool = True, person: bool = Fal
 
 
 def _standing_line(r: dict) -> str:
-    """One standing record as a line: who set it and when (set_by), then its title, or its words, whole."""
+    """One standing record as a line: who set it and when (set_by), then its title, or its words, held to its cap
+    (_standing_fit)."""
     words = str(r.get("title") or "").strip() or " ".join(
         str(p.get("text") or "") for p in r.get("content") or [] if isinstance(p, dict)).strip()
-    words = " ".join(words.split())
+    words = _standing_fit(" ".join(words.split()))
     if not words:
         return ""
     said = set_by(r)
@@ -815,7 +826,7 @@ def _noted_line(r: dict) -> str:
     never with the standing instructions. Who noted it and on which day, then its words, flattened to one line that
     can't close the fence and framed as a request noted once where they read as one (as_past): no person set it."""
     words, raw = known_line(r)
-    words = (words if raw else as_past(words, persons=False)).replace("```", "'''")
+    words = _standing_fit((words if raw else as_past(words, persons=False)).replace("```", "'''"))
     if not words:
         return ""
     t = _parsed_time((r.get("time") or {}).get("written_at") if isinstance(r.get("time"), dict) else None)

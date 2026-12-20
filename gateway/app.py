@@ -5561,7 +5561,9 @@ def _error_words(text, *secrets) -> str:
     string, a body) reaches nobody with a credential in it."""
     out = str(text or "")
     for s in secrets:
-        out = _without_key(out, str(s or ""))
+        s = str(s or "")
+        # a secret shorter than _SCRUB_MIN (a six-digit answer the person was asked for) by its exact value
+        out = out.replace(s, "[redacted]") if 0 < len(s) < _SCRUB_MIN else _without_key(out, s)
     for own in _platform_secrets():
         if own in out:
             out = out.replace(own, "[redacted]")
@@ -5585,13 +5587,16 @@ _CREDENTIAL_FIELD = re.compile(r"(?i)(?:^|[_-])(?:api[_-]?key|key|token|secret|p
                                r"authorization|bearer|credentials?|dsn)$|_(?:token|key|secret)s?(?:_|$)")
 
 
-def _turn_body_secrets(body: dict) -> list[str]:
+def _turn_body_secrets(body: dict, hdr_vals: dict | None = None) -> list[str]:
     """The secret values a turn's request to the runner carries, for _error_words: its secret variables (env_secret),
-    and every value under a credential's name anywhere in it (the connection's key, an MCP server's token and its
-    authorization headers, the turn's own credentials)."""
+    every value under a credential's name anywhere in it (the connection's key, an MCP server's token and its
+    authorization headers, the turn's own credentials), and the values the request's declared headers passed in.
+    A secret answer (HR_INPUT_*) at any length: a six-digit code is what the person was asked for."""
     out: list = []
     env = body.get("env") if isinstance(body.get("env"), dict) else {}
     out += [env.get(str(n)) for n in body.get("env_secret") or []]
+    out += [str(v) for v in (hdr_vals or {}).values() if v]
+    answers = [str(env.get(str(n)) or "") for n in body.get("env_secret") or [] if str(n).startswith("HR_INPUT_")]
 
     def walk(x, name: str = "") -> None:
         if isinstance(x, dict):
@@ -5603,7 +5608,7 @@ def _turn_body_secrets(body: dict) -> list[str]:
         elif isinstance(x, str) and name != "idempotency_key" and _CREDENTIAL_FIELD.search(name):
             out.append(x)
     walk(body)
-    return [v for v in dict.fromkeys(out) if isinstance(v, str) and len(v) >= _SCRUB_MIN]
+    return [v for v in dict.fromkeys(out) if isinstance(v, str) and (len(v) >= _SCRUB_MIN or (v and v in answers))]
 
 
 def _url_secrets(url: str) -> list[str]:
@@ -13535,7 +13540,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # "No connection on this account serves claude-sonnet-5.5-direct".
             # whole, and without the turn's credentials: a refusal can quote the request it refused
             rec["tried"].append({"connection": name, "tenant": src, "status": e.status,
-                                 "error": _error_words(e.detail, *_turn_body_secrets(body))})
+                                 "error": _error_words(e.detail, *_turn_body_secrets(body, hdr_vals))})
             continue
         except Exception as e:  # noqa: BLE001
             # The connection was usable and the runner never took the turn. With no status this read as a
@@ -13643,15 +13648,16 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 held = False          # nothing held the request this time: pace the next one ourselves
                 if poll_fails >= 5:
                     rec["tried"].append({"connection": name,
-                                         "error": f"poll: {_error_words(e, *_turn_body_secrets(body))}"})
+                                         "error": f"poll: {_error_words(e, *_turn_body_secrets(body, hdr_vals))}"})
                     break
                 continue
             held = bool(s.get("held"))
             if s.get("error_detail"):
                 # The runner's own account of the failure (#504): the base that ran, the tool that
                 # failed, and the exception it printed. The base and the tool name the failure in
-                # the response's error.detail.
-                rec["error_detail"] = s["error_detail"]
+                # the response's error.detail. Kept whole, through the same scrub as the reason (_error_words).
+                rec["error_detail"] = _scrub_leaves(s["error_detail"], *_turn_body_secrets(body, hdr_vals),
+                                                    str((conn or {}).get("api_key") or ""))
             new = s.get("events") or []
             n_total = s.get("n_total", fed_upto)
             # Fed and emitted the moment they arrive. Asked for from fed_upto, so nothing comes twice.
@@ -13716,8 +13722,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                          # may still carry. Reason first: a Gemini CLI turn that failed as a
                                          # substitution showed its finished answer as the error (2026-09-07).
                                          # Whole: a CLI panic names its file after its first lines, and a
-                                         # cut one lost the cause.
-                                         "error": s.get("error") or s.get("result") or ""})
+                                         # cut one lost the cause. So scrubbed whole: a provider's error can echo
+                                         # the request it was sent, a key among it. The connection's own key, every
+                                         # secret value the turn carries and this instance's own credentials come
+                                         # out of all of it before it is kept or shown (_error_words).
+                                         "error": _error_words(s.get("error") or s.get("result") or "",
+                                                               *_turn_body_secrets(body, hdr_vals),
+                                                               str((conn or {}).get("api_key") or ""))})
                 if terminal != "cancelled" and await _turn_cancelled(sid, org, translator.resp_id):
                     # A cancel the client was answered `cancelled` wins over the runner's own end: the
                     # latch is read every tenth interval, so a turn can finish before it is seen, and
@@ -17976,7 +17987,20 @@ _DB_SCHEMES = {"postgres": ("postgres", "postgresql"), "mysql": ("mysql", "maria
 # Rows per table the agent sees when sampling is ON. Enough to tell an id from a status string
 # and a cents column from a dollars one; not enough to be an export of anyone's customer list.
 _DB_SAMPLE_ROWS = 5
-# An agent's own SELECT answers every row it asks for: the agent bounds it with its own LIMIT.
+# An agent's own SELECT answers every row it returns: the agent bounds it with its own LIMIT. `offset` starts the answer
+# at a row; were an answer ever cut short (the database's answer `truncated`), it says so with `next_offset`, the row to
+# ask for next, never in silence.
+
+
+def _db_agent_page(out: dict, offset: int) -> dict:
+    """run_query's answer as the rows from `offset` on, with `next_offset` when the answer was cut short."""
+    rows = list(out.get("rows") or [])[offset:]
+    page = {**out, "rows": rows, "row_count": len(rows), "offset": offset}
+    if out.get("truncated"):
+        page["next_offset"] = offset + len(rows)
+        page["note"] = (f"More rows follow. Call query again with the same sql and offset {page['next_offset']}, or add a "
+                        "LIMIT or a WHERE to see fewer.")
+    return page
 
 
 def _db_engine(engine: str) -> str:
@@ -18608,11 +18632,14 @@ _DB_MCP_TOOLS = [
                      "it is the only way to learn what can be charted."),
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "query",
-     "description": ("Run one read-only SELECT and see every row it returns (add a LIMIT to see fewer). "
+     "description": ("Run one read-only SELECT and see every row it returns (add a LIMIT to see fewer; `offset` starts "
+                     "at a row). "
                      "Use it to check a query works before putting it in a dashboard panel. "
                      "Only SELECT is accepted; anything that would modify data is refused."),
      "inputSchema": {"type": "object", "required": ["sql"],
-                     "properties": {"sql": {"type": "string", "description": "One SELECT statement."}},
+                     "properties": {"sql": {"type": "string", "description": "One SELECT statement."},
+                                    "offset": {"type": "integer", "minimum": 0,
+                                               "description": "The row to start from (a previous answer's next_offset)."}},
                      "additionalProperties": False}},
 ]
 
@@ -18736,7 +18763,12 @@ async def database_mcp(request: Request):
                                "check a specific figure.")
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
         if name == "query":
-            out = await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""), max_rows=None)
+            try:
+                offset = max(0, int(args.get("offset") or 0))
+            except (TypeError, ValueError):
+                offset = 0
+            out = _db_agent_page(await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""),
+                                                           max_rows=None), offset)
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
     except sql_plane.SqlError as e:
         # The database's own sentence, back to the agent as a tool error so it can fix the query

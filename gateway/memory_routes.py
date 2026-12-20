@@ -414,6 +414,12 @@ async def drop_grant(mid: str, gid: str, request: Request) -> dict:
 
 
 # ── writes ────────────────────────────────────────────────────────────────────────────────────
+# One observe call carries at most OBSERVE_TEXT_MAX bytes of text across its episodes, so one write's cost at the engines
+# that read it is bounded. A longer call is refused, naming its size and the most, never cut: its episodes go in smaller
+# batches. Each text part reaches the engine whole.
+OBSERVE_TEXT_MAX = 256 * 1024
+
+
 @router.post("/v1/memories/{mid}/observe")
 @guarded
 async def observe(mid: str, request: Request) -> dict:
@@ -436,11 +442,18 @@ async def observe(mid: str, request: Request) -> dict:
                 datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
             except ValueError:
                 raise _uhp_error(422, "memory_invalid", "Each episode's `time.valid_from` is an ISO 8601 date or time.", "episodes") from None
+    parts = [mp.parts_of(e.get("content")) for e in eps]
+    # the call's text, counted before any file is looked up or any engine is asked
+    sent = sum(len(str(p.get("text") or "").encode()) for ps in parts for p in ps)
+    if sent > OBSERVE_TEXT_MAX:
+        raise _uhp_error(413, "memory_too_large",
+                         f"This observe call holds {sent:,} bytes of text; one call holds at most {OBSERVE_TEXT_MAX:,} "
+                         f"({OBSERVE_TEXT_MAX // 1024} KB). Send the episodes in smaller batches.", "episodes")
     prov = await mp.provider_of(m)
     settled = []
-    for e in eps:
+    for e, ps in zip(eps, parts):
         v = (e.get("time") or {}).get("valid_from")
-        episode = {"content": await mp.settle_files(org, mp.parts_of(e.get("content")), prov),
+        episode = {"content": await mp.settle_files(org, ps, prov),
                    "attributes": dict(e.get("attributes") or {}),
                    **({"time": {"valid_from": v}} if v is not None else {})}
         settled.append(episode)
@@ -616,7 +629,8 @@ async def recall(mid: str, request: Request) -> dict:
     if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
         raise _uhp_error(422, "memory_invalid", "`limit` is a whole number: the most results to return.", "limit")
     req = {k: b.get(k) for k in ("query", "text", "filters", "types", "as_of", "include")}
-    req["limit"] = max(1, min(int(b.get("limit") or 8), 100))
+    # the caller's limit, as asked: nothing of ours lowers it (an engine that answers fewer at most says so in `degraded`)
+    req["limit"] = max(1, int(b.get("limit") or 8))
     depth = b.get("depth")
     if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth < 0):
         raise _uhp_error(422, "memory_invalid", "`depth` is a whole number of levels below this memory; 0 is this memory alone.", "depth")

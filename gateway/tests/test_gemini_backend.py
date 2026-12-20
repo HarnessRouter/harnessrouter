@@ -54,5 +54,6 @@ def test_tokenrouter_drives_the_gemini_backend_for_the_ids_it_serves():
 
 def test_the_failed_turn_reason_is_the_runners_error_before_its_result():
     src = Path(gw.__file__).read_text()
-    assert '"error": s.get("error") or s.get("result") or ""})' in src           # the reason first, and whole
+    # the reason first, and whole, kept only through the scrub (_error_words)
+    assert '"error": _error_words(s.get("error") or s.get("result") or "",' in src
     assert '"native_model": ((conn.get("model") if conn.get("_model_resolved") else _map_model(conn, model_req))' in src

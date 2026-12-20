@@ -53,7 +53,9 @@ LABEL = "type:"     # how Hindsight names a label of the group we keep: never an
 LABEL_ASK = "Every kind of thing this fact mentions. Choose all that apply, or none if nothing fits."
 STATED = "hr_stated"
 TURN = "hr_turn"    # the strategy a finished turn is retained with: the bank's own extraction, told what not to keep
-MAX_KEPT_VERSIONS = 50
+# A record's history keeps its newest MAX_KEPT_VERSIONS versions, each whole: retention of how a record read before,
+# never its content now. A record revised more often than that drops its oldest versions first.
+MAX_KEPT_VERSIONS = 500
 UNIT_PAGE, UNIT_PAGES = 500, 20    # how a bank's facts are read to name what an observation came from: up to 10,000
 ACTIVE = "valid"
 # Tests set an httpx transport here so every call is exercised without a server.
