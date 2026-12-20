@@ -92,10 +92,12 @@ export function callerTimeZone(): string {
 
 // a language code as the service takes one (BCP-47: two or three letters, then subtags of two to eight)
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+/** How many languages a call takes (the voice service refuses more, in words). */
+export const CALLER_LANGUAGES_MAX = 32;
 
 /** The languages the caller speaks, as the browser lists them (its languages, most preferred first; else its one
- *  language): trimmed, each once, the first four, and only codes the service takes, so a call is never refused for
- *  how a browser writes one. [] where it lists none. A hint for the transcript of what the caller says, as the time
+ *  language): trimmed, each once, up to the service's 32 (CALLER_LANGUAGES_MAX), and only codes the service takes, so a
+ *  call is never refused for how a browser writes one or how many it lists. [] where it lists none. A hint for the transcript of what the caller says, as the time
  *  zone is for the date: nothing a person sets. */
 export function callerLanguages(): string[] {
   try {
@@ -106,7 +108,7 @@ export function callerLanguages(): string[] {
       const code = String(l || '').trim();
       if (code && LANGUAGE.test(code) && !out.includes(code)) out.push(code);
     }
-    return out.slice(0, 4);
+    return out.slice(0, CALLER_LANGUAGES_MAX);
   } catch { return []; }
 }
 

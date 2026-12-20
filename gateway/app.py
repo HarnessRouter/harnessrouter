@@ -15144,7 +15144,7 @@ async def create_response(body: CreateResponseBody, request: Request):
             except Exception as e:  # noqa: BLE001
                 # Emit the terminal failure to the bus too (parity with streaming) so an open
                 # Workbench settles instead of showing the turn stuck 'running'.
-                for ev in tr.fail(str(e)[:300]):
+                for ev in tr.fail(_error_words(str(e))):
                     await bus_emit_bg(ev)
                 try:
                     await persist("failed")
@@ -15194,7 +15194,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                     await _settle_drained(persist, tr, emit, end)   # HR-INF-019 drain (see run_bg)
                     raise
                 except Exception as e:  # noqa: BLE001
-                    for ev in tr.fail(str(e)[:300]):
+                    for ev in tr.fail(_error_words(str(e))):
                         await emit(ev)
                     try:
                         await persist("failed")

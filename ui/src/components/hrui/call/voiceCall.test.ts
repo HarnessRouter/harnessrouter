@@ -10,7 +10,7 @@ jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'applica
 import { BRANCH_REFUSED } from '@/lib/conversation';
 import type { CallAudio } from './callAudio';
 import { callReducer, initialCall, type CallAction, type ServerEvent } from './callState';
-import { ANSWERED_MS, LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
+import { ANSWERED_MS, CALLER_LANGUAGES_MAX, LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -630,9 +630,9 @@ test('a call names the caller’s languages as the browser lists them, a hint fo
   langs = [langsAre(['en-US', ' en ', 'en-US', 'es-MX', 'fr', 'de'])];
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await placeCall('h', 'sess_9', 'gemini-3.8-live');
-  // trimmed, each once, the first four, after the time zone
+  // trimmed, each once, every one of them, after the time zone
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({
-    body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris","languages":["en-US","en","es-MX","fr"]}' }));
+    body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris","languages":["en-US","en","es-MX","fr","de"]}' }));
   // a browser that lists no languages: its one language
   langs.forEach((l) => l.mockRestore());
   langs = [langsAre([], 'pt-BR')];
@@ -646,6 +646,14 @@ test('a call names the caller’s languages as the browser lists them, a hint fo
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await placeCall('h');
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"time_zone":"Europe/Paris"}' }));
+});
+
+test('a browser that lists more languages than a call takes names the first 32, so the call is never refused for it', () => {
+  langs.forEach((l) => l.mockRestore());
+  const many = Array.from({ length: 40 }, (_, i) => `en-${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`);
+  langs = [langsAre(many)];
+  expect(callerLanguages()).toEqual(many.slice(0, CALLER_LANGUAGES_MAX));
+  expect(CALLER_LANGUAGES_MAX).toBe(32);
 });
 
 test('a language the service would not take is left out, so a call is never refused for how a browser writes one', () => {
