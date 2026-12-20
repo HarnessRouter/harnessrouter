@@ -28,7 +28,10 @@ def _labels() -> dict[str, str]:
 
 
 def test_a_tool_alone_in_its_toolset_is_labelled_hard_and_the_rest_are_asked():
-    alone = {tools[0] for _ts, tools in _toolsets_off() if len(tools) == 1} - {"web_search"}
+    # among the tools Settings offers: the table also holds hermes' own question tool (clarify), which the runner withholds
+    # while it serves ask_user and which Settings never lists
+    offered = {n for n, _lbl in gw._BASE_CATALOG["hermes"]["tools"]}
+    alone = {tools[0] for _ts, tools in _toolsets_off() if len(tools) == 1} & offered - {"web_search"}
     assert alone == {"terminal"}, alone
     labels = _labels()
     assert labels["terminal"] == "hard"
