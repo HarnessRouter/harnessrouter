@@ -66,6 +66,12 @@ class SqlRefused(SqlError):
     """The statement was refused before it reached the database."""
 
 
+def socket_path(dsn: str) -> bool:
+    """Does the string's host name a local socket (a path, as the drivers read it)?"""
+    from urllib.parse import unquote, urlsplit
+    return unquote(urlsplit(str(dsn or "")).hostname or "").startswith("/")
+
+
 # ── the read-only gate ────────────────────────────────────────────────────────────
 
 # One pass, left to right, whichever starts first, because that is how the database reads it. Comments used

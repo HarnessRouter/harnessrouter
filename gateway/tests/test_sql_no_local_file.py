@@ -97,7 +97,8 @@ class _AsksForAFile:
 
 
 @pytest.fixture
-def stub():
+def stub(monkeypatch):
+    monkeypatch.setenv("HR_DATABASE_LOCAL", "allow")      # this stub server listens on this machine
     fd, path = tempfile.mkstemp(prefix="hr-canary-")
     os.write(fd, CANARY); os.close(fd)
     s = _AsksForAFile(path)

@@ -17785,18 +17785,89 @@ class _CheckedNetwork(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-async def _sql_peer_check(addr: str) -> str | None:
-    """sql_plane.PEER_CHECK: on a shared deployment, a database connection that reached a private,
-    local or metadata address is closed before any query. A self-hosted box's own database is the
-    normal case there, as it is for the check made when the connection is saved."""
-    if _pool_is_local():
-        return None
+# Where a database connection may go. A database a person names is a socket this server opens on their say-so,
+# so the address it resolves to is checked when the connection is saved and again on the open socket:
+# - a link-local or cloud metadata address: never (no database lives there);
+# - this server's own machine (a loopback address, a local socket): only when the operator allows it,
+#   HR_DATABASE_LOCAL=allow;
+# - a private network: HR_DATABASE_PRIVATE_NETWORKS=allow|refuse, by default allowed on a self-hosted instance
+#   (a database on the owner's own network is the normal case there) and refused on a shared deployment.
+_DB_NEVER_NETS = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("fe80::/10"),
+                  ipaddress.ip_network("fd00:ec2::254/128"),       # AWS's metadata service, over IPv6
+                  ipaddress.ip_network("100.100.100.200/32"),      # Alibaba Cloud's
+                  ipaddress.ip_network("168.63.129.16/32"))        # Azure's platform address
+
+
+def _db_setting(name: str, default: bool) -> bool:
+    v = os.environ.get(name, "").strip().lower()
+    if v in ("allow", "allowed", "1", "true", "yes", "on"):
+        return True
+    if v in ("refuse", "refused", "0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _db_local_allowed() -> bool:
+    return _db_setting("HR_DATABASE_LOCAL", False)
+
+
+def _db_private_allowed() -> bool:
+    return _db_setting("HR_DATABASE_PRIVATE_NETWORKS", _pool_is_local())
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")      # the well-known prefix: the IPv4 address is the last 32 bits
+
+
+def _db_address_forms(ip) -> list:
+    """The address itself and every IPv4 address an IPv6 one carries (mapped, 6to4, Teredo, NAT64,
+    IPv4-compatible), so each spelling of a place is judged as that place."""
+    forms = [ip]
+    if ip.version == 6:
+        forms += [v4 for v4 in (ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())) if v4 is not None]
+        if ip in _NAT64 or (int(ip) >> 32 == 0 and int(ip) > 1):
+            forms.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return forms
+
+
+def _db_address_refused(addr: str) -> str | None:
+    """Why a database connection may not use this address, or None. An empty address is a local socket (or one a
+    driver could not say), which is this machine's."""
+    local = None if _db_local_allowed() else "this server is not set to connect to a database on its own machine"
     if not addr:
-        return "the address it reached could not be read"
+        return local
     try:
-        return "it is on a private, local or metadata network" if _ip_internal(addr) else None
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return "the address it reached is not a network address"
+    forms = _db_address_forms(ip)
+    if any(f.is_link_local or any(f in net for net in _DB_NEVER_NETS if f.version == net.version) for f in forms):
+        return "it is a link-local or cloud metadata address"
+    if any(f.is_loopback or f.is_unspecified for f in forms):
+        return local
+    if any(_ip_internal(str(f)) for f in forms) and not _db_private_allowed():
+        return "it is on a private network, and this server is not set to connect to private databases"
+    return None
+
+
+async def _db_host_refused(host: str, port: int) -> str | None:
+    """Why a database host a person named may not be used, from every address its name resolves to; None when
+    it may. A name that does not resolve is refused where private databases are (a shared deployment), and on a
+    self-hosted instance left to the check on the open socket, as before."""
+    try:
+        infos = await _resolve(host, port)
+    except Exception:  # noqa: BLE001
+        return None if _db_private_allowed() else "the host could not be resolved"
+    for info in infos:
+        why = _db_address_refused(str(info[4][0]))
+        if why:
+            return why
+    return None
+
+
+async def _sql_peer_check(addr: str) -> str | None:
+    """sql_plane.PEER_CHECK: the address a database connection actually reached, checked as the host was when it
+    was saved (_db_address_refused), before any query is sent."""
+    return _db_address_refused(addr)
 
 
 sql_plane.PEER_CHECK = _sql_peer_check
@@ -18499,16 +18570,18 @@ async def _db_validate(engine: str, conn: str) -> tuple[str, str, str, str]:
         raise uhp_error(400, "invalid_connection_string",
                         "A connection string is required.", "connection_string")
     host, hostname, port, db = _db_parse_parts(eng, c)
-    # A connection string is a target this server opens a socket to on a caller's say-so, which is
-    # the same thing an MCP URL is — so it passes the same check, for the same reason, with the
-    # same exemption: self-hosted, the "internal" network is the operator's own machine and a
-    # database on localhost is the normal case rather than an attack.
-    if not _pool_is_local():
-        blocked = await _internal_target(hostname, port or (5432 if eng == "postgres" else 3306))
-        if blocked:
-            raise uhp_error(400, "unreachable_host",
-                            f"This server cannot connect to {hostname}: {blocked}.",
-                            "connection_string")
+    # A connection string is a target this server opens a socket to on a caller's say-so, so its host passes the
+    # database address rule (_db_address_refused): a local socket's path as this machine, a name for every address
+    # it resolves to.
+    if sql_plane.socket_path(c):
+        blocked = _db_address_refused("")
+        where = "a local socket"
+    else:
+        blocked = await _db_host_refused(hostname, port or (5432 if eng == "postgres" else 3306))
+        where = hostname
+    if blocked:
+        raise uhp_error(400, "unreachable_host", f"This server cannot connect to {where}: {blocked}.",
+                        "connection_string")
     return eng, c, host, db
 
 

@@ -808,7 +808,7 @@ whose query works.
 <details>
 <summary>Connecting a database</summary>
 
-Three things to know before you connect one.
+Four things to know before you connect one.
 
 **The container has to be able to reach it.** If your database is another container, put both on
 the same user-defined network so the database's *name* resolves. Docker's default bridge has no
@@ -824,6 +824,12 @@ docker run -d --name harnessrouter --network hr-net \
 Then `my-postgres:5432` works as a host in the connection string. A database on the host machine
 rather than in a container is reachable at `host.docker.internal` on Docker Desktop, or via
 `--add-host=host.docker.internal:host-gateway` on Linux.
+
+**Where it may be.** A database on your own network (another
+container, `host.docker.internal`, a machine on your LAN) is allowed; set
+`HR_DATABASE_PRIVATE_NETWORKS=refuse` to turn that off. `localhost`, `127.0.0.1` and local sockets
+are refused unless you set `HR_DATABASE_LOCAL=allow` (inside the container they are the container
+itself, not your host machine). A link-local or cloud metadata address is always refused.
 
 **The connection string is encrypted at rest**, like every stored credential, under a key derived
 from `HR_SECRET_KEY`. An instance given none generates one at its first start and keeps it in
