@@ -16695,10 +16695,10 @@ async def _put_tombstone(sid: str, path: str,
     body = json.dumps({"filename": path, "removed_at": time.time()}).encode()
     try:
         if not await _blob_put(_tomb_key(sid, path), body, kb=RESP_BLOB_KB):
-            print(f"[workspace] tombstone rejected sid={sid} path={path}", flush=True)
+            print(f"[workspace] tombstone rejected sid={sid} path=({backing.ws_path_label(path)})", flush=True)
             return False
     except Exception as e:  # noqa: BLE001
-        print(f"[workspace] tombstone failed sid={sid} path={path}: {_error_shape(e)}", flush=True)
+        print(f"[workspace] tombstone failed sid={sid} path=({backing.ws_path_label(path)}): {_error_shape(e)}", flush=True)
         return False
     caps, tombs = state or ({}, {})
     keys = [f"containers/{sid}/{backing.app_capture_id(path)}{x}" for x in ("", ".meta")]
@@ -17350,7 +17350,8 @@ async def _carry_captures(sid: str, src: str, dst: str, state=None) -> None:
             if got:
                 await backing.put_app_capture(BACKING.blob, RESP_BLOB_KB, sid, dst + name[len(src):], got[0])
         except Exception as e:  # noqa: BLE001 — the move is done; the source's tombstone must still land
-            print(f"[workspace] capture not carried sid={sid} {name} -> {dst}: {_error_shape(e)}", flush=True)
+            print(f"[workspace] capture not carried sid={sid} from=({backing.ws_path_label(name)}) "
+                  f"to=({backing.ws_path_label(dst + name[len(src):])}): {_error_shape(e)}", flush=True)
 
 
 @app.get("/v1/containers/{container_id}/files/{file_id}/content")

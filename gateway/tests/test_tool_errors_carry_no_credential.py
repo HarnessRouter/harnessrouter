@@ -1,7 +1,7 @@
 """Words an agent or a person reads from a failed tool, media job, connection test or schema go through _error_words
-with the connection's own secrets in reach. Each test plants a key and a URL-query token (and, where the call has one,
-the connection's own address or the text it was entering) where the failing call can put them, and reads everything
-that comes out."""
+with the connection's own secrets in reach; a log line names a workspace file by its length and extension. Each test
+plants a key and a URL-query token (and, where the call has one, the connection's own address or the text it was
+entering) where the failing call can put them, and reads everything that comes out."""
 import asyncio
 import json
 import sys
@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402
+import backing  # noqa: E402
 import browser_plane  # noqa: E402
 import media_plane  # noqa: E402
 import plugs_plane  # noqa: E402
@@ -30,6 +31,7 @@ PATH_TOKEN = "sess-planted-4f2a9c1e7b"
 CONNECT_URL = f"wss://connect.example.com/{PATH_TOKEN}?apiKey={QTOKEN}"
 LIVE_URL = f"https://live.example.com/view/{PATH_TOKEN}"
 TYPED = "pw-planted-77c1a9e2"
+PERSON_FILE = "clients/acme-payroll-2026.xlsx"
 DSN = f"postgresql://app:{KEY}@db.example.com:5432/shop?sslmode=require&sslpassword={QTOKEN}"
 
 
@@ -304,3 +306,50 @@ def test_a_refused_application_secret_is_said_without_the_secret(monkeypatch):
                                      {"client_secret": KEY}))
     assert got.value.status_code == 400 and "AADSTS7000215" in json.dumps(got.value.detail)
     _clean(json.dumps(got.value.detail))
+
+
+# ── workspace files in log lines ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("path, want", [
+    (PERSON_FILE, "len=30 ext=.xlsx"),
+    (".harness/agent-subdir", "len=21 ext=- top=.harness"),
+    ("tmp/run/notes.md", "len=16 ext=.md top=tmp"),
+    ("drafts/offer letter.my-secret-token", "len=35 ext=-"),
+])
+def test_a_workspace_path_is_named_by_its_length_its_extension_and_a_folder_we_make(path, want):
+    assert backing.ws_path_label(path) == want
+
+
+def test_a_removal_record_the_store_refused_is_logged_without_the_files_name(monkeypatch, capsys):
+    async def refused(key, body, kb=None):
+        return False
+    monkeypatch.setattr(gw, "_blob_put", refused)
+    assert asyncio.run(gw._put_tombstone("s1", PERSON_FILE)) is False
+    out = capsys.readouterr().out
+    assert "tombstone rejected sid=s1" in out and "ext=.xlsx" in out
+    assert "acme-payroll" not in out and "clients/" not in out
+
+
+def test_an_apps_copy_not_stored_is_logged_without_the_files_name_or_the_errors_words(capsys):
+    class Blob:
+        async def put(self, kb, key, data):
+            raise RuntimeError(f"store refused {PERSON_FILE} with {KEY} at {QUERY_URL}")
+    assert asyncio.run(backing.put_app_capture(Blob(), "kb", "s1", PERSON_FILE, b"x")) is False
+    out = capsys.readouterr().out
+    assert "durable capture failed sid=s1" in out and "ext=.xlsx" in out
+    _clean(out, "acme-payroll")
+
+
+def test_a_moved_apps_copy_not_carried_is_logged_without_either_name(monkeypatch, capsys):
+    async def got(sid, cid):
+        return b"x", "", ""
+
+    async def put(*a, **kw):
+        raise RuntimeError(f"store refused {KEY}")
+    monkeypatch.setattr(gw, "_container_file_bytes", got)
+    monkeypatch.setattr(gw.backing, "put_app_capture", put)
+    state = ({PERSON_FILE: ("c1", True)}, {})
+    asyncio.run(gw._carry_captures("s1", "clients", "archive/acme-old", state))
+    out = capsys.readouterr().out
+    assert "capture not carried sid=s1" in out and "ext=.xlsx" in out
+    _clean(out, "acme-payroll", "acme-old")

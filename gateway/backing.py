@@ -53,6 +53,21 @@ def _error_shape(e: BaseException) -> str:
     return f"type={type(e).__name__} len={len(str(e))}"
 
 
+# Top folders the runner makes in every workspace: their names say nothing of a person's files.
+_WS_FIXED_TOP = frozenset({".harness", ".claude", ".codex", "tmp"})
+
+
+def ws_path_label(path) -> str:
+    """A workspace path as a log line says it: its length and its extension, and its top folder when that is one the
+    runner makes in every workspace; never the path itself (a file's name is the person's own words)."""
+    p = str(path or "")
+    parts = [x for x in p.split("/") if x not in ("", ".")]
+    ext = os.path.splitext(parts[-1])[1] if parts else ""
+    ext = ext if len(ext) <= 9 and ext[1:].isalnum() and ext[1:].isascii() else ""
+    top = parts[0] if len(parts) > 1 and parts[0] in _WS_FIXED_TOP else ""
+    return f"len={len(p)} ext={ext or '-'}" + (f" top={top}" if top else "")
+
+
 # ── interfaces ────────────────────────────────────────────────────────────────────
 class GraphStore(Protocol):
     async def get(self, vid: str, label: str | None = None) -> dict | None: ...
@@ -985,7 +1000,7 @@ class RunnerWorkspaceFiles:
                 if outcome in (WS_EXISTS, WS_BAD_PATH):
                     if live:
                         print(f"[workspace] checkpoint refused a {op} the live directory allowed "
-                              f"sid={sid} path={member}: {outcome}", flush=True)
+                              f"sid={sid} path=({ws_path_label(member)}): {outcome}", flush=True)
                     return outcome
                 if await self.blob.put(self.ckpt_kb, key, tar):
                     return WS_OK
@@ -997,7 +1012,7 @@ class RunnerWorkspaceFiles:
                 return WS_FAILED
             why = _error_shape(e)
         # The live change stands, but a restore from this checkpoint would undo it. Say so.
-        print(f"[workspace] checkpoint {op} not applied sid={sid} path={member}: {why}", flush=True)
+        print(f"[workspace] checkpoint {op} not applied sid={sid} path=({ws_path_label(member)}): {why}", flush=True)
         return WS_OK
 
     async def _capture(self, sid: str, member: str, data: bytes) -> None:
@@ -1032,11 +1047,11 @@ async def put_app_capture(blob, kb: str, sid: str, member: str, data: bytes) -> 
             await blob.put(kb, f"containers/{sid}/{cfile}.meta", meta)
             return True
     except Exception as e:   # noqa: BLE001
-        print(f"[workspace] durable capture failed sid={sid} path={member}: {_error_shape(e)}", flush=True)
+        print(f"[workspace] durable capture failed sid={sid} path=({ws_path_label(member)}): {_error_shape(e)}", flush=True)
         return False
     # A live write that was not captured is the old silent-loss shape. Say so rather than
     # letting it look like a clean save.
-    print(f"[workspace] durable capture rejected sid={sid} path={member}", flush=True)
+    print(f"[workspace] durable capture rejected sid={sid} path=({ws_path_label(member)})", flush=True)
     return False
 
 
