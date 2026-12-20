@@ -58,7 +58,7 @@ class _Taken:
     def functions(self) -> list[dict]:
         return []
 
-    async def call(self, name: str, arguments) -> dict:
+    async def call(self, name: str, arguments, call_id: str | None = None) -> dict:
         return {"error": "refused", "detail": f"no tool named {name}"}
 
 

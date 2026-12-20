@@ -512,10 +512,12 @@ class Stoppable:
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
 
-    async def call(self, name: str, arguments):
+    async def call(self, name: str, arguments, call_id: str | None = None):
+        # call_id: the provider's id for the function call, which the harness passes on to the tool (Realtime
+        # Harness 0.2.8 and later)
         if self._stop.is_set():
             return dict(self.STOPPED)
-        call = asyncio.ensure_future(self._inner.call(name, arguments))
+        call = asyncio.ensure_future(self._inner.call(name, arguments, call_id))
         halt = asyncio.ensure_future(self._stop.wait())
         try:
             await asyncio.wait({call, halt}, return_when=asyncio.FIRST_COMPLETED)
@@ -580,9 +582,9 @@ class AskTool:
     def owns(self, name: str) -> bool:
         return self.asking and name == ask_user_mcp.TOOL_NAME
 
-    async def call(self, name: str, arguments) -> dict:
+    async def call(self, name: str, arguments, call_id: str | None = None) -> dict:
         if not self.owns(name):
-            return await self._inner.call(name, arguments)
+            return await self._inner.call(name, arguments, call_id)
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments or "{}")

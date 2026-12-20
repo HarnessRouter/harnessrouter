@@ -38,8 +38,9 @@ class Inner:
     def functions(self):
         return [{"type": "function", "name": n, "parameters": {"type": "object"}} for n in self.tools]
 
-    async def call(self, name, arguments):
+    async def call(self, name, arguments, call_id=None):
         self.calls.append((name, arguments))
+        self.call_ids = getattr(self, "call_ids", []) + [call_id]
         return {"status": "done", "output": f"ran {name}"}
 
 
@@ -107,3 +108,16 @@ def test_every_other_tool_is_the_wrapped_executors():
 def test_the_traces_name_for_the_call_is_the_one_the_runner_ends_a_turn_at():
     assert drv.ASK_SHOWN == "mcp__harnessrouter__ask_user" and rs._is_ask_tool(drv.ASK_SHOWN)
     assert "realtime" in rs._ASKING_BASES
+
+
+def test_a_tool_call_reaches_the_tool_with_the_providers_call_id_through_every_wrapper():
+    # The harness passes each call's provider id on (Realtime Harness 0.2.8 and later), and the tool gets it with the
+    # call. Every executor the driver wraps around the setup's tools takes it and hands it on; one that did not failed
+    # every tool call of a typed turn with a TypeError.
+    inner = Inner()
+    t, _ = tool(inner=inner)
+    stoppable = drv.Stoppable(t, asyncio.Event())
+    out = asyncio.run(stoppable.call("weather", {"city": "Paris"}, "call_7"))
+    assert out == {"status": "done", "output": "ran weather"} and inner.call_ids == ["call_7"]
+    asyncio.run(stoppable.call("weather", {"city": "Paris"}))          # a provider that gave no id
+    assert inner.call_ids == ["call_7", None]

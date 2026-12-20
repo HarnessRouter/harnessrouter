@@ -371,7 +371,7 @@ def test_a_tool_call_is_run_answered_and_shown_with_its_server(tmp_path, mint, m
     use = events[1]["message"]["content"][0]
     assert use["name"] == "mcp__weather_desk__weather" and use["input"] == {"city": "Paris"}
     res = events[2]["message"]["content"][0]
-    assert res["tool_use_id"] == use["id"] and res["is_error"] is False and '"celsius": 18' in res["content"]
+    assert res["tool_use_id"] == use["id"] and res["is_error"] is False and json.loads(res["content"]).get("celsius") == 18
     assert result["result"] == "Paris is clear, 18 degrees."
     assert "weather" in offered and "step" in offered
     assert [i["type"] for i in handed] == ["message", "function_call_output"]

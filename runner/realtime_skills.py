@@ -280,9 +280,9 @@ class SkillTools:
     def owns(self, name: str) -> bool:
         return bool(self._skills) and (name == LOAD or (name == READ and self._reads_resources()))
 
-    async def call(self, name: str, arguments: str | dict) -> dict:
+    async def call(self, name: str, arguments: str | dict, call_id: str | None = None) -> dict:
         if not self.owns(name):
-            return await self._inner.call(name, arguments)
+            return await self._inner.call(name, arguments, call_id)
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments or "{}")

@@ -379,9 +379,9 @@ class ShellTools:
     def owns(self, name: str) -> bool:
         return self.offered and name == TOOL
 
-    async def call(self, name: str, arguments) -> dict:
+    async def call(self, name: str, arguments, call_id: str | None = None) -> dict:
         if not self.owns(name):
-            return await self._inner.call(name, arguments)
+            return await self._inner.call(name, arguments, call_id)
         import asyncio
         ceiling = self.ceiling()
         if ceiling < 1:

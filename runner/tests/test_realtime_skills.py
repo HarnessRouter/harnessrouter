@@ -45,7 +45,7 @@ class Inner:
     def functions(self):
         return [{"type": "function", "name": n, "description": "", "parameters": {}} for n in self.tools]
 
-    async def call(self, name, arguments):
+    async def call(self, name, arguments, call_id=None):
         self.ran.append((name, arguments))
         return {"status": "done", "output": "from the server"}
 
