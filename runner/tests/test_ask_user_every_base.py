@@ -167,3 +167,48 @@ def test_the_server_entry_carries_the_nonce_and_record_on_its_command_line():
     assert srv["args"][1:] == ["--turn", "abc", "--record", "/ws/.harness/ask/abc.json"]
     assert "env" not in srv, "fx passes a stdio server six names of the environment, so nothing rides there"
     assert server._ask_record_path("/ws", "abc") == "/ws/.harness/ask/abc.json"
+
+
+@pytest.mark.parametrize("backend", SERVED)
+def test_a_turn_that_asks_tells_the_agent_to_ask_through_the_tool(start, backend):
+    """A model that never reads the tool's description, or a base that lists MCP tools only behind a search (codex),
+    asked in plain text and ended the turn as done (0.46.0-rc.14): the instructions name the tool."""
+    _rec, texts, _ = start(backend, input_requests=True)
+    assert server._asking_line(backend) in texts and AUTONOMOUS not in texts
+
+
+@pytest.mark.parametrize("backend", SERVED)
+def test_a_turn_that_does_not_ask_is_not_told_to(start, backend):
+    _rec, texts, _ = start(backend)
+    assert "ends your turn until they answer" not in texts
+
+
+def test_codex_is_told_its_own_listed_tool_first():
+    assert "request_user_input" in server._asking_line("codex") and "ask_user" in server._asking_line("codex")
+    assert "request_user_input" not in server._asking_line("claude") and "`" not in server._asking_line("claude")
+
+
+
+def test_gemini_is_served_the_tool_under_a_name_it_does_not_remove(start):
+    """Headless Gemini CLI 0.58.0 removes its own interactive ask_user by name, and an MCP tool of that name with it."""
+    rec, text, _ = start("gemini", input_requests=True)
+    assert "--name" in text and "ask_person" in text and server._asking_line("gemini").count("ask_person") == 1
+    rec, text, _ = start("claude", input_requests=True)
+    assert "--name" not in text and "ask_person" not in text
+
+
+def test_the_server_answers_under_the_name_it_was_given(tmp_path):
+    import io
+    import ask_user_mcp
+    import contextlib
+    lines = [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "ask_user", "arguments": {"prompt": "A?"}}},
+             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "ask_person", "arguments": {"prompt": "A?"}}}]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        ask_user_mcp.serve(io.StringIO("\n".join(json.dumps(x) for x in lines) + "\n"), turn="n" * 32, name="ask_person")
+    got = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [t["name"] for t in got[0]["result"]["tools"]] == ["ask_person"]
+    assert got[1]["error"]["message"] == "unknown tool"
+    assert json.loads(got[2]["result"]["content"][0]["text"])["status"] == "input_required"
+    assert ask_user_mcp._args(["--turn", "t", "--name", "ask_person"]) == ("t", "", "ask_person")

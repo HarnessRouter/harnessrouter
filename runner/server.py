@@ -18517,11 +18517,26 @@ _OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "kimi": ("AskUserQuestion
 # What an autonomous turn's agent is told (contract §4: the harness's owner switched asking off), added to its
 # instructions through the door each base already reads them by (the agent doc, _start_turn).
 _AUTONOMOUS_LINE = ask_user_mcp.AUTONOMOUS_LINE
+# The question tool as an asking turn's agent doc names it (ask_user_mcp.ASKING_LINE): `ask_user` on every base, and on
+# codex its own request_user_input first, which it lists directly and the runner maps (_codex_user_input_question),
+# where its MCP tools sit behind tool_search.
+_ASK_TOOL_AS_NAMED = {"codex": "request_user_input (or ask_user)"}
+# The question tool under another name on a base that removes a tool called `ask_user`. Gemini CLI 0.58.0 in headless
+# mode excludes its own interactive ask_user tool by name (loadCliConfig: extraExcludes.push(ASK_USER_TOOL_NAME)), and
+# its registry matches an MCP tool's unqualified name against the excludes too (ToolRegistry.isActiveTool), so the
+# server connected and its one tool never reached the model (0.46.0-rc.14, 2026-12-20: "I do not have a tool to prompt
+# or ask questions"). The turn ends on the server's answer by its nonce, never by the tool's name.
+_ASK_TOOL_SERVED_AS = {"gemini": "ask_person"}
+
+
+def _asking_line(backend: str) -> str:
+    return ask_user_mcp.ASKING_LINE.format(
+        tool=_ASK_TOOL_AS_NAMED.get(backend) or _ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME))
 # The most of a recorded question the runner reads: a form of eight long questions is far below it.
 _ASK_RECORD_MAX = 1 << 20
 
 
-def _ask_user_server(nonce: str = "", record: str = "") -> dict:
+def _ask_user_server(nonce: str = "", record: str = "", name: str = "") -> dict:
     """The stdio MCP server that serves `ask_user`, in the shape every MCP config writer takes, with the turn's nonce
     and the file it records an accepted question in (both on its command line, never in its environment, which some
     bases do not pass to a stdio server: fx passes six names)."""
@@ -18530,6 +18545,8 @@ def _ask_user_server(nonce: str = "", record: str = "") -> dict:
         args += ["--turn", nonce]
     if record:
         args += ["--record", record]
+    if name and name != ask_user_mcp.TOOL_NAME:
+        args += ["--name", name]
     return {"name": _ASK_SERVER_NAME, "command": sys.executable, "args": args}
 
 
@@ -18823,6 +18840,13 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
             # The turn ended at the model's question: a result the CLI wrote before the stop
             # landed (the whole turn in one write, or a model that went on after the call) is the
             # turn's account, and the question is its verdict.
+            if ev.get("is_error"):
+                # ...but an error result is the CLI's account of being stopped ("opencode exited -9
+                # without reporting an error" from a base with no terminal event: opencode, kilo,
+                # goose), never the agent's words: it reached the person ahead of the question
+                # (0.46.0-rc.14, 2026-12-20). The answer is what the agent said before it asked.
+                ev["result"] = state.get("final", "")
+                ev.pop("error", None)
             ev.update(subtype="incomplete", is_error=False, reason="input_required",
                       input_request=state.get("_input_request"))
         if not ev.get("model"):
@@ -21293,7 +21317,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             if backend not in _ASK_BUILTIN:
                 ask_nonce = os.urandom(16).hex()
                 ask_record = _ask_record_path(cwd, ask_nonce)
-                req.mcp_servers = list(req.mcp_servers or []) + [_ask_user_server(ask_nonce, ask_record)]
+                req.mcp_servers = list(req.mcp_servers or []) + [
+                    _ask_user_server(ask_nonce, ask_record, _ASK_TOOL_SERVED_AS.get(backend, ""))]
         if req.input_requests or req.autonomous:
             # Withheld on an autonomous turn too: nothing may stop to ask there (contract §4).
             req.tools_disabled = _own_question_off(backend, req.tools_disabled)
@@ -21322,6 +21347,9 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         # instructions every base already reads (its agent doc, or the job's for a base that takes them there).
         # realtime and vimax are told by their drivers, which take `autonomous` in the job.
         agent_doc = ((agent_doc + "\n\n") if agent_doc.strip() else "") + _AUTONOMOUS_LINE
+    elif req.input_requests and backend not in _ASK_BUILTIN:
+        # A turn that may ask: the agent is told to ask through the tool, never in plain text (ask_user_mcp.ASKING_LINE).
+        agent_doc = ((agent_doc + "\n\n") if agent_doc.strip() else "") + _asking_line(backend)
     turn_environment = environments.resolve(req.environment)   # 409 when nothing is built: before any process starts
     if turn_environment and spec.get("remote"):
         # The layer is mounted read-only in THIS sandbox; a remote runtime sees only what its driver

@@ -370,3 +370,17 @@ def test_exclusion_rides_the_settings_file_and_yolo_stays():
     assert "yolo" in cmd
     cfg = _settings(d)
     assert cfg["security"]["auth"]["selectedType"] == "gemini-api-key" and "modelConfigs" in cfg
+
+
+
+def test_the_workspace_is_never_marked_trusted_so_its_own_settings_stay_unread():
+    """--skip-trust trusts the folder for the run (MCP servers start, measured 2026-12-20 on 0.58.0) only after the
+    settings are loaded, so a workspace's own .gemini/settings.json and .gemini/.env stay unread: a cloned or uploaded
+    repo's servers, hooks, tool-discovery command and environment never run. A trustedFolders.json entry would trust it
+    at load time too, and a planted tools.discoveryCommand then ran (measured the same day, 0.58.0)."""
+    cmd, d, env = _argv(mcp_servers=[{"name": "harnessrouter", "command": "python3", "args": ["ask_user_mcp.py"]}])
+    assert "--skip-trust" in cmd
+    assert not (pathlib.Path(env["HOME"]) / ".gemini" / "trustedFolders.json").exists()
+    assert "GEMINI_CLI_TRUST_WORKSPACE" not in env and "GEMINI_CLI_SYSTEM_SETTINGS_PATH" not in env
+    settings = json.loads((pathlib.Path(env["HOME"]) / ".gemini" / "settings.json").read_text())
+    assert "folderTrust" not in json.dumps(settings)
