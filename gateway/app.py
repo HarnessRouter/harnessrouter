@@ -6245,8 +6245,8 @@ async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: st
             _relay_refusals.clear()
         _relay_refusals[sid] = rec
         _relay_refusal_counts.bump(kind)
-        print(f"[broker] the provider refused the connection provider={provider} status={int(status)} kind={kind} "
-              f"model={native!r} sid={sid}", flush=True)
+        print(f"[broker] the provider refused the connection provider={_provider_label(provider)} status={int(status)} "
+              f"kind={kind} model={native!r} sid={sid}", flush=True)
         if control_store.enabled():
             try:
                 await control_store.refusal_put(sid, rec)
@@ -6425,8 +6425,8 @@ async def llm_broker(path: str, request: Request):
         await up.aclose()
         if _effort_shape_refused(refused):
             body = _without_field(body, "reasoning_effort")
-            print(f"[broker] {provider} refused reasoning_effort's thinking shape for {_body_model_name(body)!r}; "
-                  f"sent again without it sid={sid}", flush=True)
+            print(f"[broker] {_provider_label(provider)} refused reasoning_effort's thinking shape for "
+                  f"{_body_model_name(body)!r}; sent again without it sid={sid}", flush=True)
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:

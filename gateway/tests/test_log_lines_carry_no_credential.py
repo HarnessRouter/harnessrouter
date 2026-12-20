@@ -50,6 +50,16 @@ def test_a_provider_this_gateway_does_not_know_is_logged_as_other(capsys):
     assert "provider=other" in out
 
 
+def test_a_refusal_on_a_connection_names_its_provider_only_when_it_is_a_known_one(capsys):
+    body = b'{"error": {"message": "invalid api key"}}'
+    assert asyncio.run(gw._note_relay_refusal("hsess_lines", {"api_key": "k"}, "c1", f"{KEY} {QUERY_URL}", "m1",
+                                              401, body))
+    assert asyncio.run(gw._note_relay_refusal("hsess_lines2", {"api_key": "k"}, "c1", "openai", "m1", 401, body))
+    out = capsys.readouterr().out
+    _clean(out)
+    assert "provider=other " in out and "provider=openai " in out
+
+
 def _hosted_door(monkeypatch, record: dict):
     async def vertex(hid):
         return {"org": "org-lines", "mcp_servers": "[]"}
