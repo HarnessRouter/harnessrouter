@@ -125,9 +125,33 @@ def socket_url(base_url: str, model: str) -> str:
                                     urllib.parse.urlencode({"model": model}), ""))
 
 
+# What a setup on this base may say of its model's context (the Realtime Harness's own fields, 0.4.8 and 0.4.9):
+# when_context_is_full is one of CONTEXT_FULL, each size a whole number in its range. The gateway validated them when the
+# setup was written; this keeps anything else off the job, so a value the harness would refuse never fails a turn.
+CONTEXT_FULL = ("end_call", "drop_oldest")
+CONTEXT_SIZES = {"context_window_tokens": (1, None), "context_reserve_percent": (1, 99),
+                 "context_target_percent": (1, 99)}
+
+
+def context_of(context) -> dict:
+    """The turn's context settings as the job carries them: when_context_is_full and each size the setup gives, each
+    only when it is one the harness takes; {} for none."""
+    if not isinstance(context, dict):
+        return {}
+    out: dict = {}
+    full = context.get("when_context_is_full")
+    if isinstance(full, str) and full in CONTEXT_FULL:
+        out["when_context_is_full"] = full
+    for field, (least, most) in CONTEXT_SIZES.items():
+        v = context.get(field)
+        if isinstance(v, int) and not isinstance(v, bool) and v >= least and (most is None or v <= most):
+            out[field] = v
+    return out
+
+
 def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_session_id=None,
           mcp_servers=None, tools_disabled=None, max_turns=None, timeout_seconds=None, agent_doc="",
-          partial=False, skills=None, shell=None, input_requests=False, autonomous=False):
+          partial=False, skills=None, shell=None, input_requests=False, autonomous=False, context=None):
     """One realtime turn's command line, its job in the environment (driver_cmd).
 
     `relay(base_url, api_key, model) -> (relay base, placeholder)` registers the turn's route, which
@@ -142,7 +166,11 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
 
     `input_requests` is the gateway's word that the turn takes a question for the person (UHP Tasks §3.2): the driver
     then offers `ask_user`, and its call ends the turn on the question. `autonomous` is the owner's word that it takes
-    none (contract §4): the driver offers no `ask_user` and tells the model to choose for itself."""
+    none (contract §4): the driver offers no `ask_user` and tells the model to choose for itself.
+
+    `context` is the setup's word on its model's context, as the gateway sends a call's (context_of): the driver hands
+    it to the Realtime Harness as the turn's own configuration. None, or a setup that gives none, sends nothing, and
+    the harness keeps its own."""
     from fastapi import HTTPException
     pr = PROVIDER_ALIASES.get(provider or "azure", provider or "azure")
     if pr not in PROVIDERS:
@@ -175,6 +203,9 @@ def build(provider, auth, model, prompt, cwd, env, *, relay, driver_cmd, resume_
                       for s in (skills or []) if isinstance(s, dict)],
            # ask_user, which ends the turn on a question (realtime_driver.AskTool), and its opposite
            "input_requests": bool(input_requests) and not autonomous, "autonomous": bool(autonomous)}
+    ctx = context_of(context)
+    if ctx:
+        job["context"] = ctx
     if shell is not None:
         job["shell"] = {"on": bool(shell.get("on")), "why": str(shell.get("why") or ""),
                         "withhold": [str(n) for n in shell.get("withhold") or [] if n]}

@@ -128,7 +128,7 @@ def call(base, tok, method, path, body=None):
         return e.code, json.loads(e.read() or b"{}")
 
 
-def test_the_route_mints_googles_token_with_the_key_in_its_header_once_and_nothing_else(google):
+def test_the_route_mints_googles_token_with_the_key_in_its_header_twice_at_most_and_nothing_else(google):
     base, tok = rs._realtime_relay_route(google.base, KEY, MODEL, provider="google")
     try:
         flags = rs._HERMES_RELAY["routes"][tok][2]
@@ -140,13 +140,15 @@ def test_the_route_mints_googles_token_with_the_key_in_its_header_once_and_nothi
         assert sent["headers"]["x-goog-api-key"] == KEY and "authorization" not in sent["headers"]
         assert sent["body"]["uses"] == 1 and sent["body"]["bidiGenerateContentSetup"] == {"model": f"models/{MODEL}"}
         assert sent["body"]["fieldMask"] == "model" and tok not in json.dumps(google.sent)
-        status, doc = call(base, tok, "POST", "/auth_tokens", {})                 # once
-        assert status == 403 and "already minted" in doc["error"] and len(google.sent) == 1
+        status, doc = call(base, tok, "POST", "/auth_tokens", {})                 # the one retry's own token
+        assert status == 200 and len(google.sent) == 2 and google.sent[1]["body"]["uses"] == 1
+        status, doc = call(base, tok, "POST", "/auth_tokens", {})                 # never a third
+        assert status == 401 and doc["error"]["code"] == "invalid_credential" and len(google.sent) == 2
         for method, path in (("POST", "/openai/chat/completions"), ("GET", "/models"), ("POST", "/realtime/client_secrets"),
                              ("GET", "/auth_tokens")):
             status, doc = call(base, tok, method, path, {} if method == "POST" else None)
             assert status == 403 and "does not forward" in doc["error"], path
-        assert len(google.sent) == 1                                              # the key went nowhere else
+        assert len(google.sent) == 2                                              # the key went nowhere else
     finally:
         rs._HERMES_RELAY["routes"].pop(tok, None)
 
@@ -161,7 +163,7 @@ def test_the_builder_registers_a_google_turns_route_on_the_keys_version_root(tmp
         assert cmd == [rb.PYTHON, rb.DRIVER]
         upstream, key, flags = rs._HERMES_RELAY["routes"][tok]
         assert upstream == "https://generativelanguage.googleapis.com/v1beta" and key == KEY
-        assert flags["realtime_mint"] == {"model": MODEL, "sent": False, "provider": "google"}
+        assert flags["realtime_mint"] == {"model": MODEL, "sent": 0, "provider": "google"}
         assert job["mint_url"].endswith("/v1/auth_tokens") and KEY not in json.dumps(cmd) + json.dumps(env)
     finally:
         rs._HERMES_RELAY["routes"].pop(tok, None)

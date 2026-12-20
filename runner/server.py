@@ -8296,16 +8296,19 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
 
         The body is the relay's own (realtime_backend.mint_body: the turn's model, a secret that
         must start a session within SECRET_TTL_S), and so is the path: the caller's body, its query
-        string and its headers go nowhere. The route mints ONCE: a second request with the same
-        placeholder is answered 403 here and never reaches the provider. The driver mints once per
-        turn, so a second request is not the driver's."""
+        string and its headers go nowhere. The route mints at most REALTIME_TURN_MINTS times: the
+        turn's first connection, and the one retry the driver makes on a new connection when the
+        first failed before anything reached the runner (realtime_driver._run). A further request with
+        the same placeholder is answered 401 invalid_credential here and never reaches the provider:
+        the driver mints no more than that, so it is not the driver's."""
         mint = flags["realtime_mint"]
         with _HERMES_RELAY["lock"]:
-            again = bool(mint.get("sent"))
-            mint["sent"] = True
-        if again:
-            data = b'{"error": "this route has already minted its one session secret"}'
-            self.send_response(403)
+            spent = int(mint.get("sent") or 0)
+            mint["sent"] = spent + 1 if spent < REALTIME_TURN_MINTS else spent
+        if spent >= REALTIME_TURN_MINTS:
+            data = json.dumps({"error": {"type": "authentication_error", "code": "invalid_credential",
+                                         "message": REALTIME_MINTS_SPENT}}).encode()
+            self.send_response(401)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(data)))
             self.end_headers()
@@ -8694,6 +8697,13 @@ def _qoder_relay_route(base_url: str, api_key: str) -> tuple[str, str]:
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
 
 
+# Session secrets one realtime turn's route mints (_HermesRelayHandler._realtime_mint): the turn's first connection, and
+# the one retry on a new connection the driver makes when that first one failed before anything reached the runner, with
+# nothing billed (Realtime Harness 0.4.10's rule for a typed turn). A third request is refused 401 and never sent.
+REALTIME_TURN_MINTS = 2
+REALTIME_MINTS_SPENT = "This turn's credential has already been used as often as it may be."
+
+
 def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str = "azure") -> tuple[str, str]:
     """Register one realtime turn's route; → (relay base, placeholder). `provider` is the turn's
     (realtime_backend.PROVIDERS): its mint is the call the route carries (Azure's client secret, or Gemini
@@ -8714,7 +8724,8 @@ def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str
     secret and nothing else (realtime_backend.route_allows, asked in _forward).
 
     `realtime_mint` holds the call itself to the turn: the relay sends its own body for the turn's
-    model and none of the caller's, and sends it once (_HermesRelayHandler._realtime_mint). Without
+    model and none of the caller's, and sends it at most REALTIME_TURN_MINTS times, its `sent` counting
+    them (_HermesRelayHandler._realtime_mint). Without
     that, whoever held the placeholder could mint secrets for any realtime deployment on the
     resource, for any lifetime, as often as it liked."""
     with _HERMES_RELAY["lock"]:
@@ -8725,7 +8736,7 @@ def _realtime_relay_route(base_url: str, api_key: str, model: str, provider: str
         tok = "hr-relay-" + uuid.uuid4().hex
         _HERMES_RELAY["routes"][tok] = ((base_url or "").rstrip("/"), api_key,
                                         _turn_route({"passthrough": True, "only": realtime_backend.route_only(provider),
-                                                     "realtime_mint": {"model": str(model or ""), "sent": False,
+                                                     "realtime_mint": {"model": str(model or ""), "sent": 0,
                                                                        "provider": provider},
                                                      **_route_trace_flag()}))
     return f"http://127.0.0.1:{_HERMES_RELAY['port']}/v1", tok
@@ -21196,6 +21207,9 @@ class TurnReq(BaseModel):
                                             # _ASKING_BASES (those in _CANNOT_ASK take no question)
     autonomous: bool = False                # the harness's owner switched asking off: no `ask_user`, the base's own
                                             # question tool withheld, and the agent told to choose for itself (_AUTONOMOUS_LINE)
+    realtime_context: dict | None = None    # realtime: what the setup's model does when its context is full and the sizes
+                                            # that is read by (when_context_is_full, context_window_tokens, ...), as the
+                                            # gateway sends a call's; unset = the Realtime Harness's own (realtime_backend)
 
 
 def _session_tree_refused(e: OSError, ws: str) -> bool:
@@ -21661,7 +21675,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                          # ask_user, built into the driver: no stdio server for this base
                                          input_requests=bool(req.input_requests),
-                                         autonomous=bool(req.autonomous))
+                                         autonomous=bool(req.autonomous),
+                                         context=req.realtime_context)
         elif backend == "vimax":
             model = model or vimax_backend.DEFAULT_MODEL
             # The owner's instructions travel in the job: ViMax builds its own system prompt and the
