@@ -502,9 +502,10 @@ provider:
 
 Not verified:
 
-- **A GPT-Live call on this instance against the provider.** Its two connections, the frame checks,
-  the brain's credential and its billing are covered by `gateway/tests/test_gpt_live.py`, with the
-  provider stood in.
+- **A GPT-Live call on this instance against the provider.** Its two connections (on loopback and
+  at the public address), the frame checks, the brain's credential and the billing of each of its
+  answers at the model route are covered by `gateway/tests/test_gpt_live.py`, with the provider
+  stood in.
 
 - **A relayed call's token figure against the provider's bill.**
 - **A browser client of a direct call, over WebRTC.** None ships here; "The browser's part" is written

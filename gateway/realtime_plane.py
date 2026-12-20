@@ -46,8 +46,9 @@ GPT-LIVE (LIVE_MODEL): a relayed call whose voice hands its reasoning to the set
 this gateway's to give and both good for that one call: the voice's, a socket on this gateway's own relay
 (app.realtime_live, a token per connection: Azure mints nothing narrower than the account's own sign-in for the Live
 API), and the brain's, this gateway's model door with a credential for the call's one model (app._brain_door). Its
-voice is billed by the voice service's count of its seconds (the clock when that count falls behind), its brain's tokens
-as a typed turn's are, on the brain model's own rows. Its max_cost_usd holds its voice, as every call's clock does.
+voice is billed by the voice service's count of its seconds (the clock when that count falls behind), at its end; its
+brain's tokens at the model door, each answer as it ends, as a typed turn's are, on the brain model's own rows. Its
+max_cost_usd holds its voice, as every call's clock does.
 
 A CALL IS A TASK OF A REALTIME SETUP. The gateway's routes place a call only on a setup whose base is
 `realtime`, and only through a provider that relays it (the harness): a call is a session of that setup like
@@ -211,14 +212,20 @@ NOTICE_MAX = 2000
 # cuts in while the old one still talks (Realtime Harness 0.4.2), which no fixed count covers. So the bound grows with
 # the call: UPSTREAM_BASE, and UPSTREAM_PER_MINUTE more for every minute it has started. They come in bursts of at most
 # UPSTREAM_BURST, the burst refilling one every UPSTREAM_PACE_S (a cut-in opens its new voice before it closes the old
-# one, and a dropped connection's replacement may follow it at once). Past either, a 429 (UPSTREAM_PACED, or the count's
-# words), and the call goes on: the gateway never ends a call for asking, and the voice service keeps the voice it has
-# when a cut-in's new one is refused (Realtime Harness 0.4.2, live._rth_prepare).
+# one, and a dropped connection's replacement may follow it at once). One asked for sooner than the burst allows WAITS
+# for the next to refill (at most UPSTREAM_PACE_S) and is given then: never refused for its pace, because the voice
+# service ends a call whose dropped connection's replacement is refused (Realtime Harness 0.4.2: a cut-in's refused new
+# voice keeps the old one, a drop's has nothing to keep). Only past the count is it refused, 429.
 UPSTREAM_BASE = 2
 UPSTREAM_PER_MINUTE = 4
 UPSTREAM_PACE_S = 2.0
 UPSTREAM_BURST = 2
-UPSTREAM_PACED = "This call is asking for connections faster than it can use them. Ask again in a moment."
+# A request that finds another holding the call's claim waits for it this long, a little at a time, before it is
+# refused 409: a cut-in's new voice and a drop's replacement may ask together, and the first may be waiting its pace.
+UPSTREAM_CLAIM_WAIT_S = 5.0
+UPSTREAM_CLAIM_POLL_S = 0.05
+pause = asyncio.sleep                                # the pace's wait (tests pass it on their clock)
+claim_pause = asyncio.sleep                          # the wait for the claim, a little at a time
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
@@ -283,15 +290,16 @@ BRAIN_DEPLOYMENTS = _pairs("HR_REALTIME_BRAIN_DEPLOYMENTS")
 # the voice service's own (low: the caller is waiting on the line)
 BRAIN_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 BRAIN_API = "responses"           # the brain is asked on the Responses API: a reasoning model takes tools and an effort there
-# the brain's tokens, as the voice service counts them on its record of the call, each billed as a typed turn's tokens
-# are (llm.<model>.<kind>, by the thousand)
+# the brain's tokens, read by the model door off each of its answers (app._brain_door), each billed as a typed turn's
+# tokens are (llm.<model>.<kind>, by the thousand), with input_tokens FRESH input, the cached part its own row
 BRAIN_COUNTED = (("input_tokens", "input_1k"), ("output_tokens", "output_1k"), ("cache_read_tokens", "cache_read_1k"))
 LIVE_PROVIDER = "openai-live"     # the voice connection's wire, as the voice service's upstream answer names it
 # At most this many of one call's voice connections are open on the gateway's relay at once: a cut-in opens its new one
 # before it closes the old, and one more for a socket the voice service has left that has not closed yet.
 LIVE_OPEN_MAX = 3
 LIVE_NOT_SET_UP = ("Calls on GPT-Live need its deployment (HR_REALTIME_LIVE_DEPLOYMENT), a brain model "
-                   "(HR_REALTIME_BRAIN_DEPLOYMENTS) and an https address for this instance, and this one lacks one of them.")
+                   "(HR_REALTIME_BRAIN_DEPLOYMENTS) and an address the voice service reaches this instance at (the "
+                   "loopback beside it, or an https address), and this one lacks one of them.")
 BRAIN_NEEDED = ("This agent's voice model hands its thinking to a brain model, and the agent has none. Choose its brain "
                 "model (brain_model) in the agent's settings.")
 BRAIN_NOT_HERE = "Only a harness on the realtime base takes a brain model."
@@ -971,53 +979,38 @@ def tokens_usd(responses: list[dict], prices: dict | None = None) -> tuple[float
 
 
 def live_usage(doc: dict) -> Usage | None:
-    """What a GPT-Live call used, from the voice service's record of it: its voice, the session's time with listening
+    """What a GPT-Live call's voice used, from the voice service's record of it: the session's time with listening
     included (`voice_seconds` in the call's top-level `usage`, its total, readable while the call runs; never the turns'
-    sum, since the last seconds come after the last turn), at LIVE_USD_PER_MIN; and its brain's tokens (every token the
-    voice service counts on a GPT-Live call is its brain's: `usage.brain_model` names it), kept apart in
-    detail["brain_tokens"] to be billed as a typed turn's tokens are, never at a voice model's prices. detail["seconds"] is
-    None where the record says no seconds (the clock bills the voice then), and the brain's tokens {} where it counts
-    none. None only for no record at all (unread)."""
+    sum, since the last seconds come after the last turn), at LIVE_USD_PER_MIN. The tokens the record also counts are its
+    brain's, and are never read here: the model door bills each of the brain's answers as it ends (app._brain_door), so
+    a record that cannot be read leaves nothing of the brain unbilled, and no token is priced as a voice's.
+    detail["seconds"] is None where the record says no seconds (the clock bills the voice then). None only for no record
+    at all (unread)."""
     if not isinstance(doc, dict):
         return None
     usage = doc.get("usage") if isinstance(doc.get("usage"), dict) else {}
     secs = usage.get("voice_seconds")
     if isinstance(secs, bool) or not isinstance(secs, (int, float)) or not 0 <= secs < float("inf"):
         secs = None
-    def count(key: str) -> int:
-        n = usage.get(key)
-        return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
-    # in a typed turn's terms (the runner's _usage_fields): input_tokens is FRESH input. The voice service counts the
-    # brain's input gross, its cached part included (the Responses API's input_tokens), and that part again as
-    # cache_read_tokens: netted here, so no cached token is billed twice
-    cached = count("cache_read_tokens")
-    brain = {k: n for k, n in (("input_tokens", max(count("input_tokens") - cached, 0)),
-                               ("output_tokens", count("output_tokens")), ("cache_read_tokens", cached)) if n}
     usd = round(float(secs) / 60.0 * LIVE_USD_PER_MIN, 6) if secs is not None else 0.0
-    return Usage(usd, {"tokens": {}, "seconds": round(float(secs), 3) if secs is not None else None,
-                       "brain_tokens": brain})
+    return Usage(usd, {"tokens": {}, "seconds": round(float(secs), 3) if secs is not None else None})
 
 
 def live_answer(url: str, token: str) -> dict:
     """The upstream answer for one GPT-Live connection, in the shape the voice service takes it (Realtime Harness 0.4.2,
-    credentials._minted): the wire, the socket it opens (this gateway's relay of the call, app.realtime_live, always
-    wss://), the bearer that opens it (good for that one connection of that one call), and the deployment it names in
-    session.start."""
+    credentials._minted): the wire, the socket it opens (this gateway's relay of the call, app.realtime_live: ws:// on
+    loopback for the voice service beside it, which Realtime Harness 0.4.4 takes, else wss://), the bearer that opens it
+    (good for that one connection of that one call), and the deployment it names in session.start."""
     return {"provider": LIVE_PROVIDER, "url": url, "token": token, "deployment": LIVE_DEPLOYMENT}
 
 
 def _live_parts(v: dict) -> dict:
-    """What a GPT-Live call's end answer says of its two parts, from its ended record: {"voice_usd", "brain_model",
-    "brain_tokens"} (the tokens None when the voice service's record could not be read at the end); {} for every other
-    call, whose answer is as before."""
+    """What a GPT-Live call's end answer says of its two parts, from its ended record: {"voice_usd", "brain_model"} (the
+    brain's tokens were billed at the model door, each answer as it ended); {} for every other call, whose answer is as
+    before."""
     if not is_live(str(v.get("model") or "")) or v.get("rt_voice_usd") in (None, ""):
         return {}
-    try:
-        tokens = json.loads(v["rt_brain_tokens"]) if v.get("rt_brain_tokens") not in (None, "") else None
-    except ValueError:
-        tokens = None
-    return {"voice_usd": _f(v.get("rt_voice_usd")), "brain_model": str(v.get("rt_brain_model") or ""),
-            "brain_tokens": tokens if isinstance(tokens, dict) else None}
+    return {"voice_usd": _f(v.get("rt_voice_usd")), "brain_model": str(v.get("rt_brain_model") or "")}
 
 
 class HarnessRealtime:
@@ -2085,14 +2078,19 @@ class Service:
             raise _err(403, "call_ended", ENDED_DETAIL)
         # The count is read, checked and written under the call's own claim, so requests that arrive together
         # cannot each read the same count (twelve at once were all given one). A request that finds the claim
-        # held is refused: a call's connections ask one after another, never together.
+        # held waits for it, up to UPSTREAM_CLAIM_WAIT_S, and is refused only past that.
         claim = f"realtime-upstream::{sid}"
-        try:
-            mine = await self.ports.lock(claim, UPSTREAM_CLAIM_S)
-        except Exception:  # noqa: BLE001 — the claim's store did not answer: nothing is counted, so nothing is given
-            raise _err(503, "server_error", "The call could not be checked just now. Try again.") from None
-        if not mine:
-            raise _err(409, "session_busy", "This call is being given a provider credential. Ask again in a moment.")
+        polls = max(1, round(UPSTREAM_CLAIM_WAIT_S / UPSTREAM_CLAIM_POLL_S))
+        for polled in range(polls + 1):
+            try:
+                mine = await self.ports.lock(claim, UPSTREAM_CLAIM_S)
+            except Exception:  # noqa: BLE001 — the claim's store did not answer: nothing is counted, so nothing is given
+                raise _err(503, "server_error", "The call could not be checked just now. Try again.") from None
+            if mine:
+                break
+            if polled == polls:
+                raise _err(409, "session_busy", "This call is being given a provider credential. Ask again in a moment.")
+            await claim_pause(UPSTREAM_CLAIM_POLL_S)
         try:
             try:
                 v = await self.ports.get(sid)
@@ -2105,12 +2103,14 @@ class Service:
             if asked >= _upstream_allowed(v):
                 raise _err(429, "rate_limited", "This call has been given every provider credential a call can need.")
             # a burst of UPSTREAM_BURST, refilling one every UPSTREAM_PACE_S, read and spent under the call's claim like
-            # the count. A record written before the burst (no rt_upstream_bucket) refills from empty.
+            # the count; past it, the request waits for the next one (at most UPSTREAM_PACE_S) rather than being refused.
+            # A record written before the burst (no rt_upstream_bucket) refills from empty.
             now, last = clock(), _f(v.get("rt_upstream_at"))
             left = (float(UPSTREAM_BURST) if not last else
                     min(float(UPSTREAM_BURST), _f(v.get("rt_upstream_bucket")) + max(now - last, 0.0) / UPSTREAM_PACE_S))
             if left < 1.0:
-                raise _err(429, "rate_limited", UPSTREAM_PACED)
+                await pause(min((1.0 - left) * UPSTREAM_PACE_S, UPSTREAM_PACE_S))
+                now, left = clock(), 1.0
             if not await self.ports.put(sid, {"rt_upstream": str(asked + 1), "rt_upstream_at": repr(now),
                                               "rt_upstream_bucket": repr(round(left - 1.0, 6))}):
                 raise _err(503, "server_error", "The call could not be recorded just now. Try again.")
@@ -2184,20 +2184,15 @@ class Service:
                 turns = await self.provider.transcript(ref)
             except Exception as e:  # noqa: BLE001 — the clock still meters
                 print(f"[realtime] provider usage or transcript failed sid={sid}: {type(e).__name__}", flush=True)
-            # A GPT-Live call is its voice and its brain. Its voice: the voice's own seconds while they keep up with the
-            # call, else the clock (live_voice), its dollars. Its brain: the tokens the voice service counted, billed below
-            # as a typed turn's are, by the thousand on the brain model's own rows (never at a voice model's prices).
-            brain_tokens: dict | None = None
+            # A GPT-Live call is its voice and its brain. Its voice, here: the voice's own seconds while they keep up with
+            # the call, else the clock (live_voice), its dollars. Its brain was billed at the model door, each answer as it
+            # ended (app._brain_door), as a typed turn's tokens are: nothing of it is read or posted here.
             if live_call:
                 usd, billed = self.live_voice(v, said, now)
-                brain_tokens = dict((said.detail or {}).get("brain_tokens") or {}) if said is not None else None
             ended = {"status": ENDED, "rt_open": "0", "rt_ended_at": str(now), "rt_minutes": repr(minutes),
                      "spend_usd": repr(usd), "rt_end_reason": reason, "rt_billed_by": billed,
                      **({"rt_turns": str(len(turns))} if turns is not None else {}),
-                     **({"rt_voice_usd": repr(usd),
-                         **({"rt_brain_tokens": json.dumps(brain_tokens, sort_keys=True)} if brain_tokens is not None
-                            else {"rt_brain_unread": "1"})}
-                        if live_call else {})}
+                     **({"rt_voice_usd": repr(usd)} if live_call else {})}
             if str(v.get("status")) != LIVE:
                 ended.pop("status")                       # a session deleted or retired keeps its status; its call is billed
             if not await self.ports.put(sid, ended):
@@ -2212,15 +2207,6 @@ class Service:
         self.ports.usage(org, METRIC, usd, workspace=str(v.get("workspace") or ""), task_id=session_id,
                          harness_id=str(v.get("harness_id") or ""), title="Voice call",
                          harness_name=str(v.get("harness_name") or ""))
-        brain_model = str(v.get("rt_brain_model") or "")
-        if live_call and brain_tokens and brain_model:
-            # the brain model is the gateway's own word for it (the call's record), never the voice service's
-            for key, kind in BRAIN_COUNTED:
-                if brain_tokens.get(key):
-                    self.ports.usage(org, f"llm.{brain_model}.{kind}", brain_tokens[key] / 1000.0,
-                                     workspace=str(v.get("workspace") or ""), task_id=session_id,
-                                     harness_id=str(v.get("harness_id") or ""), title="Voice call",
-                                     harness_name=str(v.get("harness_name") or ""))
         # what was said, kept in the session's conversation (the turns the follower has not kept yet, and the last
         # one, which the hang-up closed): not for a session that is being deleted
         if turns and self.ports.turns and str(v.get("status")) == LIVE and reason != "deleted":
@@ -2242,9 +2228,7 @@ class Service:
             except Exception as e:  # noqa: BLE001 — the call is ended and metered; the live workspace still holds them
                 print(f"[realtime] the workspace was not kept sid={sid}: {type(e).__name__}", flush=True)
         print(f"[realtime] ended sid={sid} reason={reason} minutes={minutes} usd={usd} billed_by={billed}"
-              + (f" turns={len(turns)}" if turns is not None else "")
-              + ((" brain_tokens=" + (",".join(f"{k}:{n}" for k, n in sorted(brain_tokens.items())) or "0")
-                  if brain_tokens is not None else " brain_tokens=unread") if live_call else ""), flush=True)
+              + (f" turns={len(turns)}" if turns is not None else ""), flush=True)
         return {"minutes": minutes, "spend_usd": usd, **_live_parts({**v, **ended})}
 
     # ── a GPT-Live call's voice: its own seconds, or the clock ──

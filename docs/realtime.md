@@ -599,8 +599,12 @@ and nothing else:
   tools only, and only while the call is open: it stops working at hang-up and at the call's
   limit. Every other use answers the same 401. The harness is handed it when the call is created;
   no answer, record or log line holds it.
-- **The voice's**: a WebSocket on this gateway, `wss://<your address>/v1/realtime/live`, with a
-  token for one connection. The gateway opens the provider's socket on your own Azure OpenAI
+- **The voice's**: a WebSocket on this gateway, `/v1/realtime/live`, with a token for one
+  connection. The harness this image starts beside the gateway (`rth serve`) reaches it on the
+  container's own loopback, `ws://127.0.0.1:<gateway port>/v1/realtime/live` (from
+  `HARNESS_GATEWAY_URL`); a harness anywhere else reaches it at your public address,
+  `wss://<your address>/v1/realtime/live`. The route takes a connection on either. A harness takes
+  a `ws://` voice connection on a loopback address from Realtime Harness 0.4.4. The gateway opens the provider's socket on your own Azure OpenAI
   connection and passes every frame both ways as it came, after reading it: the first frame must
   start a session on your GPT-Live deployment, and no frame may name another model or hand the
   session's thinking to the provider. A frame that tries is not sent on, and the socket closes
@@ -609,7 +613,7 @@ and nothing else:
   closes the old one.
 
 ```
-device ══ audio ══▶ Realtime Harness ══ wss /v1/realtime/live ══▶ gateway ══▶ GPT-Live (your deployment)
+device ══ audio ══▶ Realtime Harness ══ ws(s) /v1/realtime/live ═▶ gateway ══▶ GPT-Live (your deployment)
                     Realtime Harness ── POST /v1/llm/responses ─▶ gateway ──▶ the brain model (your deployment)
 ```
 
@@ -622,7 +626,7 @@ device ══ audio ══▶ Realtime Harness ══ wss /v1/realtime/live ═�
 | `HR_REALTIME_BRAIN_DEPLOYMENTS` | The brain models offered, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, no brain is offered, so no GPT-Live call is placed. |
 | `HR_REALTIME_BRAIN_INTEGRATION` | The Azure OpenAI connection, by name, the brains run on. Default: the GPT-Live one. |
 | `HR_REALTIME_LIVE_USD_PER_MIN` | The voice's rate, `0.05` a minute. |
-| `HARNESS_PUBLIC_BASE_URL` | Must be `https://`: the voice connection is `wss://` only, and the harness reaches the gateway there, so a proxy in front of the gateway must pass WebSocket upgrades on `/v1/realtime/live`. An instance with no https address places no GPT-Live call (503). |
+| `HARNESS_PUBLIC_BASE_URL` | Only for a harness you run yourself (`HR_REALTIME_HARNESS_URL` set to an address off this machine): it must be `https://`, since such a harness takes the voice connection over `wss://` only, and a proxy in front of the gateway must pass WebSocket upgrades on `/v1/realtime/live`. Such an instance with no https address places no GPT-Live call (503). The harness the image starts needs none of this: it connects on loopback. |
 
 `GET /v1/models` lists `gpt-live-1.2` on the realtime base only where its deployment is set, with
 `brains`, the brain models it takes; it is `available` once a brain is offered too.
@@ -647,18 +651,22 @@ typed message: a typed turn on it answers **422** `model_unavailable`.
   connection that dropped stops counting), or cannot be read at the end, the clock bills it, never
   less than the call ran;
 - the brain's tokens as a typed turn's are, on the brain model's own price rows: fresh input,
-  output and cached input, each by the thousand. They are read from the harness's record of the
-  call when it ends; where that record cannot be read, the call says so (`brain_tokens: null`) and
-  bills the voice alone.
+  output and cached input, each by the thousand. The model route bills each of the brain's
+  answers as it ends, from the usage the answer carries, so nothing of the brain waits on the
+  call's end or on the harness's record of it. An answer cut off before its usage arrives (the
+  caller cut in while it was being written) is billed only where the answer was already complete.
 
-The end answer adds `voice_usd`, `brain_model` and `brain_tokens`. A `max_cost_usd` holds the
-voice: the clock sets the call's limit from it, and the call is hung up once its voice reaches it.
-The brain's tokens do not count toward it.
+The end answer adds `voice_usd` and `brain_model`. A `max_cost_usd` holds the voice: the clock
+sets the call's limit from it, and the call is hung up once its voice reaches it. The brain's
+tokens do not count toward it: they are priced by your price list in credits, not in dollars.
 
 **How often a call is given a connection.** Every relayed call asks the gateway for a credential
 per connection: at most 2, and 4 more for each minute it has started, in bursts of 2 that refill
-one every 2 seconds. Past either, the ask answers **429** and the call goes on: the harness keeps
-the voice it has.
+one every 2 seconds. An ask that comes sooner than the burst allows waits for the next, at most
+2 seconds, and is then given: a call is never refused for its pace, since a connection that
+dropped and is refused its replacement ends the call. Past the count, the ask answers **429**.
+A GPT-Live call may also hold at most three voice connections open at once; a fourth is refused
+with **429** before it opens anything, and its token stays unused.
 
 ## Verification
 

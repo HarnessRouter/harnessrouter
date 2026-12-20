@@ -30804,17 +30804,45 @@ def _verify_live_token(tok: str) -> dict | None:
     return dict(zip(("call", "nonce"), p[1:3])) if p else None
 
 
-def _realtime_live_of(call: str, until: float) -> tuple[str, str]:
-    """Where the voice service opens one GPT-Live connection of `call`, and the token for that one connection: this
-    gateway's relay, always over TLS (the voice service takes a wss:// address for a GPT-Live connection and nothing
-    else, Realtime Harness 0.4.2 credentials._minted): at the address it reaches this gateway at (_realtime_origin) when
-    that is https, else at this gateway's https one. An instance with neither gives no GPT-Live connection (503)."""
+def _loopback_url(url: str) -> bool:
+    """Whether `url` names this machine: localhost, or a loopback address (127.0.0.0/8, ::1)."""
+    try:
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _realtime_live_origin() -> str:
+    """The address the voice service opens a GPT-Live connection of a call at, without its scheme's "://" part decided:
+    ("ws", this gateway's own loopback address) when the voice service is the one beside it on this machine (the
+    image's own, reached at a loopback HR_REALTIME_HARNESS_URL, which reaches this gateway at HARNESS_GATEWAY_URL on
+    loopback too: Realtime Harness 0.4.4 takes ws:// for a loopback host); ("wss", this gateway's https address) for a
+    voice service anywhere else, which takes nothing but TLS. ("", "") when neither is there."""
+    harness = str(getattr(REALTIME.provider, "base", "") or realtime_plane.HARNESS_URL)
+    local = os.environ.get("HARNESS_GATEWAY_URL", "").strip().rstrip("/")
+    if _loopback_url(harness) and local.startswith("http://") and _loopback_url(local):
+        return "ws://" + local[len("http://"):]
     origin = _realtime_origin()
     if not origin.startswith("https://"):
         origin = next((o for o in _own_origins() if o.startswith("https://")), "")
+    return "wss://" + origin[len("https://"):] if origin else ""
+
+
+def _realtime_live_of(call: str, until: float) -> tuple[str, str]:
+    """Where the voice service opens one GPT-Live connection of `call`, and the token for that one connection: this
+    gateway's relay (_realtime_live_origin: over loopback for the voice service beside it, else over TLS at its https
+    address). An instance with neither gives no GPT-Live connection (503). The relay itself takes a connection on
+    whichever address it comes in at."""
+    origin = _realtime_live_origin()
     if not origin:
         raise realtime_plane.ProviderError(503, realtime_plane.LIVE_NOT_SET_UP)
-    return "wss://" + origin[len("https://"):] + _LIVE_PATH, _mint_live_token(call, until)
+    return origin + _LIVE_PATH, _mint_live_token(call, until)
 
 
 def _realtime_open_record(rec: dict | None) -> bool:
@@ -30882,11 +30910,139 @@ def _brain_call_ok(rec: dict, c: dict) -> bool:
             and str(rec.get("rt_brain_model") or "") == c["model"] and str(rec.get("rt_brain_conn") or "") == c["conn"])
 
 
+class _BrainUsage:
+    """Reads the usage of one of a GPT-Live brain's answers (the Responses API) as it streams past, without holding the
+    answer: a stream's closing event (response.completed, .incomplete or .failed) carries it; a JSON body is kept whole up
+    to a bound and read at its end. In a typed turn's terms (the runner's _usage_fields): input_tokens FRESH input, the
+    cached part (input_tokens_details.cached_tokens, which the Responses API counts inside input_tokens) its own
+    cache_read_tokens, so no cached token is billed twice."""
+    LINE_MAX = 1 << 20          # a usage-bearing line is small; a longer one is content, skipped
+    BODY_MAX = 8 << 20
+    _CLOSING = ("response.completed", "response.incomplete", "response.failed")
+
+    def __init__(self, content_type: str):
+        self.sse = "text/event-stream" in (content_type or "").lower()
+        self.buf = b""
+        self.skipping = False
+        self.body = bytearray()
+        self.over = False
+        self.usage: dict[str, int] | None = None
+        self.answered = False      # an item of the answer was done: reading on for its usage generates nothing more
+
+    def feed(self, chunk: bytes) -> None:
+        if not self.sse:
+            if len(self.body) + len(chunk) <= self.BODY_MAX:
+                self.body += chunk
+            else:
+                self.over, self.body = True, bytearray()
+            return
+        self.buf += chunk
+        while True:
+            nl = self.buf.find(b"\n")
+            if nl < 0:
+                if len(self.buf) > self.LINE_MAX:
+                    self.skipping, self.buf = True, b""
+                return
+            line, self.buf = self.buf[:nl], self.buf[nl + 1:]
+            if self.skipping:
+                self.skipping = False
+                continue
+            self._line(line.rstrip(b"\r"))
+
+    def _line(self, line: bytes) -> None:
+        if not line.startswith(b"data:") or (b'"usage"' not in line and b"output_item.done" not in line):
+            return
+        try:
+            doc = json.loads(line[5:].strip())
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(doc, dict):
+            return
+        t = str(doc.get("type") or "")
+        if t == "response.output_item.done":
+            self.answered = True
+        elif t in self._CLOSING and isinstance(doc.get("response"), dict):
+            self._take(doc["response"].get("usage"))
+
+    def _take(self, u) -> None:
+        if not isinstance(u, dict):
+            return
+        def count(n) -> int:
+            return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+        details = u.get("input_tokens_details")
+        cached = count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+        self.usage = {"input_tokens": max(count(u.get("input_tokens")) - cached, 0),
+                      "output_tokens": count(u.get("output_tokens")), "cache_read_tokens": cached}
+
+    def done(self) -> dict[str, int] | None:
+        """The answer's usage, or None where none was read (an answer cut before its closing event, a body past its
+        bound)."""
+        if self.usage is None and not self.sse and self.body and not self.over:
+            try:
+                doc = json.loads(bytes(self.body))
+            except (ValueError, UnicodeDecodeError):
+                doc = None
+            if isinstance(doc, dict):
+                self._take(doc.get("usage"))
+        return self.usage
+
+
+_BRAIN_TAIL_S = 10.0           # how long the door reads on, past the voice service hanging up, for an answer's usage
+_brain_tails: set = set()      # strong references: a task the loop only holds weakly can vanish mid-read
+
+
+def _brain_meter(rec: dict, c: dict, tap: "_BrainUsage") -> None:
+    """Bill one of a GPT-Live brain's answers, as a typed turn's tokens are: llm.<the call's brain model>.<kind>, by the
+    thousand, on the brain model's own rows, to the organization the call bills and its task. The model is the
+    credential's (the call's record), never the one an answer names. The log has the call and the counts alone."""
+    try:
+        usage = tap.done()
+        call = c["call"]
+        if usage is None:
+            print(f"[brain] answered call={call} usage=unread", flush=True)
+            return
+        org = str(rec.get("billing_org") or rec.get("tenant") or "")
+        for key, kind in realtime_plane.BRAIN_COUNTED:
+            if usage.get(key):
+                _report_usage(org, f"llm.{c['model']}.{kind}", usage[key] / 1000.0,
+                              workspace=str(rec.get("workspace") or ""), task_id=str(rec.get("session_id") or call),
+                              harness_id=str(rec.get("harness_id") or ""), title="Voice call",
+                              harness_name=str(rec.get("harness_name") or ""))
+        print(f"[brain] answered call={call} " + " ".join(f"{k}={usage.get(k, 0)}" for k, _ in
+                                                         realtime_plane.BRAIN_COUNTED), flush=True)
+    except Exception as e:  # noqa: BLE001 — metering never breaks the door, and never hides
+        _billing_drops.bump("errors")
+        print(f"[brain] metering failed: {type(e).__name__}", flush=True)
+
+
+async def _brain_usage_tail(it, up, tap: "_BrainUsage", meter) -> None:
+    """The voice service hung up after an item of the brain's answer was done and before its usage came (a cut-in that
+    landed at the end of an answer): read on, for at most _BRAIN_TAIL_S and only until the usage arrives, then bill.
+    The answer is done, so reading on generates nothing more."""
+    async def read_on() -> None:
+        while tap.usage is None:
+            tap.feed(await it.__anext__())
+    try:
+        await asyncio.wait_for(read_on(), _BRAIN_TAIL_S)
+    except (StopAsyncIteration, asyncio.TimeoutError, httpx.HTTPError, asyncio.CancelledError):
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[brain] usage tail read failed: {type(e).__name__}", flush=True)
+    finally:
+        meter()
+        try:
+            await up.aclose()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def _brain_door(request: Request, path: str, tok: str) -> Response:
     """The model door for a GPT-Live call's brain. Its credential (hrb_) opens POST responses only, on the one connection
     and for the one model it names, never a list, another route or a model the request swaps in, never a tool the
     provider runs itself, and only while the call it was minted for is open, read on every use; anything else is one
-    401. The deployment of the model goes upstream in its place, on the connection's own credential."""
+    401. The deployment of the model goes upstream in its place, on the connection's own credential. Each answer is
+    billed here as it ends (_BrainUsage, _brain_meter), never from the voice service's record at the call's end, so an
+    unreadable record leaves nothing of the brain unbilled."""
     c = _verify_brain_cred(tok)
     if not c:
         raise _brain_refused("not a valid brain credential")
@@ -30931,13 +31087,29 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
     body = json.dumps({**doc, "model": deployment}).encode()
     rc = _relay_client()
     up = await _broker_send(rc, rc.build_request("POST", url, headers=headers, content=body), False, call)
+    tap = _BrainUsage(up.headers.get("content-type", "")) if up.status_code < 400 else None
 
     async def pump():
+        it = up.aiter_raw()
+        whole = tailing = False
         try:
-            async for chunk in up.aiter_raw():
+            async for chunk in it:
+                if tap is not None:
+                    tap.feed(chunk)
                 yield chunk
+            whole = True
         finally:
-            await up.aclose()
+            # first, and with no await before it: a hang-up cancels this, and a cancelled scope re-raises at every await
+            if tap is not None and not whole and tap.sse and tap.usage is None and tap.answered:
+                tailing = True
+                tail = asyncio.get_running_loop().create_task(
+                    _brain_usage_tail(it, up, tap, lambda: _brain_meter(rec, c, tap)))
+                _brain_tails.add(tail)
+                tail.add_done_callback(_brain_tails.discard)
+            elif tap is not None:
+                _brain_meter(rec, c, tap)
+            if not tailing:
+                await up.aclose()
     out = {k: val for k, val in up.headers.items() if k.lower() not in ("content-length", "transfer-encoding", "connection")}
     return StreamingResponse(pump(), status_code=up.status_code, headers=out, media_type=up.headers.get("content-type"))
 

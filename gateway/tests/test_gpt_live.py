@@ -88,7 +88,14 @@ class LiveRelay(Relay):
 
 @pytest.fixture
 def lr(monkeypatch):
-    return LiveRelay(monkeypatch)
+    relay = LiveRelay(monkeypatch)
+    relay.waited = []
+
+    async def pause(s):
+        relay.waited.append(round(s, 2))
+        relay.now[0] += s
+    monkeypatch.setattr(rp, "pause", pause)
+    return relay
 
 
 def test_gpt_live_is_named_and_off_until_the_instance_names_its_deployment(monkeypatch):
@@ -152,15 +159,16 @@ def test_a_gpt_live_calls_connections_are_paced_in_bursts_of_two_and_bounded_by_
     out = lr.place(max_minutes=5)
     sid = out["call_id"]
     assert lr.upstream(sid)["provider"] == "openai-live" and lr.upstream(sid)["provider"] == "openai-live"
-    e = _refused(lambda: lr.upstream(sid))                  # a third at once: the pace's 429, and the call goes on
-    assert e.status_code == 429 and e.detail["message"] == rp.UPSTREAM_PACED and lr.records[sid]["rt_open"] == "1"
+    assert lr.waited == []
+    assert lr.upstream(sid)["provider"] == "openai-live"    # a third at once waits its pace and is given
+    assert lr.waited == [rp.UPSTREAM_PACE_S] and lr.records[sid]["rt_open"] == "1"
     first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
-    for _ in range(first_minute - 2):
+    for _ in range(first_minute - 3):
         lr.now[0] += rp.UPSTREAM_PACE_S
         assert lr.upstream(sid)["provider"] == "openai-live"
     lr.now[0] += rp.UPSTREAM_PACE_S
-    e = _refused(lambda: lr.upstream(sid))                  # the first minute's count is reached
-    assert e.status_code == 429 and e.detail["message"] != rp.UPSTREAM_PACED
+    e = _refused(lambda: lr.upstream(sid))                  # the first minute's count is reached: refused
+    assert e.status_code == 429 and e.detail["code"] == "rate_limited"
     lr.now[0] = T0 + 61                                      # the second minute: four more
     for _ in range(rp.UPSTREAM_PER_MINUTE):
         lr.now[0] += rp.UPSTREAM_PACE_S
@@ -175,30 +183,22 @@ def _ended_with(lr, usage, ran_s=90.0, **record):
     return out, lr.end(out["session_id"])
 
 
-def test_a_gpt_live_calls_voice_is_billed_by_its_seconds_and_its_brain_as_a_typed_turns_tokens(lr):
+def test_a_gpt_live_calls_voice_is_billed_by_its_seconds_and_its_brain_never_at_the_end(lr):
+    """The voice is billed at the end, by its seconds; the brain's tokens the record also counts are never read there:
+    the model door billed each answer as it ended (test_each_brain_answer_is_billed_at_the_door...)."""
     usage = {"input_tokens": 3000, "output_tokens": 800, "total_tokens": 3800, "cache_read_tokens": 1000,
              "brain_model": BRAIN, "voice_seconds": 90.0}
     out, end = _ended_with(lr, usage)
     voice = round(90.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
     rec = lr.records[out["call_id"]]
     assert rec["rt_billed_by"] == "seconds" and float(rec["spend_usd"]) == pytest.approx(voice)
-    # the brain's input in a typed turn's terms: fresh input only, the cached part on its own row
-    assert json.loads(rec["rt_brain_tokens"]) == {"input_tokens": 2000, "output_tokens": 800, "cache_read_tokens": 1000}
-    posted = {m: a for _o, m, a, _k in lr.posted}
-    assert posted == {rp.METRIC: pytest.approx(voice), f"llm.{BRAIN}.input_1k": 2.0, f"llm.{BRAIN}.output_1k": 0.8,
-                      f"llm.{BRAIN}.cache_read_1k": 1.0}
+    assert not any(k.startswith("rt_brain_t") or k == "rt_brain_unread" for k in rec)
+    assert [(m, a) for _o, m, a, _k in lr.posted] == [(rp.METRIC, pytest.approx(voice))]
     assert end["spend_usd"] == pytest.approx(voice) and end["voice_usd"] == pytest.approx(voice)
-    assert end["brain_model"] == BRAIN and end["brain_tokens"] == json.loads(rec["rt_brain_tokens"])
-    # the end answer reads the same again
-    again = lr.end(out["session_id"])
-    assert again["brain_tokens"] == end["brain_tokens"] and again["voice_usd"] == end["voice_usd"]
-    assert len(lr.posted) == 4                                               # billed once
-
-
-def test_the_brain_model_billed_is_the_calls_own_never_the_voice_services_word(lr):
-    usage = {"input_tokens": 1000, "output_tokens": 100, "brain_model": "some-cheaper-model", "voice_seconds": 30.0}
-    _ended_with(lr, usage, ran_s=30.0)
-    assert {m for _o, m, _a, _k in lr.posted} == {rp.METRIC, f"llm.{BRAIN}.input_1k", f"llm.{BRAIN}.output_1k"}
+    assert end["brain_model"] == BRAIN and "brain_tokens" not in end
+    again = lr.end(out["session_id"])                                         # the end answer reads the same again
+    assert again["voice_usd"] == end["voice_usd"] and again["brain_model"] == BRAIN
+    assert len(lr.posted) == 1                                               # billed once
 
 
 def test_a_voice_whose_seconds_fall_behind_the_call_is_billed_by_the_clock(lr):
@@ -206,33 +206,26 @@ def test_a_voice_whose_seconds_fall_behind_the_call_is_billed_by_the_clock(lr):
     rec = lr.records[out["call_id"]]
     clock = round(300.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
     assert rec["rt_billed_by"] == "clock" and end["spend_usd"] == pytest.approx(clock)
-    assert [(m, a) for _o, m, a, _k in lr.posted] == [(rp.METRIC, pytest.approx(clock)), (f"llm.{BRAIN}.input_1k", 0.5)]
+    assert [(m, a) for _o, m, a, _k in lr.posted] == [(rp.METRIC, pytest.approx(clock))]
 
 
-def test_a_record_that_cannot_be_read_at_the_end_bills_the_voice_by_the_clock_and_says_its_brain_unread(lr, capsys):
+def test_a_record_that_cannot_be_read_at_the_end_bills_the_voice_by_the_clock(lr, capsys):
     out = lr.place()
     lr.now[0] = T0 + 120
     lr.rth.down = True
     end = lr.end(out["session_id"])
     rec = lr.records[out["call_id"]]
     clock = round(120.0 / 60.0 * rp.LIVE_USD_PER_MIN, 6)
-    assert rec["rt_billed_by"] == "clock" and rec["rt_brain_unread"] == "1" and "rt_brain_tokens" not in rec
-    assert end["brain_tokens"] is None and end["voice_usd"] == pytest.approx(clock)
+    assert rec["rt_billed_by"] == "clock" and end["voice_usd"] == pytest.approx(clock)
     assert [m for _o, m, _a, _k in lr.posted] == [rp.METRIC]
-    assert "brain_tokens=unread" in capsys.readouterr().out
+    assert "brain_tokens" not in capsys.readouterr().out
 
 
-def test_a_record_that_counts_no_brain_tokens_bills_none(lr):
-    out, end = _ended_with(lr, {"voice_seconds": 60.0}, ran_s=60.0)
-    assert end["brain_tokens"] == {} and [m for _o, m, _a, _k in lr.posted] == [rp.METRIC]
-
-
-def test_the_voices_own_record_never_prices_tokens_for_gpt_live():
+def test_the_voices_own_record_never_prices_or_bills_tokens_for_gpt_live():
     said = rp.live_usage({"usage": {"input_tokens": 10_000_000, "output_tokens": 10_000_000, "voice_seconds": 60.0}})
-    assert said.usd == pytest.approx(rp.LIVE_USD_PER_MIN) and said.detail["tokens"] == {}
+    assert said.usd == pytest.approx(rp.LIVE_USD_PER_MIN) and said.detail == {"tokens": {}, "seconds": 60.0}
     for bad in (True, -1, float("inf"), float("nan"), "60"):
         assert rp.live_usage({"usage": {"voice_seconds": bad}}).detail["seconds"] is None
-    assert rp.live_usage({"usage": {"input_tokens": True, "output_tokens": -5}}).detail["brain_tokens"] == {}
     assert rp.live_usage(None) is None
 
 
@@ -273,11 +266,14 @@ def lw(w, monkeypatch):
         gw._REALTIME_AZURE, key=lambda: routes.OPERATOR_KEY, base=routes.RTH, public=routes.PUBLIC,
         upstream=lambda sid: gw._realtime_upstream_of(sid), live=lambda call, until: gw._realtime_live_of(call, until)))
     w.sent: list[httpx.Request] = []
+    w.answer = (200, b"event: response.completed\ndata: {}\n\n", "text/event-stream")   # the brain's provider's answer
+    w.billed = []
+    monkeypatch.setattr(gw, "_report_usage", lambda org, metric, amount, **k: w.billed.append((org, metric, amount, k)))
 
     def provider(r: httpx.Request) -> httpx.Response:
         w.sent.append(r)
-        return httpx.Response(200, stream=httpx.ByteStream(b"event: response.completed\ndata: {}\n\n"),
-                              headers={"content-type": "text/event-stream"})
+        status, answer, kind = w.answer
+        return httpx.Response(status, stream=httpx.ByteStream(answer), headers={"content-type": kind})
     monkeypatch.setattr(gw, "_relay_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(provider)))
     monkeypatch.setattr(gw, "_LIVE_WATCH_S", 0.05)
     return w
@@ -383,6 +379,106 @@ def test_the_brain_credential_runs_the_brains_answers_on_the_instances_deploymen
     assert str(sent.url) == f"https://{BRAIN_HOST}/openai/v1/responses"
     assert json.loads(sent.content)["model"] == BRAIN_DEP                    # its deployment, in the model's place
     assert sent.headers["api-key"] == BRAIN_KEY and body["brain"]["api_key"] not in json.dumps(dict(sent.headers))
+
+
+def _completed(usage: dict, model: str = BRAIN_DEP) -> bytes:
+    """A brain answer's stream as the Responses API sends it: its text, the item done, then the closing event with the
+    answer's usage."""
+    events = [{"type": "response.created", "response": {"id": "resp_1", "model": model}},
+              {"type": "response.output_text.delta", "delta": "It ships on Tuesday."},
+              {"type": "response.output_item.done", "item": {"type": "message"}},
+              {"type": "response.completed", "response": {"id": "resp_1", "model": model, "usage": usage}}]
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+USAGE = {"input_tokens": 3000, "input_tokens_details": {"cached_tokens": 1000}, "output_tokens": 800,
+         "output_tokens_details": {"reasoning_tokens": 300}, "total_tokens": 3800}
+
+
+def test_each_brain_answer_is_billed_at_the_door_as_it_ends_as_a_typed_turns_tokens(client, lw, capsys):
+    out, body = _place(lw)
+    lw.answer = (200, _completed(USAGE, model="some-cheaper-model"), "text/event-stream")
+    r = _brain_post(client, body["brain"]["api_key"])
+    assert r.status_code == 200 and "It ships on Tuesday." in r.text
+    # fresh input, the cached part its own row (the Responses API counts it inside input_tokens), on the CALL's brain
+    # model's rows, whatever model the answer names; to the organization the call bills
+    assert [(o, m, a) for o, m, a, _k in lw.billed] == [(ORG, f"llm.{BRAIN}.input_1k", 2.0),
+                                                        (ORG, f"llm.{BRAIN}.output_1k", 0.8),
+                                                        (ORG, f"llm.{BRAIN}.cache_read_1k", 1.0)]
+    assert {k["task_id"] for _o, _m, _a, k in lw.billed} == {lw.graph[out["call_id"]]["session_id"]}
+    logged = capsys.readouterr().out
+    assert "[brain] answered call=" in logged and "input_tokens=2000 output_tokens=800 cache_read_tokens=1000" in logged
+    assert body["brain"]["api_key"] not in logged and "Tuesday" not in logged
+    r = _brain_post(client, body["brain"]["api_key"])                       # every answer, each billed once
+    assert r.status_code == 200 and len(lw.billed) == 6
+
+
+def test_the_brain_is_billed_at_the_door_whatever_becomes_of_the_voice_services_record(client, lw):
+    out, body = _place(lw)
+    lw.answer = (200, _completed({"input_tokens": 1200, "output_tokens": 90}), "text/event-stream")
+    assert _brain_post(client, body["brain"]["api_key"]).status_code == 200
+    lw.rth.calls.clear()                                                      # the record is gone at the end: unread
+    lw.end(out["session_id"])
+    assert lw.graph[out["call_id"]]["rt_billed_by"] == "clock"
+    brain = [(m, a) for _o, m, a, _k in lw.billed if m.startswith("llm.")]
+    assert brain == [(f"llm.{BRAIN}.input_1k", 1.2), (f"llm.{BRAIN}.output_1k", 0.09)]       # billed once, at the door
+    assert [m for _o, m, _a, _k in lw.billed if not m.startswith("llm.")] == [rp.METRIC]       # and the voice at the end
+
+
+def test_a_whole_json_answer_is_billed_and_one_with_no_usage_or_refused_bills_nothing(client, lw, capsys):
+    out, body = _place(lw)
+    tok = body["brain"]["api_key"]
+    lw.answer = (200, json.dumps({"object": "response", "usage": {"input_tokens": 500, "output_tokens": 40}}).encode(),
+                 "application/json")
+    assert _brain_post(client, tok, body={"model": BRAIN, "input": "x"}).status_code == 200
+    assert [(m, a) for _o, m, a, _k in lw.billed] == [(f"llm.{BRAIN}.input_1k", 0.5), (f"llm.{BRAIN}.output_1k", 0.04)]
+    lw.billed.clear()
+    lw.answer = (200, b"event: response.completed\ndata: {}\n\n", "text/event-stream")
+    assert _brain_post(client, tok).status_code == 200 and lw.billed == []
+    assert "usage=unread" in capsys.readouterr().out
+    lw.answer = (429, json.dumps({"error": {"code": "rate_limit_exceeded"}}).encode(), "application/json")
+    assert _brain_post(client, tok).status_code == 429 and lw.billed == []
+
+
+def test_the_usage_reader_takes_a_stream_cut_anywhere_and_skips_what_is_not_its_closing_event():
+    answer = _completed(USAGE)
+    for size in (1, 7, 64, len(answer)):
+        tap = gw._BrainUsage("text/event-stream; charset=utf-8")
+        for i in range(0, len(answer), size):
+            tap.feed(answer[i:i + size])
+        assert tap.done() == {"input_tokens": 2000, "output_tokens": 800, "cache_read_tokens": 1000} and tap.answered
+    tap = gw._BrainUsage("text/event-stream")
+    tap.feed(b'data: {"type":"response.output_text.delta","delta":"\\"usage\\": 9"}\n')
+    tap.feed(b"data: " + b"x" * (gw._BrainUsage.LINE_MAX + 10))           # a line past the bound is content, skipped
+    assert tap.usage is None                                                 # a usage word in the text is not usage
+    tap.feed(b"\n" + _completed({"input_tokens": 10, "output_tokens": 2}))
+    assert tap.done() == {"input_tokens": 10, "output_tokens": 2, "cache_read_tokens": 0}
+    for bad in ({"input_tokens": True, "output_tokens": -3}, {"input_tokens": 5, "input_tokens_details": {"cached_tokens": 9}}):
+        t = gw._BrainUsage("text/event-stream")
+        t._take(bad)
+        assert all(n >= 0 for n in t.usage.values()) and not isinstance(t.usage["input_tokens"], bool)
+
+
+def test_an_answer_cut_after_its_item_was_done_is_read_on_for_its_usage_and_billed():
+    """The voice service hung up between the answer's last item and its closing event: the door reads on (nothing more
+    is generated) and bills it."""
+    tap = gw._BrainUsage("text/event-stream")
+    answer = _completed({"input_tokens": 700, "output_tokens": 50})
+    cut = answer.index(b"event: response.completed")
+    tap.feed(answer[:cut])
+    assert tap.answered and tap.usage is None
+
+    async def rest():
+        yield answer[cut:]
+
+    class Up:
+        closed = False
+
+        async def aclose(self):
+            Up.closed = True
+    metered = []
+    run(gw._brain_usage_tail(rest(), Up(), tap, lambda: metered.append(tap.done())))
+    assert metered == [{"input_tokens": 700, "output_tokens": 50, "cache_read_tokens": 0}] and Up.closed
 
 
 def test_the_brain_credential_opens_nothing_else_and_every_refusal_is_the_same(client, lw):
@@ -552,11 +648,50 @@ def test_the_upstream_answer_for_a_gpt_live_call_is_the_relay_and_a_token_for_on
     assert routes.AZURE_KEY not in json.dumps(got) and lw.azure == []
 
 
-def test_an_instance_with_no_https_address_gives_no_gpt_live_connection(lw, monkeypatch):
+def test_an_external_voice_service_with_no_https_address_to_reach_gives_no_gpt_live_connection(lw, monkeypatch):
     monkeypatch.setattr(gw, "_own_origins", lambda: ["http://127.0.0.1:8080"])
+    monkeypatch.setenv("HARNESS_GATEWAY_URL", "http://127.0.0.1:8080")
+    assert not gw._loopback_url(gw.REALTIME.provider.base)            # the voice service is elsewhere
     with pytest.raises(rp.ProviderError) as e:
         gw._realtime_live_of(rp.SID_PREFIX + "b" * 32, T0 + 60)
     assert e.value.status == 503
+
+
+@pytest.mark.parametrize("harness, gateway", [
+    ("http://127.0.0.1:8790", "http://127.0.0.1:8080"),
+    ("http://localhost:8790", "http://127.0.0.1:9123"),
+    ("http://[::1]:8790", "http://127.0.0.2:8080"),
+])
+def test_the_voice_service_beside_the_gateway_reaches_the_relay_over_loopback(lw, monkeypatch, harness, gateway):
+    """The image's own voice service (rth serve, reached at a loopback HR_REALTIME_HARNESS_URL) opens a GPT-Live
+    connection at the gateway's own loopback address, ws://, never out and back in at the public one."""
+    monkeypatch.setattr(gw.REALTIME.provider, "base", harness)
+    monkeypatch.setenv("HARNESS_GATEWAY_URL", gateway)
+    url, token = gw._realtime_live_of(rp.SID_PREFIX + "b" * 32, T0 + 60)
+    assert url == "ws://" + gateway[len("http://"):] + "/v1/realtime/live" and token.startswith("hrlv_")
+    monkeypatch.setattr(gw, "_own_origins", lambda: ["http://127.0.0.1:8080"])
+    assert gw._realtime_live_of(rp.SID_PREFIX + "b" * 32, T0 + 60)[0].startswith("ws://")   # no https needed
+
+
+@pytest.mark.parametrize("harness, gateway", [
+    ("http://rth.internal:8790", "http://127.0.0.1:8080"),            # the voice service elsewhere
+    ("http://127.0.0.1:8790", "http://gw.internal:8080"),             # the gateway reached away from loopback
+    ("http://127.0.0.1:8790", "https://127.0.0.1:8443"),              # not plain http on loopback
+    ("http://127.1.example:8790", "http://127.0.0.1:8080"),           # a name that only starts like loopback
+])
+def test_any_other_voice_service_gets_the_public_tls_address(lw, monkeypatch, harness, gateway):
+    monkeypatch.setattr(gw.REALTIME.provider, "base", harness)
+    monkeypatch.setenv("HARNESS_GATEWAY_URL", gateway)
+    assert gw._realtime_live_of(rp.SID_PREFIX + "b" * 32, T0 + 60)[0] == "wss://gateway.example/v1/realtime/live"
+
+
+def test_the_upstream_answer_names_the_loopback_relay_for_the_voice_service_beside_the_gateway(lw, monkeypatch):
+    out, body = _place(lw)                                  # placed on the test's voice service, then
+    monkeypatch.setattr(gw.REALTIME.provider, "base", "http://127.0.0.1:8790")   # that service is the one beside it
+    monkeypatch.setenv("HARNESS_GATEWAY_URL", "http://127.0.0.1:8080")
+    got = run(gw.realtime_upstream(_Req({"authorization": f"Bearer {body['upstream']['token']}"})))
+    assert got["url"] == "ws://127.0.0.1:8080/v1/realtime/live" and got["token"].startswith("hrlv_")
+    assert gw._verify_live_token(got["token"])["call"] == out["call_id"]
 
 
 def test_the_relay_passes_every_frame_both_ways_as_it_came_on_the_instances_own_sign_in(client, up, lw, capsys):
@@ -576,6 +711,19 @@ def test_the_relay_passes_every_frame_both_ways_as_it_came_on_the_instances_own_
     logged = _logged(capsys, "[live] closed")
     assert "frames_to_provider=3 frames_to_voice=4" in logged
     assert got["token"] not in logged and "AAEC" not in logged and "Ünïcode" not in logged
+
+
+@pytest.mark.parametrize("address", ["ws://127.0.0.1:8080", "wss://gateway.example"])
+def test_the_relay_takes_a_connection_at_either_address(up, lw, address):
+    """The voice service beside the gateway connects at its loopback address over ws://, any other at the public one
+    over wss://: the relay serves both the same."""
+    out, got = _relay_token(lw)
+    scheme, host = address.split("://")
+    c = TestClient(gw.app, base_url=("http://" if scheme == "ws" else "https://") + host)   # no lifespan, as `client`
+    with c.websocket_connect("/v1/realtime/live", headers={"authorization": f"Bearer {got['token']}"}) as ws:
+        ws.send_text(START)
+        assert [_frame(_recv(ws)) for _ in SCRIPT] == SCRIPT
+    assert up.frames == [START] and up.closed.wait(5)
 
 
 def test_every_refusal_of_the_relay_is_one_401_and_opens_nothing_upstream(client, up, lw):
