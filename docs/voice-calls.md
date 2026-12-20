@@ -290,7 +290,12 @@ A call is ended once, by whichever comes first:
 - the deletion of its session, which meters the call before the session's record is reduced.
 
 The session's `rt_end_reason` says why: `max_cost_usd` for a call stopped at a limit its
-`max_cost_usd` set, `max_minutes` for one stopped at its `max_minutes`.
+`max_cost_usd` set, `max_minutes` for one stopped at its `max_minutes`. A relayed call the harness
+ended says the harness's reason: `hangup`, `device_lost`, `provider_closed`, `error`,
+`context_full` (the model's context was full, and the setup drops none of it:
+[docs/realtime.md](realtime.md#when-the-conversation-fills-the-models-window)), or `provider_lost`
+when the harness no longer holds the call (it answers 404, or 410 `session_expired` for a finished
+session past its retention), billed by the clock.
 
 Across replicas one of them meters a call, decided by a lock; the others read the figures it wrote.
 
@@ -331,8 +336,10 @@ device ══ audio and events, WebSocket ══▶ Realtime Harness ══ the 
 
 **Placing the call.** The first route is the same, with the same checks. The gateway creates the
 call on the harness with the call's own configuration: the gateway harness's instructions and voice,
-the call's limit as `max_call_minutes`, and the plugs server's address with the credential a text
-turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
+the call's limit as `max_call_minutes`, what the call does when the model's context is full
+(`when_context_is_full` and the sizes it is read by, each only when the setup gives it; see
+[docs/realtime.md](realtime.md#when-the-conversation-fills-the-models-window)), and the plugs
+server's address with the credential a text turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
 and the plugs server refuses it as soon as the call has ended (it reads the call's record for a
 voice call's credential, and for no other), so no plug tool runs after the hang-up. The answer's
 `transport` is `websocket`, `connect_url` is where the device opens its socket, and

@@ -40,10 +40,19 @@ connection's key still never reaches the turn's process:
 4. The driver opens the provider's WebSocket with that secret: the OpenAI realtime wire on Azure,
    or the Live API's `BidiGenerateContentConstrained` method on Gemini.
 
-The turn's relay route makes that one request, once, and nothing else. Any other path or method
-sent with the placeholder, and a second mint, is answered 403 by the relay and never reaches
-the provider. Whatever body, query string or headers the caller sends with the mint stay in the
-relay.
+The turn's relay route makes that one request, at most twice (the turn's connection and its one
+retry, below), and nothing else. Any other path or method sent with the placeholder is answered 403
+by the relay, and a third mint 401 `invalid_credential`; neither reaches the provider. Whatever
+body, query string or headers the caller sends with the mint stay in the relay.
+
+**A turn that fails before it begins is tried once more** (Realtime Harness 0.4.10). When its first
+try fails for a reason a new connection may not meet, it mints again and opens a new connection:
+the provider could not be reached (the mint or the socket failed, or the mint answered 5xx or 429),
+or it failed on its own side (a `server_error`). Only before anything reached the turn's stream (no
+text, so no tool ran) and with no tokens counted; never for a stop, a timeout, a full context or a
+request the provider refused. The turn's `result` event says `attempts` (1 or 2), and after two,
+`first_attempt_error`: the first try's `type`, `code` and `param`, never its words. A turn whose second
+try fails too fails with the second one's reason.
 
 ## Connections
 
@@ -118,13 +127,38 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.7, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.10, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
+
+**What 0.4.8 to 0.4.10 change for an operator.**
+
+- **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
+  caller types, a tool's result and every error a provider or a tool gives. And a long call's
+  provider is no longer left to drop the oldest of its conversation on its own, which dropped what
+  the call was placed with first and said nothing.
+- **What a call does when the model's context is full** is the setup's choice (0.4.8, with three
+  sizes in 0.4.9): `when_context_is_full`, `context_window_tokens`, `context_reserve_percent` and
+  `context_target_percent`. By default (`end_call`) nothing is dropped, and a call whose context is
+  full ends with the reason `context_full`: a setup whose long calls should go on says
+  `drop_oldest`. See
+  [When the conversation fills the model's window](#when-the-conversation-fills-the-models-window).
+- **What a call dropped is said** (0.4.9): `realtime.context.dropped` on the call's events.
+- **A session the harness no longer holds** (0.4.8): it answers `410 session_expired` for a finished
+  session past its retention, and `409 call_ended` for a task result sent to a call that has ended.
+  This gateway reads a 410 as a 404: the call is `provider_lost`, and billed by the clock where its
+  record can no longer be read. It sends no task results to a call.
+- **A typed turn that fails before it begins is tried once more** (0.4.10), on a new connection
+  ([How a turn runs](#how-a-turn-runs)).
+
+An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
+are fields it does not know, and a typed turn is tried once.
 
 **Its log.** The Realtime Harness writes one line to the container's log for each step of a call:
 the set-up (the model, the size of the instructions, the number of tools), the provider accepting
-or refusing it (with the provider's code), and the end (the reason, the minutes, the turns). Sizes
-and codes only: no line holds what anyone said, the instructions or a tool's result. Before 0.4.7,
+or refusing it (with the provider's code), and the end (the reason, the minutes, the turns). From
+0.4.9 the set-up line also says the call's `when_context_is_full` and `context_window_tokens`, and a
+call that drops part of its conversation logs each drop with the event's numbers. Sizes and codes
+only: no line holds what anyone said, the instructions or a tool's result. Before 0.4.7,
 its library's debug lines, which hold the conversation, went to the log too; upgrading removes them.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
@@ -458,6 +492,43 @@ own MCP servers). `run_command` says whether the call offers it ([run_command](#
 leaves out, `{name, reason}` (see [Skills in a call](#skills-in-a-call)); both are `[]` for a setup
 without skills. The last six fields repeat `connect` in the shape the first version answered.
 
+### When the conversation fills the model's window
+
+A long call can fill its model's context. A setup on the realtime base says what its calls do then
+(`POST /v1/harnesses` or `PUT /v1/harnesses/{id}`, in snake_case or camelCase; a read shows each in
+camelCase, `null` when it gives none):
+
+| Field | Default | |
+|---|---|---|
+| `when_context_is_full` | `end_call` | `end_call` or `drop_oldest`. |
+| `context_window_tokens` | none | The model's window in tokens, as you state it: nothing on this instance holds a figure for any model. Read by `drop_oldest` only. A whole number; `0` is none. |
+| `context_reserve_percent` | 20 | With a window: dropping starts once what the model read for an answer passes the window less this share. 1 to 99. |
+| `context_target_percent` | 60 | Dropping goes on until the conversation is about this share of the window. 1 to 99, and at most 100 less the reserve (each read as its default when the setup gives none). |
+
+A field a write leaves out is kept; `null` removes it. Anything else (another word, a fraction, a
+string, `true`, a pair over 100), or any value on a setup of another base, is **422**
+`invalid_input` naming the field, and nothing of the write is kept. The source is the setup alone:
+a setup that gives none is placed exactly as before, and the harness's defaults hold.
+
+- **`end_call`**: nothing is dropped. When the provider says the conversation is longer than the
+  model can read, the caller gets an `error` event with code `context_full`, and the call ends with
+  the reason `context_full` (the task's end reason too). On Gemini Live there is no compression
+  either, so a Gemini call ends at Google's own session limits.
+- **`drop_oldest`**: the harness drops the oldest of the conversation and goes on, never what
+  the call was placed with (its earlier conversation) and never the latest exchange. With a window
+  given, once what the model read for an answer passes the window less the reserve, it drops the
+  oldest before the next answer, down to the target; with or without one, an answer the provider
+  refuses for a full context is asked again once after a drop. Each drop is a
+  `realtime.context.dropped` event: `context`, `trigger` (`proactive` or `refused`), `items`,
+  `freed_tokens_est`, `window_tokens`, `window_from`, `read_tokens`, `estimate_tokens` and
+  `placed_items`, numbers only. The task's turns keep everything that was said; only the model no
+  longer has it. On Gemini Live, which cannot delete an item, the provider's own
+  sliding window compresses the context instead.
+
+A typed turn on the setup is handed the same settings as its calls, so the two have one
+configuration. A typed turn is read whole all the same, as before: a conversation longer than the
+model reads fails with the provider's reason.
+
 ### Tools and skills in a call
 
 A call has the tools a typed turn on the setup has: the tools of its MCP servers (its own and its
@@ -541,8 +612,9 @@ model's: the note that names it (one message, `metadata.notice` on the kept turn
 | `realtime.speech_started` | the caller started speaking (over the model, when it was talking) |
 | `realtime.session.paused`, `.resumed` | the device dropped and came back (`resume_within_seconds`) |
 | `realtime.session.provider_reconnected` | the provider's connection was replaced mid-call |
-| `error` | `code`, `message`, as for a typed turn |
-| `realtime.session.ended` | `reason`, as the harness gives it for a live call: `hangup` (the device, the end route or Stop), `budget` (its time), `device_lost`, `provider_closed`, `error`, or `provider_lost` (the harness no longer holds it). With no call live, the reason the task's last call was ended for: `ended`, `hangup`, `max_minutes`, `max_cost_usd`, `device_lost`, `deleted`, … or `no_call` |
+| `realtime.context.dropped` | a `drop_oldest` call dropped the oldest of its conversation: the numbers of the drop, never what was dropped ([When the conversation fills the model's window](#when-the-conversation-fills-the-models-window)) |
+| `error` | `code`, `message` (whole, as the provider or the tool gave it), as for a typed turn; `context_full` when the model's context is full |
+| `realtime.session.ended` | `reason`, as the harness gives it for a live call: `hangup` (the device, the end route or Stop), `budget` (its time), `device_lost`, `provider_closed`, `error`, `context_full` (the model's context was full and nothing more of it may be dropped), or `provider_lost` (the harness no longer holds it: 404, or 410 `session_expired`). With no call live, the reason the task's last call was ended for: `ended`, `hangup`, `max_minutes`, `max_cost_usd`, `device_lost`, `context_full`, `deleted`, … or `no_call` |
 
 `sequence_number` counts the stream's events from 0, and is the same for every reader of a call.
 The transcription of what the caller said often arrives after the model has begun answering it,
@@ -573,9 +645,9 @@ task reads like any other. Each turn is also a response: `GET /v1/responses/{id}
   harness closes the device's connection, the call is metered by the tokens its turns reported,
   and its last turns are kept. Asked again, it answers the same figures.
 - **Stop** on the task (`POST /v1/sessions/{session_id}/cancel`) does the same.
-- The device hanging up or going away, the call's `max_minutes`, its `max_cost_usd` and the
-  provider closing all end it in the harness, and the gateway ends it the moment the harness
-  says so.
+- The device hanging up or going away, the call's `max_minutes`, its `max_cost_usd`, the
+  provider closing and a full context (`context_full`, on `end_call`) all end it in the harness,
+  and the gateway ends it the moment the harness says so.
 - Deleting the task hangs the call up and meters it; nothing it said is kept.
 
 Billing is by the tokens each turn reported (`media.usd`), with the clock only where the harness's
