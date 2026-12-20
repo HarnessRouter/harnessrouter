@@ -44,6 +44,7 @@ import signal
 import subprocess
 import tarfile
 import tempfile
+import typing
 
 import httpcore
 import httpx
@@ -13483,6 +13484,11 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 # The owner turned asking off: the agent never waits on the person. The runner withholds every
                 # question tool, the base's own included, and tells the agent to decide for itself (#944).
                 "autonomous": not _harness_asks(hv),
+                # A setup on the realtime base: what its model does when the conversation fills the model's window, and the
+                # sizes that is read by (realtime_plane.context_settings_of), the same its calls are placed with. Only what
+                # the setup gives; None on every other base, and for a setup that gives none, which runs as before.
+                "realtime_context": ((realtime_plane.context_settings_of(hv) or None)
+                                     if conn.get("backend", backend) == realtime_plane.KIND else None),
                 # A probe (docs/dual-loop.md, Appendix B): `metadata.systemone.script` names the
                 # actions a scripted provider answers instead of the model. The additive
                 # extension point of the protocol; nothing else of the metadata reaches the runner.
@@ -25359,6 +25365,18 @@ class HarnessBody(BaseModel):
     # one of the brain models GET /v1/models lists under the voice model (`brains`). Left out of a write: the stored one
     # stays; null or "" removes it. Any other base: 422.
     brain_model: str | None = _either("brain_model")
+    # What a harness on the realtime base has its model do when the conversation fills the model's window (the voice
+    # service's own setting): exactly "end_call" or "drop_oldest". null removes it (then nothing is sent, and the voice
+    # service's default, end_call, holds). Kept when a write leaves it out; any other value, or any other base: 422.
+    when_context_is_full: typing.Any = _either("when_context_is_full")
+    # The sizes that context is read by (realtime_plane.CONTEXT_SIZES), each a whole number: the window in tokens (0 or
+    # null is none), the reserve and the target as percents of it (1 to 99, the target at most 100 minus the reserve,
+    # each read as the voice service's default, 20 and 60, when the setup gives none). null removes one. Kept when a
+    # write leaves it out; any other value, or any value on any other base: 422 naming the field. Read as written,
+    # never coerced. Sent on a call's set-up and on a typed turn, each only when the setup gives it.
+    context_window_tokens: typing.Any = _either("context_window_tokens")
+    context_reserve_percent: typing.Any = _either("context_reserve_percent")
+    context_target_percent: typing.Any = _either("context_target_percent")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -25500,6 +25518,12 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "askUser": _harness_asks(v),
             # the model a GPT-Live call of it thinks with (realtime base); null for none
             "brainModel": realtime_plane.brain_of(v) or None,
+            # what its model does when the conversation fills the model's window, and the sizes that is read by
+            # (whenContextIsFull, contextWindowTokens, ...), on the realtime base only; null for each it does not give
+            **({"whenContextIsFull": realtime_plane.context_full_of(v) or None,
+                **{shown: realtime_plane.context_sizes_of(v).get(field)
+                   for field, (shown, _least, _most) in realtime_plane.CONTEXT_SIZES.items()}}
+               if _backend_of_harness(v) == realtime_plane.KIND else {}),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -25587,7 +25611,8 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user", "brain_model")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user", "brain_model",
+                      "when_context_is_full", *realtime_plane.CONTEXT_SIZES)
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -25619,7 +25644,9 @@ def _harness_if_match(request: Request, v: dict) -> None:
     raise uhp_error(412, "precondition_failed", _HARNESS_CHANGED, "If-Match")
 
 
-def _harness_props(body: HarnessBody) -> dict:
+def _harness_props(body: HarnessBody, previous: dict | None = None) -> dict:
+    """The record a harness write stores. `previous`: the record an update replaces, which the write's context reserve
+    and target are checked together with (_harness_context_sizes_prop); None for a create."""
     _harness_header_names_refuse(body)   # every write builds its record here: never one naming a header it can't pass
     base = _require_supported_base(body.base)   # refuse at create, not at the first task
     return {"name": body.name, "base": base, "base_label": body.base_label or base,
@@ -25639,7 +25666,55 @@ def _harness_props(body: HarnessBody) -> dict:
             "voice": _harness_voice(body.voice, base, body.default_model),
             # written only when the body says (HarnessBody.ask_user): a write that leaves it out keeps it
             **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {}),
-            **_harness_brain_prop(body, base)}
+            **_harness_brain_prop(body, base),
+            **_harness_context_full_prop(body, base),
+            **_harness_context_sizes_prop(body, base, previous)}
+
+
+def _harness_context_check(body: HarnessBody, previous: dict | None = None) -> None:
+    """A write's context settings, refused (422 naming the field) before anything of the write is done, as a brain model
+    is: the same rules its record is then built by (_harness_props)."""
+    _harness_context_full_prop(body, body.base)
+    _harness_context_sizes_prop(body, body.base, previous)
+
+
+def _harness_context_full_prop(body: HarnessBody, base: str) -> dict:
+    """The setup's when_context_is_full as a write stores it: "end_call" or "drop_oldest", "" for null (none, so nothing
+    is sent), {} when the write leaves it out (kept). Any other value, or a value on a base other than realtime: 422."""
+    if "when_context_is_full" not in body.model_fields_set:
+        return {}
+    asked = realtime_plane.context_full_valid(body.when_context_is_full)
+    if asked is None:
+        return {"when_context_is_full": ""}
+    if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+        raise uhp_error(422, "invalid_input", realtime_plane.CONTEXT_FULL_NOT_HERE, "when_context_is_full")
+    return {"when_context_is_full": asked}
+
+
+def _harness_context_sizes_prop(body: HarnessBody, base: str, previous: dict | None = None) -> dict:
+    """The setup's context sizes as a write stores them (realtime_plane.CONTEXT_SIZES): each the write names, its whole
+    number as text, "" for null (and for a window of 0): none, nothing sent; each it leaves out is kept. A value out of its
+    range, not a whole number, or on a base other than realtime (null there is none, and refused nothing) is 422 naming the
+    field. A write that names the reserve or the target has the pair checked as the setup would then hold it: what the write
+    names, else what `previous` (the record it updates) keeps, else the voice service's default."""
+    out: dict = {}
+    for field in realtime_plane.CONTEXT_SIZES:
+        if field not in body.model_fields_set:
+            continue
+        asked = realtime_plane.context_size_valid(getattr(body, field), field)
+        if not asked:
+            out[field] = ""
+            continue
+        if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+            raise uhp_error(422, "invalid_input", realtime_plane.CONTEXT_SIZES_NOT_HERE.format(field=field), field)
+        out[field] = str(asked)
+    pair = (realtime_plane.CONTEXT_RESERVE, realtime_plane.CONTEXT_TARGET)
+    named = [f for f in pair if f in out]
+    if named:
+        kept = realtime_plane.context_sizes_of(previous)
+        held = {f: (int(out[f]) if out[f] else None) if f in out else kept.get(f) for f in pair}
+        realtime_plane.context_pair_valid(held[pair[0]], held[pair[1]], named[-1])
+    return out
 
 
 def _harness_brain_prop(body: HarnessBody, base: str) -> dict:
@@ -28393,6 +28468,7 @@ async def create_harness(org: str, body: HarnessBody, request: Request) -> dict:
     workspace = _key_scope(p) or request.headers.get("x-harness-workspace", "")
     await _require_offered_model(org, body.base, body.default_model)
     await _brain_model_check(body, body.base)
+    _harness_context_check(body)
     memory_ws = _plug_workspace(request, p)
     memory_ask = _memory_ask(body.memory)
     await _memory_ask_check(org, memory_ws, memory_ask, {**p, "member": member})
@@ -28507,6 +28583,7 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
     body.base = str(cur.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(cur.get("default_model") or ""))
     await _brain_model_check(body, body.base, str(cur.get("brain_model") or ""))
+    _harness_context_check(body, cur)
     # coalesce-upsert: created_at/org are untouched (only the provided props are set)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, cur, p=_caller, ws=cur.get("workspace"),
@@ -28514,7 +28591,7 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
     body.skills = await _skills_prepare(body.skills)
     await _environment_check_ref(org, body.environment, _caller)
     body.plugins = await _plugins_prepare(body, org, previous=_plugins_of(cur))
-    await _vg_upsert("Harness", hid, {**_harness_props(body), "updated_at": str(int(time.time() * 1000))})
+    await _vg_upsert("Harness", hid, {**_harness_props(body, cur), "updated_at": str(int(time.time() * 1000))})
     # AFTER the write: _harness_props can still refuse this save (an unsupported base), and a
     # refused save that had already scrubbed a record would disconnect a database nobody removed.
     await _hosted_scrub_removed(org, hid, _mcp_list(cur), body.mcp_servers)
@@ -28889,6 +28966,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
         raise uhp_error(401, "invalid_credential", "Missing or invalid API key.")
     await _require_offered_model(org, body.base, body.default_model)
     await _brain_model_check(body, body.base)
+    _harness_context_check(body)
     # what the agent remembers: "auto" when the request says nothing, an engine or a memory checked before anything is made
     memory_ws = ws or _memory_ws_of(p)
     memory_ask = _memory_ask(body.memory)
@@ -30623,12 +30701,13 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
     body.base = str(v.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
     await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
+    _harness_context_check(body, v)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
     body.skills = await _skills_prepare(body.skills)
     await _environment_check_ref(org, body.environment, _p)
     body.plugins = await _plugins_prepare(body, org, previous=_plugins_of(v))
-    await _vg_upsert("Harness", hid, {**_harness_props(body), "updated_at": str(int(time.time() * 1000))})
+    await _vg_upsert("Harness", hid, {**_harness_props(body, v), "updated_at": str(int(time.time() * 1000))})
     # AFTER the write: see update_harness.
     await _hosted_scrub_removed(org, hid, _mcp_list(v), body.mcp_servers)
     await _plugs_ensure_required(org, hid)

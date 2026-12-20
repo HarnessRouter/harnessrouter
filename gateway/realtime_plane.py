@@ -208,7 +208,13 @@ TURN_BUSY = "This task is running a turn. Call once it has finished."
 TURN_FINAL = ("completed", "cancelled", "failed", "incomplete")
 # What the harness says ended a call, as this gateway's reason for it (its own end route says "ended").
 HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost": "device_lost",
-                      "provider_closed": "provider_closed", "error": "error"}
+                      "provider_closed": "provider_closed", "error": "error",
+                      # Realtime Harness 0.4.8 on: a call whose setup drops none of its conversation (when_context_is_full
+                      # end_call, the harness's default) ends so when the model's context is full; its error event says so
+                      "context_full": "context_full"}
+# What the harness answers (0.4.8 on) for a session it has dropped, a finished one past its retention (410
+# session_expired): it no longer holds it, as for 404. Read once, never asked again.
+GONE = (404, 410)
 FOLLOW_RETRY_MAX_S = 30.0        # the longest a follower waits before it reads the harness's events again
 # A call's note (the skills it left out, and why) opens its thread as a turn of its own, under this id of the call's
 # (turn_id): a harness's turns are named resp_..., so none is named this.
@@ -390,6 +396,102 @@ def brain_unavailable(model: str) -> str:
     """What a setup or a call naming a brain model this instance does not offer is told (422 model_unavailable)."""
     return (f"Model '{model[:80]}' is not available as a brain model here. GET /v1/models lists the brain models each of "
             "the realtime base's models takes (brains).")
+
+
+# ── when the model's context is full (Realtime Harness 0.4.8 and 0.4.9) ─────────────────────────
+# What a call does when its conversation fills its model's window: the harness's `when_context_is_full`, the setup's own
+# choice, exactly one of these two. `end_call` (the harness's default) drops nothing, and a call whose context is full
+# ends with reason `context_full`; `drop_oldest` has the harness drop the oldest of the conversation and go on. A setup
+# that names none sends nothing, and the harness keeps its own way. The source is the setup (a harness of the realtime
+# base) and nothing else: never a number this gateway keeps per model.
+CONTEXT_FULL = ("end_call", "drop_oldest")
+CONTEXT_FULL_SAID = 'when_context_is_full is "end_call" or "drop_oldest".'
+CONTEXT_FULL_NOT_HERE = "Only a harness on the realtime base takes when_context_is_full."
+
+
+def context_full_valid(asked) -> str | None:
+    """A setup write's when_context_is_full: exactly "end_call" or "drop_oldest", None for none; anything else (another
+    word, a different case, a number) is refused 422 naming both, never read as one of them."""
+    if asked is None:
+        return None
+    if isinstance(asked, str) and asked in CONTEXT_FULL:
+        return asked
+    raise _err(422, "invalid_input", CONTEXT_FULL_SAID, "when_context_is_full")
+
+
+def context_full_of(hv: dict | None) -> str:
+    """The setup's when_context_is_full as its record keeps it, "" for none (then nothing is sent)."""
+    v = str((hv or {}).get("when_context_is_full") or "")
+    return v if v in CONTEXT_FULL else ""
+
+
+# The sizes of a call's context a setup on the realtime base may give (Realtime Harness 0.4.9): the harness's fields of
+# these names, each a whole number, sent beside when_context_is_full, each only when the setup gives it (null or left
+# out: not given, nothing sent, the harness keeps its own). A harness before 0.4.9 ignores them (fields it does not
+# know). Field -> (the name a read shows it by, camelCase as the setup's other fields; the least; the most, None for no
+# most):
+#   context_window_tokens: the model's window as the harness counts it, in tokens; 0 is not given.
+#   context_reserve_percent: the share of the window kept free for what comes next (the harness's default 20).
+#   context_target_percent: the share a drop_oldest call drops down to when it drops (its default 60); with the reserve,
+#     at most 100: the target is at most 100 minus the reserve, each read as its default when the setup gives none.
+# One more field is one more entry here and one more field on app.HarnessBody: validated, stored, read, versioned and
+# sent as these are, with nothing else to write.
+CONTEXT_SIZES = {"context_window_tokens": ("contextWindowTokens", 0, None),
+                 "context_reserve_percent": ("contextReservePercent", 1, 99),
+                 "context_target_percent": ("contextTargetPercent", 1, 99)}
+CONTEXT_RESERVE, CONTEXT_TARGET = "context_reserve_percent", "context_target_percent"
+CONTEXT_DEFAULTS = {CONTEXT_RESERVE: 20, CONTEXT_TARGET: 60}       # the harness's own, for one the setup leaves unset
+CONTEXT_SIZES_NOT_HERE = "Only a harness on the realtime base takes {field}."
+CONTEXT_PAIR_SAID = ("context_target_percent is at most 100 minus context_reserve_percent: with a reserve of {reserve}, at "
+                     "most {most}.")
+
+
+def context_size_said(field: str) -> str:
+    """The words a refused context size `field` is refused in."""
+    _shown, least, most = CONTEXT_SIZES[field]
+    if most is None:
+        return f"{field} is a whole number of tokens, {least} or more ({least}: not given)."
+    return f"{field} is a whole number from {least} to {most}."
+
+
+def context_size_valid(asked, field: str) -> int | None:
+    """A setup write's context size `field`: a whole number within its range (CONTEXT_SIZES; the window's 0 is not given);
+    None for null. Anything else (out of range, a fraction, a string, true or false) is refused 422 naming the field,
+    never read as a number."""
+    if asked is None:
+        return None
+    _shown, least, most = CONTEXT_SIZES[field]
+    if isinstance(asked, bool) or not isinstance(asked, int) or asked < least or (most is not None and asked > most):
+        raise _err(422, "invalid_input", context_size_said(field), field)
+    return asked
+
+
+def context_pair_valid(reserve: int | None, target: int | None, field: str) -> None:
+    """The reserve and the target a setup would have together (each the harness's default when it gives none): the target
+    at most 100 minus the reserve, else 422 naming `field` (the one the write named)."""
+    r = reserve or CONTEXT_DEFAULTS[CONTEXT_RESERVE]
+    t = target or CONTEXT_DEFAULTS[CONTEXT_TARGET]
+    if t > 100 - r:
+        raise _err(422, "invalid_input", CONTEXT_PAIR_SAID.format(reserve=r, most=100 - r), field)
+
+
+def context_sizes_of(hv: dict | None) -> dict[str, int]:
+    """The setup's context sizes as its record keeps them: {field: value} for each it gives, {} for none. A kept value
+    outside its range reads as none (nothing is sent for it)."""
+    out: dict[str, int] = {}
+    for field, (_shown, least, most) in CONTEXT_SIZES.items():
+        raw = str((hv or {}).get(field) or "").strip()
+        if raw.isdigit() and max(least, 1) <= int(raw) and (most is None or int(raw) <= most):
+            out[field] = int(raw)
+    return out
+
+
+def context_settings_of(hv: dict | None) -> dict:
+    """What the setup says of its model's context, as the harness's own fields take them: when_context_is_full and each
+    size it gives, {} for none. A call's set-up sends them in its harness block; a typed turn on the setup runs with them
+    too (app._resp_execute, runner/realtime_driver.py), so a call and a typed turn of one setup have one configuration."""
+    full = context_full_of(hv)
+    return {**({"when_context_is_full": full} if full else {}), **context_sizes_of(hv)}
 
 
 def model_unavailable(model: str) -> str:
@@ -604,6 +706,11 @@ class CallSpec:
     # a GPT-Live call's brain, as the voice service's create body takes it: {base_url, api_key, model, api,
     # reasoning_effort?} (Service.create, Ports.brain). None on every other call, which is created exactly as before.
     brain: dict | None = None
+    # the setup's when_context_is_full (context_full_of): sent in a call's harness block only when the setup names one
+    when_context_is_full: str = ""
+    # the setup's context sizes (context_sizes_of), each (name, value): sent in the call's harness block beside
+    # when_context_is_full, only those the setup gives. () sends none.
+    context_sizes: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1067,7 +1174,11 @@ class HarnessRealtime:
         url, token = self._upstream(spec.session_id)
         harness = {"id": spec.harness_id, "name": spec.harness_name or spec.harness_id,
                    "instructions": spec.instructions, "voice": spec.voice, "max_call_minutes": spec.max_minutes,
-                   "mcp_servers": [dict(s) for s in spec.servers], "ask_user": spec.ask_user}
+                   "mcp_servers": [dict(s) for s in spec.servers], "ask_user": spec.ask_user,
+                   # what the call does when its context is full, and the sizes it is read by (Realtime Harness 0.4.8,
+                   # 0.4.9): only what the setup gives, so a setup that gives none is placed exactly as before
+                   **({"when_context_is_full": spec.when_context_is_full} if spec.when_context_is_full else {}),
+                   **dict(spec.context_sizes)}
         if spec.tool_timeout_seconds:
             harness["tool_timeout_seconds"] = spec.tool_timeout_seconds
         if TRANSCRIBE:
@@ -1135,6 +1246,9 @@ class HarnessRealtime:
         return live_answer(url, token)
 
     async def _session(self, ref: dict) -> dict | None:
+        """The harness's record of the call, or None for any other answer: 404, 410 session_expired (0.4.8 on: a session
+        it has dropped) and every other refusal read as a record that cannot be read, once (never asked again here): its
+        usage is then the clock's, never nothing."""
         rid = str((ref or {}).get("session") or "")
         if not rid:
             return None
@@ -1188,7 +1302,8 @@ class HarnessRealtime:
     async def events(self, ref: dict) -> typing.AsyncIterator[dict]:
         """The call's events as the harness streams them (GET /v1/sessions/{id}/events): every one from the
         call's first, then each as it happens, ending with `realtime.session.ended`. A harness that no longer
-        holds the call answers 404 (ProviderError 404); one that cannot be reached, ProviderError 502."""
+        holds the call answers 404, or 410 session_expired for one it has dropped (0.4.8 on): both ProviderError 404,
+        never asked again. One that cannot be reached, ProviderError 502."""
         rid = str((ref or {}).get("session") or "")
         key = (self._key() or "").strip()
         if not (rid and self.base and key):
@@ -1200,7 +1315,7 @@ class HarnessRealtime:
             async with httpx.AsyncClient(transport=transport, timeout=timeout) as c:
                 async with c.stream("GET", url, headers={"authorization": f"Bearer {key}",
                                                          "accept": "text/event-stream"}) as r:
-                    if r.status_code == 404:
+                    if r.status_code in GONE:
                         raise ProviderError(404, "The voice service no longer holds this call.")
                     if r.status_code != 200:
                         raise ProviderError(502, f"The voice service would not stream the call (HTTP {r.status_code}).")
@@ -1313,13 +1428,17 @@ class CallStream:
     typed: true for words they typed during the call}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
-    .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
-    realtime.session.live also says the call's `voice`.
+    .resumed, .provider_reconnected, realtime.speech_started, realtime.context.dropped (what a drop_oldest call
+    dropped, counts and tokens only), and last realtime.session.ended {reason}; realtime.session.live also says the
+    call's `voice`.
 
     `sequence_number` counts this stream's events from 0, and is the same for every reader of the call."""
 
     PASS = ("realtime.session.live", "realtime.session.paused", "realtime.session.resumed",
-            "realtime.session.provider_reconnected", "realtime.speech_started")
+            "realtime.session.provider_reconnected", "realtime.speech_started",
+            # Realtime Harness 0.4.9: what a call that may drop the oldest of its conversation (when_context_is_full
+            # drop_oldest) dropped, as counts and tokens: handed on as the harness says it, nothing taken out
+            "realtime.context.dropped")
 
     def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None, notice: str = "",
                  started: float = 0.0, voice: str = ""):
@@ -1958,7 +2077,8 @@ class Service:
                             harness_name=str(hv.get("name") or ""), servers=tuple(servers), model=model,
                             tool_timeout_seconds=(shell.get("tool_timeout_seconds") if shell.get("server") else None),
                             languages=languages,
-                            ask_user=str(hv.get("ask_user") or "true").strip().lower() != "false", brain=brain)
+                            ask_user=str(hv.get("ask_user") or "true").strip().lower() != "false", brain=brain,
+                            when_context_is_full=context_full_of(hv), context_sizes=tuple(context_sizes_of(hv).items()))
             # instructions the model can't take are refused in words (the provider would drop them whole), never cut
             instructions_fit(spec.instructions, spec.model)
             minted = await self.provider.mint(spec)
