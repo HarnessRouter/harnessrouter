@@ -44,6 +44,11 @@ import memory_plane as mp
 
 API = "https://api.mem0.ai"
 TIMEOUT_S = 45
+# The most each service answers to one request, as its API states it. A recall asks for what its page needs, up to these;
+# an answer that comes back at the most may leave records past it, and the recall says so (mem0:capped_at_<n>).
+SEARCH_MOST = 1000       # the Platform's search: top_k is 1 to 1000
+LIST_MOST = 200          # the Platform's listing: page_size is at most 200 a page, and its pages reach every record
+SERVER_ALL_MOST = 1000   # mem0's own open-source server, GET /memories: top_k at most 1000, with no page past it
 # Tests set an httpx transport here so every call is exercised without an account.
 transport: httpx.BaseTransport | None = None
 # Every other call opens its connections through the gateway's checked network (app.py sets this), so an address
@@ -456,29 +461,53 @@ class Mem0(mp.Provider):
         flt, later = self._filters(mid, req, degraded)
         limit = int(req.get("limit") or 8)
         if not query and not text:           # fields alone: mem0 has no ranking to do, so this is a listing
-            r = await self._call("POST", "/v3/memories/", params={"page": 1, "page_size": limit}, body={"filters": flt})
-            rows = [(i, self._out(i)) for i in ((r.json() or {}).get("results") or [] if r.status_code == 200 else [])]
+            # read a page of the listing at a time (LIST_MOST at most each) until the recall has `limit` or mem0 has no more
+            rows, page, size = [], 1, min(limit, LIST_MOST)
+            while len(rows) < limit:
+                r = await self._call("POST", "/v3/memories/", params={"page": page, "page_size": size}, body={"filters": flt})
+                doc = (r.json() or {}) if r.status_code == 200 else {}
+                rows += [(i, x) for i, x in ((i, self._out(i)) for i in doc.get("results") or [])
+                         if all(mp.matches(x, f) for f in later)]
+                if not doc.get("next") or not doc.get("results"):
+                    break
+                page += 1
             return {"results": [{"record": x, "memory_id": str(i.get("user_id") or ""), "score": 1.0, "why": ["filters"]}
-                                for i, x in rows if all(mp.matches(x, f) for f in later)],
+                                for i, x in rows[:limit]],
                     "degraded": degraded, "abstain": False}
         if query and text:
             degraded.append("text:searched_with_the_query")       # one fused search, not two signals
-        r = await self._call("POST", "/v3/memories/search/", body={
-            "query": f"{query} {text}".strip(), "filters": flt, "top_k": min(limit * (3 if later or (text and not query) else 1), 100)})
-        results = []
-        for item in (r.json() or {}).get("results") or [] if r.status_code == 200 else []:
-            parts = item.get("score_breakdown") or {}
-            if text and not query and not float(parts.get("bm25") or 0) > 0:
-                continue                    # words were asked for: a hit by meaning alone is not one
-            rec = self._out(item)
-            if not all(mp.matches(rec, f) for f in later):
-                continue
-            why = [w for w, on in (("query", query and float(parts.get("semantic") or 0) > 0),
-                                   ("text", float(parts.get("bm25") or 0) > 0),
-                                   ("filters", bool(req.get("filters")))) if on]
-            if str(item.get("user_id") or "") not in mid:
-                continue                    # not one of the memories asked: never returned, whatever mem0 said
-            results.append({"record": rec, "memory_id": str(item["user_id"]), "score": item.get("score"), "why": why})
+
+        def kept(items: list) -> list:
+            out = []
+            for item in items:
+                parts = item.get("score_breakdown") or {}
+                if text and not query and not float(parts.get("bm25") or 0) > 0:
+                    continue                    # words were asked for: a hit by meaning alone is not one
+                rec = self._out(item)
+                if not all(mp.matches(rec, f) for f in later):
+                    continue
+                why = [w for w, on in (("query", query and float(parts.get("semantic") or 0) > 0),
+                                       ("text", float(parts.get("bm25") or 0) > 0),
+                                       ("filters", bool(req.get("filters")))) if on]
+                if str(item.get("user_id") or "") not in mid:
+                    continue                    # not one of the memories asked: never returned, whatever mem0 said
+                out.append({"record": rec, "memory_id": str(item["user_id"]), "score": item.get("score"), "why": why})
+            return out
+        # Asked for what the page needs, more where some hits are let go after the search; when mem0 answered all it was
+        # asked for and too few were kept, asked again for twice as many, up to SEARCH_MOST. An answer at SEARCH_MOST that
+        # still keeps too few is said (mem0:capped_at_<n>): records past it were not reached.
+        top_k = min(limit * (3 if later or (text and not query) else 1), SEARCH_MOST)
+        while True:
+            r = await self._call("POST", "/v3/memories/search/", body={
+                "query": f"{query} {text}".strip(), "filters": flt, "top_k": top_k})
+            items = (r.json() or {}).get("results") or [] if r.status_code == 200 else []
+            results = kept(items)
+            if len(results) >= limit or len(items) < top_k:
+                break
+            if top_k >= SEARCH_MOST:
+                degraded.append(f"mem0:capped_at_{SEARCH_MOST}")
+                break
+            top_k = min(top_k * 2, SEARCH_MOST)
         return {"results": results[:limit], "degraded": degraded, "abstain": False}
 
 
@@ -559,7 +588,10 @@ class Mem0Server(Mem0):
         return item if isinstance(item, dict) and str(item.get("user_id") or "") == mid else None
 
     async def _all(self, mid: str, expired: bool = False) -> list[dict]:
-        r = await self._call("GET", "/memories", params={"user_id": mid, "top_k": 1000, "show_expired": "true" if expired else "false"})
+        """Every fact the server answers for this memory: at most SERVER_ALL_MOST, its own most, with no page past it
+        (a reader of this says so when it comes back at the most)."""
+        r = await self._call("GET", "/memories", params={"user_id": mid, "top_k": SERVER_ALL_MOST,
+                                                         "show_expired": "true" if expired else "false"})
         return ((r.json() or {}).get("results") or []) if r.status_code == 200 else []
 
     async def _entities(self, mid: str) -> list[dict]:
@@ -794,6 +826,8 @@ class Mem0Server(Mem0):
         degraded: list[str] = []
         flat, later = self._flat(mid, req, degraded)
         ents, items = await asyncio.gather(self._entities(mid), self._all(mid, expired=req.get("include") == "all"))
+        if len(items) >= SERVER_ALL_MOST:
+            degraded.append(f"mem0:capped_at_{SERVER_ALL_MOST}")      # the server lists no more than this: said, never cut silently
         rows = self._about(mid, [self._out(i) for i in items], ents)
         rows += [self._entity_out(e) for e in ents]
         checks = [{"field": "type", "op": "eq", "value": flat[_RESERVED + "type"]}] if _RESERVED + "type" in flat else []
@@ -801,7 +835,8 @@ class Mem0Server(Mem0):
         rows = [x for x in rows if all(mp.matches(x, f) for f in [*checks, *later])]
         rows.sort(key=lambda x: str(x["time"]["written_at"] or ""), reverse=True)
         size = int(req.get("limit") or 50)
-        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None}
+        return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None,
+                **({"degraded": degraded} if degraded else {})}
 
     async def recall(self, mid, req):
         degraded: list[str] = []
@@ -812,22 +847,31 @@ class Mem0Server(Mem0):
         limit = int(req.get("limit") or 8)
         if not query and not text:
             listed = await self.list(mid, {**req, "limit": limit, "cursor": None})
+            degraded += [d for d in listed.get("degraded") or [] if d not in degraded]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in listed["records"]],
                     "degraded": degraded, "abstain": False}
         if text:
             degraded.append("text:searched_with_the_query")
         filters = {k: v for k, v in flat.items() if k != "user_id"}
-        ents, r = await asyncio.gather(self._entities(mid), self._call("POST", "/search", body={
-            "query": f"{query} {text}".strip(), "user_id": mid, "top_k": limit * (3 if later else 1), **({"filters": {"user_id": mid, **filters}} if filters else {})}))
-        results = []
-        for item in (r.json() or {}).get("results") or [] if r.status_code == 200 else []:
-            if str(item.get("user_id") or "") != mid:
-                continue
-            rec = self._about(mid, [self._out(item)], ents)[0]
-            if rec["status"] != "active" or not all(mp.matches(rec, f) for f in later):
-                continue
-            results.append({"record": rec, "memory_id": mid, "score": item.get("score"),
-                            "why": [w for w, on in (("query", True), ("filters", bool(req.get("filters")))) if on]})
+        # asked for what the page needs, more where some hits are let go after the search, and asked again for twice as
+        # many when the server answered all it was asked for and too few were kept (its search states no most)
+        top_k = limit * (3 if later else 1)
+        while True:
+            ents, r = await asyncio.gather(self._entities(mid), self._call("POST", "/search", body={
+                "query": f"{query} {text}".strip(), "user_id": mid, "top_k": top_k, **({"filters": {"user_id": mid, **filters}} if filters else {})}))
+            items = (r.json() or {}).get("results") or [] if r.status_code == 200 else []
+            results = []
+            for item in items:
+                if str(item.get("user_id") or "") != mid:
+                    continue
+                rec = self._about(mid, [self._out(item)], ents)[0]
+                if rec["status"] != "active" or not all(mp.matches(rec, f) for f in later):
+                    continue
+                results.append({"record": rec, "memory_id": mid, "score": item.get("score"),
+                                "why": [w for w, on in (("query", True), ("filters", bool(req.get("filters")))) if on]})
+            if len(results) >= limit or len(items) < top_k:
+                break
+            top_k *= 2
         return {"results": results[:limit], "degraded": degraded, "abstain": False}
 
     async def recall_many(self, mids, req):

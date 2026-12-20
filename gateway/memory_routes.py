@@ -709,7 +709,8 @@ async def list_records(mid: str, request: Request, type: str = "", as_of: str = 
     res = await (await mp.provider_of(m)).list(mid, {"types": [type] if type else None, "as_of": as_of or None,
                                              "include": include, "limit": max(1, min(limit, 200)), "cursor": cursor})
     return {"object": "list", "data": await _records_out(org, mid, [r for r in res.get("records") or [] if not mp.is_probe(r)], pr),
-            "next": res.get("next"), **await mp.neighbours(org, m, pr)}
+            "next": res.get("next"), **await mp.neighbours(org, m, pr),
+            **({"degraded": res["degraded"]} if res.get("degraded") else {})}
 
 
 @router.get("/v1/memories/{mid}/records/{rid}")
