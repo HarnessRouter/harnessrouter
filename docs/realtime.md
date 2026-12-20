@@ -660,11 +660,12 @@ is waiting on the line).
 `model_unavailable`, both before anything is made. The answer adds `brain_model`. GPT-Live takes no
 typed message: a typed turn on it answers **422** `model_unavailable`.
 
-**A long `input`.** The brain has all of a call's `input` and all of what was said. The voice starts
-with less: a GPT-Live session takes at most 8,192 tokens and 128 items of earlier conversation. So
-each voice, the first and every replacement, starts with the newest whole messages that fit. A
-message too long for any start keeps its beginning, a line with "…", and its last line. What the
-voice was not given it hands to the brain.
+**A long `input`.** The brain has all of a call's `input` and all of what was said, every time. The
+voice starts with less: a GPT-Live session takes at most 128 messages and 8,192 tokens of earlier
+conversation. So each voice, the first and every replacement, starts with the latest of the
+conversation filled to both: the newest messages, each whole, and then the latest part of the one
+before them when only part of it fits. Nothing is shortened in the middle. What the voice was not
+given stays with the brain, and the voice hands it any request that needs it.
 
 **What it is billed.** Its two halves apart:
 
