@@ -2328,17 +2328,18 @@ async def _sandbox_json(path: str, sid: str, method: str = "POST", body: dict | 
                 return r.json()
             last = f"HTTP {r.status_code}, {len(raw)}B body"
             if 400 <= r.status_code < 500 and r.status_code != 429:   # the server's verdict: waiting cannot change it
-                text = raw[:2000].decode("utf-8", "replace")
+                # whole, and without a credential: the runner's words can quote what it was sent (_error_words)
+                text = _error_words(raw.decode("utf-8", "replace"))
                 try:
-                    detail = str((json.loads(text) or {}).get("detail") or text)
-                except ValueError:
+                    detail = str((json.loads(raw.decode("utf-8", "replace")) or {}).get("detail") or text)
+                except (ValueError, AttributeError):
                     detail = text
                 raise _SandboxRefused(f"sandbox {path} failed after {i + 1} of {attempts} tries "
-                                      f"(HTTP {r.status_code}: {text[:300]})", r.status_code, detail[:600])
+                                      f"(HTTP {r.status_code}: {text})", r.status_code, _error_words(detail))
         except _SandboxRefused:
             raise                             # a verdict, not a transient: never retried
         except Exception as e:  # noqa: BLE001
-            last = f"{type(e).__name__}: {str(e)[:120]}"
+            last = f"{type(e).__name__}: {_error_words(e)}"
         if i < attempts - 1:
             await asyncio.sleep(min(base * (1.5 ** i), 15.0))
     raise RuntimeError(f"sandbox {path} failed after {i + 1} of {attempts} tries ({last})")
@@ -3053,15 +3054,17 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
                 # its class.
                 rec["hydrated"] = False
                 rec["hydrate"] = None
-                rec["hydrate_error"] = f"{type(e).__name__}: {str(e)[:160]}".rstrip(": ")
+                rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+                why_log = _error_shape(e)
             else:
                 rec["hydrated"] = r.status_code < 400
                 rec["hydrate"] = r.json() if r.headers.get("content-type", "").startswith("application/json") else None
                 if rec["hydrated"]:
                     break
-                rec["hydrate_error"] = f"HTTP {r.status_code} {(r.text or '')[:200]}"
+                rec["hydrate_error"] = f"HTTP {r.status_code} {_error_words(r.text or '')}"
+                why_log = _error_shape(text=r.text or "", status=r.status_code)
                 refused = r.status_code == 429
-            print(f"[hydrate] restore failed sid={sid} attempt={attempt + 1} {rec['hydrate_error']}", flush=True)
+            print(f"[hydrate] restore failed sid={sid} attempt={attempt + 1} {why_log}", flush=True)
             if not (want_sha or refused):
                 break
             if pause is not None:
@@ -3079,8 +3082,8 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             # checkpoint over the good blob from a workspace that isn't that checkpoint.
             rec["hydrate_failed_with_checkpoint"] = True
     except Exception as e:  # noqa: BLE001
-        rec["hydrate_error"] = f"{type(e).__name__}: {str(e)[:160]}".rstrip(": ")
-        print(f"[hydrate] restore raised sid={sid} {rec['hydrate_error']}", flush=True)
+        rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+        print(f"[hydrate] restore raised sid={sid} {_error_shape(e)}", flush=True)
         if str(v.get("ws_sha") or ""):
             rec["hydrate_failed_with_checkpoint"] = True
 
@@ -3198,7 +3201,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             else:
                 rec["checkpoint_error"] = "durable workspace upload failed; ws_sha not advanced"
     except Exception as e:  # noqa: BLE001
-        rec["checkpoint_error"] = str(e)[:200]
+        rec["checkpoint_error"] = _error_words(e)
     return point
 
 
@@ -3278,7 +3281,7 @@ async def _step_checkpoint_run(sid: str, rec: dict, st: dict) -> None:
     except asyncio.CancelledError:
         pass
     except Exception as e:  # noqa: BLE001 — a mid-turn checkpoint never fails the turn
-        print(f"[checkpoint] mid-turn sid={sid} {type(e).__name__}: {str(e)[:160]}", flush=True)
+        print(f"[checkpoint] mid-turn sid={sid} {_error_shape(e)}", flush=True)
 
 
 async def _step_checkpoint(sid: str, rec: dict, st: dict) -> None:
@@ -5532,6 +5535,98 @@ def _without_key(text: str, key: str) -> str:
     return text
 
 
+# This instance's own credentials, as its environment names them (a vendor's key, a token, a password, a connection
+# string): read once, the first time an error is cleaned (_error_words).
+_PLATFORM_SECRET_NAME = re.compile(r"(?i)(?:_API_KEY|_KEY|_TOKEN|_SECRET|_SECRET_KEY|PASSWORD|_PASS|_PWD|_DSN|"
+                                   r"_CREDENTIALS?|_CONNECTION_STRING)$|_SECRET_|^HARNESS_INTERNAL_KEY$")
+_PLATFORM_SECRETS: list[str] = []
+
+
+def _platform_secrets() -> list[str]:
+    if not _PLATFORM_SECRETS:
+        _PLATFORM_SECRETS.extend(sorted({v for k, v in os.environ.items()
+                                         if _PLATFORM_SECRET_NAME.search(k) and len(v.strip()) >= 12},
+                                        key=len, reverse=True) or [""])
+    return [v for v in _PLATFORM_SECRETS if v]
+
+
+def _error_words(text, *secrets) -> str:
+    """An error's words as a person, an agent or a stored record reads them: whole, with no length of ours, and with
+    every credential taken out first. Taken out: each of `secrets` (the connection's own key or token, the turn's
+    secret values), with any run of _SCRUB_MIN or more of its characters (_without_key); this instance's own
+    credentials (_platform_secrets, and _memory_redact's internal and secret keys); every key this process sends or
+    sealed, and every credential's shape (a bearer, a URL's userinfo and its key, token, password or signature
+    parameters: media_plane.scrub). An error that echoes the request it answered (its headers, an address with a query
+    string, a body) reaches nobody with a credential in it."""
+    out = str(text or "")
+    for s in secrets:
+        out = _without_key(out, str(s or ""))
+    for own in _platform_secrets():
+        if own in out:
+            out = out.replace(own, "[redacted]")
+    return _memory_redact(out)
+
+
+def _scrub_leaves(obj, *secrets):
+    """`obj` (a record's detail) with every string in it through _error_words, its shape kept."""
+    if isinstance(obj, str):
+        return _error_words(obj, *secrets)
+    if isinstance(obj, list):
+        return [_scrub_leaves(x, *secrets) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _scrub_leaves(v, *secrets) for k, v in obj.items()}
+    return obj
+
+
+# A field of a turn's request whose value is a credential, by its name: a key, a token, a secret, a password, an
+# authorization header (X-Api-Key, Authorization), a connection string. idempotency_key is the turn's own id.
+_CREDENTIAL_FIELD = re.compile(r"(?i)(?:^|[_-])(?:api[_-]?key|key|token|secret|password|passwd|pass|pwd|auth|"
+                               r"authorization|bearer|credentials?|dsn)$|_(?:token|key|secret)s?(?:_|$)")
+
+
+def _turn_body_secrets(body: dict) -> list[str]:
+    """The secret values a turn's request to the runner carries, for _error_words: its secret variables (env_secret),
+    and every value under a credential's name anywhere in it (the connection's key, an MCP server's token and its
+    authorization headers, the turn's own credentials)."""
+    out: list = []
+    env = body.get("env") if isinstance(body.get("env"), dict) else {}
+    out += [env.get(str(n)) for n in body.get("env_secret") or []]
+
+    def walk(x, name: str = "") -> None:
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, str(k))
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                walk(v, name)
+        elif isinstance(x, str) and name != "idempotency_key" and _CREDENTIAL_FIELD.search(name):
+            out.append(x)
+    walk(body)
+    return [v for v in dict.fromkeys(out) if isinstance(v, str) and len(v) >= _SCRUB_MIN]
+
+
+def _url_secrets(url: str) -> list[str]:
+    """What an address carries that may be a credential, for _error_words: its userinfo, and every query value."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return []
+    out = [u.password or "", u.username or ""] + [v for _k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=False)]
+    return [v for v in out if len(v) >= _SCRUB_MIN]
+
+
+def _error_shape(err=None, *, text=None, status=None) -> str:
+    """What a log line says of an error: its type and the length of its words, with an HTTP status or code when there
+    is one; never the words themselves (they can echo a request, a key or a person's data)."""
+    words = str(err) if text is None and err is not None else str(text or "")
+    kind = type(err).__name__ if isinstance(err, BaseException) else "text"
+    if status in (None, ""):
+        status = getattr(err, "status_code", None) or getattr(err, "status", None)
+    code = getattr(err, "code", None)
+    return (f"type={kind} len={len(words)}" + (f" status={status}" if isinstance(status, int) else "")
+            + (f" code={code}" if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", code) else ""))
+
+
 # The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
 # provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
 # hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
@@ -5785,8 +5880,9 @@ async def _entra_token(conn: dict) -> str:
             # Entra's own code and first sentence (AADSTS7000215: Invalid client secret provided...)
             # are what the person fixing the connection needs; neither carries the secret. Its
             # trace and correlation ids follow on new lines or, for some codes, on the same one.
-            why = re.split(r"\s*(?:\r?\n|Trace ID:)", str((doc or {}).get("error_description") or (doc or {}).get("error")
-                                                         or f"HTTP {r.status_code}"), maxsplit=1)[0][:300]
+            why = _error_words(re.split(r"\s*(?:\r?\n|Trace ID:)", str((doc or {}).get("error_description")
+                                                                      or (doc or {}).get("error") or f"HTTP {r.status_code}"),
+                                        maxsplit=1)[0], secret)
             if r.status_code in (400, 401, 403):
                 # A directory, application or secret Entra does not accept is this connection's own
                 # credentials being wrong: the same thing as a provider refusing an API key, and
@@ -6009,8 +6105,8 @@ def _same_model(asked: str, served: str) -> bool:
 def _provider_error_said(body: bytes) -> str:
     """The provider's own words for a refusal, from its error body: `error.message` with its code or type in front when
     it names one (OpenAI, Anthropic, TokenRouter, OpenRouter, Google's `error.status`), a top-level `message`, `detail`
-    or `error` string, else the body's text. One line, at most 400 characters; the key is taken out by the caller."""
-    raw = (body or b"")[:20000].decode("utf-8", "replace")
+    or `error` string, else the body's text. One line, whole; the credentials are taken out by the caller (_error_words)."""
+    raw = (body or b"").decode("utf-8", "replace")
     text = ""
     try:
         doc = json.loads(raw)
@@ -6032,7 +6128,7 @@ def _provider_error_said(body: bytes) -> str:
         if not text:
             text = str(doc.get("message") or doc.get("Message") or (det if isinstance(det, str) else "")  # AWS: Message
                        or doc.get("error_description") or "")
-    return " ".join((text or raw).split())[:400]
+    return " ".join((text or raw).split())
 
 
 # A key refused with a 400. Google's Gemini API answers a key it does not know with 400 INVALID_ARGUMENT ("API key not
@@ -6069,8 +6165,8 @@ async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: st
                               body: bytes) -> dict | None:
     """Record, for the task `sid`, a provider's refusal of a model call that no retry can change (_relay_refusal_kind);
     None when the answer is not one. Kept in this process and in the control store, so the turn's own loop sees it on
-    whichever replica it runs (_turn_relay_refusal). The provider's words go without the connection's key
-    (_without_key). Never raises: the answer goes back to the agent as it came either way."""
+    whichever replica it runs (_turn_relay_refusal). The provider's words go whole, without the connection's key or any
+    other credential (_error_words). Never raises: the answer goes back to the agent as it came either way."""
     try:
         said = _provider_error_said(body)
         kind = _relay_refusal_kind(int(status), said)
@@ -6078,7 +6174,7 @@ async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: st
             return None
         rec = {"at": time.time(), "kind": kind, "status": int(status), "provider": str(provider or ""),
                "conn": str(conn_name or ""), "model": str(native or ""),
-               "said": _without_key(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))[:400]}
+               "said": _error_words(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))}
         if len(_relay_refusals) >= _RELAY_REFUSALS_KEEP:
             _relay_refusals.clear()
         _relay_refusals[sid] = rec
@@ -6250,7 +6346,7 @@ async def llm_broker(path: str, request: Request):
         if up.status_code == 400:
             # The refusal reaches the harness, which shows it as "400 (no body)"; the cause is here.
             print(f"[broker] google refused sid={sid} path={suffix!r}: "
-                  f"{refused[:300].decode('utf-8', 'replace')!r}", flush=True)
+                  f"{_error_shape(text=refused.decode('utf-8', 'replace'), status=400)}", flush=True)
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
             # to process error response") instead of reading the refusal, 2026-09-06.
@@ -8171,7 +8267,7 @@ async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tupl
         r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
         return "", 0, ""
-    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()),
+    said = _error_words(_provider_error_said(str(r.text or "").encode()),
                         str(cfg.get("api_key") or cfg.get("aws_bearer_token") or ""))
     return _key_test_verdict(r.status_code, said), r.status_code, said
 
@@ -8203,7 +8299,7 @@ async def _key_test_read(provider: str, cfg: dict) -> tuple[str, int, str]:
         r = await asyncio.wait_for(_key_test_client().get(url, headers={"authorization": f"Bearer {key}"}), _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001 - no answer in time leaves the key untested, never refused
         return "", 0, ""
-    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), key)
+    said = _error_words(_provider_error_said(str(r.text or "").encode()), key)
     if 200 <= r.status_code < 300:
         return "ok", r.status_code, ""
     if r.status_code in (401, 403) and not _OWN_KEY_SCOPED_RE.search(said):
@@ -8226,7 +8322,7 @@ async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
                                    _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001
         return "", 0, ""
-    text = str(r.text or "")[:20000]
+    text = str(r.text or "")
     try:
         doc = json.loads(text)
     except Exception:  # noqa: BLE001
@@ -8237,7 +8333,7 @@ async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
             return "quota", 200, f"{used:,} of {limit:,} {check.get('unit') or 'units'} used this period"
         return "ok", 200, ""
     det = doc.get("detail") if isinstance(doc, dict) else None
-    said = _without_key(" ".join(str(det.get("message") or det.get("status") or "").split())[:400] if isinstance(det, dict)
+    said = _error_words(" ".join(str(det.get("message") or det.get("status") or "").split()) if isinstance(det, dict)
                         else _provider_error_said(text.encode()), key)
     if r.status_code == 401 and not (check.get("not_a_refusal") and str(check["not_a_refusal"]) in text):
         return "refused", 401, said
@@ -13431,12 +13527,14 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # with a model its catalog does not list, 2026-10-12): that is the reason the person
             # needs, so it carries a status like a connection that ran. Without one, the turn read
             # "No connection on this account serves claude-sonnet-5.5-direct".
-            rec["tried"].append({"connection": name, "tenant": src, "status": e.status, "error": e.detail})
+            # whole, and without the turn's credentials: a refusal can quote the request it refused
+            rec["tried"].append({"connection": name, "tenant": src, "status": e.status,
+                                 "error": _error_words(e.detail, *_turn_body_secrets(body))})
             continue
         except Exception as e:  # noqa: BLE001
             # The connection was usable and the runner never took the turn. With no status this read as a
             # connection skipped: "No connection on this account serves <model>", after five minutes of tries.
-            print(f"[turn] {sid}: the turn never started on {name}: {str(e)[:200]}", flush=True)
+            print(f"[turn] {sid}: the turn never started on {name}: {_error_shape(e)}", flush=True)
             rec["tried"].append({"connection": name, "tenant": src, "status": 503,
                                  "error": "it couldn't start here. Try again, and start a new task if it keeps failing."})
             continue
@@ -13538,7 +13636,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 poll_fails += 1
                 held = False          # nothing held the request this time: pace the next one ourselves
                 if poll_fails >= 5:
-                    rec["tried"].append({"connection": name, "error": f"poll: {str(e)[:150]}"})
+                    rec["tried"].append({"connection": name,
+                                         "error": f"poll: {_error_words(e, *_turn_body_secrets(body))}"})
                     break
                 continue
             held = bool(s.get("held"))
@@ -13644,7 +13743,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # so the rule is the refusal itself, not which store the key came from. Other failures
             # (a transient error, a timeout) still move on to the next connection.
             # The provider's words go without the key: some echo it in a refusal ("Incorrect API key provided: sk-…").
-            _last_err = _without_key(_last_err, str(conn.get("api_key") or ""))
+            _last_err = _error_words(_last_err, str(conn.get("api_key") or ""))
             _kind = str(_ref.get("kind") or "")     # the door's reading of the provider's answer, when it saw one
             rec["error_message"] = _refusal_message(conn, _last_err, _kind)
             rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
@@ -16396,10 +16495,10 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
     filled with when each returned capture was written.
 
-    The captures are the window they always were (a first page of 200 metas). The tombstones are
-    kept under their own prefix and read IN FULL: inside that window a tombstone could fall out of
-    it at random, and the file it hid would come back. There are few of them (one per removed path,
-    and a removed directory drops those under it), so reading all of them is cheap."""
+    Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
+    listing left any file past it out of the restore and the by-path read without a word. The
+    tombstones are kept under their own prefix and read IN FULL the same way: a tombstone left out
+    would let the file it hid come back."""
     out: dict[str, tuple[str, bool]] = {}
     newest: dict[str, float] = {}
     gate = asyncio.Semaphore(16)
@@ -16407,8 +16506,8 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
     async def _get(fid: str) -> bytes | None:
         async with gate:
             return await _blob_get(fid, kb=RESP_BLOB_KB)
-    listing = await _blob_list(f"containers/{sid}/", limit=200, kb=RESP_BLOB_KB)
-    metas = [i for i in (listing.get("items") or []) if str(i.get("file_id", "")).endswith(".meta")][:200]
+    metas = [i for i in await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
+             if str(i.get("file_id", "")).endswith(".meta")]
     tomb_ids = [i["file_id"] for i in await _blob_list_all(_tomb_prefix(sid), kb=RESP_BLOB_KB)]
     bodies = await asyncio.gather(*(_get(it["file_id"]) for it in metas), *(_get(t) for t in tomb_ids))
     tombs: dict[str, float] = {}
@@ -16694,7 +16793,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
     """
     await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     _reap_spool_dir()   # sweep ZIP temps/orphaned tars whose BackgroundTask cleanup was skipped
-    want_ids = [f.strip() for f in files.split(",") if f.strip()][:200] if files else None
+    want_ids = [f.strip() for f in files.split(",") if f.strip()] if files else None      # every id asked for
     # The ZIP is SPOOLED TO DISK, never built in RAM (HR-INF-015): whole-workspace mode streams
     # each tar member from the disk-cached tarball straight into the zip entry (O(copy-buffer)
     # memory); the id-scoped modes write their capped per-file payloads. FileResponse streams it
@@ -16733,7 +16832,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                 if missing:
                     raise uhp_error(404, "file_not_found",
                                     f"{len(missing)} of {len(want_ids)} files are no longer available: "
-                                    + ", ".join(missing[:5]) + (", …" if len(missing) > 5 else ""))
+                                    + ", ".join(missing))
             elif changed:
                 blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
                 try:
@@ -16745,7 +16844,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                 # handed over as if it held the whole turn's output.
                 gone: list[str] = []
                 asked = 0
-                for it in items[:200]:
+                for it in items:            # every file the turn changed
                     fid, path = it.get("file_id"), it.get("path")
                     # A name from before the rule is left out, not refused: no route serves it, so it isn't
                     # part of the turn's output, and refusing would take the whole zip with it.
@@ -16759,7 +16858,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                     _add_bytes(path, got[0])
                 if gone:
                     raise uhp_error(404, "file_not_found", f"{len(gone)} of {asked} files are no longer available: "
-                                    + ", ".join(gone[:5]) + (", …" if len(gone) > 5 else ""))
+                                    + ", ".join(gone))
             else:
                 tf = await _workspace_tar(sid)
                 if tf is None:
@@ -17628,12 +17727,15 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
     init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                        "clientInfo": {"name": "harnessrouter", "version": "1"}}}
+    # Every error is said whole, without the server's token or what its address carries (_error_words): an error
+    # can quote the request it failed on.
+    secrets = (token, *_url_secrets(url))
     try:
         status, rh, text = await _mcp_probe_post(c, url, headers, init)
     except _McpProbeRefused as e:
         return {"ok": False, "error": f"initialize: {e}"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"unreachable: {str(e)[:140]}"}
+        return {"ok": False, "error": f"unreachable: {_error_words(e, *secrets)}"}
     if status >= 400:
         return {"ok": False, "error": f"initialize returned HTTP {status}"}
     init_res = _parse_jsonrpc(text)
@@ -17648,10 +17750,10 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
     except _McpProbeRefused as e:
         return {"ok": False, "error": f"tools/list: {e}", "server": server}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"tools/list failed: {str(e)[:140]}"}
+        return {"ok": False, "error": f"tools/list failed: {_error_words(e, *secrets)}"}
     tl = _parse_jsonrpc(text2)
     if tl.get("error"):
-        return {"ok": False, "error": str(tl["error"])[:160], "server": server}
+        return {"ok": False, "error": _error_words(tl["error"], *secrets), "server": server}
     tools = [{"name": t.get("name", ""), "description": t.get("description") or ""}
              for t in ((tl.get("result") or {}).get("tools") or [])]
     return {"ok": True, "server": server, "tools": tools}
@@ -22170,7 +22272,7 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
     if not kind:
         raise uhp_error(415, "not_media",
                         "That file is not a picture, a clip or a sound this can read.")
-    label = (request.headers.get("x-media-label") or "")[:200]
+    label = request.headers.get("x-media-label") or ""          # the person's own words for it, whole
     try:
         rec = await _media_store(sid, kind, data, {
             "model": "", "capability": "import", "job_id": "", "prompt": label})
@@ -22593,6 +22695,11 @@ def _plug_vid(org: str, workspace: str, plug_type: str, rec: dict | None = None)
     return str((rec or {}).get("id") or "") or f"plug.{_plug_safe(org)}.{_plug_safe(workspace)}.{_plug_safe(plug_type)}"
 
 
+# How many domain names a browser plug's allow or deny list holds: the list is kept on the plug's record, whole, and a
+# longer one is refused naming both numbers (a parent domain covers its subdomains).
+_PLUG_DOMAINS_MAX = 100
+
+
 def _plug_domains_ok(names, param: str) -> list[str]:
     if names is None:
         return []
@@ -22606,7 +22713,11 @@ def _plug_domains_ok(names, param: str) -> list[str]:
         if not re.fullmatch(r"[a-z0-9.-]{1,253}", n) or ".." in n:
             raise uhp_error(400, "invalid_input", f"{n!r} is not a domain name.", param)
         out.append(n)
-    return list(dict.fromkeys(out))[:100]
+    out = list(dict.fromkeys(out))
+    if len(out) > _PLUG_DOMAINS_MAX:      # said, with both numbers: a list is never cut to fit
+        raise uhp_error(400, "invalid_input", f"{param} holds at most {_PLUG_DOMAINS_MAX} domain names; this one has "
+                        f"{len(out)}. Name a parent domain to cover its subdomains.", param)
+    return out
 
 
 def _plug_record_out(row: dict) -> dict:
@@ -22843,7 +22954,9 @@ async def _memory_round_trip(engine: str, key: str, base: str, org: str) -> str:
                     "then connect it again.")
         return ""
     except Exception as e:  # noqa: BLE001 - whatever stopped the round trip is the reason
-        said = " ".join(str(getattr(e, "message", "") or e or type(e).__name__).split())[:200]
+        # whole, without the engine's key or what its address carries (_error_words)
+        said = _error_words(" ".join(str(getattr(e, "message", "") or e or type(e).__name__).split()), key,
+                            *_url_secrets(base))
         if _MODEL_TROUBLE.search(said):
             return (f"{label} answers, but it can't read with a model: it has no working model key. Run "
                     f"{memory_choice.START_COMMAND} again, or give {label} a model key, then connect it.")
@@ -23400,20 +23513,23 @@ async def _plug_trace_handle(sid: str) -> dict | None:
 
 async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: str, tool: str, risk: str,
                             started: float, outcome: str, error: str = "", *, unit: str = "call",
-                            usd: float = 0.0, detail: dict | None = None) -> None:
+                            usd: float = 0.0, detail: dict | None = None, secrets: tuple = ()) -> None:
     """Every call, written down: an audit row, an event in the session's trace, and the meter.
     Best effort in every part, because a failed record must not turn a served call into an error.
 
     `unit` and `usd` are the row's money: a call is a `call` (or a `screenshot`) at nothing; a
     browser session's own row carries `browser.usd` and the vendor's dollars, and that row is the
     one the meter posts under that unit. `detail` is the row's figures (a session's minutes,
-    reason and source), kept as JSON text."""
+    reason and source), kept as JSON text. The error and the detail are kept whole, without the plug's credentials
+    (`secrets`) or any other (_error_words): a vendor's error can quote the request it refused."""
+    error = _error_words(error, *secrets) if error else ""
+    detail = _scrub_leaves(detail, *secrets) if detail else detail
     now = time.time()
     ms = int((now - started) * 1000)
     props = {"harness": hid, "session": sid, "org": org, "workspace": workspace, "plug": plug, "tool": tool,
              "risk": risk, "started": str(int(started * 1000)), "finished": str(int(now * 1000)), "ms": str(ms),
-             "outcome": outcome, "error": (error or "")[:300], "unit": unit, "usd": repr(round(float(usd), 6)),
-             "detail": json.dumps(detail or {}, separators=(",", ":"))[:600], "created_at": str(int(now * 1000))}
+             "outcome": outcome, "error": error, "unit": unit, "usd": repr(round(float(usd), 6)),
+             "detail": json.dumps(detail or {}, separators=(",", ":")), "created_at": str(int(now * 1000))}
     with contextlib.suppress(Exception):
         await _vg_upsert(_PLUG_CALL_LABEL, _rid("pcall"), props)
     tr = _session_trace.get(sid)
@@ -23423,7 +23539,7 @@ async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: 
         with contextlib.suppress(Exception):
             await _trace_flush(tr, {"events": [{"type": "plug", "plug": plug, "tool": tool, "risk": risk,
                                                  "outcome": outcome, "ms": ms, "unit": unit, "usd": round(float(usd), 6),
-                                                 **({"error": error[:300]} if error else {}),
+                                                 **({"error": error} if error else {}),
                                                  **({"detail": detail} if detail else {}), "_ts": now}]})
     if unit == browser_plane.UNIT:
         if usd > 0:
@@ -23543,14 +23659,16 @@ async def plugs_mcp(request: Request):
         # gateway names these ids: a record's own settings never stand in for them.
         ids = {f for f, _ in plugs_plane.TELEM_IDS}
         config = {**{k: v for k, v in config.items() if k not in ids}, **await _telem_ids(sid)}
+    keys = tuple(str(v) for v in fields.values() if v)       # every field is the plug's credential
     try:
         text = await plugs_plane.call(plug, tool, args if isinstance(args, dict) else {}, fields, config)
     except plugs_plane.PlugToolError as e:
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e), detail=resource)
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e),
+                                detail=resource, secrets=keys)
+        return _jsonrpc_result(rid, _tool_text(_error_words(e, *keys), True))
     except Exception as e:  # noqa: BLE001
         await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                f"{type(e).__name__}: {e}", detail=resource)
+                                f"{type(e).__name__}: {e}", detail=resource, secrets=keys)
         return _jsonrpc_result(rid, _tool_text(f"The call failed ({type(e).__name__}). Try again.", True))
     await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "ok", detail=resource)
     return _jsonrpc_result(rid, _tool_text(text))
@@ -23734,7 +23852,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
                 f"The call took longer than {browser_plane.CALL_CAP_S:.0f} seconds and was stopped.", True))
         except browser_plane.BrowserToolError as e:
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e))
-            return _jsonrpc_result(rid, _tool_text(str(e), True))
+            return _jsonrpc_result(rid, _tool_text(_error_words(e), True))
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
                                     f"{type(e).__name__}: {e}")
@@ -23746,7 +23864,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
         png, caption = out[1], out[2]
         stored = None
         with contextlib.suppress(Exception):
-            stored = await _media_store(sid, "image", png, {"source": "browser", "caption": caption[:160]})
+            stored = await _media_store(sid, "image", png, {"source": "browser", "caption": caption})
         await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "ok", unit="screenshot",
                                 detail={"bytes": len(png), **({"media_id": stored["media_id"]} if stored else {})})
         note = caption + (f"\nKept with the task's files as {_media_url(hid, _PLUGS_ENTRY['id'], sid, stored['media_id'])}"
@@ -26126,6 +26244,7 @@ def _memory_redact(text: str) -> str:
 
 
 memory_plane.REDACT = _memory_redact
+memory_plane.ERROR_WORDS = _error_words
 
 # A harness reaches its memories through one more server this gateway hosts, like its plugs: the
 # entry's record names the memories and how the agent was attached to each; the agent acts as the
@@ -26554,8 +26673,8 @@ async def _memory_provision_new(org: str, p: dict, hid: str, ask: tuple[str, str
     except Exception as e:  # noqa: BLE001
         why = (e.detail.get("message") if isinstance(getattr(e, "detail", None), dict) else
                getattr(e, "message", "") or str(getattr(e, "detail", "") or "")) or type(e).__name__
-        print(f"[memories] {hid}: no memory was given: {type(e).__name__}: {why}"[:300], flush=True)
-        said = why if why == _MEMORY_NO_PERSON else f"The memory couldn't be made just now: {memory_plane.clean_text(str(why))}"
+        print(f"[memories] {hid}: no memory was given: {_error_shape(e, text=why)}", flush=True)
+        said = why if why == _MEMORY_NO_PERSON else f"The memory couldn't be made just now: {_error_words(why)}"
         await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": " ".join(said.split())})
 
 
@@ -26701,9 +26820,7 @@ async def memories_mcp(request: Request):
     if tool in ("memory_revise", "memory_forget") and not is_error:
         _memory_corrected.add(sid)
     if seam.kept:
-        # what the agent kept in this turn, for the turn's record (_memories_note)
-        kept = _kept_records(_json_list(((await _vertex_get(sid)) or {}).get("memory_kept"))) + _kept_records(seam.kept)
-        await _vertex_upsert(sid, {"memory_kept": json.dumps(kept[-200:], separators=(",", ":"))})
+        await _memories_kept_add(sid, seam.kept)        # what the agent kept in this turn, for the turn's record
     return _jsonrpc_result(rid, _tool_text(text, is_error))
 
 
@@ -26847,7 +26964,7 @@ async def _memories_person_begin(org: str, hid: str, hv: dict | None, sid: str, 
     settings = await _memories_settings(hid, org, hv)
     if not (person or settings):
         return
-    props = {"memory_person": "", "memory_off": "", "memory_kept": ""}
+    props = {"memory_person": "", "memory_off": "", "memory_kept": "", "memory_kept_more": ""}
     skipped = str(person.get("skipped") or "")
     if person.get("user"):
         default = str((settings or {}).get("default_memory_id") or "")
@@ -26904,7 +27021,7 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
     # whether the task was sent to be kept (the note then always settles: what came, nothing, or why it failed)
     sent, failed = False, ""
     # what the agent kept with its tools in this turn, read now: the next turn starts afresh (_memories_person_begin)
-    kept = await _memories_kept(sid)
+    kept, kept_more = await _memories_kept(sid)
     try:
         if ((await _memories_settings(hid, org, hv)) or {}).get("observe", True) is False:
             return
@@ -26921,7 +27038,7 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
             # the turn says it is being kept the moment the task is sent, not when the engine answers: Graphiti and
             # ReMe draw from it with a model before they answer (5.5 s and 7.2 s measured), and until then a reader of
             # the turn saw no note at all, so nothing told it to wait. Settled below, whatever happens.
-            await _memories_note(org, sid, resp_id, kept, [], pending=True, at=mid)
+            await _memories_note(org, sid, resp_id, kept, [], pending=True, at=mid, kept_more=kept_more)
             out = await memory_plane.observe(prov, mid, [{
                 # what the person said under their own name (_task_speaker), so an engine that writes "who: what" draws
                 # them, and never a "user" beside the name they give
@@ -26939,15 +27056,28 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
         job = out.get("job") if isinstance(out.get("job"), dict) and out["job"].get("id") else None
         print(f"[memories] {sid}: the turn was observed into {mid}", flush=True)
     except Exception as e:  # noqa: BLE001
-        print(f"[memories] observe after a turn of {sid} was not taken: {type(e).__name__}: {e}"[:300], flush=True)
+        print(f"[memories] observe after a turn of {sid} was not taken: {_error_shape(e)}", flush=True)
         failed = _memory_save_failed(getattr(e, "message", "") or (str(e) if isinstance(e, memory_plane.MemoryError) else ""))
     finally:
         await _memories_note(org, sid, resp_id, kept, made, pending=bool(job), failed=failed if sent else "",
-                             settle=sent, at=mid)
+                             settle=sent, at=mid, kept_more=kept_more)
     if job and resp_id and prov is not None and len(_NOTE_JOBS) < _NOTE_JOBS_MAX:
-        t = asyncio.create_task(_memories_note_job(org, sid, resp_id, prov, mid, str(job["id"]), kept))
+        t = asyncio.create_task(_memories_note_job(org, sid, resp_id, prov, mid, str(job["id"]), kept, kept_more))
         _NOTE_JOBS.add(t)
         t.add_done_callback(_NOTE_JOBS.discard)
+
+
+# The records a turn kept with the memory tools, listed by id on the session (memory_kept) for the turn's note: the
+# latest this many. A turn that keeps more is counted whole (memory_kept_more), and its note says how many it does not
+# list (_memories_note `not_listed`): the list lives in one field, and a field that long is cut by the store.
+_KEPT_LISTED = 200
+
+
+def _int_or_zero(v) -> int:
+    try:
+        return max(0, int(str(v or "0")))
+    except ValueError:
+        return 0
 
 
 def _kept_records(xs) -> list[dict]:
@@ -26981,17 +27111,29 @@ def _memory_save_failed(said: str) -> str:
     return said or _MEMORY_SAVE_NO_REASON
 
 
-async def _memories_kept(sid: str) -> list[dict]:
-    """What the agent kept with its tools in this session's current turn (memories_mcp writes it)."""
+async def _memories_kept_add(sid: str, new) -> None:
+    """What the agent kept with its tools, added to the session's list for the turn's note (_memories_note): the latest
+    _KEPT_LISTED records by id, and how many more it kept than are listed (memory_kept_more), so every one is counted."""
+    sv = (await _vertex_get(sid)) or {}
+    kept = _kept_records(_json_list(sv.get("memory_kept"))) + _kept_records(new)
+    more = _int_or_zero(sv.get("memory_kept_more")) + max(0, len(kept) - _KEPT_LISTED)
+    await _vertex_upsert(sid, {"memory_kept": json.dumps(kept[-_KEPT_LISTED:], separators=(",", ":")),
+                               "memory_kept_more": str(more) if more else ""})
+
+
+async def _memories_kept(sid: str) -> tuple[list[dict], int]:
+    """What the agent kept with its tools in this session's current turn (memories_mcp writes it): the records it lists,
+    and how many more it kept than are listed (_KEPT_LISTED)."""
     try:
-        return _kept_records(_json_list(((await _vertex_get(sid)) or {}).get("memory_kept"))) if sid else []
+        sv = ((await _vertex_get(sid)) or {}) if sid else {}
+        return _kept_records(_json_list(sv.get("memory_kept"))), _int_or_zero(sv.get("memory_kept_more"))
     except Exception as e:  # noqa: BLE001 - the turn's note says less, and never fails the turn
         print(f"[memories] {sid}: what the turn kept was not read: {type(e).__name__}", flush=True)
-        return []
+        return [], 0
 
 
 async def _memories_note(org: str, sid: str, resp_id: str, kept: list[dict], made: list[dict], pending: bool = False,
-                         failed: str = "", settle: bool = False, at: str = "") -> None:
+                         failed: str = "", settle: bool = False, at: str = "", kept_more: int = 0) -> None:
     """The turn's record says what memory kept in it: what the agent kept with its tools and what the finished task
     left, {"remembered": n, "records": [{"id", "memory_id"}], "pending": bool}, `pending` while the engine is still
     drawing from it. A task that was sent to be kept (`settle`) always gets its note, so it never stays pending: what
@@ -27006,9 +27148,12 @@ async def _memories_note(org: str, sid: str, resp_id: str, kept: list[dict], mad
             if k not in seen:
                 seen.add(k)
                 records.append(r)
-        if not resp_id or not (records or pending or failed or settle):
+        if not resp_id or not (records or kept_more or pending or failed or settle):
             return
-        note = {"remembered": len(records), "records": records, "pending": bool(pending) and not failed}
+        # `remembered` counts every record kept; `not_listed`, when there is one, how many of them `records` does not
+        # name (a turn that kept more with its tools than the session lists, _KEPT_LISTED)
+        note = {"remembered": len(records) + kept_more, "records": records, "pending": bool(pending) and not failed,
+                **({"not_listed": kept_more} if kept_more else {})}
         if failed:
             note.update(failed=True, reason=failed)
         await _turn_memory_note(resp_id, note)
@@ -27028,7 +27173,8 @@ _NOTE_JOBS_MAX = 128
 _NOTE_JOB_MAX_S = float(os.environ.get("HR_MEMORY_NOTE_JOB_MAX_S", "900"))
 
 
-async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, job_id: str, kept: list[dict]) -> None:
+async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, job_id: str, kept: list[dict],
+                             kept_more: int = 0) -> None:
     """A turn whose engine answered a job: its note written again once the job settles, with what the engine drew, and
     no longer pending: `remembered: 0` when it drew nothing, `failed` and why when the job failed, and settled also
     when the engine forgets the job or it outlasts the wait. A replica that stops first leaves the note pending; what
@@ -27055,12 +27201,13 @@ async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, j
             await memory_plane.mark(org, mid, why)
             failed = _memory_save_failed(why)
             break
-    await _memories_note(org, sid, resp_id, kept, made, failed=failed, settle=True, at=mid)
+    await _memories_note(org, sid, resp_id, kept, made, failed=failed, settle=True, at=mid, kept_more=kept_more)
 
 
 async def _memories_note_kept(org: str, sid: str, resp_id: str) -> None:
     """A turn that kept nothing after it (it didn't complete, or nothing is observed): what the agent kept with its tools."""
-    await _memories_note(org, sid, resp_id, await _memories_kept(sid), [])
+    kept, kept_more = await _memories_kept(sid)
+    await _memories_note(org, sid, resp_id, kept, [], kept_more=kept_more)
 
 
 # ── Environments (UHP 2026-09-28, Environments chapter) ───────────────────────────────────────
@@ -29778,7 +29925,7 @@ async def _cloud_me(base_url: str, api_key: str) -> dict:
         r = await _checked_http().get(f"{base_url}/v1/me", headers={"authorization": f"Bearer {api_key}"},
                                       timeout=httpx.Timeout(20.0, connect=8.0))
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f"could not reach {base_url}: {str(e)[:120]}")
+        raise HTTPException(502, _error_words(f"could not reach {base_url}: {e}", api_key, *_url_secrets(base_url)))
     if r.status_code == 401:
         raise _CloudKeyRefused()
     if r.status_code != 200:
@@ -29908,7 +30055,8 @@ async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: 
             r = await _checked_http().post(f"{target['base_url']}/v1/harnesses", json=body, headers=create_hdr,
                                            timeout=wait)
     except Exception as e:  # noqa: BLE001
-        return {"id": hid, "ok": False, "action": action, "error": f"could not reach cloud: {str(e)[:120]}"}
+        return {"id": hid, "ok": False, "action": action,
+                "error": f"could not reach cloud: {_error_words(e, target['api_key'], *_url_secrets(target['base_url']))}"}
     try:
         j = r.json()
     except Exception:  # noqa: BLE001
@@ -29928,17 +30076,20 @@ async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: 
         # asks to sign in again with the reason, instead of failing the same way or pairing in silence
         return {"id": hid, "ok": False, "action": action, "refused": True,
                 "error": "HarnessRouter Cloud refused the key this instance keeps for that workspace. Sign in again to reconnect it."}
-    return {"id": hid, "ok": False, "action": action, "error": _cloud_refusal(r.status_code, j, r.text)}
+    return {"id": hid, "ok": False, "action": action,
+            "error": _cloud_refusal(r.status_code, j, r.text, target["api_key"], *_url_secrets(target["base_url"]))}
 
 
-def _cloud_refusal(status: int, j: dict, text: str) -> str:
+def _cloud_refusal(status: int, j: dict, text: str, *secrets) -> str:
     """Cloud's refusal of a deploy in its own words, naming what it refused. Its errors carry the
     field they are about (`param`: base, default_model, plugins, or the field a body failed on) and a
     sentence; a 422 on base or default_model means Cloud does not offer that harness or that model to
-    the workspace, which no retry changes."""
+    the workspace, which no retry changes. Its words are whole, without the destination's key (`secrets`) or any
+    other credential (_error_words)."""
     err = (j.get("error") or {}) if isinstance(j.get("error"), dict) else {}
     msg = str(err.get("message") or (j.get("detail") if isinstance(j.get("detail"), str) else "") or "").strip() \
-        if j else str(text or "")[:160]
+        if j else str(text or "").strip()
+    msg = _error_words(msg, *secrets)
     param = str(err.get("param") or "").strip()
     what = {"base": "the agent harness", "default_model": "the model"}.get(param, param)
     lead = f"HarnessRouter Cloud did not take {what}" if (status == 422 and what) else f"cloud answered {status}"
@@ -31913,7 +32064,7 @@ async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, ou
     _too_large_saved(produced, kept)
     if not kept.get("checkpointed"):
         print(f"[realtime] a call's turn was not checkpointed sid={call} session={session_id} "
-              f"({str(kept.get('checkpoint_error') or 'skipped')[:120]})", flush=True)
+              f"({_error_shape(text=kept['checkpoint_error']) if kept.get('checkpoint_error') else 'skipped'})", flush=True)
     return produced, point
 
 

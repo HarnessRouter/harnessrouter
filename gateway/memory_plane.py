@@ -138,6 +138,20 @@ def cover_clean(data: bytes, kind: str) -> bytes:
 # redaction (its keys and the shapes of everyone's), `REDACT(text) -> text`. Every writer goes through
 # `remember` and `observe` below, a person's request and an agent's tool and a finished task alike.
 REDACT = None
+# How an engine's error words are cleaned before a person, an agent or the memory's record reads them: whole, without
+# the engine's key (`secrets`) or any other credential. app.py sets it (_error_words); without it, REDACT and the keys.
+ERROR_WORDS = None
+
+
+def error_words(text, *secrets) -> str:
+    """An engine's or a memory's error, whole, without its key (each of `secrets`) or any other credential."""
+    if ERROR_WORDS:
+        return ERROR_WORDS(str(text or ""), *secrets)
+    out = str(text or "")
+    for s in secrets:
+        if s and len(str(s)) >= 8:
+            out = out.replace(str(s), "[redacted]")
+    return clean_text(out)
 _ROLES = ("user", "assistant", "system", "tool")
 # A record whose title starts with this is the gateway's own probe of an engine (app.py's connect check): it is
 # written into a memory of its own and deleted at once, and neither a recall nor a listing ever answers with one.
@@ -813,7 +827,8 @@ def _people_forget(ids: set[str]) -> None:
 
 
 # ── what a memory says about its own health, and when it was last used ──────────────────────────
-# `last_error` is one plain sentence for the last thing that failed when this memory was written to or its
+# `last_error` is one plain sentence, whole and without a credential (error_words), for the last thing that failed when
+# this memory was written to or its
 # engine reached (an observe, a remember, a connect), with `last_error_at`; `last_ok_at` is the last time one
 # worked. A reader compares the two. `last_used_at` is the last time an agent read or wrote it. Written at
 # most once a minute per memory and kind on this replica: a busy memory is not a write per call.
@@ -828,7 +843,7 @@ async def mark(org: str, mid: str, error: str = "", *, used: bool = False, write
     now = time.time()
     if error:
         at = _now_ms()
-        props = {"last_error": " ".join(str(REDACT(error) if REDACT else error).split())[:300] or "It failed.",
+        props = {"last_error": " ".join(error_words(error).split()) or "It failed.",
                  "last_error_at": at, **({"write_error_at": at} if write else {})}
         # the next success anywhere is written at once, not up to a minute later: whether an engine is failing is read
         # off the newest failure and the newest success of its memories

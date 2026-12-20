@@ -487,9 +487,10 @@ def voice_of(asked: str | None, model: str = "", setup: str | None = None) -> st
 # caller speaks. The rule for a code is the harness's own (realtime_harness.config.languages_of), so what is handed on
 # is what it takes.
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
-MAX_LANGUAGES = 8                # a device may list many: the first ones, the likeliest, are kept
-# What a request may send at all, read before any code is: a device lists a handful of languages, so a list longer
-# than this, a string longer than this, or a code longer than any real one is refused whole. Without these bounds a
+# Every language a call names is handed on, in its order: the Realtime Harness takes as many (a Gemini Live call's
+# transcript is asked for in each), and none is dropped. What a request may send at all, read before any code is: a
+# device lists a handful of languages, so a list longer than this, a string longer than this, or a code longer than any
+# real one is refused whole. Without these bounds a
 # single request naming 100,000 distinct codes held the event loop for seconds (CAT and HR2, 2026-12-03).
 MAX_LANGUAGE_ITEMS = 32
 MAX_LANGUAGES_TEXT = 512
@@ -530,10 +531,11 @@ def languages_of(value) -> list[str]:
 
 
 def call_languages(asked) -> list[str]:
-    """The languages a call says its caller speaks (SessionBody.languages), the first MAX_LANGUAGES of them; [] for
-    none. A code that is not one is refused 422 `invalid_input` naming `languages`, before anything is made."""
+    """The languages a call says its caller speaks (SessionBody.languages), every one of them, in order; [] for none. A
+    code that is not one, or more than MAX_LANGUAGE_ITEMS, is refused 422 `invalid_input` naming `languages`, before
+    anything is made; none is dropped."""
     try:
-        return languages_of(asked)[:MAX_LANGUAGES]
+        return languages_of(asked)
     except ValueError as e:
         raise _err(422, "invalid_input", str(e), "languages") from None
 

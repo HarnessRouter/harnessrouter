@@ -596,7 +596,7 @@ async def close_session_browser(rec: dict, s: Session | None) -> dict:
     elif usd is None:
         usd, source = round(minutes(rec) * PRICES["browser.minute"], 6), "table"
     return {"minutes": minutes(rec), "usd": usd, "usd_source": source, "calls": int(rec.get("calls") or 0),
-            "screenshots": int(rec.get("screenshots") or 0), "blocked": list(rec.get("blocked") or [])[:20],
+            "screenshots": int(rec.get("screenshots") or 0), "blocked": list(rec.get("blocked") or []),
             "proxy_mb": figures.get("proxyUsedMb") or 0}
 
 

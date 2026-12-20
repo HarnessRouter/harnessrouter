@@ -74,7 +74,7 @@ def _settle_s() -> float:
 
 class GraphitiUnavailable(mp.MemoryError):
     def __init__(self, why: str):
-        super().__init__(502, "memory_unavailable", f"Graphiti did not answer: {why}"[:300])
+        super().__init__(502, "memory_unavailable", f"Graphiti did not answer: {mp.error_words(why)}")
 
 
 async def check(api_key: str, base_url: str = "") -> str:

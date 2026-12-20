@@ -33,11 +33,15 @@ def test_languages_are_read_as_the_harness_reads_them_kept_as_written_once_in_or
             rp.languages_of(bad)
 
 
-def test_a_call_keeps_the_first_eight_a_device_may_list_many():
-    nine = [f"x{chr(97 + i)}" for i in range(9)]
-    assert rp.call_languages(nine) == nine[:8] and rp.MAX_LANGUAGES == 8
-    assert rp.call_languages(",".join(nine)) == nine[:8]
+def test_a_call_keeps_every_language_a_device_lists_and_refuses_more_than_it_takes_naming_both():
+    many = [f"x{chr(97 + i)}" for i in range(20)]
+    assert rp.call_languages(many) == many and not hasattr(rp, "MAX_LANGUAGES")
+    assert rp.call_languages(",".join(many)) == many
     assert rp.call_languages(None) == [] and rp.call_languages(" , ") == []
+    too_many = [f"x{chr(97 + i // 26)}{chr(97 + i % 26)}" for i in range(rp.MAX_LANGUAGE_ITEMS + 1)]
+    with pytest.raises(Exception) as e:
+        rp.call_languages(too_many)
+    assert e.value.status_code == 422 and f"at most {rp.MAX_LANGUAGE_ITEMS} codes; this names 33" in str(e.value.detail)
 
 
 def test_what_a_request_may_send_is_bounded_before_any_code_is_read():
@@ -52,7 +56,7 @@ def test_what_a_request_may_send_is_bounded_before_any_code_is_read():
         rp.languages_of(",".join(many))
     assert time.perf_counter() - t < 0.1
     thirty_two = [f"aa-{i:04d}" for i in range(32)]
-    assert rp.call_languages(thirty_two) == thirty_two[:8]
+    assert rp.call_languages(thirty_two) == thirty_two
     with pytest.raises(ValueError, match="at most 32"):
         rp.languages_of(thirty_two + ["bb"])
     with pytest.raises(ValueError):
@@ -78,11 +82,11 @@ def test_a_gemini_call_hands_the_harness_the_callers_languages(w, sent):
     assert w.rth.body()["harness"]["languages"] == ["en-US", "es-MX"]
 
 
-def test_a_call_naming_nine_languages_hands_on_the_first_eight(w):
+def test_a_call_naming_nine_languages_hands_on_all_nine(w):
     _with_gemini(w)
     nine = ["en-US", "en-GB", "en", "es-MX", "es", "fr", "de", "it", "pt-BR"]
     w.create(model=GEMINI, languages=nine)
-    assert w.rth.body()["harness"]["languages"] == nine[:8]
+    assert w.rth.body()["harness"]["languages"] == nine
 
 
 def test_an_openai_call_is_given_no_languages_its_transcription_would_take_the_first_as_firm(w):

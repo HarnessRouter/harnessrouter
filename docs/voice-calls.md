@@ -96,7 +96,7 @@ takes no call.
 | Field | Default | |
 |---|---|---|
 | `voice` | the setup's own, else the model's default | One of the call's model's voices, by the vendor's name, in any case: `GET /v1/models` lists them on each realtime model (`voices`). OpenAI's realtime models: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` (default `marin`, or `HR_REALTIME_VOICE`). Gemini Live: Google's thirty prebuilt voices, `Zephyr` … `Sulafat` (default `Puck`). Any other is 422 `voice_unavailable`, `param: "voice"`, with the model's voices in `error.detail.available`, before anything is made. See [Voices](#voices). |
-| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). The first 8 are kept; a code that is not one is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
+| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). Every one is kept, in order; a code that is not one, or more than 32 codes, is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |

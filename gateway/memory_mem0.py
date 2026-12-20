@@ -75,7 +75,7 @@ def _today() -> _dt.date:
 
 class Mem0Unavailable(mp.MemoryError):
     def __init__(self, why: str):
-        super().__init__(502, "memory_unavailable", f"mem0 did not answer: {why}"[:300])
+        super().__init__(502, "memory_unavailable", f"mem0 did not answer: {mp.error_words(why)}")
 
 
 async def check(api_key: str, base_url: str = "") -> str:
@@ -165,7 +165,7 @@ class Mem0(mp.Provider):
             return r
         if r.status_code in (401, 403):
             raise mp.MemoryError(503, "memory_unavailable", "mem0 refused this workspace's key: reconnect it.")
-        raise Mem0Unavailable(f"HTTP {r.status_code} {r.text[:160]}")
+        raise Mem0Unavailable(f"HTTP {r.status_code} {mp.error_words(r.text, self.key)}")
 
     # ── one shape in, one shape out ───────────────────────────────────────────────────────────
     @staticmethod

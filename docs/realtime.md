@@ -411,7 +411,7 @@ a typed turn on it). The body is optional:
 | `branch_from` | A reply (response id) in one of this setup's tasks, with no `session_id`: the call starts a new task branched from it, made as a typed branch is (the files as they stood when the reply ended, the conversation up to it), and starts from what was said up to it. A reply that cannot be branched is **409** `branch_unavailable`, before anything is made; a call that then does not start leaves no branch. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
-| `languages` | The languages the caller speaks, as their device lists them (the console sends the browser's, the first four): language codes such as `en-US`, the most likely first, as a list or one comma-separated string. On a Gemini Live call they are a hint for Google's transcript of what the caller says; an OpenAI call is given none. The first 8 are kept; a code that is not one is **422** `invalid_input` (`param: "languages"`), before anything is made. See [docs/voice-calls.md, "The caller's language"](voice-calls.md#the-callers-language). |
+| `languages` | The languages the caller speaks, as their device lists them (the console sends the browser's, the first four): language codes such as `en-US`, the most likely first, as a list or one comma-separated string. On a Gemini Live call they are a hint for Google's transcript of what the caller says; an OpenAI call is given none. Every one is kept, in order; a code that is not one, or more than 32 codes, is **422** `invalid_input` (`param: "languages"`), before anything is made. See [docs/voice-calls.md, "The caller's language"](voice-calls.md#the-callers-language). |
 | `voice` | One of the call's model's voices, by the vendor's name, in any case (`GET /v1/models` lists each realtime model's `voices`). Without it, the setup's own voice where the model has it, else the model's default (`marin` on OpenAI's, `Puck` on Gemini Live). Any other is **422** `voice_unavailable` (`param: "voice"`, the model's voices in `error.detail.available`), before anything is made. See [docs/voice-calls.md, "Voices"](voice-calls.md#voices). |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
@@ -488,8 +488,8 @@ skills and the image's built-ins.
   the folder it is written to in the task's workspace (the runner writes the setup's skills there
   with the call's first command), and its scripts run with `run_command`. Without the tool it is
   not offered.
-- A skill that carries scripts on a call without `run_command`, one whose `SKILL.md` is missing or
-  empty, and one the list has no room for are not offered; disabling `load_skill` withdraws them all.
+- A skill that carries scripts on a call without `run_command`, and one whose `SKILL.md` is missing
+  or empty, are not offered; disabling `load_skill` withdraws them all.
   Each one is named, with the reason, in the answer's `skills_unavailable`, and the call's thread
   opens with a note that says so (`_Note: the skill was not offered on this call: "…" (it runs
   scripts, and this base has no shell)._`): the first turn of the call, said before anything the
