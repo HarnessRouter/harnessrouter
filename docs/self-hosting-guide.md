@@ -833,7 +833,9 @@ itself, not your host machine). A link-local or cloud metadata address is always
 connection string may carry options that act on the connection itself (`sslmode`,
 `application_name`, `options`, `target_session_attrs`); one that names a file on the server, such
 as `sslrootcert` or `passfile`, is refused. To check a server's certificate against your own
-authority, set `PGSSLROOTCERT` on the container instead.
+authority, set `PGSSLROOTCERT` on the container instead. A MySQL string's `ssl-mode` is used:
+`REQUIRED` encrypts, `VERIFY_CA` also checks the server's certificate against the system's
+authorities (or `MYSQL_SSL_CA` set on the container), and `VERIFY_IDENTITY` also checks its name.
 
 **The connection string is encrypted at rest**, like every stored credential, under a key derived
 from `HR_SECRET_KEY`. An instance given none generates one at its first start and keeps it in

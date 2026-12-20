@@ -62,6 +62,33 @@ def _refuse_local_files() -> None:
 _refuse_local_files()
 
 
+def _refuse_plain_text_when_tls_asked() -> None:
+    """aiomysql given a TLS context encrypts only when the server offers TLS, and otherwise signs in over plain text
+    with the TLS flag still set in its reply. Replaced at the step before the sign-in, so every connection gets it:
+    where the connection string asks for TLS (REQUIRED and stricter, _mysql_tls_context), a server that does not
+    offer it is refused and nothing is sent; where it only prefers TLS, the flag is cleared and the sign-in goes on
+    as it would without TLS."""
+    try:
+        from aiomysql.connection import Connection
+        from pymysql.constants import CLIENT
+    except ModuleNotFoundError:                                        # pragma: no cover
+        return
+    sign_in = Connection._request_authentication
+
+    async def checked(self):
+        if self._ssl_context is not None and not self.server_capabilities & CLIENT.SSL:
+            if getattr(self._ssl_context, "tls_required", True):
+                self.close()
+                raise SqlError("This database does not offer an encrypted connection, and the connection string "
+                               "asks for one.")
+            self.client_flag &= ~CLIENT.SSL
+        return await sign_in(self)
+    Connection._request_authentication = checked
+
+
+_refuse_plain_text_when_tls_asked()
+
+
 class SqlRefused(SqlError):
     """The statement was refused before it reached the database."""
 
@@ -75,8 +102,8 @@ class SqlConnectionRefused(SqlError):
 # is refused by name before anything is opened, because an option can name a file on this server for the driver to
 # read (a certificate, a key, a password file, a service file, an option file) or send the connection to another
 # host than the one that was checked. asyncpg reads every option it knows from the string and sends the rest to the
-# server as settings; the MySQL path hands its driver none of them (_parse_mysql_dsn), and these are the ones a
-# pasted string commonly carries, passed over as before.
+# server as settings. The MySQL path reads only its TLS options (_mysql_tls_mode) and hands its driver none of the
+# others; these are the ones a pasted string commonly carries, passed over as before.
 _PG_OPTIONS = frozenset({"sslmode", "sslnegotiation", "ssl_min_protocol_version", "ssl_max_protocol_version",
                          "target_session_attrs", "application_name", "options", "user", "password"})
 _MYSQL_OPTIONS = frozenset({"charset", "connect_timeout", "ssl", "ssl-mode", "ssl_mode", "sslmode", "sslaccept"})
@@ -109,6 +136,9 @@ def option_refused(engine: str, dsn: str) -> str:
     allowed = _PG_OPTIONS if engine == "postgres" else _MYSQL_OPTIONS
     for name, value in parse_qsl(urlsplit(str(dsn or "")).query, keep_blank_values=True):
         if name in allowed:
+            if engine != "postgres" and name in _MYSQL_TLS_OPTIONS and _mysql_tls_mode(name, value) is None:
+                return (f"This connection option's value isn't supported: {name}. Use ssl-mode=DISABLED, PREFERRED, "
+                        "REQUIRED, VERIFY_CA or VERIFY_IDENTITY.")
             continue
         if engine == "postgres" and name == "host" and value.startswith("/") and _local_allowed():
             continue
@@ -413,10 +443,103 @@ async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int | None)
     except SqlError:
         raise
     except Exception as e:
+        why = _certificate_refused(e)
+        if why:
+            raise SqlError(f"This database's certificate could not be checked: {why}.") from e
         raise SqlError(_clean_db_error(e)) from e
     finally:
         if conn is not None:
             conn.close()
+
+
+# ── a MySQL connection's encryption ───────────────────────────────────────────────
+# The modes MySQL's own client takes, weakest first, as ssl-mode (also spelled ssl_mode or sslmode, and with
+# PostgreSQL's names for the same modes); ssl=true|false and ssl={"rejectUnauthorized": ...} as hosted MySQL services
+# hand them out; sslaccept=strict|accept_invalid_certs. Where a string says more than one, the strictest wins, and a
+# string that says none is DISABLED, as before. No option names a file: a certificate authority of the operator's
+# own is MYSQL_SSL_CA on this server, never a path from the string.
+_MYSQL_TLS_MODES = ("DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY")
+_MYSQL_TLS_OPTIONS = frozenset({"ssl-mode", "ssl_mode", "sslmode", "ssl", "sslaccept"})
+_MYSQL_TLS_SPELLINGS = {"DISABLE": "DISABLED", "PREFER": "PREFERRED", "REQUIRE": "REQUIRED",
+                        "VERIFY_FULL": "VERIFY_IDENTITY"}
+
+
+def _mysql_tls_mode(name: str, value: str) -> str | None:
+    """The mode one TLS option asks for; None for a value this does not read."""
+    v = value.strip()
+    if name in ("ssl-mode", "ssl_mode", "sslmode"):
+        mode = v.upper().replace("-", "_")
+        mode = _MYSQL_TLS_SPELLINGS.get(mode, mode)
+        return mode if mode in _MYSQL_TLS_MODES else None
+    if name == "sslaccept":
+        return {"strict": "VERIFY_IDENTITY", "accept_invalid_certs": "REQUIRED"}.get(v.lower())
+    if name == "ssl":
+        if v.lower() in ("true", "1", "yes", "on"):
+            return "REQUIRED"
+        if v.lower() in ("false", "0", "no", "off"):
+            return "DISABLED"
+        import json
+        try:
+            said = json.loads(v)
+        except ValueError:
+            return None
+        if isinstance(said, dict) and set(said) <= {"rejectUnauthorized"} \
+                and isinstance(said.get("rejectUnauthorized", True), bool):
+            return "VERIFY_IDENTITY" if said.get("rejectUnauthorized", True) else "REQUIRED"
+    return None
+
+
+def mysql_tls_mode(dsn: str) -> str:
+    """The strictest TLS mode a MySQL connection string asks for; DISABLED when it asks for none."""
+    from urllib.parse import parse_qsl, urlsplit
+    mode = "DISABLED"
+    for name, value in parse_qsl(urlsplit(str(dsn or "")).query, keep_blank_values=True):
+        if name in _MYSQL_TLS_OPTIONS:
+            asked = _mysql_tls_mode(name, value)
+            if asked is None:
+                raise SqlConnectionRefused(f"This connection option's value isn't supported: {name}.")
+            if _MYSQL_TLS_MODES.index(asked) > _MYSQL_TLS_MODES.index(mode):
+                mode = asked
+    return mode
+
+
+def _certificate_refused(e: BaseException | None) -> str:
+    """The TLS library's reason, when a connection failed because the server's certificate was not accepted (the
+    driver reports only that it could not connect); "" otherwise."""
+    import ssl
+    for _ in range(8):
+        if e is None:
+            break
+        if isinstance(e, ssl.SSLCertVerificationError):
+            return str(e.verify_message or "it was not accepted").rstrip(".")
+        e = e.__cause__ or e.__context__
+    return ""
+
+
+def _mysql_tls_context(mode: str):
+    """aiomysql's `ssl` for a mode: None for DISABLED; an encrypting context that checks nothing for PREFERRED and
+    REQUIRED; for VERIFY_CA one that checks the server's certificate against this system's authorities (or the
+    operator's MYSQL_SSL_CA), and for VERIFY_IDENTITY its name as well, the host name the string gives (aiomysql
+    passes it as the server name while the socket is the one it opened, which _vet_peer checks). `tls_required`
+    is read by _refuse_plain_text_when_tls_asked."""
+    import os
+    import ssl
+    if mode == "DISABLED":
+        return None
+    if mode in ("PREFERRED", "REQUIRED"):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ca = os.environ.get("MYSQL_SSL_CA", "").strip()
+        try:
+            ctx = ssl.create_default_context(cafile=ca or None)
+        except (OSError, ssl.SSLError) as e:
+            raise SqlError("The certificate authority this server is set to use (MYSQL_SSL_CA) could not be "
+                           "read.") from e
+        ctx.check_hostname = mode == "VERIFY_IDENTITY"
+    ctx.tls_required = mode != "PREFERRED"
+    return ctx
 
 
 def _parse_mysql_dsn(dsn: str) -> dict:
@@ -434,6 +557,7 @@ def _parse_mysql_dsn(dsn: str) -> dict:
         # Said, not left to the driver's default: the client never offers to send a local file (the reply a server
         # asks for one with is refused as well, _refuse_local_files).
         "local_infile": False,
+        "ssl": _mysql_tls_context(mysql_tls_mode(dsn)),
     }
 
 
