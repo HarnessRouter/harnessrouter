@@ -1131,9 +1131,32 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
     return {"records": kept, "tokens": used, "truncated": truncated}
 
 
+# Records one recall answers at most: a page. A larger limit is answered with this many and said in `degraded`
+# (limit:capped_at_100), and when more follow the answer carries `next_offset`, the `offset` that reads the next page.
+# Nothing is out of reach: every record a question finds is on some page, once.
+RECALL_PAGE_MAX = 100
+
+
+def _score(x: dict) -> float:
+    return float(x.get("score") or 0)
+
+
+def _ranked(x: dict) -> tuple:
+    """One total order for a recall's results: score, highest first, then the memory and the record, so records an
+    engine scores alike come in the same order on every call and a page boundary never falls between two orders."""
+    return (-_score(x), str(x.get("memory_id") or ""), str((x.get("record") or {}).get("id") or ""))
+
+
 async def recall(org: str, memories: list[dict], req: dict) -> dict:
     """One question over a set of memories the caller may read: grouped by the provider that keeps
-    each, asked once per provider, merged into one ranking. Each result names the memory it is in."""
+    each, asked once per provider, merged into one ranking. Each result names the memory it is in.
+
+    Answered a page at a time: `limit` records (at most RECALL_PAGE_MAX) from `offset` in the ranking (_ranked), and
+    `next_offset` when more follow. Each engine is asked for every record up to one past the page. An engine that
+    answered all it was asked for may hold more that score as low as the lowest it answered, so when the page's last
+    record scores no higher than that, the page could fall inside a run of records scored alike: the engines are asked
+    again for twice as many, until the page's last record scores above every such run or the engines hold no more.
+    So the pages, read in turn, hold every record once, for engines that score the same records the same way."""
     first: dict[tuple[str, str, str], dict] = {}
     mids_by_key: dict[tuple[str, str, str], list[str]] = {}
     for m in memories:
@@ -1143,21 +1166,38 @@ async def recall(org: str, memories: list[dict], req: dict) -> dict:
     # Read-only bind reuse: Announced._above is only consulted on writes.
     bound = dict(zip(first, await _gather_ordered(provider_of(m) for m in first.values())))
     groups = [(bound[k], mids) for k, mids in mids_by_key.items()]
-    answers = await _gather_ordered(prov.recall_many(mids, req) for prov, mids in groups)
-    results, degraded, abstains = [], [], []
+    asked_limit = max(1, int(req.get("limit") or 8))
+    page = min(asked_limit, RECALL_PAGE_MAX)
+    offset = max(0, int(req.get("offset") or 0))
+    end = offset + page
+    ask = {k: v for k, v in req.items() if k != "offset"}
+    want = end + 1
     asked = [s for s in ("query", "text", "filters") if req.get(s)]
-    for (prov, _), res in zip(groups, answers):
-        signals = (prov.capabilities().get("recall") or {}).get("signals") or []
-        results += res.get("results") or []
-        for d in (res.get("degraded") or []) + [f"{s}:not_supported" for s in asked if s not in signals]:
-            if d not in degraded:
-                degraded.append(d)
-        abstains.append(bool(res.get("abstain")))
-    results = [r for r in results if not is_probe(r.get("record") or {})]
-    results.sort(key=lambda x: -(x.get("score") or 0))
-    results = results[: int(req.get("limit") or 8)]
+    while True:
+        ask["limit"] = want
+        answers = await _gather_ordered(prov.recall_many(mids, ask) for prov, mids in groups)
+        results, degraded, abstains, lows = [], [], [], []
+        for (prov, _), res in zip(groups, answers):
+            signals = (prov.capabilities().get("recall") or {}).get("signals") or []
+            got = res.get("results") or []
+            results += got
+            if len(got) >= want:          # this engine may hold more, scored no higher than the lowest it answered
+                lows.append(min(_score(x) for x in got))
+            for d in (res.get("degraded") or []) + [f"{s}:not_supported" for s in asked if s not in signals]:
+                if d not in degraded:
+                    degraded.append(d)
+            abstains.append(bool(res.get("abstain")))
+        results = [r for r in results if not is_probe(r.get("record") or {})]
+        results.sort(key=_ranked)
+        if not lows or (len(results) > end and all(_score(results[end - 1]) > low for low in lows)):
+            break
+        want *= 2
+    if asked_limit > RECALL_PAGE_MAX:
+        degraded.append(f"limit:capped_at_{RECALL_PAGE_MAX}")
+    more = len(results) > end
+    results = results[offset:end]
     return {"results": results + await _other_sides(memories, results, bound), "degraded": degraded,
-            "abstain": bool(abstains) and all(abstains)}
+            "abstain": bool(abstains) and all(abstains), **({"next_offset": end} if more else {})}
 
 
 async def _other_sides(memories: list[dict], results: list[dict], bound: dict) -> list[dict]:

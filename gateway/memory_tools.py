@@ -145,12 +145,16 @@ _TOOLS = [
           "words, `filters` by fields; give any of them. Each result names the memory it is in: go there "
           "(memory_list, or memory_recall on it) to read around what you found. It never searches above: the answer "
           "names the parent, and you ask there with another call. `depth: 0` searches this memory alone. "
-          "`abstain: true` means nothing here holds an answer; say so rather than guessing.",
+          "`abstain: true` means nothing here holds an answer; say so rather than guessing. One call answers at most "
+          "100 results; when more follow, the answer has `next_offset`: call again with the same question and that "
+          "`offset` to read the next ones.",
           {"memory": _MEM, "query": {"type": "string"}, "text": {"type": "string"},
            "filters": {"type": "object", "description": '{"field": "attributes.account", "op": "eq", "value": "acme"}; ops eq, in, gte, lte, contains; combine with {"and": [...]}'},
            "types": _TYPES,
            "depth": {"type": "integer", "description": "levels below to search; leave out for all of them"},
-           "limit": {"type": "integer"}}, ["memory"]),
+           "limit": {"type": "integer", "description": "the most results to answer (8 by default, 100 at most a call)"},
+           "offset": {"type": "integer", "minimum": 0,
+                      "description": "where to start: a previous answer's next_offset"}}, ["memory"]),
     _tool("memory_graph",
           "What is connected to a record: the records it points at and the ones that point at it, `hops` steps away "
           "(1 by default, 3 at most). People, companies and things are records of type `entity`; a `fact` that names a "
@@ -362,14 +366,19 @@ async def call(seam: Seam, name: str, args: dict) -> tuple[str, bool]:
             if not (args.get("query") or args.get("text") or args.get("filters")):
                 # Nothing asked: what the memory holds now, of the types named if any (an agent listing its entities).
                 body["filters"] = {"field": "status", "op": "eq", "value": "active"}
-            body["limit"] = max(1, int(args.get("limit") or 8))        # the agent's own limit, never lowered
+            # the agent's limit, a page of at most 100 (memory_plane.RECALL_PAGE_MAX, a larger one said in `degraded`),
+            # from `offset`; `next_offset` in the answer reads on
+            body["limit"] = max(1, int(args.get("limit") or 8))
+            if isinstance(args.get("offset"), int) and not isinstance(args["offset"], bool) and args["offset"] >= 0:
+                body["offset"] = args["offset"]
             if isinstance(args.get("depth"), int) and args["depth"] >= 0:
                 body["depth"] = args["depth"]
             res = await seam.recall(mid, body)
             return _text({"results": [{"record": _slim(x["record"]), "memory": x.get("memory"), "score": x.get("score"), "why": x.get("why")}
                                       for x in res.get("results") or []],
                           **{k: res[k] for k in ("parent", "children") if k in res},
-                          "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain"))}), False
+                          "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain")),
+                          **({"next_offset": res["next_offset"]} if "next_offset" in res else {})}), False
         if name == "memory_graph":
             hops = args.get("hops") if isinstance(args.get("hops"), int) and 0 <= args["hops"] <= 3 else 1
             # a page of GRAPH_LIMIT records unless the agent asks for more: when more are connected, the answer says so

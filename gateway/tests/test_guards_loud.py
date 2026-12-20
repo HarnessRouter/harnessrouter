@@ -3,15 +3,17 @@ number and the size asked, retention that keeps the newest, and answers that sta
 starts. None of them cuts what is kept or shown in silence.
 
 A record's history keeps its newest 500 versions. A standing record placed in the instructions keeps a 300-character
-cap and says where the rest is. A recall answers the caller's own limit. An observe call holds at most 256 KB of text.
-An agent's SELECT answers every row and starts at `offset`. A graph answers the caller's limit and says `truncated`
-past it. A failed turn's reason is kept whole and scrubbed whole.
+cap and says where the rest is. An observe call holds at most 256 KB of text. A recall answers a page of at most 100,
+says when a larger limit was capped, and `next_offset` reads on until every record has been read once. An agent's
+SELECT answers every row and starts at `offset`. A graph answers the caller's limit and says `truncated` past it. A
+failed turn's reason is kept whole and scrubbed whole.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import random
 import sys
 import time
 
@@ -72,16 +74,114 @@ def test_a_long_standing_line_is_held_to_its_cap_and_says_so_and_a_short_one_is_
     assert noted.endswith(mt.STANDING_MORE)
 
 
-# ── a recall answers the caller's own limit ─────────────────────────────────────────────────────
-def test_a_recall_answers_as_many_as_the_caller_asked_for_past_the_old_100(client):
-    mid = client.post("/v1/memories", headers=_h(), json={"provider": "fixture", "name": "Many"}).json()["id"]
-    for i in range(160):
-        r = client.post(f"/v1/memories/{mid}/records", headers=_h(),
-                        json={"type": "fact", "content": f"pelican fact number {i}"})
+# ── a recall: pages of at most 100, `next_offset` reads on, every record once ───────────────────
+class TiesShuffled(memory_fixture.FixtureProvider):
+    """An engine that orders records it scores alike differently on every call: by how many it was asked for."""
+    id = "fixture"
+
+    async def recall(self, mid, req):
+        res = await super().recall(mid, {**req, "limit": 10_000})
+        got = res["results"]
+        random.Random(int(req.get("limit") or 8)).shuffle(got)
+        got.sort(key=lambda x: -x["score"])                      # by score, ties in the shuffled order
+        return {**res, "results": got[: int(req.get("limit") or 8)]}
+
+
+def _many(client, name, n, provider="fixture", words=lambda i: f"pelican fact number {i}"):
+    mid = client.post("/v1/memories", headers=_h(), json={"provider": provider, "name": name}).json()["id"]
+    ids = set()
+    for i in range(n):
+        r = client.post(f"/v1/memories/{mid}/records", headers=_h(), json={"type": "fact", "content": words(i)})
         assert r.status_code in (200, 201), r.text
-    got = client.post(f"/v1/memories/{mid}/recall", headers=_h(), json={"text": "pelican", "limit": 150}).json()
-    assert len(got["results"]) == 150
-    assert len(client.post(f"/v1/memories/{mid}/recall", headers=_h(), json={"text": "pelican"}).json()["results"]) == 8
+        ids.add(r.json()["id"])
+    return mid, ids
+
+
+def _pages(ask, first: dict) -> tuple[list[str], list[dict]]:
+    """Every page from `first` on, following next_offset: (the ids in the order read, each page's answer)."""
+    seen, answers, body = [], [], dict(first)
+    while True:
+        got = ask(body)
+        answers.append(got)
+        seen += [x["record"]["id"] for x in got["results"]]
+        if "next_offset" not in got:
+            return seen, answers
+        assert got["next_offset"] == body.get("offset", 0) + len(got["results"])
+        body = {**first, "offset": got["next_offset"]}
+
+
+def test_a_recall_past_100_is_answered_with_100_said_and_next_offset_reaches_every_record_once(client):
+    mid, ids = _many(client, "Many", 250)
+
+    def ask(body):
+        r = client.post(f"/v1/memories/{mid}/recall", headers=_h(), json=body)
+        assert r.status_code == 200, r.text[:300]
+        return r.json()
+    first = ask({"text": "pelican", "limit": 250})
+    assert len(first["results"]) == 100 and first["next_offset"] == 100
+    assert "limit:capped_at_100" in first["degraded"]
+    seen, answers = _pages(ask, {"text": "pelican", "limit": 250})
+    assert [len(a["results"]) for a in answers] == [100, 100, 50]
+    assert len(seen) == len(set(seen)) == 250 and set(seen) == ids      # every record, once
+    assert all("limit:capped_at_100" in a["degraded"] for a in answers)
+
+
+def test_a_recall_of_100_or_fewer_answers_as_before_and_says_more_follow(client):
+    mid, ids = _many(client, "Some", 40)
+
+    def ask(body):
+        return client.post(f"/v1/memories/{mid}/recall", headers=_h(), json=body).json()
+    got = ask({"text": "pelican", "limit": 100})
+    assert len(got["results"]) == 40 and "next_offset" not in got and got["degraded"] == []
+    got = ask({"text": "pelican"})
+    assert len(got["results"]) == 8 and got["next_offset"] == 8 and "limit:capped_at_100" not in got["degraded"]
+    seen, _ = _pages(ask, {"text": "pelican", "limit": 15})
+    assert len(seen) == len(set(seen)) == 40 and set(seen) == ids
+    bad = client.post(f"/v1/memories/{mid}/recall", headers=_h(), json={"text": "pelican", "offset": -1})
+    assert bad.status_code == 422 and bad.json()["error"]["param"] == "offset"
+
+
+def test_records_an_engine_scores_alike_and_orders_differently_each_call_are_each_read_once(client, monkeypatch):
+    monkeypatch.setitem(memory_plane.PROVIDERS, "fixture", TiesShuffled())
+    mid, ids = _many(client, "Tied", 230, words=lambda i: f"heron {'grey' if i % 3 else 'blue'} number {i}")
+
+    def ask(body):
+        r = client.post(f"/v1/memories/{mid}/recall", headers=_h(), json=body)
+        assert r.status_code == 200, r.text[:300]
+        return r.json()
+    for first in ({"text": "heron", "limit": 100}, {"query": "heron grey", "limit": 37},
+                  {"filters": {"field": "type", "op": "eq", "value": "fact"}, "limit": 64}):
+        seen, _ = _pages(ask, first)
+        assert len(seen) == len(set(seen)) == 230 and set(seen) == ids, first
+
+
+def test_the_agents_memory_recall_pages_the_same_way(client):
+    mid, ids = _many(client, "Agent", 210)
+    m = asyncio.run(memory_plane._load(ORG, mid))
+
+    class PlaneSeam:
+        async def entries(self):
+            return [{"memory": {"id": mid, "name": "Agent", "description": ""}, "write": True, "default": True}]
+
+        async def offers(self):
+            return {"files": False, "queries": False, "operations": False, "languages": []}
+
+        async def recall(self, at, body):
+            return await memory_plane.recall(ORG, [m], body)
+
+    def ask(body):
+        text, err = asyncio.run(mt.call(PlaneSeam(), "memory_recall", {"memory": mid, **body}))
+        assert not err, text
+        return json.loads(text)
+    first = ask({"text": "pelican", "limit": 250})
+    assert len(first["results"]) == 100 and first["next_offset"] == 100 and "limit:capped_at_100" in first["degraded"]
+    seen, answers = _pages(ask, {"text": "pelican", "limit": 250})
+    assert [len(a["results"]) for a in answers] == [100, 100, 10]
+    assert len(seen) == len(set(seen)) == 210 and set(seen) == ids
+    small = ask({"text": "pelican", "limit": 5})
+    assert len(small["results"]) == 5 and small["next_offset"] == 5 and "limit:capped_at_100" not in small["degraded"]
+    tool = next(t for t in mt._TOOLS if t["name"] == "memory_recall")
+    assert "next_offset" in tool["description"] and tool["inputSchema"]["properties"]["offset"]["minimum"] == 0
 
 
 # ── an observe call: at most 256 KB of text, refused naming both ────────────────────────────────

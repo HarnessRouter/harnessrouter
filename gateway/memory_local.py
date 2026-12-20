@@ -119,7 +119,8 @@ class Local:
             if self.person:
                 names[self.person["node"]] = PERSON_NAME
             await mp.used(self.org, m)
-            res = await mp.recall(self.org, reach, {k: body.get(k) for k in ("query", "text", "filters", "types", "limit")})
+            res = await mp.recall(self.org, reach,
+                                  {k: body.get(k) for k in ("query", "text", "filters", "types", "limit", "offset")})
             if cut:
                 res["degraded"].append(f"subtree:capped_at_{mp.RECALL_MAX_MEMORIES}_memories")
             seen: dict = {}
@@ -129,7 +130,8 @@ class Local:
                 results.append({"record": await mp.present(self.org, at, x["record"], self.pr, seen),
                                 "memory": {"id": at, "name": names.get(at, "")}, "score": x.get("score"), "why": x.get("why")})
             return {"results": results, **(await mp.neighbours(self.org, m, self.pr) if self.around else {}),
-                    "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain"))}
+                    "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain")),
+                    **({"next_offset": res["next_offset"]} if "next_offset" in res else {})}
         return await self._do(go())
 
     async def graph(self, mid, body):

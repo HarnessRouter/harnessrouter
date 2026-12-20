@@ -172,7 +172,8 @@ async def _answer(org, m, pr, res: dict, places: dict | None = None) -> dict:
                         "memory": {"id": mid, "name": (places.get(mid) or {}).get("name") or ""},
                         "score": x.get("score"), "why": x.get("why") or []})
     return {"object": "memory.recall", "results": results, **await mp.neighbours(org, m, pr),
-            "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain"))}
+            "degraded": res.get("degraded") or [], "abstain": bool(res.get("abstain")),
+            **({"next_offset": res["next_offset"]} if "next_offset" in res else {})}
 
 
 # ── discovery (declared before /{mid} so the words are not read as ids) ──────────────────────────
@@ -640,9 +641,15 @@ async def recall(mid: str, request: Request) -> dict:
     limit = b.get("limit")
     if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
         raise _uhp_error(422, "memory_invalid", "`limit` is a whole number: the most results to return.", "limit")
+    offset = b.get("offset")
+    if offset is not None and (not isinstance(offset, int) or isinstance(offset, bool) or offset < 0):
+        raise _uhp_error(422, "memory_invalid", "`offset` is a whole number, 0 or more: a previous answer's next_offset.",
+                         "offset")
     req = {k: b.get(k) for k in ("query", "text", "filters", "types", "as_of", "include")}
-    # the caller's limit, as asked: nothing of ours lowers it (an engine that answers fewer at most says so in `degraded`)
+    # a page: the caller's limit up to mp.RECALL_PAGE_MAX, a larger one answered with that many and said in `degraded`
+    # (limit:capped_at_100); from `offset`, with `next_offset` in the answer when more follow
     req["limit"] = max(1, int(b.get("limit") or 8))
+    req["offset"] = int(offset or 0)
     depth = b.get("depth")
     if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth < 0):
         raise _uhp_error(422, "memory_invalid", "`depth` is a whole number of levels below this memory; 0 is this memory alone.", "depth")
