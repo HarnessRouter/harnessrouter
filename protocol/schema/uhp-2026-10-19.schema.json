@@ -119,6 +119,10 @@
           "type": "boolean",
           "description": "A harness can end its turn by asking the person something: the response ends `incomplete`\nwith reason `input_required` and an `input_request` item, and the answer is an\n`input_response` item on the next request, chained on that response. See Tasks §3.2.\nOptional at every class.\n"
         },
+        "input_request_forms": {
+          "type": "boolean",
+          "description": "With `input_requests`: a question may be a `form` of several, a `number`, a `choice` of\nseveral options (`multiple`) or with the person's own words beside its options\n(`allow_other`), and any question may be skipped. A harness's `askUser: false` makes it\nautonomous: its tasks never end on a question. See Tasks §3.2. Optional at every class.\n"
+        },
         "resume": {
           "type": "boolean",
           "description": "A `resume` item in `input`, chained on a response the server itself cut short (`failed`,\n`error.detail.reason` `interrupted`), continues the session and tells the harness it was\ncut off. See Tasks §3.3. Optional at every class.\n"
@@ -225,6 +229,10 @@
         "voice": {
           "type": "string",
           "description": "The voice the harness's voice calls speak in, for a harness whose model speaks: one of that\nmodel's `voices` (`Voice.id`). Empty for the model's default (Tasks §8).\n"
+        },
+        "askUser": {
+          "type": "boolean",
+          "description": "Whether this harness's tasks may stop and ask the person (Tasks §3.2). `false`: autonomous;\nits agent never waits for the person. Absent on a harness made before it: `true`.\nRequires `input_request_forms`.\n"
         },
         "createdAt": {
           "type": "integer",
@@ -706,6 +714,10 @@
         "voice": {
           "type": "string",
           "description": "One of the harness model's `voices` (its `default_model`, else its base's default), any case;\nempty for the model's default. Any other, or one on a harness whose model does not speak, is\n`422 voice_unavailable` (Harnesses §5.1).\n"
+        },
+        "ask_user": {
+          "type": "boolean",
+          "description": "`false` makes the harness autonomous (`Harness.askUser`). Left out of an update, the stored\nvalue stays. Requires `input_request_forms`.\n"
         }
       },
       "additionalProperties": true
@@ -861,6 +873,9 @@
               "type": "boolean"
             },
             "input_requests": {
+              "type": "boolean"
+            },
+            "input_request_forms": {
               "type": "boolean"
             }
           },
@@ -1481,17 +1496,19 @@
             "choice",
             "confirm",
             "free_text",
-            "secret"
+            "secret",
+            "number",
+            "form"
           ],
-          "description": "`input_request`: what kind of answer the question takes (Tasks §3.2)."
+          "description": "`input_request`: what kind of answer the question takes (Tasks §3.2). `number` and `form` need `input_request_forms`."
         },
         "prompt": {
           "type": "string",
-          "description": "`input_request`: the question, as the person reads it."
+          "description": "`input_request`: the question, as the person reads it; a form's title or summary."
         },
         "options": {
           "type": "array",
-          "description": "`input_request`: the alternatives of a `choice` or `confirm`; the answer is one `id`.",
+          "description": "`input_request`: the alternatives of a `choice` or `confirm`; the answer is one `id` (several with `multiple`).",
           "items": {
             "type": "object",
             "required": [
@@ -1504,8 +1521,63 @@
               },
               "label": {
                 "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "description": "A line under the label (`input_request_forms`)."
               }
             }
+          }
+        },
+        "title": {
+          "type": "string",
+          "description": "`input_request`: a short line above the question or form (`input_request_forms`)."
+        },
+        "header": {
+          "type": "string",
+          "description": "`input_request`: a short name for the question (`input_request_forms`)."
+        },
+        "description": {
+          "type": "string",
+          "description": "`input_request`: a helper line under the question (`input_request_forms`)."
+        },
+        "multiple": {
+          "type": "boolean",
+          "description": "`input_request`, `choice`: the answer is one or more option ids (`input_request_forms`)."
+        },
+        "allow_other": {
+          "type": "boolean",
+          "description": "`input_request`, `choice`: the person may answer in their own words (`input_request_forms`)."
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "`input_request`: example text for `free_text`, `secret` and `number` (`input_request_forms`)."
+        },
+        "min": {
+          "type": "number",
+          "description": "`input_request`, `number`: the least answer."
+        },
+        "max": {
+          "type": "number",
+          "description": "`input_request`, `number`: the greatest answer."
+        },
+        "step": {
+          "type": "number",
+          "description": "`input_request`, `number`: the step a client's control moves by."
+        },
+        "questions": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "description": "`input_request`, `form`: its questions, each with an `id` and the fields of a single question; none is a form (`input_request_forms`).",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "prompt"
+            ],
+            "additionalProperties": true
           }
         },
         "expires_at": {
@@ -1519,8 +1591,19 @@
       "type": "object",
       "required": [
         "type",
-        "input_request_id",
-        "answer"
+        "input_request_id"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "answer"
+          ]
+        },
+        {
+          "required": [
+            "answers"
+          ]
+        }
       ],
       "description": "The answer to an `input_request`, as an item of `CreateResponseRequest.input` on a request\nchained on the response that asked (Tasks §3.2). One per request.\n",
       "properties": {
@@ -1533,8 +1616,31 @@
           "pattern": "^inreq_"
         },
         "answer": {
-          "type": "string",
-          "description": "An option `id` for `choice` and `confirm`; any text for `free_text` and `secret`."
+          "type": [
+            "string",
+            "number",
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "An option `id` for `choice` and `confirm`; any text for `free_text` and `secret`. With\n`input_request_forms`: an array of option ids for a `multiple` choice, the person's own words\non an `allow_other` choice, a number for `number`, `null` to skip the question, and on a\n`form` a string answers the whole set in the person's own words.\n"
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "A `form`'s answers, from question `id` to answer as above; a question left out, or `null`,\nis skipped (`input_request_forms`).\n"
         }
       }
     },

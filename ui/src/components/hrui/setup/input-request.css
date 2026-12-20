@@ -1,9 +1,88 @@
-/* The question a task ended on, above the composer. Wraps rather than squeezes at any width. */
-#hrui .input-request { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; padding: 10px 12px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-#hrui .input-request-lead { margin: 0; font-size: 13px; font-weight: 500; color: var(--fg); }
-#hrui .input-request-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-#hrui .input-request-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-#hrui .input-request-field input { flex: 1 1 200px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line);
-  border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; }
-#hrui .input-request-note { margin: 0; font-size: 12px; color: var(--muted); }
+/* The question a task ended on, above the composer (InputRequestCard.tsx), drawn after Richard's reference (Claude.ai's
+   question form): a soft amber chip, then a white card as wide as the composer under it. Rows and the footer wrap
+   rather than squeeze at any width; the card's questions scroll inside it when they are taller than half the screen,
+   so its footer stays in reach. Colours are the console's tokens (hrui.css). */
+#hrui .input-request { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0 0 10px; min-width: 0; }
+
+/* the status chip: an amber dot in a soft amber pill */
+#hrui .ir-chip { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 3px 10px 3px 8px; border-radius: 999px;
+  background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 500; line-height: 18px; }
+#hrui .ir-chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+/* answered (a call's question the call took an answer to): the same chip, in the ok colours */
+#hrui .ir-chip.ok { background: var(--ok-soft); color: var(--ok); }
+
+#hrui .ir-card { display: flex; flex-direction: column; gap: 14px; width: 100%; min-width: 0; margin: 0; padding: 18px 18px 14px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--fg); }
+#hrui .ir-card:focus-within { border-color: var(--lb-line); }
+#hrui .ir-body { display: flex; flex-direction: column; min-width: 0; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
+#hrui .ir-title { margin: 0 0 6px; font-size: 13px; font-weight: 400; color: var(--muted); }
+#hrui .ir-q { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
+#hrui .ir-desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+#hrui .ir-note { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* the choices: one row each, a light wash on hover and when chosen */
+#hrui .ir-rows { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
+#hrui .ir-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; padding: 9px 10px; border-radius: 10px;
+  text-align: left; color: var(--fg); background: transparent; }
+#hrui .ir-row:hover:not(:disabled), #hrui .ir-row.on, #hrui .ir-own:focus-within { background: var(--surface); }
+#hrui .ir-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+#hrui .ir-key { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px;
+  background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1; }
+#hrui .ir-lbl { flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding-top: 2px; }
+#hrui .ir-name { font-size: 14px; font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+#hrui .ir-sub { font-size: 13px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
+#hrui .ir-muted { color: var(--muted); font-weight: 400; }
+#hrui .ir-tick { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-left: auto; color: var(--fg); }
+
+/* a multiple choice's square boxes: blue with a white tick when checked */
+#hrui .ir-box { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin: 3px 3px 0;
+  border: 1.5px solid var(--faint); border-radius: 5px; background: var(--bg); color: #fff; }
+#hrui .ir-box.on { background: var(--accent); border-color: var(--accent); }
+#hrui .ir-boxbtn { flex: none; display: inline-grid; place-items: center; border-radius: 6px; }
+
+/* "Something else", opened into a box of its own words */
+#hrui .ir-own { align-items: center; }
+#hrui .ir-own .ir-key, #hrui .ir-own .ir-box { margin-top: 0; }
+#hrui .ir-own-in { flex: 1 1 auto; min-width: 0; height: 24px; margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  color: var(--fg); font: inherit; font-size: 14px; }
+#hrui .ir-own-in::placeholder { color: var(--faint); }
+#hrui :is(.ir-own-in, .ir-text, .ir-in):focus-visible { outline: 0; }
+
+/* words, a number, a secret */
+#hrui .ir-text { display: block; width: 100%; min-height: 72px; margin: 12px 0 0; padding: 0; border: 0; outline: 0; resize: none;
+  background: transparent; color: var(--fg); font: inherit; font-size: 14px; line-height: 1.5; }
+#hrui .ir-text::placeholder, #hrui .ir-in::placeholder { color: var(--faint); }
+#hrui .ir-field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; min-width: 0; }
+#hrui .ir-in { display: block; width: 100%; min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; }
+#hrui .ir-in:focus { outline: 0; border-color: var(--lb-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+#hrui .ir-in[aria-invalid="true"] { border-color: var(--bad); }
+#hrui .ir-hint { margin: 0; font-size: 12px; color: var(--muted); }
+#hrui .ir-hint.bad { color: var(--bad); }
+/* an answer that did not fit, under the choices or the words: as far below them as a number's line is below its box */
+#hrui .ir-refused { margin-top: 6px; overflow-wrap: anywhere; }
+/* the answer, once taken: in the choices' place, one line per question of a form */
+#hrui .ir-said { margin: 12px 0 0; font-size: 14px; line-height: 20px; color: var(--fg); white-space: pre-line; overflow-wrap: anywhere; }
+
+/* the footer: the pager and the count on the left, Skip then the primary action on the right; it wraps on a phone */
+#hrui .ir-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+#hrui .ir-foot-l { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#hrui .ir-pager { display: inline-flex; align-items: center; gap: 2px; color: var(--muted); }
+#hrui .ir-card .ir-pager .icon-btn { display: inline-grid; place-items: center; border-radius: 8px; color: var(--muted); }
+#hrui .ir-card .ir-pager .icon-btn:hover:not(:disabled) { background: var(--surface); color: var(--fg); }
+#hrui .ir-of { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#hrui .ir-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+#hrui .ir-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+#hrui .ir-card .ir-skip { background: transparent; color: var(--muted); }
+#hrui .ir-card .ir-skip:hover:not(:disabled) { background: var(--surface); color: var(--fg); }
+/* the primary action is ink, as Settings' Save is; light until it can be used */
+#hrui .ir-card .ir-ink { background: var(--fg); color: var(--bg); }
+#hrui .ir-card .ir-ink:hover:not(:disabled) { background: var(--fg); opacity: .88; }
+#hrui .ir-go { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--fg); color: var(--bg); }
+#hrui .ir-go:hover:not(:disabled) { opacity: .88; }
+#hrui .ir-card :is(.ir-ink, .ir-go):disabled { background: var(--surface-2); color: var(--faint); opacity: 1; }
+
+@media (max-width: 560px) {
+  #hrui .ir-card { padding: 14px 12px 12px; }
+  #hrui .ir-row { padding: 9px 8px; gap: 10px; }
+}

@@ -11,6 +11,7 @@ jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({}), basesDoc: jest.fn() }
 import type { CallAudio } from './callAudio';
 import type { Placed, CallDeps } from './voiceCall';
 import { CallBar, useVoiceCall } from './CallBar';
+import { ANSWERED_MS } from './voiceCall';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -18,8 +19,10 @@ class FakeSocket {
   static all: FakeSocket[] = [];
   readyState = 0; binaryType = ''; bufferedAmount = 0; closedWith: number | null = null;
   onopen: (() => void) | null = null; onmessage: ((m: { data: unknown }) => void) | null = null; onclose: ((e: { code: number }) => void) | null = null;
+  sent: string[] = [];
   constructor(public url: string) { FakeSocket.all.push(this); }
-  send() { /* sent */ }
+  send(d: unknown) { if (typeof d === 'string') this.sent.push(d); }
+  text(e: unknown) { this.onmessage?.({ data: JSON.stringify(e) }); }
   close(code?: number) { this.closedWith = code ?? 1005; this.readyState = 3; }
   open() { this.readyState = 1; this.onopen?.(); }
   bytes() { this.onmessage?.({ data: new ArrayBuffer(4800) }); }
@@ -221,4 +224,130 @@ test('the bar going away ends the call', async () => {
   act(() => root.unmount());
   expect(FakeSocket.all[0].closedWith).toBe(1000);
   root = createRoot(el);
+});
+
+// ── a question the call puts on the caller's screen (UEP #944): the task conversation's own card, above the bar ──
+
+const CHOICE = { id: 'inreq_1', kind: 'choice', prompt: 'Which day works?', title: 'Booking',
+  options: [{ id: 'mon', label: 'Monday', description: 'Morning' }, { id: 'tue', label: 'Tuesday' }] };
+const FORM = { id: 'inreq_f', kind: 'form', prompt: 'Your booking', title: 'Your booking', questions: [
+  { id: 'q1', kind: 'confirm', header: 'Go', prompt: 'Book it now?' },
+  { id: 'q2', kind: 'number', header: 'Guests', prompt: 'How many guests?', min: 1, max: 8 },
+  { id: 'q3', kind: 'free_text', header: 'Notes', prompt: 'Anything else?' }] };
+async function onCall() {
+  await draw(deps());
+  await act(async () => { (q('call-start') as HTMLButtonElement).click(); });
+  await flush();
+  const ws = FakeSocket.all[0];
+  await act(async () => { ws.open(); ws.text({ type: 'realtime.session.resume_token', token: 'r' }); ws.text({ type: 'realtime.session.live' }); });
+  return ws;
+}
+const say = async (ws: FakeSocket, e: unknown) => { await act(async () => { ws.text(e); }); };
+const card = () => el.querySelector<HTMLElement>('.input-request');
+const radio = (name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((r) => r.textContent?.includes(name))!;
+const button = (name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === name || b.getAttribute('aria-label') === name)!;
+const answers = (ws: FakeSocket) => ws.sent.map((d) => JSON.parse(d)).filter((e) => e.type === 'realtime.input_response');
+
+test('a question during a call is the task’s question card, right above the bar, and the call’s controls stay usable', async () => {
+  const ws = await onCall();
+  expect(card()).toBeNull();
+  await say(ws, { type: 'realtime.input_request', item: CHOICE });
+  // the same card a task conversation shows: its chip, title, question and lettered rows
+  expect(card()!.querySelector('.ir-chip')!.textContent).toBe('Asking a question');
+  expect(card()!.querySelector('.ir-title')!.textContent).toBe('Booking');
+  expect(card()!.querySelector('.ir-q')!.textContent).toBe('Which day works?');
+  expect(Array.from(el.querySelectorAll('[role="radio"]')).map((r) => r.textContent)).toEqual(['AMondayMorning', 'BTuesday']);
+  // above the bar, not in it
+  expect(card()!.nextElementSibling).toBe(q('call-bar'));
+  expect(q('call-bar')!.contains(card())).toBe(false);
+  // Mute, the typed words and Hang up do not wait on it
+  for (const id of ['call-mute', 'call-hangup', 'call-type']) expect((q(id) as HTMLButtonElement | HTMLInputElement).disabled).toBe(false);
+  await act(async () => { (q('call-mute') as HTMLButtonElement).click(); });
+  expect(q('call-mute')!.getAttribute('aria-pressed')).toBe('true');
+  expect(card()).not.toBeNull();
+});
+
+test('one tap answers a choice on the call, and the card waits for the call to take it', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: CHOICE });
+  await act(async () => { radio('Tuesday').click(); });
+  expect(answers(ws)).toEqual([{ type: 'realtime.input_response', input_request_id: 'inreq_1', answer: 'tue' }]);
+  // on its way: nothing more to press on the card
+  expect(Array.from(card()!.querySelectorAll('button')).every((b) => b.disabled)).toBe(true);
+});
+
+test('a form is answered question by question and sent once, as answers; Skip is sent as null', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: FORM });
+  expect(card()!.querySelector('.ir-of')!.textContent).toBe('1 of 3');
+  await act(async () => { radio('Yes').click(); });
+  expect(card()!.querySelector('.ir-of')!.textContent).toBe('2 of 3');
+  expect(answers(ws)).toEqual([]);
+  await act(async () => { button('Skip').click(); });
+  await act(async () => { button('Skip').click(); });
+  expect(answers(ws)).toEqual([{ type: 'realtime.input_response', input_request_id: 'inreq_f', answers: { q1: 'yes', q2: null, q3: null } }]);
+  // a single question skipped
+  await say(ws, { type: 'realtime.input_request', item: { ...CHOICE, id: 'inreq_s' } });
+  await act(async () => { button('Skip').click(); });
+  expect(answers(ws).at(-1)).toEqual({ type: 'realtime.input_response', input_request_id: 'inreq_s', answer: null });
+});
+
+test('an answer that did not fit says why on the card, under the question it names, and the question can be answered again', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: FORM });
+  await act(async () => { radio('Yes').click(); });
+  const box = el.querySelector<HTMLInputElement>('[role="spinbutton"]')!;
+  await act(async () => { box.focus(); });
+  // React reads the native value setter; set it, then say it changed
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, '3');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { button('Next').click(); });
+  await act(async () => { button('Skip').click(); });
+  expect(answers(ws)).toHaveLength(1);
+  await say(ws, { type: 'realtime.input_response.refused', input_request_id: 'inreq_f', code: 'input_response_invalid', param: 'answers.q2', message: 'The table seats 2 at most tonight.' });
+  // back on the question it named, its words where an out-of-range number's are, and the card answerable again
+  expect(card()!.querySelector('.ir-q')!.textContent).toBe('How many guests?');
+  const hint = card()!.querySelector('.ir-hint.bad')!;
+  expect([hint.textContent, hint.getAttribute('role')]).toEqual(['The table seats 2 at most tonight.', 'alert']);
+  expect(el.querySelector('[role="spinbutton"]')!.getAttribute('aria-invalid')).toBe('true');
+  expect(button('Next').disabled).toBe(false);
+  expect(card()!.querySelector('.ir-chip')!.textContent).toBe('Asking a question');
+});
+
+test('the answer taken shows the card answered, with the answer in words, then it closes', async () => {
+  jest.useFakeTimers();
+  try {
+    const ws = await onCall();
+    await say(ws, { type: 'realtime.input_request', item: CHOICE });
+    await act(async () => { radio('Tuesday').click(); });
+    await say(ws, { type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' });
+    expect(card()!.querySelector('.ir-chip')!.textContent).toBe('Answered');
+    expect(card()!.querySelector('.ir-q')!.textContent).toBe('Which day works?');
+    expect(card()!.querySelector('.ir-said')!.textContent).toBe('Tuesday');
+    expect(card()!.querySelector('button')).toBeNull();
+    await act(async () => { jest.advanceTimersByTime(ANSWERED_MS); });
+    expect(card()).toBeNull();
+    expect(q('call-hangup')).not.toBeNull();             // the call goes on
+  } finally { jest.useRealTimers(); }
+});
+
+test('the card goes when the call closes the question, and when the call ends', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: CHOICE });
+  // asked again in its place: the new question
+  await say(ws, { type: 'realtime.input_request.closed', input_request_id: 'inreq_1', reason: 'replaced' });
+  expect(card()).toBeNull();
+  await say(ws, { type: 'realtime.input_request', item: { ...CHOICE, id: 'inreq_2', prompt: 'Which time works?' } });
+  expect(card()!.querySelector('.ir-q')!.textContent).toBe('Which time works?');
+  await say(ws, { type: 'realtime.session.ended', reason: 'hangup' });
+  expect(card()).toBeNull();
+  expect(q('call-start')).not.toBeNull();
+});
+
+test('a question’s card says nothing of how the call is carried', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: FORM });
+  expect(card()!.textContent).not.toMatch(/gateway|runner|relay|socket|realtime|engine|sandbox|input_request/i);
 });

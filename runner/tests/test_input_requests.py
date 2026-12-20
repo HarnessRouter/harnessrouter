@@ -25,6 +25,9 @@ from server import _run_turn_bg, _status_from_result, _turn_answer, _turns  # no
 ASK = "mcp__harnessrouter__ask_user"
 QUESTION = {"kind": "choice", "prompt": "Which language?",
             "options": [{"id": "en", "label": "English"}, {"id": "zh", "label": "Chinese"}]}
+# What the runner reports for it: a choice says in so many words that the person may answer in their own (#944; the
+# item a client reads has no own words without it).
+ASKED = {**QUESTION, "allow_other": True}
 
 
 def _ev_tool_use(i, name="Bash", inp=None):
@@ -79,10 +82,10 @@ def test_the_question_ends_the_turn_incomplete_with_the_question(tmp_path):
                                   _ev_tool_result(1, json.dumps({"status": "input_required"}))]))
     assert time.time() - t0 < 10, "the CLI was left to hang instead of being stopped at the question"
     assert rec["status"] == "incomplete" and rec["reason"] == "input_required"
-    assert rec["input_request"] == QUESTION
+    assert rec["input_request"] == ASKED
     final = _results(rec)[-1]
     assert final["subtype"] == "incomplete" and final["is_error"] is False
-    assert final["reason"] == "input_required" and final["input_request"] == QUESTION
+    assert final["reason"] == "input_required" and final["input_request"] == ASKED
     assert rec["done"] and not rec.get("error")
     assert _status_from_result(final, -9) == "incomplete"
 
@@ -103,7 +106,7 @@ def test_a_call_the_tool_refused_ends_nothing(tmp_path):
                                   _ev_tool_result(1, "ask_user: a choice needs at least two options", is_error=True),
                                   _ev_tool_use(2, ASK, QUESTION),
                                   _ev_tool_result(2, json.dumps({"status": "input_required"}))]))
-    assert rec["status"] == "incomplete" and rec["input_request"] == QUESTION
+    assert rec["status"] == "incomplete" and rec["input_request"] == ASKED
 
 
 def test_another_tools_result_is_not_a_question(tmp_path):
@@ -119,7 +122,7 @@ def test_a_result_the_cli_wrote_before_the_stop_is_still_the_questions(tmp_path)
                                  then="I went on anyway"))
     assert rec["status"] == "incomplete" and rec["reason"] == "input_required"
     final = _results(rec)[-1]
-    assert final["subtype"] == "incomplete" and final["input_request"] == QUESTION
+    assert final["subtype"] == "incomplete" and final["input_request"] == ASKED
     assert not any(ev.get("subtype") == "success" for ev in _results(rec))
 
 
@@ -166,7 +169,7 @@ def test_the_poll_body_carries_the_question_and_redacts_a_secret_in_it():
 
 def test_validate_a_choice():
     req, why = ask_user_mcp.validate_request(QUESTION)
-    assert req == QUESTION and why == ""
+    assert req == ASKED and why == ""
 
 
 def test_validate_takes_option_strings_as_id_and_label():

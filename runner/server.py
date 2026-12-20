@@ -14460,7 +14460,9 @@ _ZEROCLAW_AGENT_WS = _ZEROCLAW_DIR / "agent"
 _ZEROCLAW_KEY_ENV = "ZEROCLAW_providers__models__custom__hr__api_key"
 # Tools that are never offered. The first four call back to the ACP client and wait for a person
 # (ask_user, escalate_to_human, reaction, poll); a runner turn has none, so the call would hang the
-# turn until zeroclaw's own timeout. The last three let the MODEL change what serves the turn —
+# turn until zeroclaw's own timeout. A turn that takes a question asks through the platform's
+# `ask_user` instead, served as an MCP tool (#476), which zeroclaw names harnessrouter__ask_user.
+# The next three let the MODEL change what serves the turn —
 # model_switch and model_routing_config pick another model, proxy_config another route — and a turn
 # that ran on a model nobody asked for is a substitution (matrix rule 2). The last three cannot work
 # in the sandbox at all — MEASURED on 0.8.5 in the image: browser_open "Failed to open system browser",
@@ -16055,7 +16057,9 @@ def _build_docker_agent(provider: str, auth: Auth, model: str, prompt: str, cwd:
 #   * ask_user is the one tool that cannot be withheld AND cannot work here: it raises a free-form
 #     LangGraph interrupt, which this protocol has no shape for, and the ACP server answers the
 #     prompt with error -32600 "ACP limitation". The driver names that outcome in the result rather
-#     than reporting an unexplained failure.
+#     than reporting an unexplained failure. A turn that takes a question for the person is served the
+#     platform's `ask_user` beside it (#476), which dcode names harnessrouter__ask_user, and that one
+#     ends the turn on its question (_ask_watch); a call to dcode's own still fails as above.
 #   * The operator's step budget is a no-op on this base (it is on eleven of twenty): `--max-turns`
 #     "requires -n or piped stdin" and is rejected in ACP mode, and the only neighbouring flag,
 #     `--recursion-limit`, counts LangGraph graph steps rather than turns. The turn's wall clock
@@ -16954,6 +16958,8 @@ _JW_AGENT = "hr-harness"
 # contract in both places would send it twice. This line is what goes in the required field.
 # The second sentence is for the one door the allowlist cannot close (an MCP turn, see
 # _JW_TOOL_DOORS): nobody can answer `ask_user` in a machine run, and a call to it fails the turn.
+# For the same door this base is not served the platform's question tool either (_CANNOT_ASK): every
+# jiuwenswarm turn is told to choose for itself, which is what an autonomous turn is told elsewhere.
 _JW_INSTRUCTIONS = ("You are a coding agent working in this workspace. Your instructions are the "
                     "project's JIUWENSWARM.md, which is already in your context; follow it. Nobody "
                     "can answer a question during this run: never ask the user, make the reasonable "
@@ -17500,6 +17506,14 @@ ALL_FX_TOOLS = {"read_file", "glob_files", "grep_files", "edit_file", "write_fil
 # and the turn carries on — and withholding a tool here costs the permission reviewer on EVERY
 # shell call of EVERY turn (see _fx_permission below). Paying that to replace fx's own refusal with
 # ours would be a worse turn for the person, so the tool stays and the refusal is fx's.
+#
+# It stays on a turn that asks the person (#476, UEP #944) and on an autonomous one too, for the same
+# measured cost, and what it asked is not lost: on a turn that asks, the question fx records for the
+# call (`result.tool_calls[].question`) is the question the turn ends on, as free text, since that is
+# all fx keeps of it (_fx_own_question). `ask_user` is served beside it all the same (fx reaches MCP
+# servers through `toolbox`), and its question is read from the record its server writes, since fx's
+# stream reports a call's outcome and never its output (_ASK_RESULT_UNSTREAMED). On an autonomous turn
+# fx's own refusal tells the model to ask in prose, and the instructions tell it not to ask at all.
 
 
 def _fx_home(cwd: str) -> pathlib.Path:
@@ -17898,6 +17912,21 @@ def _fx_to_claude(obj: dict, state: dict) -> list[dict]:
     return []
 
 
+def _fx_own_question(state: dict, result: dict) -> None:
+    """fx's own ask_user_question, on a turn that takes a question for the person: the first one it records with
+    a question becomes the question the turn ends on (state's _stop, which _run_turn_proc's _settle reads). fx
+    refuses the call itself on a noninteractive run and keeps only the question's text, so it is free text."""
+    if not state.get("_asks") or state.get("_stop"):
+        return
+    for call in result.get("tool_calls") or []:
+        if isinstance(call, dict) and call.get("name") == "ask_user_question":
+            req, _why = ask_user_mcp.validate_request({"kind": "free_text", "prompt": call.get("question")})
+            if req is not None:
+                state["_stop"] = "input_required"
+                state["_input_request"] = req
+                return
+
+
 def _fx_eof(state: dict, rc: int) -> list[dict]:
     """The turn's verdict, from the terminal `result` object — or from its absence.
 
@@ -17909,6 +17938,7 @@ def _fx_eof(state: dict, rc: int) -> list[dict]:
         return [{"type": "result", "subtype": "error", "is_error": True,
                  "result": "fx ended without reporting a result" + (f" (exit {rc})" if rc else ""),
                  "usage": {}}]
+    _fx_own_question(state, result)
     why = _fx_failure(result)
     final = str(result.get("final_output") or "")
     if not why and not final.strip():
@@ -18419,26 +18449,102 @@ _GENERIC_STEP_BUDGET = {"codex", "dsh", "pi", "omp", "qwen", "gemini", "cline",
                         "vimax"}
 
 
-# ── a question for the person ends the turn (UHP Tasks §3.2, #476) ──────────────────────────────
-# The base gets `ask_user` as one more MCP server (ask_user_mcp.py), and the runner watches the
-# stream for its call: the call's arguments are the question, and its result is the moment the
-# turn ends — not the call, so the base's own transcript holds the call and its answer as a pair,
-# which is what its resume continues from (measured on Claude Code 2.1.289: killed at the result
-# and resumed with the answer as the next prompt, the task went on). The process is stopped the
-# way the step budget stops one, and the turn's result is `incomplete` with the reason
-# `input_required` and the question beside it, which the gateway turns into the response's
-# `input_request` item.
+# ── a question for the person ends the turn (UHP Tasks §3.2, #476; every base and forms, UEP #944) ──────────────
+# The base gets `ask_user` as one more MCP server (ask_user_mcp.py), and the runner watches the stream for its
+# RESULT: that is the moment the turn ends — not the call, so the base's own transcript holds the call and its
+# answer as a pair, which is what its resume continues from (measured on Claude Code 2.1.289: killed at the result
+# and resumed with the answer as the next prompt, the task went on). The process is stopped the way the step budget
+# stops one, and the turn's result is `incomplete` with the reason `input_required` and the question beside it,
+# which the gateway turns into the response's `input_request` item.
+#
+# WHICH RESULT IS THE QUESTION is not read off the tool's name: every base names an MCP tool its own way
+# (mcp__harnessrouter__ask_user, harnessrouter__ask_user, harnessrouter.ask_user, mcp_harnessrouter_ask_user, …).
+# Each turn that asks starts the server with a fresh nonce, and its answer is
+# {"status": "input_required", "turn": <nonce>, "request": {…}}: the first non-error tool result whose text holds
+# that object with this turn's nonce ends the turn, whatever a normaliser wrapped around it (_ask_payload). The
+# server also writes the object to a file of the turn's (_ask_record_path), which is read where the stream cannot
+# show it: a result cut short (several normalisers keep 8000 characters of a tool's output), a base whose stream
+# reports a call's outcome and never its output (_ASK_RESULT_UNSTREAMED), and at the end of every turn that asked,
+# for a base whose stream had no tool results at all until the process ended.
+#
+# The realtime base and vimax have the tool built into their drivers (realtime_driver.AskTool, vimax_tools.ask_spec)
+# and name the call mcp__harnessrouter__ask_user in their trace: theirs is still read by that name, from the call's
+# own arguments (_ask_question_seen), and so is a turn that was given no nonce.
 _ASK_SERVER_NAME = "harnessrouter"
-# The bases served `ask_user` when the turn takes a question: claude as one more MCP server (_ask_user_server), the
-# realtime base as a tool built into its driver (realtime_driver.AskTool), whose trace names the call the same way,
-# and vimax as a tool its driver adds to ViMax's registry (vimax_tools.ask_spec), named the same way too.
-_ASKING_BASES = {"claude", "realtime", "vimax"}
+_ASK_BUILTIN = frozenset({"realtime", "vimax"})
+# The bases that cannot be served `ask_user`, and why: the runner takes no question on them whatever the request
+# says (_start_turn), and the gateway reports them as not taking one. Every other base takes MCP servers through
+# its builder, and every builder's writer takes a stdio entry ({name, command, args}, the plugin launcher's shape).
+_CANNOT_ASK = {
+    "qoder": ("its runtime is remote: only a Streamable HTTP server reaches it, and the question tool is a process "
+              "on this box (qoder_driver drops a stdio server)"),
+    "systemone": ("a decision function over the actions of its FIRST MCP server, its environment: a second server "
+                  "is not used, and a question is free text, which no action can carry (systemone_driver)"),
+    "jiuwenswarm": ("declaring an MCP server closes the door its tool policy goes through (_JW_TOOL_DOORS): its own "
+                    "ask_user is then declared, and a call to it fails the run, and a harness with a tool switched "
+                    "off is refused the turn"),
+}
+# The bases a turn can end on a question for the person: every base but those.
+_ASKING_BASES = frozenset(b for b in BACKENDS if b not in _CANNOT_ASK)
+# Bases whose stream reports a tool call's outcome and not its output, so the question is read from the record at
+# every successful result: fx (_fx_to_claude: "the output goes to stderr as progress and into the session's own
+# blobs").
+_ASK_RESULT_UNSTREAMED = frozenset({"fx"})
+# A BASE'S OWN QUESTION TOOL is withheld while `ask_user` is served, so a question always goes through the tool that
+# ends the turn, and on an autonomous turn too, where nothing may stop to ask (contract §4). By the name each
+# builder withholds through tools_disabled:
+#   * claude and kimi: AskUserQuestion (the deny list; disallowedTools). grok: ask_user_question
+#     (--disallowed-tools). opencode, kilo and mimo: the `question` permission, denied. cline: ask_question
+#     (disabledTools, which takes the team tools with it: _cline_disabled_tools). opensquilla: request_user_input,
+#     which has no switch and is asked off in the agent doc (_TOOLS_OFF_BY_REQUEST).
+# Withheld on every turn already: zcode's AskUserQuestion (_ZCODE_NEVER), zeroclaw's ask_user (_ZEROCLAW_NEVER),
+# cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD), roder's request_user_input
+# (roder_backend.WITHHELD), and jiuwenswarm's ask_user on a turn without an MCP server (its allowlist).
+# MAPPED rather than withheld: codex's request_user_input, which the app-server sends as item/tool/requestUserInput
+# with its questions and their options. On a turn that asks they become the question the turn ends on
+# (_codex_user_input_question); otherwise it is answered with no answers, which codex tells its model to read as
+# "continue with best judgment". `codex exec` refuses the tool itself ("not supported in exec mode"), and the Default
+# mode every turn here runs in offers it only behind the default_mode_request_user_input feature, off by default
+# (`codex features list`, 0.156.1; the image pins 0.154.0, where the key is unread), so nothing is written for it.
+# fx's ask_user_question is MAPPED as well, at the end of the turn, and kept offered for the measured reason at
+# ALL_FX_TOOLS (_fx_own_question).
+# KEPT, because nothing can withhold it: dcode's ask_user, which ACP mode declares with no switch (the note above
+# _DCODE_FS_TOOLS). `ask_user` is served beside it as harnessrouter__ask_user and ends the turn on its question; a
+# call to dcode's own fails the turn with the outcome the driver names ("ACP limitation"), as on every turn today.
+_OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "kimi": ("AskUserQuestion",), "grok": ("ask_user_question",),
+                       "opencode": ("question",), "kilo": ("question",), "mimo": ("question",),
+                       "cline": ("ask_question",), "opensquilla": ("request_user_input",)}
+# What an autonomous turn's agent is told (contract §4: the harness's owner switched asking off), added to its
+# instructions through the door each base already reads them by (the agent doc, _start_turn).
+_AUTONOMOUS_LINE = ask_user_mcp.AUTONOMOUS_LINE
+# The most of a recorded question the runner reads: a form of eight long questions is far below it.
+_ASK_RECORD_MAX = 1 << 20
 
 
-def _ask_user_server() -> dict:
-    """The stdio MCP server that serves `ask_user`, in the shape every MCP config writer takes."""
-    return {"name": _ASK_SERVER_NAME, "command": sys.executable,
-            "args": [str(pathlib.Path(__file__).with_name("ask_user_mcp.py"))]}
+def _ask_user_server(nonce: str = "", record: str = "") -> dict:
+    """The stdio MCP server that serves `ask_user`, in the shape every MCP config writer takes, with the turn's nonce
+    and the file it records an accepted question in (both on its command line, never in its environment, which some
+    bases do not pass to a stdio server: fx passes six names)."""
+    args = [str(pathlib.Path(__file__).with_name("ask_user_mcp.py"))]
+    if nonce:
+        args += ["--turn", nonce]
+    if record:
+        args += ["--record", record]
+    return {"name": _ASK_SERVER_NAME, "command": sys.executable, "args": args}
+
+
+def _ask_record_path(cwd: str, nonce: str) -> str:
+    """Where this turn's question server records the question it accepted: under .harness/, never a produced file."""
+    return os.path.join(cwd, HARNESS_STATE, "ask", f"{nonce}.json")
+
+
+def _own_question_off(backend: str, tools_disabled: list[str] | None) -> list[str] | None:
+    """The turn's withheld tools with the base's own question tool added (_OWN_QUESTION_TOOLS)."""
+    names = _OWN_QUESTION_TOOLS.get(backend)
+    if not names:
+        return tools_disabled
+    have = list(tools_disabled or [])
+    return have + [n for n in names if n not in have]
 
 
 def _is_ask_tool(name: str) -> bool:
@@ -18447,8 +18553,102 @@ def _is_ask_tool(name: str) -> bool:
     return name == f"mcp__{_ASK_SERVER_NAME}__{ask_user_mcp.TOOL_NAME}"
 
 
+def _ask_checked(req) -> dict | None:
+    """A reported question checked again by the tool's own rules (ask_user_mcp.check_reported), so what the
+    gateway reads is one; None when it is not."""
+    return ask_user_mcp.check_reported(req)
+
+
+def _ask_payload(value, nonce: str, depth: int = 0) -> tuple[bool, dict | None]:
+    """Whether a tool result's content mentions this turn's nonce, and the question when it holds the server's whole
+    answer: the object itself, its JSON text, or either inside what a normaliser made of it (a content list, a JSON
+    text of one, a dict the base wrapped round it, a longer text such as a shell's "Output from …" line before it).
+    The nonce is looked for first, so another tool's output costs one substring test."""
+    if not nonce or depth > 8:
+        return False, None
+    if isinstance(value, dict):
+        if value.get("status") == "input_required" and value.get("turn") == nonce:
+            return True, _ask_checked(value.get("request"))
+        items = list(value.values())
+    elif isinstance(value, list):
+        items = value
+    elif isinstance(value, str):
+        if nonce not in value:
+            return False, None
+        try:
+            items = [json.loads(value)]
+        except ValueError:
+            items = []
+        # the answer inside a longer text: decoded from each opening bracket, the first few dozen
+        dec = json.JSONDecoder()
+        for n, m in enumerate(re.finditer(r"[\[{]", value)):
+            if n >= 64:
+                break
+            try:
+                items.append(dec.raw_decode(value, m.start())[0])
+            except ValueError:
+                continue
+        for item in items:
+            if isinstance(item, (dict, list)):
+                _seen, req = _ask_payload(item, nonce, depth + 1)
+                if req is not None:
+                    return True, req
+        return True, None
+    else:
+        return False, None
+    seen = False
+    for item in items:
+        s, req = _ask_payload(item, nonce, depth + 1)
+        if req is not None:
+            return True, req
+        seen = seen or s
+    return seen, None
+
+
+def _ask_record_question(path: str, cwd: str, nonce: str) -> dict | None:
+    """The question this turn's server recorded (ask_user_mcp._record), or None. Read as the session, with no link
+    followed at the name and nothing but a regular file read at all (a pipe planted there would hold this thread),
+    and taken only with this turn's nonce in it."""
+    if not path or not nonce:
+        return None
+    try:
+        with _fs_as(_session_uid(cwd)):
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return None
+                with os.fdopen(fd, "rb") as fh:
+                    fd = -1
+                    raw = fh.read(_ASK_RECORD_MAX + 1)
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+    except OSError:
+        return None
+    if len(raw) > _ASK_RECORD_MAX:
+        return None
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if isinstance(obj, dict) and obj.get("status") == "input_required" and obj.get("turn") == nonce:
+        return _ask_checked(obj.get("request"))
+    return None
+
+
+def _ask_record_discard(path: str, cwd: str) -> None:
+    """The turn is over: its record goes (as the session; a name it swapped for a link loses only the link)."""
+    if not path:
+        return
+    try:
+        with _fs_as(_session_uid(cwd)):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def _ask_question_seen(ev: dict, state: dict) -> None:
-    """An assistant event's ask-tool calls, kept by id until their results arrive."""
+    """An assistant event's ask-tool calls, kept by id until their results arrive (the built-in tools)."""
     blocks = (ev.get("message") or {}).get("content")
     for b in blocks if isinstance(blocks, list) else []:
         if isinstance(b, dict) and b.get("type") == "tool_use" and _is_ask_tool(str(b.get("name") or "")):
@@ -18469,6 +18669,49 @@ def _ask_question_answered(ev: dict, state: dict) -> dict | None:
                 and str(b.get("tool_use_id") or "") in asked):
             return asked[str(b.get("tool_use_id"))]
     return None
+
+
+def _ask_nonce_question(ev: dict, rec: dict, cwd: str) -> dict | None:
+    """The question a user event's successful tool result ends the turn on, by this turn's nonce: from the result's
+    own text, or from the record where the text mentions the nonce and does not hold the whole answer (cut short),
+    or where the base never streams a tool's output (_ASK_RESULT_UNSTREAMED)."""
+    nonce = str(rec.get("ask_nonce") or "")
+    blocks = (ev.get("message") or {}).get("content")
+    for b in blocks if isinstance(blocks, list) else []:
+        if not isinstance(b, dict) or b.get("type") != "tool_result" or b.get("is_error"):
+            continue
+        seen, req = _ask_payload(b.get("content"), nonce)
+        if req is None and (seen or rec.get("backend") in _ASK_RESULT_UNSTREAMED):
+            req = _ask_record_question(str(rec.get("ask_record") or ""), cwd, nonce)
+        if req is not None:
+            return req
+    return None
+
+
+def _ask_watch(ev: dict, rec: dict, state: dict, cwd: str) -> dict | None:
+    """The question this normalised event ends the turn on, or None: by the nonce on a turn that was given the
+    server, by the tool's name on a base that has it built in. Every turn loop calls it on every event it records
+    (_run_turn_proc, its eof, _run_hermes_proc, _run_codex_appserver_bg)."""
+    if not rec.get("asks") or state.get("_stop"):
+        return None
+    if rec.get("ask_nonce"):
+        return _ask_nonce_question(ev, rec, cwd) if ev.get("type") == "user" else None
+    if ev.get("type") == "assistant":
+        _ask_question_seen(ev, state)
+        return None
+    if ev.get("type") == "user":
+        return _ask_question_answered(ev, state)
+    return None
+
+
+def _ask_recorded(rec: dict, state: dict, cwd: str) -> None:
+    """At the end of a turn that asked: the question its server recorded when no result in the stream showed it (a
+    base whose tool results come only with its end, or not at all), as the turn's stop."""
+    if rec.get("ask_nonce") and not state.get("_stop"):
+        req = _ask_record_question(str(rec.get("ask_record") or ""), cwd, str(rec["ask_nonce"]))
+        if req is not None:
+            state["_stop"] = "input_required"
+            state["_input_request"] = req
 
 
 def _record_cli_session_id(rec: dict, ev: dict) -> None:
@@ -18555,7 +18798,10 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
              "max_turns": max_turns,
              # the turn's own prompt, where a transcript of the whole conversation begins this turn
              # (_opensquilla_transcript)
-             "prompt": prompt}
+             "prompt": prompt,
+             # whether the turn takes a question for the person, for a translator that maps the base's own
+             # question tool onto it (_fx_own_question)
+             "_asks": bool(rec.get("asks"))}
     result_ev = None
     # The generic step budget (#471): for a base with no limit flag of its own, tool calls are
     # counted in the normalised stream — every normaliser emits the same Claude-shaped tool_use
@@ -18664,16 +18910,11 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
                 if (step_cap and not state.get("_stop") and ev.get("type") == "assistant"
                         and _count_tool_calls(ev, state) > step_cap):
                     state["_stop"] = "max_turns"
-                if not rec.get("asks"):
-                    pass
-                elif ev.get("type") == "assistant":
-                    _ask_question_seen(ev, state)
-                elif ev.get("type") == "user" and not state.get("_stop"):
-                    question = _ask_question_answered(ev, state)
-                    if question is not None:
-                        # The ask tool answered: the turn ends here, with the question (#476).
-                        state["_stop"] = "input_required"
-                        state["_input_request"] = question
+                question = _ask_watch(ev, rec, state, cwd)
+                if question is not None:
+                    # The ask tool answered: the turn ends here, with the question (#476).
+                    state["_stop"] = "input_required"
+                    state["_input_request"] = question
             if state.get("_stop") and not state.get("_stopped") and proc.poll() is None:
                 # The turn went past its budget (a CLI with no step limit of its own, counted above
                 # or by its translator): the process is stopped here, the way a cancel stops it, so a
@@ -18686,6 +18927,9 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         killer.cancel()
         _release_proc(rec, proc)
     rec["exit_code"] = rc
+    # A question the stream never showed (a base whose tool results come only at its end, or not at all): read from
+    # the record its server wrote, before the eof below settles the result, so the result is the question's.
+    _ask_recorded(rec, state, cwd)
     # Backends whose stream carries NO terminal event finish here: for them the process exiting IS
     # the end of the turn. claude/codex/pi/dsh all emit something terminal of their own and set
     # `result_ev` in the loop above, so they have no `eof` and this is skipped. opencode does not:
@@ -18704,6 +18948,18 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
             # The SAME capture the streaming loop does, because a base whose stream carries nothing
             # emits its init HERE (see _record_cli_session_id for what it cost to learn that).
             _record_cli_session_id(rec, ev)
+            # and the same watch for the question, for a base whose tool results arrive here
+            question = _ask_watch(ev, rec, state, cwd)
+            if question is not None:
+                state["_stop"] = "input_required"
+                state["_input_request"] = question
+    if (result_ev is not None and state.get("_stop") == "input_required"
+            and result_ev.get("reason") != "input_required"):
+        # The question was found after the CLI's own result was settled (its record read once the process
+        # ended, or a tool result its eof replayed after the result): the result is the question's all the same.
+        result_ev.update(subtype="incomplete", is_error=False, reason="input_required",
+                         input_request=state.get("_input_request"))
+    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
     if result_ev is None and state.get("_stop") in ("max_turns", "input_required"):
         # Stopped at its budget, or at the model's question (#476), before the CLI said anything
         # terminal (codex's turn.completed never comes once it is killed; a killed claude writes
@@ -18913,8 +19169,39 @@ def _codex_request_answer(method: str, params: dict) -> tuple[dict | None, str |
             return {"action": "accept", "content": {}}, None
         return {"action": "decline"}, None      # the MCP server's question: nobody here can answer
     if method == "item/tool/requestUserInput":
+        # codex's own question tool (request_user_input), on a turn that takes no question for the person: no
+        # answers, which codex tells its model to read as "continue with best judgment". On a turn that does,
+        # the loop asks the person instead (_codex_user_input_question) and this is not called.
         return {"answers": {}}, None
     return None, f"{method} is not answered by this client"
+
+
+def _codex_user_input_question(params: dict) -> dict | None:
+    """codex's own question (item/tool/requestUserInput, app-server schema 0.154 to 0.156:
+    {questions: [{id, header, question, isOther, isSecret, options: [{label, description}] | null}]}) as the
+    question the turn ends on, checked by ask_user's own rules (contract §3): a question with two options or more
+    is a choice, where the person may answer in their own words when codex offers "Other" (isOther); a secret one
+    is a secret; any other is free text; several are one form. None when it does not map (no questions, or one
+    the rules refuse), and the request is answered as on a turn that takes no question."""
+    qs = params.get("questions") if isinstance(params, dict) else None
+    if not isinstance(qs, list) or not qs:
+        return None
+    out: list[dict] = []
+    for q in qs:
+        if not isinstance(q, dict):
+            return None
+        one: dict = {"prompt": q.get("question"), "header": q.get("header") or ""}
+        opts = [o for o in (q.get("options") or []) if isinstance(o, dict)]
+        if q.get("isSecret") is True:
+            one["kind"] = "secret"
+        elif len(opts) >= 2:
+            one.update(kind="choice", allow_other=q.get("isOther") is True,
+                       options=[{"label": o.get("label"), "description": o.get("description") or ""} for o in opts])
+        else:
+            one["kind"] = "free_text"
+        out.append(one)
+    req, _why = ask_user_mcp.validate_request({"questions": out})
+    return req
 
 
 
@@ -19064,6 +19351,18 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
                                    "approvalPolicy": _CODEX_APPROVAL, "input": [{"type": "text", "text": prompt}]})
                 continue
             if mid is not None and method:                      # a request FROM the app-server
+                if method == "item/tool/requestUserInput" and rec.get("asks"):
+                    # codex's own question tool, on a turn that takes a question for the person (#476): its
+                    # questions are the question the turn ends on, and it is not answered — the process is
+                    # stopped below, as at the budget, and the person's answer is the next turn's message.
+                    # The call left open in codex's record is closed by codex when the thread resumes (it
+                    # adds an "aborted" output to a call that has none).
+                    question = _codex_user_input_question(msg.get("params") or {})
+                    if question is not None:
+                        state["_stop"] = "input_required"
+                        state["_input_request"] = question
+                        print("[codex] item/tool/requestUserInput: the turn ends on the question", flush=True)
+                        break
                 # Every request gets an answer at once (see _codex_request_answer): the exec
                 # policy's "prompt" rules (rm -f among them), codex's question before a write MCP
                 # tool, a permission grant. Under approvalPolicy never the same rules rejected the
@@ -19101,6 +19400,11 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
                     if (max_turns and ev.get("type") == "assistant"
                             and _count_tool_calls(ev, state) > int(max_turns)):
                         state["_stop"] = "max_turns"
+                    # The question for the person: ask_user's result ends the turn (#476, _ask_watch).
+                    question = _ask_watch(ev, rec, state, cwd)
+                    if question is not None:
+                        state["_stop"] = "input_required"
+                        state["_input_request"] = question
                 if state.get("_stop"):
                     break       # past the budget: the process is stopped below, one turn per process
             elif method == "turn/completed":
@@ -19154,6 +19458,10 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
         return (not low) or ("reconnect" in low) or ("stream closed" in low) or low in ("eof", "connection closed")
     answered = bool(state["final"].strip())
     noise_only = all(_is_reconnect_noise(l) for l in errbuf) if errbuf else True
+    # A question its stream never showed (its record, _ask_recorded); then the turn's record of it goes.
+    _ask_recorded(rec, state, cwd)
+    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
+    asked = state.get("_stop") == "input_required" and not rec.get("cancelled") and not rec.get("capped")
     stopped = state.get("_stop") == "max_turns" and not rec.get("cancelled") and not rec.get("capped")
     ok = ((turn_status in ("completed", None)) or (answered and noise_only)) \
         and not rec.get("cancelled") and not rec.get("capped")
@@ -19168,6 +19476,11 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     # stopped at its budget: incomplete, with the usage the app-server had counted so far
     ev = {"type": "result", "subtype": "error_max_turns" if stopped else "success" if ok else "error",
           "is_error": not ok and not stopped, "result": res_txt, "usage": usage}   # surface the error in the trace
+    if asked:
+        # stopped at the model's question (#476): incomplete, with the question
+        ok, stopped = True, False
+        ev.update(subtype="incomplete", is_error=False, result=state["final"], reason="input_required",
+                  input_request=state.get("_input_request"))
     # What the relay saw the provider say, as on the exec path: the app-server reports no served
     # model either.
     served = _relay_served_model(env)
@@ -19184,7 +19497,10 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     append(ev)
     rec["result"] = state["final"]
     rec["status"] = ("cancelled" if rec.get("cancelled") else "timeout" if rec.get("capped")
-                     else "max_turns" if stopped else "done" if ok else "failed")
+                     else "incomplete" if asked else "max_turns" if stopped else "done" if ok else "failed")
+    if asked:
+        rec["reason"] = "input_required"
+        rec["input_request"] = state.get("_input_request")
     if not ok and not stopped:
         rec["error"] = err_txt
         rec["tried"] = [{"connection": "codex-app-server", "error": err_txt[:400]}]  # -> gateway failure msg
@@ -19526,6 +19842,12 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
                     produced = True
                 for ev in _hermes_msg_events(row, state):
                     append(ev)
+                    # The question for the person (#476): its tool row ends the turn, read here as every
+                    # base's tool result is (_ask_watch); the loop below stops the process.
+                    question = _ask_watch(ev, rec, state, cwd)
+                    if question is not None:
+                        state["_stop"] = "input_required"
+                        state["_input_request"] = question
         except Exception:  # noqa: BLE001 — mid-write reads can transiently fail; next poll catches up
             pass
         finally:
@@ -19541,6 +19863,9 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
                 rec["capped"] = True
                 rec["startup_timeout"] = True
                 _kill_proc_tree(proc)
+                break
+            if state.get("_stop") == "input_required":
+                _stop_proc(proc, rec)
                 break
             time.sleep(_HERMES_POLL_S)
         t_out.join(timeout=5)
@@ -19593,6 +19918,10 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     final = state.get("final", "")
     if not use_chat:
         final = "\n".join(out_buf).strip() or final
+    # A question its stream never showed (its record, _ask_recorded); then the turn's record of it goes.
+    _ask_recorded(rec, state, cwd)
+    _ask_record_discard(str(rec.get("ask_record") or ""), cwd)
+    asked = (state.get("_stop") == "input_required" and not rec.get("cancelled") and not rec.get("capped"))
     ok = rc == 0 and not run_failed and not rec.get("cancelled") and not rec.get("capped") and bool(final.strip())
     # The step budget (agent.max_turns, _hermes_prepare_env). hermes counts one per model call, and when
     # they run out it asks the model once more, tools taken away, to sum up, and exits 0 with that
@@ -19613,6 +19942,12 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     res_txt = final if ok else ("\n\n".join(x for x in (final.strip(), err_txt) if x)[:4000] or err_txt)
     ev = {"type": "result", "subtype": "error_max_turns" if stopped else "success" if ok else "error",
           "is_error": not ok, "result": res_txt, "usage": usage}
+    if asked:
+        # Stopped at the model's question (#476): incomplete, with the question, whatever the stopped
+        # process exited with.
+        ok, stopped = True, False
+        ev.update(subtype="incomplete", is_error=False, result=final, reason="input_required",
+                  input_request=state.get("_input_request"))
     # What the relay saw the provider say: the served model, and the usage with its cache split.
     # hermes's session counters carry no cache figures, so a Claude turn through the relay read as
     # uncached and unlabelled on the result (hr-test, 2026-09-30) while the provider had cached it.
@@ -19622,7 +19957,10 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     _fill_relay_usage(ev, env)
     _stamp_thinking(ev, rec)
     status = ("cancelled" if rec.get("cancelled") else "timeout" if rec.get("capped")
-              else "max_turns" if stopped else "done" if ok else "failed")
+              else "incomplete" if asked else "max_turns" if stopped else "done" if ok else "failed")
+    if asked:
+        rec["reason"] = "input_required"
+        rec["input_request"] = state.get("_input_request")
     if not ok and status in ("failed", "timeout"):
         # hermes's own account of the failure, kept whole (#504): the exception and the stack
         # frames it printed, and the tool that failed.
@@ -20809,7 +21147,10 @@ class TurnReq(BaseModel):
                                            # which knows it when the base here is a broker's; unset = read it off the base
     traceparent: str | None = None          # the caller's W3C trace context (#473); unset = the turn has none
     tracestate: str | None = None           # its vendor state for that trace; never `baggage`
-    input_requests: bool = False            # claude, realtime: serve `ask_user`, and end the turn at its call (#476)
+    input_requests: bool = False            # serve `ask_user` and end the turn at its result (#476); every base in
+                                            # _ASKING_BASES (those in _CANNOT_ASK take no question)
+    autonomous: bool = False                # the harness's owner switched asking off: no `ask_user`, the base's own
+                                            # question tool withheld, and the agent told to choose for itself (_AUTONOMOUS_LINE)
 
 
 def _session_tree_refused(e: OSError, ws: str) -> bool:
@@ -20936,6 +21277,26 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         if platform_memory:
             req.tools_disabled = _own_memory_off(backend, req.tools_disabled)
         req.mcp_servers = _sse_bridges(cwd, _plugin_launchers(cwd, servers), req.backend)
+        # A QUESTION FOR THE PERSON (#476; every base and forms, UEP #944). An autonomous turn takes none, whatever
+        # else the request says, and neither does a base that cannot be served one (_CANNOT_ASK).
+        ask_nonce = ask_record = ""
+        if req.input_requests and backend in _CANNOT_ASK:
+            print(f"[ask] {backend}: takes no question for the person ({_CANNOT_ASK[backend]})", flush=True)
+        if req.autonomous or backend in _CANNOT_ASK:
+            req.input_requests = False
+        if req.input_requests:
+            # `ask_user` for the base: built into its driver (realtime, vimax), or one more stdio MCP server,
+            # _ask_user_server() with this turn's nonce and the file it records the question in, beside the
+            # harness's own servers, which every builder's MCP writer takes. And the base's own question tool
+            # withheld (claude's "AskUserQuestion" and the rest, _OWN_QUESTION_TOOLS), so a question goes through
+            # the tool that ends the turn rather than one that waits on a terminal nobody is at.
+            if backend not in _ASK_BUILTIN:
+                ask_nonce = os.urandom(16).hex()
+                ask_record = _ask_record_path(cwd, ask_nonce)
+                req.mcp_servers = list(req.mcp_servers or []) + [_ask_user_server(ask_nonce, ask_record)]
+        if req.input_requests or req.autonomous:
+            # Withheld on an autonomous turn too: nothing may stop to ask there (contract §4).
+            req.tools_disabled = _own_question_off(backend, req.tools_disabled)
         # A package that is also a Claude Code plugin reaches the claude CLI whole through
         # --plugin-dir, which loads its skills/ itself; folding those skills into the skills
         # directory too would offer each one twice.
@@ -20956,6 +21317,11 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     note = _codex_custom_editing_note(backend, req.auth)
     if note:
         agent_doc = ((agent_doc + "\n\n") if agent_doc.strip() else "") + note
+    if req.autonomous and backend not in _ASK_BUILTIN:
+        # The harness's owner switched asking off: the agent is told to choose for itself, through the
+        # instructions every base already reads (its agent doc, or the job's for a base that takes them there).
+        # realtime and vimax are told by their drivers, which take `autonomous` in the job.
+        agent_doc = ((agent_doc + "\n\n") if agent_doc.strip() else "") + _AUTONOMOUS_LINE
     turn_environment = environments.resolve(req.environment)   # 409 when nothing is built: before any process starts
     if turn_environment and spec.get("remote"):
         # The layer is mounted read-only in THIS sandbox; a remote runtime sees only what its driver
@@ -21245,7 +21611,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                          partial=bool(req.partial_messages), skills=installed_skills,
                                          shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                          # ask_user, built into the driver: no stdio server for this base
-                                         input_requests=bool(req.input_requests))
+                                         input_requests=bool(req.input_requests),
+                                         autonomous=bool(req.autonomous))
         elif backend == "vimax":
             model = model or vimax_backend.DEFAULT_MODEL
             # The owner's instructions travel in the job: ViMax builds its own system prompt and the
@@ -21264,7 +21631,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                       skills=installed_skills,
                                       shell={**_shell_policy(), "withhold": list(req.env_secret or [])},
                                       # ask_user, built into the driver: no stdio server for this base
-                                      input_requests=bool(req.input_requests))
+                                      input_requests=bool(req.input_requests),
+                                      autonomous=bool(req.autonomous))
         elif backend == "jcode":
             model = model or JCODE_DEFAULT_MODEL
             cmd = _build_jcode(req.provider, auth, model, req.prompt, cwd, env,
@@ -21343,14 +21711,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                             resume_session_id=req.resume_session_id, mcp_servers=req.mcp_servers,
                             tools_disabled=req.tools_disabled, max_turns=req.max_turns)
         else:
+            # The question tool (#476) is among the servers and the CLI's own AskUserQuestion among the denied
+            # tools when the turn takes a question (above, with every base's).
             claude_servers = list(req.mcp_servers or [])
             claude_tools_off = list(req.tools_disabled or [])
-            if req.input_requests:
-                # The question tool (#476), as one more MCP server; and the CLI's own
-                # AskUserQuestion is denied, so a question goes through the tool that ends the
-                # turn rather than one that waits on a terminal nobody is at.
-                claude_servers.append(_ask_user_server())
-                claude_tools_off.append("AskUserQuestion")
             mcp_config = _write_mcp_config_claude(cwd, claude_servers)
             # Only a package that is ALSO a Claude Code plugin gets --plugin-dir; an Agent Plugins
             # package without .claude-plugin/plugin.json would make the CLI refuse the flag.
@@ -21380,8 +21744,10 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                            "routes": turn_thinking["routes"],
                            # the values the record may not carry (see get_turn)
                            "secrets": _turn_secrets(req.env or {}, req.env_secret),
-                           # served `ask_user` on this turn, so its result ends the turn (#476)
-                           "asks": bool(req.input_requests) and backend in _ASKING_BASES}
+                           # served `ask_user` on this turn, so its result ends the turn (#476): by this
+                           # nonce in its result, or by name on a base with the tool built in (_ask_watch)
+                           "asks": bool(req.input_requests) and backend in _ASKING_BASES,
+                           "ask_nonce": ask_nonce, "ask_record": ask_record}
         if codex_note:   # the follow-up's Codex history was not here: the transcript says so first
             _turns[turn_id]["events"].append({"type": "assistant", "_ts": time.time(),
                                               "message": {"content": [{"type": "text", "text": codex_note}]}})

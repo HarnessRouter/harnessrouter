@@ -169,3 +169,14 @@ def test_the_protocol_describes_languages_on_the_call_request():
     assert not list(v.iter_errors({"model": GEMINI, "time_zone": "Europe/Paris", "languages": ["en-US", "es"]}))
     assert not list(v.iter_errors({"languages": "en-US, es"}))
     assert list(v.iter_errors({"languages": 7}))
+
+
+# ── the harness's askUser reaches the voice harness (UHP Tasks §3.2.2) ─────────────────────────────────
+@pytest.mark.parametrize("stored,sent", [(None, True), ("true", True), ("false", False), ("False", False)])
+def test_a_call_hands_the_harness_whether_it_may_put_a_question_on_the_screen(w, stored, sent):
+    """A harness whose owner turned askUser off is given ask_user false, and the voice harness offers no question tool
+    on the call; one that never set it may ask."""
+    if stored is not None:
+        w.graph["chrn_a"]["ask_user"] = stored
+    w.create()
+    assert w.rth.body()["harness"]["ask_user"] is sent

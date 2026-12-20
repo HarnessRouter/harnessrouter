@@ -16,6 +16,12 @@
 //   failed         the top line says what went wrong, in words; the picker stays, so another model can be chosen,
 //                  with Dismiss and, where calling again can help, Try again as the green button.
 //
+// A question the call puts on the caller's screen (UEP #944) is the task conversation's own question card
+// (setup/InputRequestCard), right above the bar as it is above a text task's box: one tap answers it, on the call, and
+// the bar under it stays as it is (Mute, the typed words and Hang up never wait on it; an answer said aloud does as
+// well). An answer that did not fit says why on the card; one the call took shows as answered a moment, then the card
+// goes, as it does when the model asks something else in its place and when the call ends.
+//
 // What is said fills the conversation above as it is said (lib/conversation callFeed), drawn as a text task is.
 // Hanging up brings the picker back, on the model just used, and the conversation stays: a new task's first call makes
 // the task, and a call in an open task goes on in it. Nothing pops up. The round buttons are a finger's width at every
@@ -25,6 +31,8 @@
 // the composer's two places (a new task's, then the conversation's foot once something is said) and moving between
 // them must not end the call. Leaving the task ends it, as leaving the page does.
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import type { InputReply } from '@/lib/conversation';
+import { InputRequestCard } from '../setup/InputRequestCard';
 import { callReducer, clock, endWords, inCall, initialCall, stateWords, type CallState, type ServerEvent } from './callState';
 import { VoiceCall, type CallDeps } from './voiceCall';
 import './call.css';
@@ -58,6 +66,8 @@ export interface VoiceCallView {
   level: () => number;
   /** words typed during the live call, sent on it; false when there is no live call to take them */
   typeText: (text: string) => boolean;
+  /** the caller's answer to the question `id` on their screen, sent on the live call; false when none takes it */
+  answer: (id: string, reply: InputReply, shown: string) => boolean;
 }
 
 /** One task's calls, one at a time. `sid`, `model` and `voice` are read as a call starts (the open task's, or null for
@@ -111,7 +121,21 @@ export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlace
     dismiss: useCallback(() => dispatch({ type: 'local.reset' }), []),
     level: useCallback(() => call.current?.level() ?? 0, []),
     typeText: useCallback((text: string) => call.current?.typeText(text) ?? false, []),
+    answer: useCallback((id: string, reply: InputReply, shown: string) => call.current?.answer(id, reply, shown) ?? false, []),
   };
+}
+
+/** The question the call has put on the caller's screen, as the task conversation's card: answered with a tap, on the
+ *  call, while the call is live (held while it reconnects, and while an answer is on its way). */
+function CallQuestion({ v }: { v: VoiceCallView }) {
+  const { ask, phase } = v.s;
+  if (!ask || !inCall(v.s)) return null;
+  const id = ask.request.id;
+  return (
+    <InputRequestCard key={id} request={ask.request} disabled={phase !== 'live' || ask.state !== 'open'}
+      refused={ask.refused} answered={ask.state === 'answered' ? ask.shown : undefined}
+      onAnswer={(reply, shown) => { v.answer(id, reply, shown); }} />
+  );
 }
 
 /** The clock, ticking each second while `on`. */
@@ -263,6 +287,7 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
   return (
     <>
       {note ? <div className="uac-notice" role="status" data-testid="call-why">{note}</div> : null}
+      <CallQuestion v={v} />
       <div className={`uac-composer call-bar${failed ? ' is-error' : ''}`} role="group" aria-label="Call" data-testid="call-bar" data-phase={s.phase}>
         <div className="call-top">{top}</div>
         <div className="uac-composer-row call-row">{left}<span className="uac-composer-sp" />{right}</div>

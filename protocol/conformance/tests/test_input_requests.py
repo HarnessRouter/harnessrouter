@@ -25,7 +25,7 @@ from uhp_conformance.context import Context
 from uhp_conformance.registry import REGISTRY, Outcome
 
 STUB = pathlib.Path(__file__).parent / "input_request_stub.py"
-IDS = ("T-13", "T-14")
+IDS = ("T-13", "T-14", "T-16", "T-17")
 
 
 def _free_port() -> int:
@@ -65,17 +65,32 @@ def test_the_checks_are_registered_at_full():
 
 
 def test_a_conformant_server_passes():
-    assert _run("none") == {"T-13": Outcome.PASS, "T-14": Outcome.PASS}
+    assert _run("none") == {"T-13": Outcome.PASS, "T-14": Outcome.PASS, "T-16": Outcome.PASS, "T-17": Outcome.PASS}
 
 
 def test_a_server_without_the_capability_skips():
-    assert _run("no_capability") == {"T-13": Outcome.SKIP, "T-14": Outcome.SKIP}
+    assert _run("no_capability") == {i: Outcome.SKIP for i in IDS}
+
+
+def test_a_server_without_forms_skips_only_the_form_checks():
+    assert _run("no_forms") == {"T-13": Outcome.PASS, "T-14": Outcome.PASS, "T-16": Outcome.SKIP, "T-17": Outcome.SKIP}
 
 
 def test_a_model_that_never_asked_skips():
     """No question was put, so nothing about the rule was measured; a model that ignores the prompt
-    must not fail the suite."""
-    assert _run("never_asked") == {"T-13": Outcome.SKIP, "T-14": Outcome.SKIP}
+    must not fail the suite. An autonomous harness that never asked is what T-17 asks for."""
+    assert _run("never_asked") == {"T-13": Outcome.SKIP, "T-14": Outcome.SKIP, "T-16": Outcome.SKIP,
+                                   "T-17": Outcome.PASS}
+
+
+@pytest.mark.parametrize("defect", ["form_accepts_stray", "form_accepts_out_of_range"])
+def test_a_form_that_takes_an_answer_that_fits_no_question_fails(defect):
+    assert _run(defect)["T-16"] is Outcome.FAIL
+
+
+@pytest.mark.parametrize("defect", ["autonomous_asks", "autonomous_not_kept"])
+def test_an_autonomous_harness_that_asks_or_forgets_it_fails(defect):
+    assert _run(defect)["T-17"] is Outcome.FAIL
 
 
 def test_a_question_in_prose_fails():

@@ -1801,7 +1801,8 @@ def _ask(ctx, prompt: str, hid: str, model: str) -> dict:
         f"the task ended on a question with incomplete_details.reason {_reason(d)!r}; §3.2 requires "
         "input_required, which is how a client tells a question from a budget")
     assert str(item.get("id") or "").startswith("inreq_"), f"the input_request's id is {item.get('id')!r}, not inreq_-prefixed"
-    assert item.get("kind") in ("choice", "confirm", "free_text", "secret"), f"the input_request's kind is {item.get('kind')!r}"
+    assert item.get("kind") in ("choice", "confirm", "free_text", "secret", "number", "form"), (
+        f"the input_request's kind is {item.get('kind')!r}")
     prompt_text = str(item.get("prompt") or "")
     assert prompt_text, "the input_request carries no prompt"
     assert any(prompt_text in t for t in _message_texts(d)), (
@@ -1815,10 +1816,11 @@ def _reason(d: dict) -> str:
     return str(details.get("reason") or "") if isinstance(details, dict) else ""
 
 
-def _answer(ctx, prev: str, request_id: str, answer: str):
-    return ctx.client.post("/v1/responses", body={
-        "previous_response_id": prev,
-        "input": [{"type": "input_response", "input_request_id": request_id, "answer": answer}]})
+def _answer(ctx, prev: str, request_id: str, answer, *, form: bool = False):
+    """An answer to a question (`answer`), or to a form (`answers`, §3.2.1)."""
+    item = {"type": "input_response", "input_request_id": request_id,
+            **({"answers": answer} if form else {"answer": answer})}
+    return ctx.client.post("/v1/responses", body={"previous_response_id": prev, "input": [item]})
 
 
 def _harness_that_asks(ctx) -> tuple[str, str]:
@@ -1854,10 +1856,14 @@ def t13(ctx):
         f"the question asked for was a choice between red and blue; the item says kind "
         f"{item.get('kind')!r} with options {ids}")
     first, rid = str(d.get("id") or ""), str(item.get("id") or "")
-    bad = _answer(ctx, first, rid, "green")
+    # A choice that takes the person's own words (§3.2.1, `allow_other`) accepts any text, so what does not fit
+    # it is two options on a question that takes one.
+    other = item.get("allow_other") is True and not item.get("multiple")
+    bad = _answer(ctx, first, rid, ["red", "blue"] if other else "green")
     assert bad.status == 422 and _error_code(bad) == "input_response_invalid", (
-        f"an answer outside the options returned HTTP {bad.status} {_error_code(bad)!r}; §3.2 "
-        "requires 422 input_response_invalid, and the request kept pending")
+        f"an answer that does not fit the question ({'two options on a single choice' if other else 'outside the options'}) "
+        f"returned HTTP {bad.status} {_error_code(bad)!r}; §3.2 requires 422 input_response_invalid, and the "
+        "request kept pending")
     stale = _answer(ctx, first, "inreq_" + uuid.uuid4().hex[:12], "red")
     assert stale.status == 409 and _error_code(stale) == "input_not_pending", (
         f"an answer naming a request the response does not hold returned HTTP {stale.status} "
@@ -1907,6 +1913,106 @@ def t14(ctx):
         f"the secret answer appears in {', '.join(leaked)}: §3.2 keeps a secret out of the "
         "conversation, so a client reading the task back never sees what the person typed")
     return f"the secret appears in none of {len(where)} places a client reads"
+
+# Full — question sets, and a harness that never asks (Tasks §3.2.1, §3.2.2, capability input_request_forms)
+# ══════════════════════════════════════════════════════════════════════════════════════
+_T16_PROMPT = ('Call the tool {tool} exactly once, with title "Setup" and two questions: the first is "Which '
+               'colour?" with options labelled Red and Blue; the second is "How many?" with kind "number", '
+               'min 1 and max 5. Then stop. When the answers arrive, reply with the single word ANSWERED '
+               'followed by what you were told.')
+
+
+def _forms_capable(ctx) -> None:
+    caps = (ctx.state.get("discovery") or {}).get("capabilities") or {}
+    if not caps.get("input_request_forms"):
+        raise Skip("this server does not report the input_request_forms capability")
+
+
+@check("T-16", "A set of questions ends a task, and its answers continue it", "full",
+       f"{SPEC}/tasks.md#321-question-sets-and-richer-questions")
+def t16(ctx):
+    """A form of two questions, one a choice and one a number from 1 to 5. §3.2.1 requires one
+    `input_request` of kind `form` whose questions carry their own ids and fields; an answer naming a
+    question the form does not have, and a number outside its range, are `422 input_response_invalid`
+    and leave the form standing; a skipped question (`null`) is a valid answer; the answers continue
+    the task once, and a second answer is `409 input_not_pending`."""
+    _forms_capable(ctx)
+    hid, model = _harness_that_asks(ctx)
+    d = _ask(ctx, _T16_PROMPT, hid, model)
+    item = _input_request_item(d) or {}
+    qs = [q for q in (item.get("questions") or []) if isinstance(q, dict)]
+    assert item.get("kind") == "form" and len(qs) == 2, (
+        f"two questions were asked for in one call; the item says kind {item.get('kind')!r} with "
+        f"{len(qs)} questions")
+    ids = [str(q.get("id") or "") for q in qs]
+    assert all(ids) and len(set(ids)) == 2, f"each question of a form carries its own id; they are {ids}"
+    choice = next((q for q in qs if q.get("kind") == "choice"), None)
+    number = next((q for q in qs if q.get("kind") == "number"), None)
+    assert choice and number, f"a choice and a number were asked for; the kinds are {[q.get('kind') for q in qs]}"
+    assert (number.get("min"), number.get("max")) == (1, 5), (
+        f"the number was asked from 1 to 5; it says min {number.get('min')!r} and max {number.get('max')!r}")
+    labels = {str(o.get("label") or "").lower(): str(o.get("id") or "") for o in choice.get("options") or []
+              if isinstance(o, dict)}
+    assert {"red", "blue"} <= set(labels), f"the choice was asked with Red and Blue; its options are {sorted(labels)}"
+    first, rid = str(d.get("id") or ""), str(item.get("id") or "")
+    stray = _answer(ctx, first, rid, {"q-none": "x"}, form=True)
+    assert stray.status == 422 and _error_code(stray) == "input_response_invalid", (
+        f"an answer to a question the form does not have returned HTTP {stray.status} {_error_code(stray)!r}; "
+        "§3.2.1 requires 422 input_response_invalid")
+    high = _answer(ctx, first, rid, {choice["id"]: labels["red"], number["id"]: 9}, form=True)
+    assert high.status == 422 and _error_code(high) == "input_response_invalid", (
+        f"a number outside 1 to 5 returned HTTP {high.status} {_error_code(high)!r}; §3.2.1 requires 422 "
+        "input_response_invalid, and the form kept pending")
+    ok = _answer(ctx, first, rid, {choice["id"]: labels["red"], number["id"]: None}, form=True)
+    assert ok.status == 200, (
+        f"the answers (the second question skipped) returned HTTP {ok.status} {_error_code(ok)!r}: "
+        f"{ok.body[:200]!r}; §3.2.1 makes a skipped question a valid answer")
+    nxt = ok.json or {}
+    assert str(nxt.get("status") or "") in TERMINAL_STATUSES - {"failed", "cancelled"}, (
+        f"the task continued by the answers ended {nxt.get('status')!r}")
+    assert nxt.get("previous_response_id") == first, "the answers did not continue the response that asked"
+    again = _answer(ctx, first, rid, {choice["id"]: labels["blue"]}, form=True)
+    assert again.status == 409 and _error_code(again) == "input_not_pending", (
+        f"a second answer to the same form returned HTTP {again.status} {_error_code(again)!r}; a question "
+        "is answered once")
+    return (f"asked {rid} (a form of {len(qs)}); 422 for a stray question and an out-of-range number, "
+            f"answered once with one skipped ({nxt.get('status')}), 409 again")
+
+
+@check("T-17", "A harness its owner made autonomous never ends a task on a question", "full",
+       f"{SPEC}/tasks.md#322-a-harness-that-never-asks")
+def t17(ctx):
+    """A harness made with `askUser: false` keeps it, and a task on it that is told to ask does not end
+    `incomplete` with reason `input_required` or carry an `input_request` item (§3.2.2): its agent has no
+    question tool, and decides for itself. The harness is made for the check and deleted after it."""
+    _forms_capable(ctx)
+    caps = (ctx.state.get("discovery") or {}).get("capabilities") or {}
+    if not caps.get("harness_management"):
+        raise Skip("this server does not report harness_management, so the check cannot make a harness")
+    base = _harness(ctx)
+    body = {"name": "uhp-conformance-autonomous", "base": base.get("base"), "askUser": False}
+    if base.get("defaultModel"):
+        body["defaultModel"] = base["defaultModel"]
+    made = ctx.client.post("/v1/harnesses", body=body)
+    assert made.status in (200, 201), f"making a harness with askUser false returned HTTP {made.status}: {made.body[:200]!r}"
+    hid = str((made.json or {}).get("id") or "")
+    try:
+        read = ctx.client.get(f"/v1/harnesses/{hid}").json or {}
+        assert read.get("askUser") is False, (
+            f"a harness made with askUser false reads back askUser {read.get('askUser')!r}; §3.2.2")
+        req = {"input": _T13_PROMPT.format(tool=_ASK_TOOL), "metadata": {"harness_id": hid}, "stream": False}
+        if ctx.model or body.get("defaultModel"):
+            req["model"] = ctx.model or body["defaultModel"]
+        r = ctx.client.post("/v1/responses", body=req)
+        assert r.status == 200, f"the task returned HTTP {r.status}: {r.body[:200]!r}"
+        d = r.json or {}
+        assert _input_request_item(d) is None and _reason(d) != "input_required", (
+            f"a task on an autonomous harness ended {d.get('status')!r} with reason {_reason(d)!r} and "
+            f"{'an' if _input_request_item(d) else 'no'} input_request item; §3.2.2 says it never ends on a question")
+        return f"askUser false kept, and the task told to ask ended {d.get('status')!r} without a question"
+    finally:
+        ctx.client.delete(f"/v1/harnesses/{hid}")
+
 
 # Full — session sharing
 # ══════════════════════════════════════════════════════════════════════════════════════
