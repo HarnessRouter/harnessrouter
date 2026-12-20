@@ -31354,6 +31354,10 @@ async def realtime_live(ws: WebSocket) -> None:
         with contextlib.suppress(BaseException):
             await up.close()
         with contextlib.suppress(BaseException):
+            # a close cut short (this handler cancelled, its server going down) still lets go of the provider's socket
+            # at once, rather than leaving it open until the provider times it out; after a close it is already shut
+            up.transport.abort()
+        with contextlib.suppress(BaseException):
             # a refusal says, in the close, that the session is this gateway's to set; never which check it failed
             await ws.close(code=code, reason=_LIVE_FIXED if code == _LIVE_REFUSED else "")
         with contextlib.suppress(BaseException):
