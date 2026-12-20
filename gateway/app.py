@@ -29055,8 +29055,10 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
     plugins, connect = plugs_r if not isinstance(plugs_r, BaseException) else ({}, {})
     if media_r is True:
         plugins[setup_compose.MEDIA_ID] = dict(setup_compose.MEDIA)
-    skills = {} if isinstance(builtin_r, BaseException) else {
-        k: {**v, "instructions": _setup_skill_md((builtin.get(k) or {}).get("files"))} for k, v in builtin_r.items()}
+    # a built-in skill as its name and its whole description; its SKILL.md is read whole on demand (read_items,
+    # _setup_build_skill_text), as a workspace skill's is
+    skills = {} if isinstance(builtin_r, BaseException) else dict(builtin_r)
+    ctx["builtin"] = {k: (builtin.get(k) or {}).get("files") for k in skills}
     ws_skills, servers = setups_r if not isinstance(setups_r, BaseException) else ({}, {})
     return {"bases": cat["bases"], "default_base": cat["default_base"], "skills": {**skills, **ws_skills},
             "plugins": plugins, "apps": {}, "mcp": servers,
@@ -29065,9 +29067,13 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
 
 
 async def _setup_build_skill_text(ctx: dict, item_id: str) -> str:
-    """A workspace skill's own instructions, its whole SKILL.md, for the builder that asked to read it."""
+    """A skill's own instructions, its whole SKILL.md, for the builder that asked to read it: a workspace skill's
+    (its files, a bundle set aside in the blob store read back) or a built-in one the inventory offered."""
     sk = (ctx.get("skills") or {}).get(item_id)
-    return _setup_skill_md(await _skill_bundle_files(sk)) if sk else ""
+    if sk:
+        return _setup_skill_md(await _skill_bundle_files(sk))
+    builtin = ctx.get("builtin") or {}
+    return _setup_skill_md(builtin[item_id]) if item_id in builtin else ""
 
 
 async def _setup_build_exists(org: str, hid: str) -> bool:

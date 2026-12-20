@@ -457,6 +457,9 @@ def detail(inv: dict, raw_id: str) -> dict | None:
 
 
 async def _read(inv: dict, args: dict | None, skill_text) -> dict:
+    """The items the builder asked to read, in full. A skill, built-in or the workspace's, is read with its whole
+    SKILL.md (`skill_text`): the inventory carries only its name and its description, so a long skill costs nothing
+    until the builder asks for it."""
     ids = [str(x) for x in ((args or {}).get("ids") or []) if isinstance(x, str)][:READ_MAX]
     out = []
     for i in ids:
@@ -464,7 +467,7 @@ async def _read(inv: dict, args: dict | None, skill_text) -> dict:
         if d is None:
             out.append({"id": i, "error": "No such item in this workspace."})
             continue
-        if d["kind"] == "skill" and d.get("library"):
+        if d["kind"] == "skill":
             try:
                 d = {**d, "instructions": await asyncio.wait_for(skill_text(i), 5)}
             except Exception:  # noqa: BLE001 — its description stands

@@ -1046,6 +1046,19 @@ LONG_MD = ("---\nname: pdf\ndescription: Read and write PDF files.\n---\n"
            + "".join(f"Step {i}: check the page and keep its layout.\n" for i in range(400)) + "THE LAST LINE.")
 
 
+def test_a_built_in_skill_is_offered_by_its_whole_description_and_its_whole_skill_md_is_read_on_demand(env, monkeypatch):
+    monkeypatch.setattr(gw, "_builtin_skills", lambda: {"pdf": {"files": [{"path": "SKILL.md", "content": LONG_MD}]}})
+    env["chat"].queue = [(200, call("read_items", {"ids": ["pdf"]}))]
+    start(env)
+    assert settled(env)["status"] == "saved"
+    call0 = env["chat"].calls[0]["json"]
+    assert "Step 0:" not in json.dumps(call0)                       # the inventory carries no instructions
+    pdf = next(x for x in first_message(env["chat"].calls[0])["workspace"]["skills"] if x["id"] == "pdf")
+    assert pdf == {"id": "pdf", "name": "PDF", "about": "Read and write PDF files."}
+    items = {x["id"]: x for x in json.loads(env["chat"].calls[1]["json"]["messages"][3]["content"])["items"]}
+    assert len(LONG_MD) > 15_000 and items["pdf"]["instructions"] == LONG_MD      # whole, read when asked for
+
+
 def test_a_built_in_skills_description_is_whole(monkeypatch):
     about = "Reads and writes PDF files: " + "forms, tables, scans, signatures and every page's layout. " * 12
 
