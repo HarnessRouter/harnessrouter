@@ -302,6 +302,16 @@ def test_only_the_block_under_its_own_head_is_left_out():
     assert server._doc_without_recall(doc) == doc
 
 
+def test_the_line_under_a_block_that_found_more_than_it_placed_is_left_out_with_it():
+    """The gateway closes a block with a line when more was found than fits (KNOWN_MORE): it is the same block."""
+    head = "Rule A.\n\n" + server._KNOWN_HEAD + server._KNOWN_OPEN
+    one = head + "- the deck is due Friday" + server._KNOWN_CLOSE + "\n" + server._KNOWN_MORE
+    two = head + "- the client prefers blue" + server._KNOWN_CLOSE
+    three = one + "\n\nRule B."
+    assert server._doc_without_recall(one) == server._doc_without_recall(two) == "Rule A."
+    assert server._doc_without_recall(three) == "Rule A.\n\nRule B."
+
+
 def test_a_block_under_the_head_an_earlier_gateway_writes_is_left_out_too():
     """A runner newer than its gateway: the block under the earlier head is still this turn's recall."""
     old = server._KNOWN_HEADS[-1]
@@ -323,7 +333,10 @@ def test_the_runners_recall_block_is_the_one_the_gateway_writes():
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "known_block")
     shape = ast.unparse(fn.body[-1].value)          # its closing return: the block itself
     assert shape == ("(KNOWN_HEAD + " + repr(server._KNOWN_OPEN) + " + '\\n'.join(lines) + "
-                     + repr(server._KNOWN_CLOSE) + ", len(lines))")
+                     + repr(server._KNOWN_CLOSE) + " + ('\\n' + KNOWN_MORE if more else ''), len(lines))")
+    more = next(n.value.value for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", "") == "KNOWN_MORE" for t in n.targets))
+    assert more == server._KNOWN_MORE
     place = ast.unparse(next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "doc_section"))
     assert "'\\n\\n' + known" in place, "placed after a blank line, which the runner's pattern takes with it"
 

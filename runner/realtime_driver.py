@@ -808,6 +808,12 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         note = left_out_note(unreplayable, not_offered)
         if note:
             emit(note)
+        # Every skill is listed whole, so a turn whose instructions are longer than its model takes is refused here,
+        # before anything is minted or opened, naming both: the provider would drop the set-up whole otherwise.
+        instructions = realtime_skills.with_catalog(harness.instructions, skill_tools.skills)
+        too_long = realtime_skills.instructions_refusal(instructions, model)
+        if too_long:
+            return TurnResult(status="failed", error={"code": "invalid_input", "message": too_long}), "invalid_input"
         if connect is not None:
             conn = connect(model)
         else:
@@ -823,7 +829,6 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
             except MintError as e:
                 return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
             conn = connection_for(job, secret, model, Connection)
-        instructions = realtime_skills.with_catalog(harness.instructions, skill_tools.skills)
         with reading_along(textturn, events.see):
             return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),
                                        history=history, text=text, listener=Trace(), cancelled=stop,

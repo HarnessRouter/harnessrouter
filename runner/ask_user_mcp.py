@@ -56,8 +56,8 @@ _QUESTION_PROPERTIES = {
                             "without options). secret: a credential, given to you without entering the "
                             "conversation. number: a number, within `min`..`max`."},
     "prompt": {"type": "string", "description": "The question, as the person will read it."},
-    "header": {"type": "string", "description": "Optional: a short name for the question, at most 40 "
-                                                "characters (\"Audience\", \"Deadline\")."},
+    "header": {"type": "string", "description": "Optional: a short name for the question "
+                                                "(\"Audience\", \"Deadline\")."},
     "description": {"type": "string", "description": "Optional: a helper line shown under the question."},
     "options": {"type": "array", "description": "For choice (and confirm): the alternatives.",
                 "items": {"type": "object",
@@ -99,21 +99,18 @@ AUTONOMOUS_LINE = ("Work on your own: do not stop to ask the person anything. Wh
 ASKING_LINE = ("When you need the person's answer or choice before you can go on, ask with the {tool} tool: it puts "
                "the question in front of them and ends your turn until they answer. Never ask such a question in "
                "plain text. Do not ask about anything you can find out or reasonably choose yourself.")
-_MAX_PROMPT = 4000
-_MAX_TITLE = 200
-_MAX_HEADER = 40
-_MAX_DESCRIPTION = 1000
-_MAX_PLACEHOLDER = 200
+# A question's texts (its prompt, title, header, description, placeholder, each option's label, id and description) go
+# to the person whole: nothing here cuts them, and the gateway keeps them whole too (gateway/app.py _ir_clean). How
+# many options and questions one request may hold is a count the model is told when it asks for more, never a cut.
 _MAX_OPTIONS = 32
-_MAX_OPTION = 200               # an option's id and its label
-_MAX_OPTION_DESCRIPTION = 500
 _MAX_QUESTIONS = 8
+_SLUG_MAX = 200                 # an option id this module makes from its label (_slug), when the model gave none
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
-def _text(value, cap: int) -> str:
-    """A string field as given, stripped and capped; "" when it is not a string."""
-    return value.strip()[:cap] if isinstance(value, str) else ""
+def _text(value) -> str:
+    """A string field as given, stripped and whole; "" when it is not a string."""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _number(value) -> float | int | None:
@@ -126,7 +123,7 @@ def _number(value) -> float | int | None:
 def _slug(label: str, i: int) -> str:
     """An option id from its label: lowercase, words joined by `-`. A label with nothing to spell an
     id from (Chinese, emoji) is numbered by its place instead."""
-    return _SLUG.sub("-", label.lower()).strip("-")[:_MAX_OPTION] or f"option-{i + 1}"
+    return _SLUG.sub("-", label.lower()).strip("-")[:_SLUG_MAX] or f"option-{i + 1}"
 
 
 def _options(raw) -> tuple[list[dict] | None, str]:
@@ -144,16 +141,16 @@ def _options(raw) -> tuple[list[dict] | None, str]:
             o = {"label": o}
         if not isinstance(o, dict):
             return None, "each option is a label, or an object with a label"
-        label = _text(o.get("label"), _MAX_OPTION)
+        label = _text(o.get("label"))
         if not label:
             return None, "each option needs a label"
-        oid = str(o.get("id") or "").strip()[:_MAX_OPTION] if isinstance(o.get("id"), (str, int)) else ""
+        oid = str(o.get("id") or "").strip() if isinstance(o.get("id"), (str, int)) else ""
         if oid:
             if oid in explicit:
                 return None, "option ids must be distinct"
             explicit.add(oid)
         opt = {"id": oid, "label": label}
-        desc = _text(o.get("description"), _MAX_OPTION_DESCRIPTION)
+        desc = _text(o.get("description"))
         if desc:
             opt["description"] = desc
         out.append(opt)
@@ -175,7 +172,7 @@ def _options(raw) -> tuple[list[dict] | None, str]:
 def _question(q: dict, where: str = "") -> tuple[dict | None, str]:
     """One question as the protocol's fields, or why it cannot be asked. `where` names it in a form."""
     at = f"{where}: " if where else ""
-    prompt = _text(q.get("prompt"), _MAX_PROMPT) or _text(q.get("question"), _MAX_PROMPT)
+    prompt = _text(q.get("prompt")) or _text(q.get("question"))
     if not prompt:
         return None, f"{at}prompt must be a non-empty string"
     options, why = _options(q.get("options"))
@@ -186,10 +183,10 @@ def _question(q: dict, where: str = "") -> tuple[dict | None, str]:
     if kind not in KINDS:
         return None, f"{at}kind must be one of {', '.join(KINDS)}"
     out: dict = {"kind": kind, "prompt": prompt}
-    header = _text(q.get("header"), _MAX_HEADER)
+    header = _text(q.get("header"))
     if header:
         out["header"] = header
-    desc = _text(q.get("description"), _MAX_DESCRIPTION)
+    desc = _text(q.get("description"))
     if desc:
         out["description"] = desc
     if kind == "choice":
@@ -211,7 +208,7 @@ def _question(q: dict, where: str = "") -> tuple[dict | None, str]:
     elif options:
         return None, f"{at}a {kind} question takes no options"
     if kind in ("free_text", "secret", "number"):
-        placeholder = _text(q.get("placeholder"), _MAX_PLACEHOLDER)
+        placeholder = _text(q.get("placeholder"))
         if placeholder:
             out["placeholder"] = placeholder
     if kind == "number":
@@ -232,7 +229,7 @@ def _question(q: dict, where: str = "") -> tuple[dict | None, str]:
 def _summary(questions: list[dict]) -> str:
     """A form's one-line prompt when it has no title: what each question is about, in order."""
     parts = [(q.get("header") or q["prompt"]).split("\n", 1)[0].strip() for q in questions]
-    return "; ".join(p for p in parts if p)[:_MAX_PROMPT]
+    return "; ".join(p for p in parts if p)
 
 
 def validate_request(inp, now: float | None = None) -> tuple[dict | None, str]:
@@ -251,7 +248,7 @@ def validate_request(inp, now: float | None = None) -> tuple[dict | None, str]:
     the way a client does: a choice without `allow_other` takes no own words."""
     if not isinstance(inp, dict):
         return None, "arguments must be an object"
-    title = _text(inp.get("title"), _MAX_TITLE)
+    title = _text(inp.get("title"))
     raw = inp.get("questions")
     if raw is not None or inp.get("kind") == FORM:
         if not isinstance(raw, list) or not 1 <= len(raw) <= _MAX_QUESTIONS:
@@ -269,7 +266,7 @@ def validate_request(inp, now: float | None = None) -> tuple[dict | None, str]:
         if len(questions) == 1:
             req = questions[0]
         else:
-            prompt = title or _text(inp.get("prompt"), _MAX_PROMPT) or _summary(questions)
+            prompt = title or _text(inp.get("prompt")) or _summary(questions)
             req = {"kind": FORM, "prompt": prompt,
                    "questions": [{"id": f"q{i + 1}", **q} for i, q in enumerate(questions)]}
     else:

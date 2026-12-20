@@ -492,6 +492,23 @@ def test_a_turn_with_no_skills_tells_the_model_nothing_about_them(tmp_path, mint
     assert not [e for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
 
 
+def test_every_skill_is_listed_whole_and_a_list_too_long_for_the_model_refuses_the_turn_before_the_mint(tmp_path, mint):
+    long_desc = "How to refund an order, step by step. " * 40               # about 1,500 characters, whole
+    with FakeRealtime() as fake:
+        events, result = turn(tmp_path, fake, mint, agent_doc="You answer for the store.", model="gpt-realtime-2.1",
+                              skills=[_skill(tmp_path, f"s{i}", {"SKILL.md": REFUNDS}, long_desc) for i in range(3)])
+        told = fake.sessions[0]["instructions"]
+    assert all(f"- s{i}: {long_desc.strip()}" in told for i in range(3)) and result["subtype"] == "success"
+    with FakeRealtime() as fake:
+        events, result = turn(tmp_path, fake, mint, agent_doc="You answer for the store.", model="gpt-realtime-2.1",
+                              skills=[_skill(tmp_path, f"t{i}", {"SKILL.md": REFUNDS}, long_desc) for i in range(60)])
+        assert fake.sessions == []                          # nothing was opened
+    assert len(mint.requests) == 1                          # the first turn's mint only: none for the refused one
+    assert result["subtype"] == "error" and result["is_error"] is True and result["reason"] == "invalid_input"
+    assert result["result"].startswith("This turn's instructions are longer than its model takes: about ")
+    assert "the model takes 16,384" in result["result"]
+
+
 def test_a_harness_that_disables_load_skill_gets_no_skills_and_is_told_so(tmp_path, mint):
     with FakeRealtime() as fake:
         events, _ = turn(tmp_path, fake, mint, tools_disabled=["load_skill"],

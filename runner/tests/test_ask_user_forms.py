@@ -127,10 +127,8 @@ def test_options_that_ask_nothing_are_refused():
 # ── limits ───────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_limits_hold():
-    assert len(ok({"prompt": "p" * 5000})["prompt"]) == 4000
-    assert ok({"prompt": "x", "header": "h" * 60})["header"] == "h" * 40
     assert "at most 32" in refused({"prompt": "x", "options": [f"o{i}" for i in range(33)]})
-    assert len(ok({"prompt": "x", "options": ["a" * 300, "b"]})["options"][0]["label"]) == 200
+    assert "1 to 8" in refused({"title": "t", "questions": [{"prompt": f"q{i}"} for i in range(9)]})
     assert "expires_in_seconds" in refused({"prompt": "x", "expires_in_seconds": -1})
     assert ok({"prompt": "x", "expires_in_seconds": 60}, now=1000)["expires_at"] == 1060
 
@@ -240,3 +238,19 @@ def test_the_command_line_is_read_in_any_order():
     assert ask_user_mcp._args(["--name", "ask_person", "--turn", "abc"]) == ("abc", "", "ask_person")
     assert ask_user_mcp._args([]) == ("", "", "")
     assert ask_user_mcp._args(["--turn"]) == ("", "", "")
+
+
+def test_every_text_of_a_question_and_a_form_is_whole():
+    """A question's prompt, header, description and placeholder, an option's label, id and description, a form's
+    title and its summary prompt go to the person whole, however long."""
+    long = {"prompt": "p" * 9000, "header": "h" * 300, "description": "d" * 5000,
+            "options": [{"label": "a" * 900, "id": "i" * 400, "description": "o" * 2000}, "b" * 700]}
+    req = ok(long)
+    assert req["prompt"] == "p" * 9000 and req["header"] == "h" * 300 and req["description"] == "d" * 5000
+    assert req["options"][0] == {"id": "i" * 400, "label": "a" * 900, "description": "o" * 2000}
+    assert req["options"][1]["label"] == "b" * 700
+    assert ok({"kind": "free_text", "prompt": "x", "placeholder": "e" * 600})["placeholder"] == "e" * 600
+    form = ok({"title": "T" * 800, "questions": [{"prompt": "x", "header": "H" * 3000}, {"prompt": "y" * 6000}]})
+    assert form["title"] == "T" * 800 and form["prompt"] == "T" * 800 and form["questions"][1]["prompt"] == "y" * 6000
+    untitled = ok({"questions": [{"prompt": "x", "header": "H" * 3000}, {"prompt": "y" * 6000}]})
+    assert untitled["prompt"] == "H" * 3000 + "; " + "y" * 6000

@@ -39,8 +39,11 @@ What a command is given and what bounds it:
     past its time is sent SIGTERM, then SIGKILL TERM_GRACE_S later
   - the time it asks for, at most the caller's ceiling: MAX_TIMEOUT_S and what is left of a typed turn; on a call, the
     gateway's ceiling, under the harness's own tool timeout
-  - its output kept as the head and the tail of each stream, with what was cut said between them, so a command that
-    prints without end costs the memory of what is kept and no more
+  - its output whole, both streams as they came, up to what one answer carries (ANSWER_CHARS, the provider's item
+    size less room for the rest of the answer). A command that prints more runs to its end all the same, and the
+    answer says how many bytes of each stream it does not carry and how to read them all (send the output to a file
+    in the workspace and read it in pieces), so nothing is left out in silence and a command that prints without end
+    costs the memory of one answer and no more
   - PER_MINUTE commands a minute and PER_TASK in all, per turn or per call (Pace)
 
 Standard library only: the driver imports this in the Realtime Harness's own environment, the runner in its own.
@@ -63,10 +66,15 @@ TOOL = "run_command"
 DEFAULT_TIMEOUT_S = 60
 MAX_TIMEOUT_S = 300
 COMMAND_CHARS = 8000
-# what is kept of each stream, in bytes: its head and its tail. The Realtime Harness cuts a tool's answer at 16,000
-# characters, and the answer carries both streams.
-STDOUT_KEEP = (3000, 7000)
-STDERR_KEEP = (1000, 3000)
+# What one answer carries of a command's two streams together, in characters as the answer writes them (JSON, where a
+# newline is two and a control character six): the provider takes at most 256,000 characters in one item (measured on
+# gpt-realtime-2.1; gateway/call_skills.py PART_CHARS), less room for the answer's other fields. Past it nothing is
+# kept, and the answer says how many bytes of each stream it does not carry and how to read them (NOT_CARRIED); it is
+# never a cut in silence.
+ANSWER_CHARS = 240_000
+NOT_CARRIED = ("the command printed {n:,} bytes more than one answer carries ({most:,} characters of output in all), "
+               "on {where}; they are not here. To read all of it, run the command again with its output sent to a "
+               "file in the workspace (`... > out.txt 2>&1`) and read the file in pieces (`sed -n '1,2000p' out.txt`).")
 TERM_GRACE_S = 2.0          # SIGTERM, then this long, then SIGKILL
 DRAIN_S = 0.5               # after the command ends, how long its output is still read (a process outside its group may hold it)
 PER_MINUTE = 30
@@ -140,37 +148,44 @@ def parse(arguments, *, ceiling: float, default: float = DEFAULT_TIMEOUT_S) -> t
     return command, max(1.0, min(seconds, float(ceiling)))
 
 
-class _Kept:
-    """One stream as it is kept: its first `head` bytes, its last `tail`, and how many came in all."""
+def _written(data: bytes) -> int:
+    """How many characters `data` takes in the answer's JSON."""
+    return len(json.dumps(data.decode("utf-8", "replace"), ensure_ascii=False)) - 2
 
-    def __init__(self, head: int, tail: int):
-        self.head_max, self.tail_max = head, tail
-        self.head = bytearray()
-        self.tail: collections.deque = collections.deque()
-        self.tail_len = 0
+
+class _Room:
+    """What one answer still carries of a command's output, shared by its two streams in the order they print."""
+
+    def __init__(self, most: int = 0):
+        self.left = most or ANSWER_CHARS
+
+
+class _Kept:
+    """One stream as it came, whole, while the answer has room for it (`room`), and how many bytes came in all."""
+
+    def __init__(self, room: _Room):
+        self.room = room
+        self.kept = bytearray()
         self.total = 0
 
     def add(self, data: bytes) -> None:
         self.total += len(data)
-        room = self.head_max - len(self.head)
-        if room > 0:
-            self.head += data[:room]
-            data = data[room:]
-        if not data:
+        if self.room.left <= 0 or not data:
             return
-        self.tail.append(data)
-        self.tail_len += len(data)
-        while self.tail and self.tail_len - len(self.tail[0]) >= self.tail_max:
-            self.tail_len -= len(self.tail.popleft())
+        size = _written(data)
+        if size > self.room.left:      # the part of it that fits, whole characters only
+            n = len(data) * self.room.left // size
+            while n > 0 and (_written(data[:n]) > self.room.left or (data[n] & 0xC0) == 0x80):
+                n -= 1 if (data[n] & 0xC0) == 0x80 else max(1, n // 20)
+            data = data[:max(n, 0)]
+            self.room.left = 0
+        else:
+            self.room.left -= size
+        self.kept += data
 
     def text(self) -> tuple[str, int]:
-        """(what is kept, as text, with a line where bytes were cut; how many were cut)."""
-        tail = b"".join(self.tail)[-self.tail_max:] if self.tail else b""
-        cut = self.total - len(self.head) - len(tail)
-        if cut <= 0:
-            return (bytes(self.head) + tail).decode("utf-8", "replace"), 0
-        return (bytes(self.head).decode("utf-8", "replace") + f"\n[... {cut} bytes cut ...]\n"
-                + tail.decode("utf-8", "replace")), cut
+        """(what is kept, as text; how many bytes of the stream the answer does not carry)."""
+        return bytes(self.kept).decode("utf-8", "replace"), self.total - len(self.kept)
 
 
 def shell() -> str:
@@ -228,7 +243,8 @@ def _signal_group(pgid: int, sig: int) -> None:
 
 def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.Event | None = None,
         wrap=None) -> dict:
-    """Run one command and say how it went: {exit_code, duration_ms, stdout, stderr, timed_out, stopped, cut}.
+    """Run one command and say how it went: {exit_code, duration_ms, stdout, stderr, timed_out, stopped, cut}, where
+    `cut` names, per stream, the bytes past what one answer carries (ANSWER_CHARS), which `text` says how to read.
 
     `wrap(argv) -> argv` makes the command line the caller's process runs as the session (the runner's _in_session),
     never a shell of its own. `stop` ends the command early (the turn was stopped). Raises OSError when the command
@@ -239,7 +255,8 @@ def run(command: str, *, cwd: str, env: dict, timeout_s: float, stop: threading.
         argv = wrap(argv)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True, close_fds=True)
-    out, err = _Kept(*STDOUT_KEEP), _Kept(*STDERR_KEEP)
+    room = _Room()
+    out, err = _Kept(room), _Kept(room)
     streams = {proc.stdout.fileno(): out, proc.stderr.fileno(): err}
     open_fds = set(streams)
     deadline = started + max(float(timeout_s), 0.0)
@@ -306,7 +323,10 @@ def text(result: dict, timeout_s: float | None = None) -> str:
     if result.get("stopped"):
         doc["stopped"] = True
     if result.get("cut"):
-        doc["bytes_cut"] = result["cut"]
+        cut = {k: int(v) for k, v in result["cut"].items() if v}
+        doc["bytes_not_carried"] = cut
+        doc["output_note"] = NOT_CARRIED.format(n=sum(cut.values()), most=ANSWER_CHARS,
+                                                where=" and ".join(f"{k} {v:,}" for k, v in cut.items()))
     return json.dumps(doc, ensure_ascii=False)
 
 

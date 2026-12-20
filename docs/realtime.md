@@ -224,9 +224,12 @@ realtime model reads no files, so this base does what the
 - The name and description of each skill are added to the session's instructions, after the
   harness's own.
 - A tool, `load_skill`, returns one skill's instructions when the model asks for them. A skill
-  longer than 12,000 characters comes in numbered parts, and nothing is cut.
-- A second tool, `read_skill_resource`, returns a text reference file of a skill. It is offered
-  only when a skill has one. A file is read only by a path the skill itself listed.
+  longer than 250,000 characters (what the provider takes in one item, less room for the part's
+  own line) comes in numbered parts: each part says which it is and how many there are, every part
+  can be asked for by number, and nothing is cut.
+- A second tool, `read_skill_resource`, returns a text reference file of a skill, whole, in parts
+  the same way when it is long. It is offered only when a skill has one. A file is read only by a
+  path the skill itself listed, and every file the skill holds is named.
 
 **A skill that carries scripts** (any file under `scripts/`, or a file with a script's
 extension) runs them with `run_command`. Where the turn has the tool, such a skill is offered like
@@ -237,14 +240,17 @@ typed turn on this base finds its skills), so the model runs them there
 Where the turn has no `run_command` (the setup disables it, or the instance cannot run commands),
 such a skill is not offered, with the reason "it runs scripts, and this base has no shell".
 
-A skill is also left out when its `SKILL.md` is missing or empty, or when the list has no room
-for it. Each skill left out is named on the reply with the reason, and the turn runs with the rest.
+A skill is also left out when its `SKILL.md` is missing or empty. Each skill left out is named on
+the reply with the reason, and the turn runs with the rest.
 
 Limits to know:
 
-- **The list is capped at 6,000 characters.** A realtime session's instructions and tools share
-  one ceiling (16,384 tokens on `gpt-realtime-2.1`), which the harness's instructions and its
-  MCP tools also draw on.
+- **Every skill is listed whole**, with its name, title and description. A realtime session's
+  instructions and tools share one ceiling (16,384 tokens on `gpt-realtime-2.1`), which the
+  harness's instructions and its MCP tools also draw on. A reply whose instructions, the list
+  among them, are longer than its model takes fails before anything is opened, with an error that
+  names the size asked and the model's ceiling; nothing is cut to fit. Turn some skills off, or
+  shorten the agent's instructions.
 - **A loaded skill is part of the conversation, not of the instructions.** It is replayed with
   the session on a follow-up turn. When a long session fills the model's window the provider
   drops the oldest items, a loaded skill among them, and the model has to load it again.
@@ -330,9 +336,12 @@ call is never sent those values. The setup's plain variables stay.
 **Limits.** At most 8,000 characters of command. A typed turn's command runs at most 300 seconds
 (60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
 none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
-and says so before the harness stops waiting. Each stream is kept as its head and its tail (stdout
-3,000 + 7,000 bytes, stderr 1,000 + 3,000), with how much was cut said between them. Whatever the
-command leaves running ends with it; one past its time gets SIGTERM, then SIGKILL two seconds later.
+and says so before the harness stops waiting. Both streams come back whole, as they came, up to
+what one answer carries (240,000 characters of output together; the provider takes 256,000 in one
+item). A command that prints more still runs to its end, and the answer says how many bytes of each
+stream it does not carry (`bytes_not_carried`) and how to read them all: send the output to a file in
+the workspace and read the file in pieces. Whatever the command leaves running ends with it; one
+past its time gets SIGTERM, then SIGKILL two seconds later.
 At most 30 commands a minute and 200 a reply, or 200 a call.
 
 **Files.** A command writes into the task's workspace. A typed turn's files are the task's as every

@@ -132,17 +132,34 @@ def test_a_stop_ends_the_command_at_once(tmp_path):
     assert r["stopped"] is True and r["timed_out"] is False and time.monotonic() - started < 5
 
 
-def test_output_is_kept_as_its_head_and_its_tail_with_what_was_cut_said(tmp_path):
+def test_output_is_whole_with_no_head_or_tail_cut(tmp_path):
+    r = run("seq 1 30000; printf 'warn %s\\n' $(seq 1 2000) >&2", tmp_path)
+    assert r["stdout"] == "".join(f"{i}\n" for i in range(1, 30001))
+    assert r["stderr"] == "".join(f"warn {i}\n" for i in range(1, 2001))
+    assert r["cut"] == {} and "bytes cut" not in r["stdout"]
+    doc = json.loads(sh.text(r))
+    assert doc["stdout"] == r["stdout"] and "output_note" not in doc and "bytes_not_carried" not in doc
+
+
+def test_output_past_one_answer_is_said_with_its_count_and_how_to_read_it_all(tmp_path):
     r = run("seq 1 200000", tmp_path)
-    head, tail = sh.STDOUT_KEEP
     total = sum(len(f"{i}\n") for i in range(1, 200001))
-    assert r["cut"] == {"stdout": total - head - tail}
-    assert r["stdout"].startswith("1\n2\n3\n") and r["stdout"].endswith("199999\n200000\n")
-    assert f"[... {total - head - tail} bytes cut ...]" in r["stdout"]
-    assert len(sh.text(r)) < 16000                       # the harness cuts a tool's answer at 16,000 characters
-    # a command that prints without end costs what is kept, until its time
+    kept = r["stdout"]
+    assert kept.startswith("1\n2\n3\n") and "bytes cut" not in kept
+    assert "".join(f"{i}\n" for i in range(1, 200001)).startswith(kept)          # what it carries is as it came
+    assert r["cut"] == {"stdout": total - len(kept.encode())}
+    answer = sh.text(r)
+    doc = json.loads(answer)
+    assert len(answer) <= 256_000 and doc["bytes_not_carried"] == {"stdout": total - len(kept.encode())}
+    assert f"{total - len(kept.encode()):,} bytes more than one answer carries" in doc["output_note"]
+    assert "out.txt" in doc["output_note"] and "stdout" in doc["output_note"]
+    # the two streams share one answer: what stderr prints after stdout filled it is counted, not dropped unsaid
+    r = run("seq 1 200000; echo late >&2", tmp_path)
+    assert r["cut"]["stderr"] == len("late\n") and r["stderr"] == ""
+    assert "stdout" in json.loads(sh.text(r))["output_note"] and "stderr 5" in json.loads(sh.text(r))["output_note"]
+    # a command that prints without end costs one answer, until its time
     r = run("yes", tmp_path, timeout_s=1)
-    assert r["timed_out"] and len(r["stdout"].encode()) < head + tail + 100 and r["cut"]["stdout"] > 0
+    assert r["timed_out"] and len(json.dumps(r["stdout"])) <= sh.ANSWER_CHARS + 2 and r["cut"]["stdout"] > 0
 
 
 def test_a_command_the_session_cannot_start_raises_for_the_caller_to_say(tmp_path):

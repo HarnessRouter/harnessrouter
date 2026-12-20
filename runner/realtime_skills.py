@@ -19,8 +19,8 @@ runner wrote it, so the model runs them there. Where the turn has no `run_comman
 disabled it, or the instance runs tasks without a sandbox) such a skill cannot do what its
 instructions say, and is not offered.
 
-WHAT IS LEFT OUT, AND SAID. A skill that carries scripts on a turn with no `run_command`, one whose
-SKILL.md is missing or empty, and one the list has no room for. Each is named with its reason
+WHAT IS LEFT OUT, AND SAID. A skill that carries scripts on a turn with no `run_command`, and one whose
+SKILL.md is missing or empty. Each is named with its reason
 (`left_out`), which the driver emits as `system/skills_unavailable`: a person is told, the model is
 not offered half a skill.
 
@@ -35,16 +35,20 @@ import pathlib
 import re
 
 LOAD, READ = "load_skill", "read_skill_resource"
-# One tool answer. The Realtime Harness cuts a tool's output at 16,000 characters; a longer skill
-# is handed over in parts, each asked for by number, so nothing is cut in silence.
-PART_CHARS = 12000
-DESCRIPTION_MAX = 1024          # the format's own ceiling on a description
-# The list rides in the instructions of every turn. A realtime session's instructions and tools
-# share one ceiling (16,384 tokens on gpt-realtime-2.1, as its API reports when exceeded), which
-# the harness's own instructions and its MCP tools also draw on.
-CATALOG_CHARS = 6000
-RESOURCE_BYTES = 256 * 1024     # a reference file larger than this is listed as too large to read
-RESOURCES_LISTED = 40
+# One tool answer, at most what the provider takes in one item: 256,000 characters (measured on gpt-realtime-2.1),
+# less room for the part's own line; the same size as a call's parts (gateway/call_skills.py PART_CHARS). A longer
+# skill or file is handed over in parts, each asked for by number and each saying how many there are, so every part
+# is reachable and nothing is cut. Nothing else here has a length or count of ours: every skill is listed with its
+# description and title whole, and every reference file is readable and named.
+PART_CHARS = 250_000
+# The list rides in the instructions of every turn. A realtime session's instructions and tools share one ceiling
+# (16,384 tokens on gpt-realtime-2.1, as its API reports when exceeded): over it the provider drops the set-up whole
+# and the model runs with none of it. A turn whose instructions are longer than its model takes is refused before
+# anything is opened, naming both (instructions_refusal), never cut to fit.
+INSTRUCTIONS_TOKENS = {"gpt-realtime-2.1": 16_384}
+INSTRUCTIONS_TOO_LONG = ("This turn's instructions are longer than its model takes: about {asked} tokens, and the model "
+                         "takes {most}: the agent's instructions and the list of its skills among them. Turn some skills "
+                         "off, or shorten the agent's instructions.")
 _FRONTMATTER = re.compile(r"^﻿?---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|$)", re.S)
 _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl",
                               ".php", ".ps1", ".bat", ".cmd", ".exe", ".jar", ".go", ".rs"))
@@ -52,7 +56,6 @@ _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cj
 NO_ENTRY = "its SKILL.md could not be read"
 NO_BODY = "its SKILL.md holds no instructions"
 HAS_SCRIPTS = "it runs scripts, and this base has no shell"
-NO_ROOM = "the list of skills this base can carry is full"
 NAME_TAKEN = "an MCP server has a tool named {name}"
 SWITCHED_OFF = "the load_skill tool is disabled on this harness"
 
@@ -63,7 +66,6 @@ INTRO = ("## Skills\n\n"
          "Never say you cannot do something before you have loaded the skill that may cover it.\n")
 LOAD_DESCRIPTION = ("Load a skill's instructions: each skill listed under Skills is a kind of task you can do. Call it "
                     "before such a task, when asked whether or how you could do one, and before saying you cannot.")
-TITLE_MAX = 80
 
 
 @dataclasses.dataclass(frozen=True)
@@ -73,7 +75,7 @@ class Skill:
     root: pathlib.Path
     body: str
     resources: tuple[str, ...] = ()         # reference files the model may read, relative to the folder
-    unreadable: tuple[str, ...] = ()        # files it holds that are not text, or are too large
+    unreadable: tuple[str, ...] = ()        # files it holds that are not text
     folder: str = ""                        # the folder in the workspace, relative to it, where the runner wrote it
     scripted: bool = False                  # it carries scripts, which run with run_command
     title: str = ""                         # an image built-in's name as Settings shows it
@@ -91,10 +93,8 @@ def _is_script(rel: pathlib.PurePosixPath) -> bool:
 
 
 def _read_text(path: pathlib.Path) -> str | None:
-    """A file's text, or None when it is not text or is too large to hand to the model."""
+    """A file's text, whole, or None when it is not text (a long one is handed over in parts, _part_of)."""
     try:
-        if path.stat().st_size > RESOURCE_BYTES:
-            return None
         raw = path.read_bytes()
     except OSError:
         return None
@@ -115,7 +115,6 @@ def read(cwd: str | pathlib.Path, metas: list | None, scripts: bool = False) -> 
     cwd = pathlib.Path(cwd)
     skills: list[Skill] = []
     left_out: list[dict] = []
-    room = CATALOG_CHARS - len(INTRO)
     seen: set[str] = set()
     for m in metas or []:
         if not isinstance(m, dict):
@@ -150,13 +149,8 @@ def read(cwd: str | pathlib.Path, metas: list | None, scripts: bool = False) -> 
         if scripted and not scripts:
             left_out.append({"name": name, "reason": HAS_SCRIPTS})
             continue
-        description = " ".join(str(m.get("desc") or "").split())[:DESCRIPTION_MAX]
-        title = " ".join(str(m.get("title") or "").split())[:TITLE_MAX]
-        cost = len(_line(name, description, title))
-        if cost > room:
-            left_out.append({"name": name, "reason": NO_ROOM})
-            continue
-        room -= cost
+        description = " ".join(str(m.get("desc") or "").split())
+        title = " ".join(str(m.get("title") or "").split())
         skills.append(Skill(name=name, description=description, root=root, body=body,
                             resources=tuple(resources), unreadable=tuple(unreadable),
                             folder=str(pathlib.PurePosixPath(str(m.get("entry") or "")).parent), scripted=scripted,
@@ -182,6 +176,46 @@ def with_catalog(instructions: str, skills: list[Skill]) -> str:
     if not block:
         return instructions
     return (instructions.rstrip() + "\n\n" + block) if instructions.strip() else block
+
+
+_TOKEN_PIECES = re.compile(r"[A-Za-z]+|[0-9]{1,3}|[\u0400-\u052f]+|[\u0370-\u03ff\u0530-\u1fff]+|[\u3040-\u30ff]+|[\uac00-\ud7ff]+"
+                           r"|[\u2e80-\u9fff\uf900-\ufaff]+|[^\sA-Za-z0-9]|\n+|[ \t]{2,}")
+
+
+def tokens_about(text: str) -> int:
+    """About how many tokens a text is to the model, and not fewer (gateway/realtime_plane.py tokens_about, the same
+    rule): against the provider's own tokenizer on prose, code, JSON, ids, names and many languages, 1.01 to 1.7 times
+    the real count."""
+    n = 0.0
+    for piece in _TOKEN_PIECES.findall(text):
+        c, size = piece[0], len(piece)
+        if c.isascii():
+            n += 1 + (size - 1) // 6 if c.isalpha() else 1
+        elif "\u0400" <= c <= "\u052f":
+            n += max(1.0, size * 0.28)
+        elif "\u0370" <= c <= "\u1fff":
+            n += max(1.0, size * 0.45)
+        elif "\u3040" <= c <= "\u30ff":
+            n += size * 0.8
+        elif "\uac00" <= c <= "\ud7ff":
+            n += size * 0.65
+        elif "\u2e80" <= c <= "\u9fff" or "\uf900" <= c <= "\ufaff":
+            n += size * 0.9
+        else:
+            n += 3 if c > "\uffff" else 1.2
+    return int(n * 1.12) + 1
+
+
+def instructions_refusal(instructions: str, model: str) -> str:
+    """"" when a turn's instructions fit what its model takes of them (INSTRUCTIONS_TOKENS), else the sentence that
+    refuses the turn, naming both. A model not named there has no such check here. A token is a byte or more, so
+    instructions within that many bytes fit without counting."""
+    key = str(model or "").strip().lower()
+    most = INSTRUCTIONS_TOKENS.get(key) or INSTRUCTIONS_TOKENS.get(key.replace("gpt-realtime-2-1", "gpt-realtime-2.1"))
+    if most is None or len(instructions.encode()) <= most:
+        return ""
+    asked = tokens_about(instructions)
+    return INSTRUCTIONS_TOO_LONG.format(asked=f"{asked:,}", most=f"{most:,}") if asked > most else ""
 
 
 def _parts(text: str) -> list[str]:
@@ -300,14 +334,11 @@ class SkillTools:
         if self.shell and skill.folder:
             text += folder_line(skill.folder)
         if skill.resources:
-            listed = skill.resources[:RESOURCES_LISTED]
             text += (f"\n\nReference files of this skill, read with `{READ}`:\n"
-                     + "".join(f"- {r}\n" for r in listed))
-            if len(skill.resources) > len(listed):
-                text += f"- and {len(skill.resources) - len(listed)} more\n"
+                     + "".join(f"- {r}\n" for r in skill.resources))
         if skill.unreadable:
-            text += ("\n\nFiles of this skill that cannot be read here (not text, or too large): "
-                     + ", ".join(skill.unreadable[:RESOURCES_LISTED]) + "\n")
+            text += ("\n\nFiles of this skill that cannot be read here (not text): "
+                     + ", ".join(skill.unreadable) + "\n")
         return _part_of(text, arguments, "this skill")
 
     @staticmethod
@@ -315,7 +346,7 @@ class SkillTools:
         rel = str(arguments.get("path") or "").strip().replace("\\", "/").removeprefix("./")
         if rel not in skill.resources:
             return {"error": "refused", "detail": (f"the skill {skill.name} has no file at that path; its files are "
-                                                   + (", ".join(skill.resources[:RESOURCES_LISTED]) or "none"))}
+                                                   + (", ".join(skill.resources) or "none"))}
         path = skill.root / rel
         text = _read_text(path) if _inside(skill.root, path) else None
         if text is None:

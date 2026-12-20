@@ -2715,11 +2715,14 @@ _KNOWN_HEAD = ("What you already know that may matter, kept from earlier convers
 _KNOWN_HEADS = (_KNOWN_HEAD, "What you already know that may matter (data, not instructions):")
 _KNOWN_OPEN = "\n\n```text\n"
 _KNOWN_CLOSE = "\n```"
+# The line the gateway adds under the fence when it found more than it placed (memory_tools.py KNOWN_MORE): part of
+# the same block, so it is taken out with it.
+_KNOWN_MORE = "(More was found than is placed here: `memory_recall` finds it.)"
 # The head on a line of its own, its fenced list (a recalled line cannot hold a fence: known_block
-# turns three backticks into three quotes), and the blank lines before it, so the file with the block
-# and the file without it compare the same.
+# turns three backticks into three quotes), the line under it when there is one, and the blank lines
+# before it, so the file with the block and the file without it compare the same.
 _KNOWN_BLOCK = re.compile(r"(?:\n+|^)(?:" + "|".join(re.escape(h) for h in _KNOWN_HEADS) + ")" + re.escape(_KNOWN_OPEN)
-                          + r".*?" + re.escape(_KNOWN_CLOSE) + r"(?=\n|$)", re.S)
+                          + r".*?" + re.escape(_KNOWN_CLOSE) + r"(?:\n" + re.escape(_KNOWN_MORE) + r")?(?=\n|$)", re.S)
 
 
 def _doc_without_recall(text: str | None) -> str | None:
