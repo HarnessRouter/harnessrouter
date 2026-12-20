@@ -245,9 +245,11 @@ export const OOB: OobHarness[] = [
   { id: 'realtime', name: 'Realtime Harness', version: '0.1.0.dev0', backend: 'realtime', status: 'ready',
     // Placeholder only: the gateway's catalog wins once fetched. The realtime speech models the Realtime
     // Harness is measured on: gpt-realtime-2.1 (Azure OpenAI, the default) and gemini-3.8-live (Gemini
-    // Live). There is no chat model on this base: it opens the provider's realtime socket, which a chat
-    // model does not answer. Nothing is built in, so the tools are the harness's MCP servers'.
-    models: ['gpt-realtime-2.1', 'gemini-3.8-live'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
+    // Live), and gpt-live-1.2, a voice that hands its thinking to the setup's brain model (listed by the
+    // gateway only where it serves it). There is no chat model on this base: it opens the provider's
+    // realtime socket, which a chat model does not answer. Nothing is built in, so the tools are the
+    // harness's MCP servers'.
+    models: ['gpt-realtime-2.1', 'gemini-3.8-live', 'gpt-live-1.2'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
     systemPrompt: 'You are a realtime assistant. Answer briefly and plainly, in the language the person uses. Use a tool when the task needs one, and say what it returned.',
     tools: [], skills: [] },
   { id: 'vimax', name: 'ViMax', version: '1.2.0', backend: 'vimax', status: 'ready',

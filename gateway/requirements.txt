@@ -19,3 +19,6 @@ pillow==13.0.0
 # connect_over_cdp): the driver is needed here, no browser binary is (the image's optional
 # WITH_BROWSER block installs Chromium for harnesses that verify their own output; this is not that).
 playwright==1.63.0
+# A GPT-Live call's voice is relayed through this gateway (app.realtime_live): it opens the provider's socket with
+# websockets' asyncio client (13 and later). The version the realtime voice service is tested on.
+websockets==17.4
