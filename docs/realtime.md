@@ -118,8 +118,14 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.6, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.7, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
+
+**Its log.** The Realtime Harness writes one line to the container's log for each step of a call:
+the set-up (the model, the size of the instructions, the number of tools), the provider accepting
+or refusing it (with the provider's code), and the end (the reason, the minutes, the turns). Sizes
+and codes only: no line holds what anyone said, the instructions or a tool's result. Before 0.4.7,
+its library's debug lines, which hold the conversation, went to the log too; upgrading removes them.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
 on. A Realtime Harness older than 0.2.0, set with `HR_REALTIME_VERSION` or `HR_REALTIME_SPEC`, does
