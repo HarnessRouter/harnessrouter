@@ -118,7 +118,7 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.1, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.6, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
@@ -643,6 +643,12 @@ is waiting on the line).
 `brain_model_required` (`param: "brain_model"`), and a brain no longer offered **422**
 `model_unavailable`, both before anything is made. The answer adds `brain_model`. GPT-Live takes no
 typed message: a typed turn on it answers **422** `model_unavailable`.
+
+**A long `input`.** The brain has all of a call's `input` and all of what was said. The voice starts
+with less: a GPT-Live session takes at most 8,192 tokens and 128 items of earlier conversation. So
+each voice, the first and every replacement, starts with the newest whole messages that fit. A
+message too long for any start keeps its beginning, a line with "…", and its last line. What the
+voice was not given it hands to the brain.
 
 **What it is billed.** Its two halves apart:
 
