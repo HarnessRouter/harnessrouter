@@ -145,11 +145,38 @@ Unexpected handler failures use JSON-RPC error `-32603`.
 
 `harness_list` is not paged, as its route is not.
 
+## Built-in skills
+
+`server/discover` advertises `resources` and the [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)
+(`io.modelcontextprotocol/skills`). A client can learn how to use the tools without installing a
+separate skill package:
+
+1. Call `skills/list`. Pass `nextCursor` back as `cursor` while there are more pages. Each entry
+   includes the URI of its `SKILL.md`, the frontmatter and a manifest of all its files.
+2. To look up one skill again, call `skills/get` with that exact `uri`. The result's `skill`
+   matches the entry in the list. Both methods return `ttlMs: 0` and `cacheScope: "private"`.
+3. Call `resources/read` with a manifest URI, also sending it as `Mcp-Name`. Read `text` as UTF-8
+   or decode `blob` from base64. The manifest's `size` and `sha256:` digest cover the original
+   bytes. An unknown URI returns `-32602`.
+
+`gateway/mcp_skills.py` takes a snapshot of `gateway/control_skills/<name>/` at startup. Each
+folder needs a `SKILL.md` whose YAML `name` matches the directory and whose `description` says
+when to use it. All files there are visible to **every authenticated control-plane client**.
+Keep workspace data and credentials out. Links are rejected; a skill can contain up to 512 files
+and 16 MiB in total. The gateway serves the files, never runs them. Restart to pick up changes.
+
+Write each tool example as a fenced `mcp-tool-call` block containing one JSON `tools/call`
+params object (`name` and `arguments`). `gateway/tests/test_mcp_skills.py` checks the examples
+against registered tool names and input schemas without executing the calls.
+
 ## Current scope
 
-Further tools will cover tasks, sessions and files (#916), capabilities (#917) and memory (#918). The
-Skills extension is #919. The stdio shim, progress notifications for long-running tasks and the
-OpenAPI coverage check are follow-up work.
+The catalog is empty until the first built-in skills ship (#919). Workspace skills are not exposed.
+Clients without the extension still use `tools/list` and `tools/call` as before.
+
+Further tools will cover tasks, sessions and files (#916), capabilities (#917) and memory (#918).
+The stdio shim, progress notifications for long-running tasks and the OpenAPI coverage check are
+follow-up work.
 
 Before any module registered tools, the shared path was checked with test-only `echo` and `whoami`
 registrations against the official MCP `2026-07-28` schema, the official Python MCP SDK, and real
