@@ -4772,6 +4772,22 @@ def _broker_path_allowed(suffix: str) -> bool:
     return s in _BROKER_ALLOWED_EXACT or s.startswith(_BROKER_ALLOWED_PREFIX)
 
 
+_BROKER_KNOWN_ROUTES = tuple(sorted({*_BROKER_ALLOWED_EXACT, *_BROKER_IMAGE_PATHS}))
+_BROKER_KNOWN_SEGMENTS = tuple(sorted({r.split("/")[0] for r in (*_BROKER_KNOWN_ROUTES, *_BROKER_ALLOWED_PREFIX)}))
+
+
+def _broker_path_label(suffix: str) -> str:
+    """A broker path as a log line says it. The agent writes the path, so the line says the route it is or falls under
+    (_BROKER_KNOWN_ROUTES, then _BROKER_ALLOWED_PREFIX), else its first segment when that is one those routes start
+    with, else "other"; and always its length. Every name in it is one of the broker's own."""
+    s = (suffix or "").strip("/").lower()
+    route = (next((r for r in _BROKER_KNOWN_ROUTES if r == s), "")
+             or next((p.rstrip("/") + "/*" if p.endswith("/") else p + "*"
+                      for p in _BROKER_ALLOWED_PREFIX if s.startswith(p)), "")
+             or next((k + "/*" for k in _BROKER_KNOWN_SEGMENTS if k == s.split("/", 1)[0]), "other"))
+    return f"{route} ({len(suffix or '')} characters)"
+
+
 _BROKER_HOP = ("host", "content-length", "connection", "keep-alive", "transfer-encoding",
                "authorization", "api-key", "x-api-key", "x-goog-api-key")
 # OUR headers, never a provider's: the console signs its calls with x-harness-internal (HARNESS_INTERNAL_KEY) and
@@ -6406,14 +6422,14 @@ async def llm_broker(path: str, request: Request):
     # base_urls already end in /v1 — collapse the duplicate rather than 404 upstream.
     suffix = path[3:] if path.startswith("v1/") else path
     if not _broker_path_allowed(suffix):
-        print(f"[broker] path not on the inference allowlist: {suffix!r} (sid={sid}) "
+        print(f"[broker] path not on the inference allowlist: {_broker_path_label(suffix)} (sid={sid}) "
               f"mode={HR_BROKER_PATHS}", flush=True)
         if HR_BROKER_PATHS == "enforce":
             raise HTTPException(403, "this path is not available through the model broker")
     url = _conn_request_url(conn, base, suffix)
     if url is None:
-        print(f"[broker] {suffix!r} has no address on a connection whose address is a full request URL "
-              f"(sid={sid}); nothing sent", flush=True)
+        print(f"[broker] {_broker_path_label(suffix)} has no address on a connection whose address is a full "
+              f"request URL (sid={sid}); nothing sent", flush=True)
         raise HTTPException(404, "This connection's address is the full request URL for its API format, "
                                  "so this path has no address on it.")
     if request.url.query:
@@ -6468,7 +6484,7 @@ async def llm_broker(path: str, request: Request):
             refused = await up.aread()
         if up.status_code == 400:
             # The refusal reaches the harness, which shows it as "400 (no body)"; the cause is here.
-            print(f"[broker] google refused sid={sid} path={suffix!r}: "
+            print(f"[broker] google refused sid={sid} path={_broker_path_label(suffix)}: "
                   f"{_error_shape(text=refused.decode('utf-8', 'replace'), status=400)}", flush=True)
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
