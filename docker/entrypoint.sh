@@ -2591,9 +2591,9 @@ install_backends() {
     install_base dcode "Deep Agents Code" install_dcode || true
   fi
   if [ -x "$TOOLS/dcode-venv/bin/dcode" ]; then
-    export HR_DCODE_BIN="$TOOLS/dcode-venv/bin/dcode"
     # The driver is stdlib-only, so the CLI's own interpreter runs it and no second venv exists
-    # for a backend to drift out of (nanobot's arrangement).
+    # for a backend to drift out of (nanobot's arrangement); the same interpreter starts dcode
+    # itself, through runner/dcode_launch.py.
     export HR_DCODE_PYTHON="$TOOLS/dcode-venv/bin/python"
   fi
   if wanted docker-agent && ! current docker-agent "$(ident "$DOCKER_AGENT_PIN" "$DOCKER_AGENT_SHA")"; then

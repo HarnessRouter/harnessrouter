@@ -3862,6 +3862,9 @@ def _codex_prepare_env(provider: str, auth: Auth, model: str, cwd: str,
         # off it takes the shell family out of the tools codex builds (exec_command and write_stdin
         # under unified exec).
         last_tables += "[features]\nshell_tool = false\n"
+    if "request_user_input" in (tools_disabled or []):
+        # Its own question tool, out of the tools codex builds (_OWN_QUESTION_TOOLS): the model is never shown it.
+        last_tables += "[tools.experimental_request_user_input]\nenabled = false\n"
     if own_memory_off:
         # The platform's memory is attached, so codex keeps none of its own: 0.154's [memories] table
         # (MemoriesToml) neither writes memories from a session's rollouts nor reads them into a turn.
@@ -14036,7 +14039,7 @@ _opensquilla_to_claude.eof = _opensquilla_eof   # type: ignore[attr-defined]
 
 
 def _opensquilla_config(auth: Auth, model: str, state_dir: pathlib.Path, anthropic: bool,
-                        mcp_servers: list[dict] | None) -> None:
+                        mcp_servers: list[dict] | None, tools_disabled: list[str] | None = None) -> None:
     """Write <state dir>/config.toml: one provider, one model, the router off.
 
     TOML is written by hand rather than through a library because the runner has no TOML writer and
@@ -14083,8 +14086,11 @@ def _opensquilla_config(auth: Auth, model: str, state_dir: pathlib.Path, anthrop
         "# turn never runs, so a job made with it never fires. Its description is also the only text in",
         "# the whole request that is not English (three Chinese example requests), and on 0.33.0-rc.15",
         "# gpt-5.5 and gpt-5.4 answered English prompts with a Chinese opening line. The global policy's",
-        "# deny list wins over every later layer (tools/policy_helpers.py).",
-        'deny = ["cron"]',
+        "# deny list wins over every later layer (tools/policy_helpers.py), and a denied tool is out of",
+        "# the definitions the model is sent and of tool_search's index (tools/visibility.py, registry.py):",
+        "# its own question tool goes there too on a turn that asks or is autonomous (_OWN_QUESTION_TOOLS).",
+        "deny = [" + ", ".join(q(t) for t in ["cron"] + [t for t in _OWN_QUESTION_TOOLS["opensquilla"]
+                                                      if t in (tools_disabled or [])]) + "]",
         "",
     ]
     entries = []
@@ -14183,7 +14189,7 @@ def _build_opensquilla(provider: str, auth: Auth, model: str, prompt: str, cwd: 
         auth = auth.model_copy(update={"base_url": _relay_origin(relay_base) if anthropic else relay_base,
                                        "api_key": relay_tok})
     state_dir, transcript, usage_path = _opensquilla_paths(cwd)
-    _opensquilla_config(auth, model, state_dir, anthropic, mcp_servers)
+    _opensquilla_config(auth, model, state_dir, anthropic, mcp_servers, tools_disabled)
     env[_OPENSQUILLA_ANTHROPIC_KEY_ENV if anthropic else _OPENSQUILLA_KEY_ENV] = auth.api_key or ""
     # Both roots, per its own warning about parallel subprocesses: a write-capable agent holds a
     # profile-wide writer lease, so two turns sharing a state dir conflict instead of queueing.
@@ -16081,12 +16087,13 @@ def _build_docker_agent(provider: str, auth: Auth, model: str, prompt: str, cwd:
 #     eight withholdable tools are the whole filesystem set, `-S` is not needed for the shell to
 #     be there, and read_file is never withheld because the flag's own parser rejects a list
 #     without it.
-#   * ask_user is the one tool that cannot be withheld AND cannot work here: it raises a free-form
-#     LangGraph interrupt, which this protocol has no shape for, and the ACP server answers the
-#     prompt with error -32600 "ACP limitation". The driver names that outcome in the result rather
-#     than reporting an unexplained failure. A turn that takes a question for the person is served the
-#     platform's `ask_user` beside it (#476), which dcode names harnessrouter__ask_user, and that one
-#     ends the turn on its question (_ask_watch); a call to dcode's own still fails as above.
+#   * ask_user cannot work here: it raises a free-form LangGraph interrupt, which this protocol has
+#     no shape for, and the ACP server answers the prompt with error -32600 "ACP limitation". No
+#     flag, variable or config withholds it, so the runner starts dcode through dcode_launch.py,
+#     which builds every session's agent with enable_ask_user=False: the tool and the system-prompt
+#     section that names it are never there. A turn that takes a question for the person is served
+#     the platform's `ask_user` (#476), which dcode names harnessrouter__ask_user, and that one ends
+#     the turn on its question (_ask_watch).
 #   * The operator's step budget is a no-op on this base (it is on eleven of twenty): `--max-turns`
 #     "requires -n or piped stdin" and is rejected in ACP mode, and the only neighbouring flag,
 #     `--recursion-limit`, counts LangGraph graph steps rather than turns. The turn's wall clock
@@ -16104,13 +16111,14 @@ def _build_docker_agent(provider: str, auth: Auth, model: str, prompt: str, cwd:
 # langchain-openai model posts to /v1/responses, which an Anthropic Messages endpoint does not
 # have. That is codex's provider set rather than vibe's, and the gateway's wiring agrees.
 DCODE_PROVIDERS = {"openai", "azure", "openai-api", "tokenrouter"}
-DCODE_BIN = os.environ.get("HR_DCODE_BIN", "/data/agent-tools/dcode-venv/bin/dcode")
 DCODE_PYTHON = os.environ.get("HR_DCODE_PYTHON", "/data/agent-tools/dcode-venv/bin/python")
 DCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcode_driver.py")
+# dcode's own entry point with its ask_user never built (the note above _DCODE_FS_TOOLS), run by its own interpreter.
+DCODE_LAUNCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcode_launch.py")
 DCODE_DEFAULT_MODEL = os.environ.get("DCODE_DEFAULT_MODEL", "gpt-6.1-sol")
 # The filesystem set `--allow-fs-tools` governs, which on this surface includes the shell. The
-# other six a turn declares — read_file (the flag's parser requires it), task,
-# compact_conversation, update_goal, ask_user and fetch_url with get_current_thread_id — have no
+# other five a turn declares — read_file (the flag's parser requires it), task,
+# compact_conversation, update_goal and fetch_url with get_current_thread_id — have no
 # switch, so they are NOT offered: a tool id the runtime cannot withhold would be reported as off
 # by the console and disable nothing (UHP §4.3).
 _DCODE_FS_TOOLS = ("ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute")
@@ -16176,7 +16184,9 @@ def _build_dcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     env["LANGCHAIN_TRACING_V2"] = "false"
     disabled = {str(t) for t in (tools_disabled or ())}
     model_spec = f"openai:{model}"
-    cmd = [DCODE_BIN,
+    # dcode's `dcode` script runs deepagents_code:cli_main; dcode_launch.py runs the same with its ask_user never
+    # built, under dcode's own interpreter, -P keeping the runner's folder off its import path.
+    cmd = [DCODE_PYTHON, "-P", DCODE_LAUNCH,
            "--acp",
            "--no-tracing",
            # not this turn's model so much as this turn's PERMISSION to ask for it: the server's
@@ -18520,39 +18530,40 @@ _ASK_RESULT_UNSTREAMED = frozenset({"fx"})
 # A BASE'S OWN QUESTION TOOL is withheld while `ask_user` is served, so a question always goes through the tool that
 # ends the turn, and on an autonomous turn too, where nothing may stop to ask (contract §4). By the name each
 # builder withholds through tools_disabled:
-#   * claude and kimi: AskUserQuestion (the deny list; disallowedTools). grok: ask_user_question
+#   * claude and kimi: AskUserQuestion (claude's permissions.deny, kimi's agent-file disallowedTools; both keep it out
+#     of the tools the model is sent), and kimi's EnterPlanMode and ExitPlanMode, whose descriptions name it. grok: ask_user_question
 #     (--disallowed-tools). opencode, kilo and mimo: the `question` permission, denied. cline: ask_question
 #     (disabledTools, which takes the team tools with it: _cline_disabled_tools). opensquilla: request_user_input,
-#     which has no switch and is asked off in the agent doc (_TOOLS_OFF_BY_REQUEST). hermes: clarify, its toolset
+#     in its config's global [tools] deny list, which takes it out of the definitions and tool_search's index
+#     (_opensquilla_config). hermes: clarify, its toolset
 #     off (agent.disabled_toolsets, _HERMES_TOOLSETS_OFF). Left on, hermes asked with it on a turn that asks: with
 #     nobody at its prompt it answered "the user did not provide a response" and hermes chose the colour itself
 #     (0.46.0-rc.16, 2 of 3 turns).
 # Withheld on every turn already: zcode's AskUserQuestion (_ZCODE_NEVER), zeroclaw's ask_user (_ZEROCLAW_NEVER),
 # cheetahclaws' AskUserQuestion (cheetahclaws_driver.ALWAYS_WITHHELD), roder's request_user_input
-# (roder_backend.WITHHELD), and jiuwenswarm's ask_user on a turn without an MCP server (its allowlist).
-# MAPPED rather than withheld: codex's request_user_input, which the app-server sends as item/tool/requestUserInput
-# with its questions and their options. On a turn that asks they become the question the turn ends on
-# (_codex_user_input_question); otherwise it is answered with no answers, which codex tells its model to read as
-# "continue with best judgment". `codex exec` refuses the tool itself ("not supported in exec mode"), and the Default
-# mode every turn here runs in offers it only behind the default_mode_request_user_input feature, off by default
-# (`codex features list`, 0.156.1; the image pins 0.154.0, where the key is unread), so nothing is written for it.
+# (roder_backend.WITHHELD), jiuwenswarm's ask_user on a turn without an MCP server (its allowlist), and dsh's plan
+# mode, whose exit_plan_mode asks the person to approve a plan (dsh_driver._compose_patch; dsh's ask_user_question
+# never registers there, having no question service to reach).
+#   codex: request_user_input, out of the tools codex builds by its own switch, `[tools.experimental_request_user_input]
+#     enabled = false` (codex-rs/core/src/tools/spec_plan.rs registers it only when the switch is on, which is its
+#     default: config/mod.rs resolve_experimental_request_user_input_enabled, 0.154.0). Left registered, the Default
+#     mode every turn here runs in refused it ("request_user_input is unavailable in Default mode") and the model told
+#     the person it could not use "the question tool in this mode" (0.46.0-rc.18, 2026-12-21, asking on and off alike).
+#     The app-server's item/tool/requestUserInput is still read (_codex_user_input_question), should a codex ever send it.
 # fx's ask_user_question is MAPPED as well, at the end of the turn, and kept offered for the measured reason at
 # ALL_FX_TOOLS (_fx_own_question).
-# KEPT, because nothing can withhold it: dcode's ask_user, which ACP mode declares with no switch (the note above
-# _DCODE_FS_TOOLS). `ask_user` is served beside it as harnessrouter__ask_user and ends the turn on its question; a
-# call to dcode's own fails the turn with the outcome the driver names ("ACP limitation"), as on every turn today.
-_OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "kimi": ("AskUserQuestion",), "grok": ("ask_user_question",),
+# NEVER BUILT: dcode's ask_user, which no switch withholds, so dcode starts through dcode_launch.py with
+# enable_ask_user=False on every turn (the note above _DCODE_FS_TOOLS).
+_OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "grok": ("ask_user_question",),
+                       # kimi: its plan-mode tools too, whose descriptions name AskUserQuestion (enter-plan-mode.md,
+                       # 2.0.0) and whose ExitPlanMode waits for the person to approve: as zcode's (_ZCODE_NEVER)
+                       "kimi": ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode"),
+                       "codex": ("request_user_input",),
                        "opencode": ("question",), "kilo": ("question",), "mimo": ("question",),
                        "cline": ("ask_question",), "opensquilla": ("request_user_input",), "hermes": ("clarify",)}
 # What an autonomous turn's agent is told (contract §4: the harness's owner switched asking off), added to its
 # instructions through the door each base already reads them by (the agent doc, _start_turn).
 _AUTONOMOUS_LINE = ask_user_mcp.AUTONOMOUS_LINE
-# What an asking turn's agent doc adds after the asking line, by base. codex lists its own request_user_input, which
-# Default mode refuses ("unavailable in this mode"); named first, it was the tool codex reached for, and the turn ended
-# on that refusal with no question (0.46.0-rc.16: 2 of 3 turns, and every turn that asked called
-# harnessrouter.ask_user). So codex is told ask_user, and that its own does not work here. The runner still maps
-# request_user_input where codex sends it (_codex_user_input_question).
-_ASK_LINE_AFTER = {"codex": " Your own request_user_input tool does not work here."}
 # The question tool under another name on a base that removes a tool called `ask_user`. Gemini CLI 0.58.0 in headless
 # mode excludes its own interactive ask_user tool by name (loadCliConfig: extraExcludes.push(ASK_USER_TOOL_NAME)), and
 # its registry matches an MCP tool's unqualified name against the excludes too (ToolRegistry.isActiveTool), so the
@@ -18562,8 +18573,7 @@ _ASK_TOOL_SERVED_AS = {"gemini": "ask_person"}
 
 
 def _asking_line(backend: str) -> str:
-    return ask_user_mcp.ASKING_LINE.format(
-        tool=_ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME)) + _ASK_LINE_AFTER.get(backend, "")
+    return ask_user_mcp.ASKING_LINE.format(tool=_ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME))
 # The most of a recorded question the runner reads: a form of eight long questions is far below it.
 _ASK_RECORD_MAX = 1 << 20
 
@@ -21161,7 +21171,10 @@ def _disabled_tools_note(backend: str, tools_disabled: list[str] | None) -> str:
     names are the harness's own, as stored."""
     if backend not in _TOOLS_OFF_BY_REQUEST:
         return ""
-    names = ", ".join(t for t in (tools_disabled or []) if t and str(t).strip())
+    # A base's own question tool is withheld by its own switch (_OWN_QUESTION_TOOLS) and never named to the agent: a
+    # line that names it tells the agent it exists.
+    own = set(_OWN_QUESTION_TOOLS.get(backend, ()))
+    names = ", ".join(t for t in (tools_disabled or []) if t and str(t).strip() and t not in own)
     if not names:
         return ""
     return f"## Disabled tools\n\nDo NOT use these tools — they are disabled for this harness: {names}."

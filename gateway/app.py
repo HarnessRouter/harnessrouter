@@ -6474,7 +6474,9 @@ UHP_CONFORMANCE_CLASS = "full"
 # The bases the runner serves `ask_user` to and ends a turn at its call (Tasks §3.2, #476, #944):
 # - every base that takes MCP servers, as an MCP server (runner/ask_user_mcp.py). It is given a code for
 #   the turn and returns it with the question, so the runner ends the turn however the base names tools.
-#   A base's own question tool is withheld, or mapped to the question (codex's requestUserInput).
+#   A base's own question tool is never in the tools its model is sent, on a turn that asks and on an
+#   autonomous one: withheld by the base's own switch, never asked off in its instructions (runner
+#   _OWN_QUESTION_TOOLS).
 # - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
 #   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
 # The three below cannot ask, so their harnesses ask in prose:

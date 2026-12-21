@@ -142,8 +142,12 @@ def test_the_withheld_tool_reaches_the_cli_as_its_own_switch(start):
     assert '"AskUserQuestion"' in text
     rec, text, _ = start("opencode", autonomous=True)
     assert '"question": "deny"' in text
-    _, text, _ = start("opensquilla", autonomous=True)
-    assert "request_user_input" in text, "opensquilla's has no switch: it is asked off in its instructions"
+    for kw in ({"input_requests": True}, {"autonomous": True}):
+        _, text, _ = start("opensquilla", **kw)
+        assert 'deny = ["cron", "request_user_input"]' in text, "opensquilla's global deny list takes it out of the list"
+        assert "Disabled tools" not in text, "and the agent is never told it exists"
+    _, text, _ = start("opensquilla")
+    assert 'deny = ["cron"]' in text and "request_user_input" not in text
     for kw in ({"input_requests": True}, {"autonomous": True}):
         _, text, _ = start("hermes", **kw)
         assert re.search(r"disabled_toolsets:\n(\s*- \S+\n)*\s*- clarify\n", text), "hermes switches toolsets"
@@ -190,10 +194,29 @@ def test_a_turn_that_does_not_ask_is_not_told_to(start, backend):
     assert "ends your turn until they answer" not in texts
 
 
-def test_codex_is_told_to_ask_with_ask_user_and_that_its_own_tool_does_not_work_here():
-    line = server._asking_line("codex")
-    assert "ask with the ask_user tool" in line and line.endswith("Your own request_user_input tool does not work here.")
-    assert "request_user_input" not in server._asking_line("claude") and "`" not in server._asking_line("claude")
+def test_codex_never_sees_its_own_question_tool_asking_or_autonomous(start):
+    """codex 0.154 registers request_user_input unless `[tools.experimental_request_user_input] enabled = false`, and
+    its Default mode then refused the call: the model told the person it could not use "the question tool in this
+    mode" (0.46.0-rc.18, asking on and off). Now it is out of the tools codex builds, and the agent is never told of it."""
+    assert "ask with the ask_user tool" in server._asking_line("codex")
+    assert "request_user_input" not in server._asking_line("codex") and "`" not in server._asking_line("claude")
+    for kw in ({"input_requests": True}, {"autonomous": True}):
+        _, text, off = start("codex", **kw)
+        assert "request_user_input" in off
+        assert "[tools.experimental_request_user_input]\nenabled = false\n" in text, kw
+        assert "Disabled tools" not in text, f"{kw}: the question tool is named to the agent"
+    _, text, _ = start("codex")
+    assert "experimental_request_user_input" not in text, "a turn that neither asks nor is autonomous keeps codex as it was"
+
+
+@pytest.mark.parametrize("backend", sorted(server._OWN_QUESTION_TOOLS))
+def test_a_withheld_question_tool_is_never_named_to_the_agent(backend):
+    """Withheld by its base's own switch, not asked off: a line naming it tells the agent the tool exists."""
+    own = list(server._OWN_QUESTION_TOOLS[backend])
+    assert server._disabled_tools_note(backend, own) == ""
+    if backend in server._TOOLS_OFF_BY_REQUEST:
+        note = server._disabled_tools_note(backend, own + ["web_fetch"])
+        assert "web_fetch" in note and not any(n in note for n in own)
 
 
 
@@ -220,3 +243,26 @@ def test_the_server_answers_under_the_name_it_was_given(tmp_path):
     assert got[1]["error"]["message"] == "unknown tool"
     assert json.loads(got[2]["result"]["content"][0]["text"])["status"] == "input_required"
     assert ask_user_mcp._args(["--turn", "t", "--name", "ask_person"]) == ("t", "", "ask_person")
+
+
+def test_dcode_starts_through_its_launcher_with_its_own_ask_user_never_built(start, monkeypatch):
+    """deepagents-code 0.2.1 has no switch for its ask_user, which cannot work over ACP and failed the turn when called:
+    dcode starts through dcode_launch.py, which builds every agent with enable_ask_user=False."""
+    import types
+    rec, text, _ = start("dcode", autonomous=True)
+    # the job travels as JSON inside JSON: the launcher's line is read with its quotes escaped any number of times
+    assert re.search(r'dcode-venv/bin/python\\*", \\*"-P\\*", \\*"[^"\\]*/dcode_launch\.py', text), "not started through it"
+    seen = {}
+    agent = types.ModuleType("deepagents_code.agent")
+    agent.create_cli_agent = lambda *a, **k: seen.update(k) or ("graph", "backend")
+    pkg = types.ModuleType("deepagents_code")
+    pkg.agent = agent
+    # cli_main stands in for dcode's ACP path: it builds the agent through the module's name, as main.py does
+    pkg.cli_main = lambda: (agent.create_cli_agent("m", assistant_id="a", enable_ask_user=True), None)[1]
+    monkeypatch.setitem(sys.modules, "deepagents_code", pkg)
+    monkeypatch.setitem(sys.modules, "deepagents_code.agent", agent)
+    import importlib
+    launch = importlib.import_module("dcode_launch")
+    assert "deepagents_code" not in launch.__dict__ and not seen, "nothing of dcode's is imported until it runs"
+    assert launch.main() == 0
+    assert seen["enable_ask_user"] is False and seen["assistant_id"] == "a"

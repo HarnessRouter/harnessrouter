@@ -59,3 +59,11 @@ def test_the_builder_hands_the_names_to_the_driver(tmp_path):
 
 def test_dsh_still_asks_for_what_its_rows_cannot_withhold():
     assert "dsh" in _TOOLS_OFF_BY_REQUEST
+
+
+def test_plan_mode_is_off_on_every_turn(tmp_path):
+    """exit_plan_mode stays registered outside plan mode and presents a plan for the person's review, which a turn here
+    never has: the stock `planning` group is off whatever the harness switched off."""
+    for off in ([], CATALOG):
+        entries = _entries(tmp_path, off)
+        assert {"id": "planning", "disabled": True} in entries
