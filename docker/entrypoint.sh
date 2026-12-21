@@ -1701,7 +1701,7 @@ install_fx() {
   #     even the FX_HOME it is pointed at (measured) — and whose `fx_home` field is the proof that
   #     the variable the runner sets is the one this build reads.
   fx_help="$(iu "$TOOLS/bin/fx" ask --help </dev/null 2>&1 || true)"
-  for fx_flag in --stream-events --resume --full-access --model --provider; do
+  for fx_flag in --stream-events --resume --model --provider; do
     case "$fx_help" in
       *"$fx_flag"*) ;;
       *) echo "fx $FX_PIN: \`fx ask\` no longer takes $fx_flag"; rm -f "$TOOLS/bin/fx"; return 1 ;;
@@ -1714,8 +1714,8 @@ import json, sys
 d = json.load(sys.stdin)
 if d.get("fx_home") != "/nonexistent/fx-probe":
     sys.exit("fx status reports fx_home %r: FX_HOME is not what this build reads" % (d.get("fx_home"),))
-if {m.get("id") for m in d.get("modes") or ()} < {"auto", "full-access"}:
-    sys.exit("fx status names permission modes %r: the runner picks between auto and full-access"
+if "auto" not in {m.get("id") for m in d.get("modes") or ()}:
+    sys.exit("fx status names permission modes %r: every turn of the runner runs in auto"
              % (sorted(m.get("id") for m in d.get("modes") or ()),))
 ' || { rm -f "$TOOLS/bin/fx"; return 1; }
 }

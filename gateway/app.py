@@ -25457,18 +25457,16 @@ _BASE_CATALOG: dict[str, dict] = {
                           "a working result."),
         # The tools fx 0.0.20 offers a turn under the runner's config, CAPTURED from the request a
         # recording stand-in received rather than asked of the agent (a model's account of its own
-        # tools is a hypothesis; the request is a fact): eleven function declarations, and the
-        # runner withholds none of them. Pinned equal to ALL_FX_TOOLS by its tests.
+        # tools is a hypothesis; the request is a fact): eleven function declarations. Pinned equal
+        # to ALL_FX_TOOLS by its tests.
         # Three tools fx documents are deliberately absent, each for a measured reason: web_search
         # is not declared on a custom connection at all (it is the gateway provider's own search),
         # and install_skill and vision are reachable only THROUGH toolbox — which is why toolbox is
         # offered here as a switch of its own: it is the one door to skills, MCP servers and those
         # deferred tools, so switching it off switches all of them off.
-        # ask_user_question is OFFERED rather than withheld, which is the opposite of the choice
-        # made for jiuwenswarm's ask_user and Z Code's AskUserQuestion, and for a measured reason:
-        # fx refuses it by itself on a noninteractive run and the turn carries on, while
-        # withholding anything here costs fx's permission reviewer one extra provider request per
-        # shell call on every turn (runner/server.py _fx_permission).
+        # ask_user_question is withheld by the runner on every turn, as every base's own question
+        # tool is (runner/server.py _FX_NEVER); its switch stays, as kimi's, opencode's and
+        # cline's do.
         "tools": [("read_file", "Read"), ("write_file", "Write"), ("edit_file", "Edit"),
                   ("glob_files", "Glob"), ("grep_files", "Grep"), ("shell", "Shell"),
                   ("web_fetch", "Web Fetch"), ("toolbox", "Toolbox"),
@@ -25479,9 +25477,9 @@ _BASE_CATALOG: dict[str, dict] = {
         # `{"shell": "deny"}` rule is IGNORED (the tool was declared and the command ran), and in
         # `auto` mode the same rule removed shell from the declared tool list entirely, while a
         # deny on a tool fx still declares refused the call at the gate
-        # (`reason: "policy_denied"`, nothing run). So the runner sends `--full-access` only on a
-        # turn with nothing switched off, and a turn that withholds anything runs in `auto` with
-        # the rules — which is what lets this say "hard" honestly.
+        # (`reason: "policy_denied"`, nothing run). The runner withholds fx's own question tool on
+        # every turn, so every turn runs in `auto` with the rules and never `--full-access`, which
+        # is what lets this say "hard" honestly.
         "tool_enforcement": "hard",
     },
 }

@@ -363,8 +363,12 @@ def serve(stdin=None, turn: str = "", record: str = "", name: str = "") -> None:
             continue
         mid, method = msg.get("id"), msg.get("method")
         if method == "initialize":
+            # The client's own protocol version, as every MCP server in the gateway answers: this server's three
+            # methods are the same in each. A fixed 2024-11-05 was refused by fx 0.0.20 ("fx speaks 2025-03-26 and
+            # newer"), so the server never loaded there and fx's model never saw ask_user (measured 2026-12-21).
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             _send({"jsonrpc": "2.0", "id": mid, "result": {
-                "protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
+                "protocolVersion": str(params.get("protocolVersion") or "2024-11-05"), "capabilities": {"tools": {}},
                 "serverInfo": {"name": "harnessrouter", "version": "1"}}})
         elif method == "tools/list":
             _send({"jsonrpc": "2.0", "id": mid, "result": {"tools": [

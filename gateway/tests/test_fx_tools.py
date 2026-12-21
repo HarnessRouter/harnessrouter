@@ -21,11 +21,8 @@ Two tools fx documents are deliberately NOT offered, each for a measured reason:
     search — so a switch for it would be a switch for a tool the agent never has.
   * `install_skill` and `vision` are not declared either: they live behind `toolbox`.
 
-And one that IS offered where other bases withhold it: `ask_user_question`. fx refuses it by itself
-on a noninteractive run ("(ask_user_question is only available in the interactive shell; ask the
-user freeform instead)") and the turn carries on, while withholding anything on this base moves the
-turn to fx's `auto` mode, where every shell call pays a separate safety-review model request. Our
-refusal would cost that; fx's own costs nothing.
+`ask_user_question` keeps its switch, as other bases' question tools do, and the runner withholds it
+on every turn (runner/server.py _FX_NEVER), so every fx turn runs in `auto` mode.
 """
 import os
 import pathlib

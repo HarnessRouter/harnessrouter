@@ -19,13 +19,14 @@ Each test pins one thing that would otherwise be wrong SILENTLY:
     difference is the whole of what `tool_enforcement: "hard"` claims on this base:
     `--full-access` IGNORES a deny rule (`fixtures/fx/full-access-ignores-the-policy.ndjson` is the
     capture: `{"shell": "deny"}` in settings.json, `--full-access` on the command line, and the
-    command RAN), while `permission_mode: "auto"` honours it. So a turn with nothing switched off
-    keeps `--full-access`, and a turn that withholds anything moves to `auto`.
+    command RAN), while `permission_mode: "auto"` honours it. Every turn withholds fx's own
+    question tool, so every turn runs in `auto` and `--full-access` is never passed.
   * a denied call recorded as a tool call, which would make this base's tool list mean something
     different from every other base's — the custom-harness dimension reads exactly that list to
     decide whether a withheld tool stayed unused.
   * a call the TERMINAL RESULT reports and the stream never carried (`ask_user_question`, which fx
-    answers by itself on a noninteractive run), which a record built from the stream alone drops.
+    answered by itself on a noninteractive run when it was still offered), which a record built from
+    the stream alone drops.
   * an MCP server's bearer written as an `Authorization` header, which makes fx skip the WHOLE
     server in silence — this product's own browser server first.
   * the credential in the ENVIRONMENT rather than in settings.json, which is what makes the relay's
@@ -43,7 +44,8 @@ from fastapi import HTTPException
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from server import (ALL_FX_TOOLS, BACKENDS, CHECKPOINT_EXCLUDE, FX_BIN,  # noqa: E402
-                    FX_DEFAULT_MODEL, FX_PROVIDERS, _BRIDGE_LOOPBACK_BACKENDS,
+                    FX_DEFAULT_MODEL, FX_PROVIDERS, _ASK_SERVER_NAME, _BRIDGE_LOOPBACK_BACKENDS,
+                    _FX_ASK_TOOL, _FX_NEVER, _ask_user_server,
                     _BRIDGED_TRANSPORTS, _agent_doc_path, _build_fx, _fx_eof, _fx_home, _fx_notices,
                     _fx_permission, _fx_to_claude, _resume_lost, _write_skills, Auth)
 
@@ -244,16 +246,35 @@ def test_a_turn_budget_becomes_its_own_step_ceiling():
 
 # ── the two permission doors ──────────────────────────────────────────────────────────────────
 
-def test_nothing_switched_off_keeps_full_access_and_never_pays_the_reviewer():
-    # MEASURED: in `auto` mode EVERY shell call is sent to a separate safety-review model request
-    # first — with no rules, with {"*": "allow"}, with {"bash": "allow"} and with {"echo *":
-    # "allow"}, and on `echo RAN > ran.txt`. A turn with nothing to honour must not pay that.
+def test_fx_own_question_tool_is_withheld_on_every_turn_so_every_turn_runs_in_auto():
+    # MEASURED 2026-12-21 on 0.0.20 against a recording stand-in: in `auto` mode a deny on
+    # ask_user_question takes it out of the declared tools (11 became 10). With --full-access the
+    # rule would be ignored, so the flag is never passed. The price, every shell and MCP call going
+    # to fx's reviewer first, was chosen on 2026-12-21.
     ws = _ws()
     argv, _ = _build(ws)
-    assert "--full-access" in argv
-    assert _settings(ws)["permission_mode"] == "full-access"
-    assert "permission" not in _settings(ws)
-    assert _fx_permission([]) == ("full-access", {})
+    assert "--full-access" not in argv
+    assert _settings(ws)["permission_mode"] == "auto"
+    assert _settings(ws)["permission"] == {"ask_user_question": "deny"}
+    assert _FX_NEVER == ("ask_user_question",)
+    assert _fx_permission(["ask_user_question"]) == ("auto", {"ask_user_question": "deny"})
+
+
+def test_a_turn_that_asks_clears_only_the_ask_tool_past_the_reviewer():
+    # MEASURED 2026-12-21: fx sends an MCP call to its reviewer first, and held our ask tool when the
+    # reviewer did not answer with its decision call; with an allow rule on the tool's exact name
+    # there was no review request at all and the question was recorded.
+    ws = _ws()
+    argv, _ = _build(ws, mcp_servers=[_ask_user_server("n1", "/tmp/rec.json")])
+    assert "--full-access" not in argv
+    assert _settings(ws)["permission"] == {_FX_ASK_TOOL: "allow", "ask_user_question": "deny"}
+    # the name fx's model sees: mcp_<server>_<tool>
+    import ask_user_mcp
+    assert _FX_ASK_TOOL == f"mcp_{_ASK_SERVER_NAME}_{ask_user_mcp.TOOL_NAME}"
+    # a turn without the ask server allows nothing
+    ws2 = _ws()
+    _build(ws2, mcp_servers=[{"name": "other", "command": "x"}])
+    assert _settings(ws2)["permission"] == {"ask_user_question": "deny"}
 
 
 def test_a_withheld_tool_moves_the_turn_to_the_door_that_honours_it():
@@ -264,7 +285,7 @@ def test_a_withheld_tool_moves_the_turn_to_the_door_that_honours_it():
     assert "--full-access" not in argv
     doc = _settings(ws)
     assert doc["permission_mode"] == "auto"
-    assert doc["permission"] == {"shell": "deny", "web_fetch": "deny"}
+    assert doc["permission"] == {"ask_user_question": "deny", "shell": "deny", "web_fetch": "deny"}
 
 
 def test_full_access_really_does_ignore_a_rule_which_is_why_the_doors_are_exclusive():
@@ -285,8 +306,7 @@ def test_a_tool_id_this_base_does_not_have_is_not_written_into_the_policy():
     # while the console reports it as off.
     ws = _ws()
     argv, _ = _build(ws, tools_disabled=["Bash", "WebSearch", "not_a_tool"])
-    assert "--full-access" in argv, "no fx tool was named, so there is nothing to honour"
-    assert "permission" not in _settings(ws)
+    assert _settings(ws)["permission"] == {"ask_user_question": "deny"}, "only fx's own question tool"
 
 
 def test_every_offered_tool_can_really_be_withheld():

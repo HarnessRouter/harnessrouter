@@ -1279,14 +1279,15 @@ OpenAI-compatible surface, a direct Anthropic key through that vendor's OpenAI-c
 or a custom endpoint with `api_format=openai`). Its default model is `claude-sonnet-5.5`. Its
 instruction file is `AGENTS.md`.
 
-**Two limits worth knowing before you switch a tool off on this base.** fx has two permission modes
-and only one of them honours a rule, so the runner picks per turn: a harness with nothing switched
-off runs with `--full-access`, and a harness that withholds any tool runs in fx's `auto` mode with
-the deny rules it needs to mean anything. In `auto` mode fx sends **every shell call to a separate
-safety-review model request first** — measured on 0.0.20 with no rules, with `{"*": "allow"}`, with
-`{"bash": "allow"}` and on commands as plain as `echo x > f`, and the reviewer ran every time — so a
-harness with a tool switched off pays one extra provider request per shell call, and a reviewer that
-does not answer holds that action ("Review unavailable") instead of running it. Second: fx's own MCP
+**Two limits worth knowing on this base.** fx has two permission modes and only one of them
+honours a rule, and every fx turn withholds fx's own question tool (the harness asks through the
+platform's question tool, or works on its own), so every turn runs in fx's `auto` mode with the
+deny rules it needs. In `auto` mode fx sends **every shell call and every MCP tool call to a
+separate safety-review model request first**. Measured on 0.0.20 with no rules, with
+`{"*": "allow"}`, with `{"bash": "allow"}` and on commands as plain as `echo x > f`, and the reviewer
+ran every time, so a turn pays one extra provider request per such call, and a reviewer that does
+not answer holds that action ("Review unavailable") instead of running it. The platform's question
+tool is cleared past the reviewer, so a question is never held. Second: fx's own MCP
 client does not speak SSE (`status: "not_supported"`), so an SSE server a harness declares is
 bridged to stdio by the runner and reaches the agent that way; its streamable-HTTP client is used as
 it is, loopback included.

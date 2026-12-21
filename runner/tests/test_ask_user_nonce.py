@@ -7,8 +7,9 @@ call's outcome and never its output) it reads the record the server wrote. Each 
 through that base's own normaliser here.
 
 Which inputs are recorded and which are synthetic:
-  * fx: fixtures/fx/ask-user-unstreamed.ndjson is RECORDED (fx 0.0.20); the `toolbox` call carrying ask_user is
-    synthetic, in the shape of fixtures/fx/mcp-call.ndjson (recorded).
+  * fx: fixtures/fx/ask-user-mcp-auto.ndjson is RECORDED (fx 0.0.20 against a recording stand-in, 2026-12-21: auto
+    mode, its own ask_user_question denied, mcp_harnessrouter_ask_user allowed, the question server recording the
+    question); the `toolbox`-named call in the first fx test is synthetic, in the shape of fixtures/fx/mcp-call.ndjson.
   * dcode (ACP): synthetic session/update lines in the shape of fixtures/batch4/dcode-six-tools.ndjson (recorded).
   * claude, codex exec, codex app-server, opencode, hermes, goose, aider: synthetic, built from each normaliser's
     own documented input shape (_claude_passthrough, _codex_to_claude/_codex_tool_item, _run_codex_appserver_bg,
@@ -242,31 +243,18 @@ def test_a_turn_without_a_question_is_untouched_and_leaves_no_record(tmp_path):
     assert rec["status"] == "done" and rec["result"] == "finished" and rec["input_request"] is None
 
 
-def test_fx_maps_its_own_question_on_a_turn_that_asks(tmp_path):
-    """fixtures/fx/ask-user-unstreamed.ndjson (recorded): fx refused its own ask_user_question itself and the turn
-    went on; on a turn that takes a question, the question it recorded is the turn's, as free text."""
-    lines = [json.loads(ln) for ln in (FIX / "fx" / "ask-user-unstreamed.ndjson").read_text().splitlines() if ln]
-    state: dict = {"_asks": True}
-    for obj in lines:
-        rs._fx_to_claude(obj, state)
-    rs._fx_eof(state, 0)
-    assert state["_stop"] == "input_required"
-    assert state["_input_request"] == {"kind": "free_text", "prompt": "Which one?"}
-    # a turn that takes no question is as it was
-    state = {"_asks": False}
-    for obj in lines:
-        rs._fx_to_claude(obj, state)
-    assert rs._fx_eof(state, 0)[-1]["subtype"] == "success" and "_stop" not in state
-
-
-def test_an_fx_turn_through_the_runner_ends_on_its_own_question(tmp_path):
-    lines = (FIX / "fx" / "ask-user-unstreamed.ndjson").read_text()
+def test_an_fx_turn_through_the_runner_ends_on_ask_user_read_from_its_record(tmp_path):
+    """fixtures/fx/ask-user-mcp-auto.ndjson (recorded): fx called mcp_harnessrouter_ask_user through its toolbox and
+    its stream said only `completed`; the question is the one the server recorded for this turn's nonce."""
+    lines = (FIX / "fx" / "ask-user-mcp-auto.ndjson").read_text()
+    record = pathlib.Path(rs._ask_record_path(str(tmp_path), NONCE))
+    record.parent.mkdir(parents=True)
+    record.write_text(ANSWER)
     path = tmp_path / "fx.py"
     path.write_text(f"import sys\nsys.stdout.write({lines!r})\nsys.stdout.flush()\n")
-    turn_id = "fx-own-" + uuid.uuid4().hex
+    turn_id = "fx-ask-" + uuid.uuid4().hex
     _turns[turn_id] = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
-                       "backend": "fx", "model": "m", "asks": True, "ask_nonce": NONCE,
-                       "ask_record": rs._ask_record_path(str(tmp_path), NONCE)}
+                       "backend": "fx", "model": "m", "asks": True, "ask_nonce": NONCE, "ask_record": str(record)}
     try:
         rs._run_turn_bg(turn_id, [sys.executable, str(path)], os.environ.copy(), str(tmp_path), rs._fx_to_claude,
                         "m", timeout_seconds=30)
@@ -274,7 +262,21 @@ def test_an_fx_turn_through_the_runner_ends_on_its_own_question(tmp_path):
     finally:
         _turns.pop(turn_id, None)
     assert rec["status"] == "incomplete" and rec["reason"] == "input_required"
-    assert rec["input_request"] == {"kind": "free_text", "prompt": "Which one?"}
+    assert rec["input_request"] == ASKED
+
+
+def test_the_question_server_answers_the_client_s_own_protocol_version():
+    """fx 0.0.20 refuses a server older than MCP 2025-03-26; a fixed 2024-11-05 kept ask_user off fx entirely."""
+    import io
+    import contextlib
+    for asked, want in (("2025-06-18", "2025-06-18"), ("2025-03-26", "2025-03-26"), ("2024-11-05", "2024-11-05"),
+                        (None, "2024-11-05")):
+        params = {"capabilities": {}} | ({"protocolVersion": asked} if asked else {})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ask_user_mcp.serve(io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                                       "params": params}) + "\n"))
+        assert json.loads(out.getvalue().splitlines()[0])["result"]["protocolVersion"] == want
 
 
 # ── hermes, polling its database ─────────────────────────────────────────────────────────────────

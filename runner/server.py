@@ -17536,21 +17536,20 @@ _FX_MCP_TOKEN_ENV = "HR_FX_MCP_TOKEN_"
 ALL_FX_TOOLS = {"read_file", "glob_files", "grep_files", "edit_file", "write_file", "shell",
                 "subagent", "toolbox", "ask_user_question", "web_fetch", "read_tool_result"}
 
-# `ask_user_question` is OFFERED rather than withheld, which is the opposite of what this file does
-# for jiuwenswarm's `ask_user` and Z Code's `AskUserQuestion`, and the reason is a measurement
-# rather than a preference: fx refuses it by itself on a noninteractive run — the call returns
-# "(ask_user_question is only available in the interactive shell; ask the user freeform instead)"
-# and the turn carries on — and withholding a tool here costs the permission reviewer on EVERY
-# shell call of EVERY turn (see _fx_permission below). Paying that to replace fx's own refusal with
-# ours would be a worse turn for the person, so the tool stays and the refusal is fx's.
+# fx's own `ask_user_question` is WITHHELD on every turn, asking or autonomous (_FX_NEVER), as every
+# other base's own question tool is (_OWN_QUESTION_TOOLS): the model is never sent a question tool
+# but the platform's `ask_user`. Measured on 0.0.20 against a recording stand-in: in `auto` mode a
+# `{"ask_user_question": "deny"}` rule takes it out of the declared tools (11 became 10), and fx's
+# own instructions never name it. The price is fx's permission reviewer on every turn
+# (_fx_permission), chosen on 2026-12-21 over leaving the tool offered and refused.
 #
-# It stays on a turn that asks the person (#476, UEP #944) and on an autonomous one too, for the same
-# measured cost, and what it asked is not lost: on a turn that asks, the question fx records for the
-# call (`result.tool_calls[].question`) is the question the turn ends on, as free text, since that is
-# all fx keeps of it (_fx_own_question). `ask_user` is served beside it all the same (fx reaches MCP
-# servers through `toolbox`), and its question is read from the record its server writes, since fx's
-# stream reports a call's outcome and never its output (_ASK_RESULT_UNSTREAMED). On an autonomous turn
-# fx's own refusal tells the model to ask in prose, and the instructions tell it not to ask at all.
+# `ask_user` reaches fx through `toolbox` as `mcp_harnessrouter_ask_user`, and its question is read
+# from the record its server writes, since fx's stream reports a call's outcome and never its
+# output (_ASK_RESULT_UNSTREAMED). Before 2026-12-21 the server never loaded on fx at all: it
+# answered MCP version 2024-11-05 and fx 0.0.20 refuses a server older than 2025-03-26.
+_FX_NEVER = ("ask_user_question",)
+# The ask tool's name as fx's model sees it, which an allow rule clears past the reviewer.
+_FX_ASK_TOOL = "mcp_harnessrouter_ask_user"
 
 
 def _fx_home(cwd: str) -> pathlib.Path:
@@ -17575,9 +17574,9 @@ def _fx_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
     return p is not None and p.is_file()
 
 
-def _fx_permission(denied: list[str]) -> tuple[str, dict]:
-    """The permission mode and rules for a turn that withholds `denied`, and the measurement behind
-    choosing between fx's two modes. Returns (permission_mode, rules).
+def _fx_permission(denied: list[str], allowed: list[str] | tuple = ()) -> tuple[str, dict]:
+    """The permission mode and rules for a turn that withholds `denied` and clears `allowed` past
+    the reviewer, and the measurement behind fx's modes. Returns (permission_mode, rules).
 
     fx has exactly two doors to a tool the person switched off, and they are mutually exclusive:
 
@@ -17599,10 +17598,12 @@ def _fx_permission(denied: list[str]) -> tuple[str, dict]:
     it. A turn therefore pays one extra provider request per shell call, and a reviewer that does
     not answer with its own tool call HOLDS the action ("Review unavailable", nothing runs).
 
-    So the mode is chosen per turn by whether the person asked for anything to be withheld:
-    nothing switched off keeps `--full-access` and the reviewer never runs; a switch brings `auto`
-    and the rules it needs to mean anything. Two paths, each measured, and the cost falls only on
-    the turns that asked for it.
+    Every turn withholds fx's own question tool (_FX_NEVER), so every turn runs in `auto` with
+    its rules, and `--full-access` is never passed. The reviewer runs on each `shell` call and on
+    each MCP tool call too (measured 2026-12-21: our ask tool, through `toolbox`, went to review
+    first and was held when the reviewer did not answer with its `permission_decision` call). An
+    `allow` rule on the ask tool's exact name clears it past review (`allowed`: one review request
+    without the rule, none with it), so a question is never held by the reviewer.
 
     fx names a THIRD mode, `ask`, and it is not a door a machine run can use: measured on 0.0.20,
     a turn in `ask` mode whose model called the shell ended at that call — "permission required for
@@ -17613,13 +17614,13 @@ def _fx_permission(denied: list[str]) -> tuple[str, dict]:
     declaration level: an agent PROFILE's `tools` list ("*", "!shell") is one, but `fx ask` has no
     --profile ("unknown flag --profile" on 0.0.20) and FX_AGENT, which looks like its env form,
     changed the declared list not at all."""
-    if not denied:
-        return "full-access", {}
-    return "auto", {t: "deny" for t in sorted(denied)}
+    rules = {t: "allow" for t in sorted(allowed) if t not in denied}
+    rules.update({t: "deny" for t in sorted(denied)})
+    return "auto", rules
 
 
 def _fx_settings(cwd: str, base_url: str, api_key: str, model: str, denied: list[str],
-                 max_turns: int | None) -> tuple[pathlib.Path, str]:
+                 max_turns: int | None, allowed: list[str] | tuple = ()) -> tuple[pathlib.Path, str]:
     """Write $FX_HOME/settings.json for this turn; → (its path, the permission mode written).
 
     The connection is a `openai-chat-completions` provider pointed at the relay. Two things about
@@ -17639,7 +17640,7 @@ def _fx_settings(cwd: str, base_url: str, api_key: str, model: str, denied: list
     re-measured rather than bumped."""
     home = _fx_home(cwd)
     home.mkdir(parents=True, exist_ok=True)
-    mode, rules = _fx_permission(denied)
+    mode, rules = _fx_permission(denied, allowed)
     conn: dict = {"protocol": "openai-chat-completions", "base_url": base_url.rstrip("/"),
                   "auth": ({"type": "bearer", "env": _FX_KEY_ENV} if api_key else {"type": "none"})}
     doc: dict = {"provider": _FX_CONN, "providers": {_FX_CONN: conn},
@@ -17949,21 +17950,6 @@ def _fx_to_claude(obj: dict, state: dict) -> list[dict]:
     return []
 
 
-def _fx_own_question(state: dict, result: dict) -> None:
-    """fx's own ask_user_question, on a turn that takes a question for the person: the first one it records with
-    a question becomes the question the turn ends on (state's _stop, which _run_turn_proc's _settle reads). fx
-    refuses the call itself on a noninteractive run and keeps only the question's text, so it is free text."""
-    if not state.get("_asks") or state.get("_stop"):
-        return
-    for call in result.get("tool_calls") or []:
-        if isinstance(call, dict) and call.get("name") == "ask_user_question":
-            req, _why = ask_user_mcp.validate_request({"kind": "free_text", "prompt": call.get("question")})
-            if req is not None:
-                state["_stop"] = "input_required"
-                state["_input_request"] = req
-                return
-
-
 def _fx_eof(state: dict, rc: int) -> list[dict]:
     """The turn's verdict, from the terminal `result` object — or from its absence.
 
@@ -17975,7 +17961,6 @@ def _fx_eof(state: dict, rc: int) -> list[dict]:
         return [{"type": "result", "subtype": "error", "is_error": True,
                  "result": "fx ended without reporting a result" + (f" (exit {rc})" if rc else ""),
                  "usage": {}}]
-    _fx_own_question(state, result)
     why = _fx_failure(result)
     final = str(result.get("final_output") or "")
     if not why and not final.strip():
@@ -18072,8 +18057,12 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     # Only this base's own tools are named in the policy: an id matching nothing in fx's runtime is
     # dropped on the way through and disables nothing while the console reports it as off.
-    denied = [t for t in sorted(ALL_FX_TOOLS) if t in {str(x) for x in (tools_disabled or ())}]
-    _fx_settings(cwd, auth.base_url or "", auth.api_key or "", model, denied, max_turns)
+    # fx's own question tool is withheld on every turn on top of the person's switches (_FX_NEVER),
+    # and on a turn that serves `ask_user` that tool alone is cleared past the reviewer (_fx_permission).
+    denied = sorted({t for t in ALL_FX_TOOLS if t in {str(x) for x in (tools_disabled or ())}} | set(_FX_NEVER))
+    asks = any((s or {}).get("name") == _ASK_SERVER_NAME for s in (mcp_servers or []))
+    _fx_settings(cwd, auth.base_url or "", auth.api_key or "", model, denied, max_turns,
+                 [_FX_ASK_TOOL] if asks else [])
     _fx_mcp_config(cwd, mcp_servers, env)
     home = _fx_home(cwd)
     env["FX_HOME"] = str(home)
@@ -18085,11 +18074,8 @@ def _build_fx(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
     env["FX_NO_OPEN_BROWSER"] = "1"
     cmd = [FX_BIN, "ask", "--stream-events", "--no-color",
            "--provider", _FX_CONN, "--model", model]
-    if not denied:
-        # No switch to honour, so fx's permission reviewer never runs (_fx_permission has the
-        # measurement). With a switch, the mode comes from settings.json and no flag may override
-        # it — `--full-access` would turn the person's policy off.
-        cmd.append("--full-access")
+    # The mode comes from settings.json and no flag may override it: `--full-access` would turn the
+    # policy off (_fx_permission has the measurement), fx's own question tool with it.
     if resume_session_id and _fx_session_present(cwd, cmd, resume_session_id):
         cmd += ["--resume", resume_session_id]
     # `--` first: a prompt that begins with a dash is otherwise read as a flag.
@@ -18550,8 +18536,7 @@ _ASK_RESULT_UNSTREAMED = frozenset({"fx"})
 #     mode every turn here runs in refused it ("request_user_input is unavailable in Default mode") and the model told
 #     the person it could not use "the question tool in this mode" (0.46.0-rc.18, 2026-12-21, asking on and off alike).
 #     The app-server's item/tool/requestUserInput is still read (_codex_user_input_question), should a codex ever send it.
-# fx's ask_user_question is MAPPED as well, at the end of the turn, and kept offered for the measured reason at
-# ALL_FX_TOOLS (_fx_own_question).
+# fx's ask_user_question is withheld by its builder on every turn, in `auto` mode with a deny rule (_FX_NEVER).
 # NEVER BUILT: dcode's ask_user, which no switch withholds, so dcode starts through dcode_launch.py with
 # enable_ask_user=False on every turn (the note above _DCODE_FS_TOOLS).
 _OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "grok": ("ask_user_question",),
@@ -18857,10 +18842,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
              "max_turns": max_turns,
              # the turn's own prompt, where a transcript of the whole conversation begins this turn
              # (_opensquilla_transcript)
-             "prompt": prompt,
-             # whether the turn takes a question for the person, for a translator that maps the base's own
-             # question tool onto it (_fx_own_question)
-             "_asks": bool(rec.get("asks"))}
+             "prompt": prompt}
     result_ev = None
     # The generic step budget (#471): for a base with no limit flag of its own, tool calls are
     # counted in the normalised stream — every normaliser emits the same Claude-shaped tool_use
