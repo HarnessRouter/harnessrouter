@@ -73,19 +73,21 @@ const sw = () => el.querySelector<HTMLButtonElement>('#setAsk');
 const help = () => el.querySelector('#setAskHelp')?.textContent;
 const button = (t: string) => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === t) as HTMLButtonElement | undefined;
 
-test('a harness that can ask has the switch in Limits: the label and the switch on one row, on by default', async () => {
+test('a harness that can ask has its own section after Limits: its title at the same level, the switch on the title row, on by default', async () => {
   await settings(setup());
-  const limits = Array.from(el.querySelectorAll('.lg-sub')).find((s) => s.querySelector('h3')?.textContent === 'Limits')!;
-  const field = limits.querySelector('#setAsk')!.closest('.set-f')!;
-  expect(field.parentElement?.classList.contains('two-f')).toBe(false);        // a full-width field, not beside another
-  const row = sw()!.parentElement!;                                             // the label, then the switch, in one row
-  expect(row.classList.contains('set-sw-r')).toBe(true);
-  expect(Array.from(row.children).map((x) => x.tagName)).toEqual(['LABEL', 'BUTTON']);
-  expect(row.firstElementChild?.textContent).toBe('Allow asking user questions');
-  expect(row.nextElementSibling?.id).toBe('setAskHelp');                        // what it means, under the row
+  const subs = Array.from(el.querySelectorAll('.lg-sub'));
+  const titles = subs.map((s) => s.querySelector('.lg-sub-h > h3')?.textContent);
+  const at = titles.indexOf('Allow asking user questions');
+  expect(at).toBe(titles.indexOf('Limits') + 1);                               // a section of its own, right after Limits
+  expect(subs[titles.indexOf('Limits')].querySelector('#setAsk')).toBeNull();
+  const head = subs[at].querySelector('.lg-sub-h')!;                            // the title, then the switch, in one row
+  expect(Array.from(head.children).map((x) => x.tagName)).toEqual(['H3', 'BUTTON']);
+  expect(head.lastElementChild).toBe(sw());
+  expect(head.nextElementSibling?.id).toBe('setAskHelp');                       // what it means, under the row
   expect(sw()!.getAttribute('role')).toBe('switch');
   expect(sw()!.getAttribute('aria-checked')).toBe('true');
   expect(sw()!.getAttribute('aria-labelledby')).toBe('setAskL');
+  expect(el.querySelector('#setAskL')?.textContent).toBe('Allow asking user questions');
   expect(help()).toBe('The agent can stop and ask you when it needs your answer.');
 });
 

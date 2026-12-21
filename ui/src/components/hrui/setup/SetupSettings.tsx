@@ -426,8 +426,8 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
           : help ? <p className="set-help" id={`${fid}Help`}>{help}</p> : null}</div>
     );
   };
-  const sub = (title: string, note: ReactNode, act: ReactNode, body: ReactNode) => (
-    <div className="lg-sub" key={title}><div className="lg-sub-h"><h3>{title}{note ? <span className="muted">{note}</span> : null}</h3>{act}</div>{body}</div>
+  const sub = (title: string, note: ReactNode, act: ReactNode, body: ReactNode, hid?: string) => (
+    <div className="lg-sub" key={title}><div className="lg-sub-h"><h3 id={hid}>{title}{note ? <span className="muted">{note}</span> : null}</h3>{act}</div>{body}</div>
   );
   const tog = (on: boolean, label: string, onClick: () => void, disabled = false) => (
     <button type="button" className={`tog${on ? ' on' : ''}`} aria-pressed={on} aria-label={label} disabled={disabled} onClick={onClick}><i />{on ? 'On' : 'Off'}</button>
@@ -707,22 +707,18 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               <input id="setMins" className="set-in" type="number" min={1} placeholder={limits ? String(Math.round(limits.timeoutSeconds / 60)) : undefined} value={c.mins} aria-invalid={inv('setMins')}
                 onChange={(e) => set('mins', e.target.value)} />)}
           </div>
-          {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: the label and
-              its switch on one row, as the tool rows have them, what each state means under it. Saved with the
-              other limits. */}
-          {canAsk ? (
-            <div className="set-f set-sw">
-              <div className="set-sw-r">
-                <label htmlFor="setAsk" id="setAskL">Allow asking user questions</label>
-                <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
-                  aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
-              </div>
-              <p className="set-help" id="setAskHelp">{c.ask
-                ? 'The agent can stop and ask you when it needs your answer.'
-                : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>
-            </div>
-          ) : null}
         </>)}
+      {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: a section of its own,
+          its title at the same level as Limits and its switch on the title's row, what each state means under it. Saved
+          with the rest of the settings. */}
+      {canAsk ? sub('Allow asking user questions', '', (
+        <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
+          aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
+      ), (
+        <p className="set-help" id="setAskHelp">{c.ask
+          ? 'The agent can stop and ask you when it needs your answer.'
+          : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>
+      ), 'setAskL') : null}
     </>,
   };
 
