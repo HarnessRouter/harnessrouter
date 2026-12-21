@@ -59,6 +59,7 @@ import plugs_plane           # the plugs surface: the vendor tools behind the ho
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
+import mcp_skills
 from mcp_control import MCPRegistry
 from mcp_dispatch import dispatch as dispatch_public_mcp
 from public_artifacts import public_artifact_headers
@@ -537,6 +538,7 @@ app = FastAPI(title="harness-gateway", docs_url=None, redoc_url=None, openapi_ur
 # Public MCP control-plane registry. Business modules register static definitions at startup;
 # request identity and workspace authorization stay on the current Request.
 _PUBLIC_MCP = MCPRegistry()
+mcp_skills.register(_PUBLIC_MCP, mcp_skills.SkillIndex.from_directory(mcp_skills.BUILTIN_ROOT))
 
 
 def _origin_from_url(value: str) -> str | None:

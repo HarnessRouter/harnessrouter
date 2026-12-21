@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import app as gw
+import mcp_skills
 from mcp_control import MCPRegistry, text_result
 
 
@@ -49,6 +50,8 @@ def modern(method="tools/call", params=None, rid=1, *, origin=None):
         params.setdefault("name", "whoami")
         params.setdefault("arguments", {})
         headers["Mcp-Name"] = params["name"]
+    if method == "resources/read":
+        headers["Mcp-Name"] = params["uri"]
     if origin is not None:
         headers["Origin"] = origin
     return {"jsonrpc": "2.0", "id": rid, "method": method, "params": params}, headers
@@ -93,6 +96,67 @@ def test_public_route_dispatches_errors_after_authentication(public):
     body["params"]["_meta"] = {}
     response = public.post("/v1/mcp", json=body, headers=headers)
     assert response.status_code == 200 and response.json()["error"]["code"] == -32602
+
+
+def test_gateway_registers_the_skills_extension_at_startup():
+    capabilities = gw._PUBLIC_MCP.capabilities()
+    assert capabilities["extensions"]["io.modelcontextprotocol/skills"] == {}
+    assert "resources" in capabilities
+
+
+@pytest.fixture
+def with_skills(public, tmp_path):
+    folder = tmp_path / "identify"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text('---\nname: identify\ndescription: Find your workspace.\n'
+                                     'metadata: {on: first, yes: second, "true": third}\n---\nCall whoami.',
+                                     encoding="utf-8")
+    (folder / "note.txt").write_bytes(b"Look for the workspace prefix.")
+    mcp_skills.register(gw._PUBLIC_MCP, mcp_skills.SkillIndex.from_directory(tmp_path))
+    return public
+
+
+def test_discover_get_and_read_skills_through_the_authenticated_route(with_skills):
+    def send(method, **params):
+        body, headers = modern(method, params)
+        response = with_skills.post("/v1/mcp", json=body, headers=headers)
+        assert response.status_code == 200
+        return response.json()
+
+    body, headers = modern("skills/list")
+    headers.pop("Authorization")
+    assert with_skills.post("/v1/mcp", json=body, headers=headers).status_code == 401
+    caps = send("server/discover")["result"]["capabilities"]
+    assert caps == {"tools": {}, "resources": {}, "extensions": {"io.modelcontextprotocol/skills": {}}}
+    listing = send("skills/list")["result"]
+    skill, = listing["skills"]
+    assert skill["frontmatter"]["metadata"] == {"on": "first", "yes": "second", "true": "third"}
+    get = send("skills/get", uri=skill["uri"])["result"]
+    assert get["skill"] == skill
+    for result in (listing, get):
+        assert result["resultType"] == "complete" and result["ttlMs"] == 0 and result["cacheScope"] == "private"
+    files = send("resources/list")["result"]["resources"]
+    assert {f["uri"] for f in files} == {r["uri"] for r in skill["resources"]}
+    entry = send("resources/read", uri=skill["uri"])["result"]["contents"][0]
+    assert entry["text"].endswith("Call whoami.")
+    note = "skill://identify/note.txt"
+    assert send("resources/read", uri=note)["result"]["contents"][0]["text"] == "Look for the workspace prefix."
+    assert send("skills/get", uri=note)["error"]["code"] == -32602
+    assert send("skills/list", cursor="missing")["error"]["code"] == -32602
+    assert send("resources/read", uri="skill://identify/unknown")["error"]["code"] == -32602
+
+
+def test_clients_without_the_extension_can_still_use_tools(with_skills):
+    def send(method, **params):
+        headers = {"Authorization": "Bearer good-key", "MCP-Protocol-Version": "2025-06-18"}
+        body = {"jsonrpc": "2.0", "method": method, "id": 1, "params": params}
+        return with_skills.post("/v1/mcp", json=body, headers=headers).json()
+
+    init = send("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
+    assert "extensions" not in init["result"]["capabilities"]
+    assert send("skills/list")["error"]["code"] == -32601
+    assert [tool["name"] for tool in send("tools/list")["result"]["tools"]] == ["whoami"]
+    assert send("tools/call", name="whoami")["result"]["content"][0]["text"] == "ws-1:whoami"
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE", "PUT", "PATCH"])
