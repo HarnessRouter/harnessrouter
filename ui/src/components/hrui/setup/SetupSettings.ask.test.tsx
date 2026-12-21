@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// Settings › Environment & limits › Ask before going on (UEP #944, the harness's askUser): a switch in the Limits
+// Settings › Environment & limits › Allow asking user questions (UEP #944, the harness's askUser): a switch in the Limits
 // group, one row, its label above it and what each state means under it, saved with the other limits. Shown only where
 // the catalog says the agent harness can ask (GET /v1/bases takesInputRequests), never from a list kept here.
 import { act } from 'react';
@@ -73,13 +73,16 @@ const sw = () => el.querySelector<HTMLButtonElement>('#setAsk');
 const help = () => el.querySelector('#setAskHelp')?.textContent;
 const button = (t: string) => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === t) as HTMLButtonElement | undefined;
 
-test('a harness that can ask has the switch in Limits: its own row, the label above it, on by default', async () => {
+test('a harness that can ask has the switch in Limits: the label and the switch on one row, on by default', async () => {
   await settings(setup());
   const limits = Array.from(el.querySelectorAll('.lg-sub')).find((s) => s.querySelector('h3')?.textContent === 'Limits')!;
-  const row = limits.querySelector('#setAsk')!.closest('.set-f')!;
-  expect(row.parentElement?.classList.contains('two-f')).toBe(false);          // a full-width row, not beside another field
-  expect(row.firstElementChild?.tagName).toBe('LABEL');
-  expect(row.firstElementChild?.textContent).toBe('Ask before going on');
+  const field = limits.querySelector('#setAsk')!.closest('.set-f')!;
+  expect(field.parentElement?.classList.contains('two-f')).toBe(false);        // a full-width field, not beside another
+  const row = sw()!.parentElement!;                                             // the label, then the switch, in one row
+  expect(row.classList.contains('set-sw-r')).toBe(true);
+  expect(Array.from(row.children).map((x) => x.tagName)).toEqual(['LABEL', 'BUTTON']);
+  expect(row.firstElementChild?.textContent).toBe('Allow asking user questions');
+  expect(row.nextElementSibling?.id).toBe('setAskHelp');                        // what it means, under the row
   expect(sw()!.getAttribute('role')).toBe('switch');
   expect(sw()!.getAttribute('aria-checked')).toBe('true');
   expect(sw()!.getAttribute('aria-labelledby')).toBe('setAskL');
@@ -123,7 +126,7 @@ test('a save that did not touch the switch leaves askUser as the record has it',
 test('a harness whose base cannot ask, or a catalog that does not say, has no switch', async () => {
   await settings(setup({ base: 'hermes' }), { ...ASKS, id: 'hermes', label: 'Hermes', backend: 'hermes', takesInputRequests: false } as unknown as BaseInfo);
   expect(sw()).toBeNull();
-  expect(el.textContent).not.toContain('Ask before going on');
+  expect(el.textContent).not.toContain('Allow asking user questions');
   act(() => root.unmount());
   root = createRoot(el);
   const { takesInputRequests: _t, ...older } = ASKS;

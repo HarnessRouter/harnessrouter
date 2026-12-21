@@ -431,8 +431,8 @@ mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what
 microphone is let go with it. A socket that drops mid-call goes back to the same call with its resume
 token, three times, before the call is said to be lost.
 
-**A question during a call.** When the setup lets its agent ask (**Settings › Environment & limits › Ask before
-going on**, on by default), the voice can put a question on the caller's screen while it asks it aloud. It arrives on
+**A question during a call.** When the setup lets its agent ask (**Settings › Environment & limits › Allow asking user
+questions**, on by default), the voice can put a question on the caller's screen while it asks it aloud. It arrives on
 the call's socket as `realtime.input_request {item}`, the same item a task's question uses: a choice, a yes or no, a
 number, a short answer, or a set of them. The console shows it on the task's own question card, right above the call
 bar, and the call's controls stay usable. A tap sends `realtime.input_response {input_request_id, answer}`, or

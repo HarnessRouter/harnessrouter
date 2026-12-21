@@ -164,7 +164,7 @@ Open **Start**, say what your agent should do for your users, and press **Contin
 
 ### Change a setup (optional)
 
-Open the setup in **Studio** and choose **Settings** to change its model, instructions, skills, plugins, tools, environment and limits. When an agent needs an answer from you, it asks on a card in the conversation, and you can tap an answer or reply in your own words. Switch **Ask before going on** off under **Environment & limits**, and the agent works on its own and never waits for you. Add plugins, skills, MCP servers and environments for the whole workspace under **Add-ons**. The agent harness is fixed once a setup is saved: make a new setup to use another.
+Open the setup in **Studio** and choose **Settings** to change its model, instructions, skills, plugins, tools, environment and limits. When an agent needs an answer from you, it asks on a card in the conversation, and you can tap an answer or reply in your own words. Switch **Allow asking user questions** off under **Environment & limits**, and the agent works on its own and never waits for you. Add plugins, skills, MCP servers and environments for the whole workspace under **Add-ons**. The agent harness is fixed once a setup is saved: make a new setup to use another.
 
 <details>
 <summary>See New setup</summary>

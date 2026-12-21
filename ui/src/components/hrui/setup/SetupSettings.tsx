@@ -707,13 +707,16 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               <input id="setMins" className="set-in" type="number" min={1} placeholder={limits ? String(Math.round(limits.timeoutSeconds / 60)) : undefined} value={c.mins} aria-invalid={inv('setMins')}
                 onChange={(e) => set('mins', e.target.value)} />)}
           </div>
-          {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: one row, its
-              label above the switch, what each state means under it. Saved with the other limits. */}
+          {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: the label and
+              its switch on one row, as the tool rows have them, what each state means under it. Saved with the
+              other limits. */}
           {canAsk ? (
-            <div className="set-f">
-              <label htmlFor="setAsk" id="setAskL">Ask before going on</label>
-              <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
-                aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
+            <div className="set-f set-sw">
+              <div className="set-sw-r">
+                <label htmlFor="setAsk" id="setAskL">Allow asking user questions</label>
+                <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
+                  aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
+              </div>
               <p className="set-help" id="setAskHelp">{c.ask
                 ? 'The agent can stop and ask you when it needs your answer.'
                 : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>

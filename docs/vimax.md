@@ -39,7 +39,7 @@ instance serves. The system prompt says so.
 
 ### Asking before it spends
 
-When the setup lets its agent ask (**Settings › Environment & limits › Ask before going on**, on by
+When the setup lets its agent ask (**Settings › Environment & limits › Allow asking user questions**, on by
 default), ViMax settles what is open before it spends anything on pictures, video, voices or music. For a new
 piece it asks one set of questions on the conversation's question card, and only about what the message
 leaves open: what the piece is for and who will watch it, its length, the aspect ratio, the visual style, and

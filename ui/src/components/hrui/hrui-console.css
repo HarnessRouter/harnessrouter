@@ -161,6 +161,10 @@
 #hrui .hrui-skel.hrui-skel-contents{display:contents}
 /* a sheet's refusal in the server's words, under the field or above the actions (ShipSheet, LiveSheet) */
 #hrui .set-help.say-bad{color:var(--bad)}
+/* a setting that is a switch: its label and the switch on one row, the help line under them */
+#hrui .set-f .set-sw-r{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#hrui .set-f .set-sw-r label{margin-bottom:0;min-width:0}
+#hrui .set-f .set-sw-r .tog{flex:none}
 /* the ship sheet's product option when the setup is not live: say why, keep it legible */
 #hrui .ship-opt:disabled{opacity:.6;cursor:not-allowed}
 /* team cards: a site link on the left of the actions, the kicker's own line */
