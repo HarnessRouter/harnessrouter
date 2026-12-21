@@ -14517,7 +14517,9 @@ async def recycle_session_sandbox(sid: str) -> dict:
     if not rec.get("hydrated"):
         raise HTTPException(502, f"workspace restore failed: {_hydrate_reason(rec)}")
     return {"session_id": sid, "checkpoint_sha": str(v.get("ws_sha") or ""),
-            "hydrated": bool(rec.get("hydrated")), "hydrate": rec.get("hydrate"), "hydrate_error": rec.get("hydrate_error")}
+            "hydrated": bool(rec.get("hydrated")), "hydrate": rec.get("hydrate"),
+            # an earlier attempt's failure, by its code (an exception's type or an HTTP status), never its words
+            "hydrate_error": rec.get("hydrate_code")}
 
 
 @app.post("/internal/reindex-traces", dependencies=[Depends(_internal_only)])
