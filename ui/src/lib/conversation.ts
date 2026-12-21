@@ -136,6 +136,42 @@ export function inputRequestOf(response: unknown): InputRequest | undefined {
   const item = [...out].reverse().find((x) => x?.type === 'input_request') as unknown as InputRequest | undefined;
   return item && item.id ? item : undefined;
 }
+/** A question as the gateway also writes it into the turn's last message, for a client that shows only text
+ *  (gateway `_input_request_text`, Tasks 3.1): its title, each question, and each choice with its id. The card
+ *  shows the question here, so the thread leaves that copy out (questionProseRemoved). */
+export function questionProse(ir: InputRequest): string {
+  const one = (q: InputQuestion, lead = ''): string[] => {
+    const lines = [lead + String(q.prompt ?? '')];
+    if (q.description) lines.push(String(q.description));
+    if (q.kind === 'choice' || q.kind === 'confirm') {
+      const opts = q.options && q.options.length ? q.options
+        : q.kind === 'confirm' ? [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] : [];
+      for (const o of opts) lines.push(`- ${o.label} (${o.id})`);
+    }
+    return lines;
+  };
+  if (ir.kind === 'form') {
+    const lines = [String(ir.title || ir.prompt || '')];
+    (ir.questions || []).forEach((q, i) => { lines.push(...one(q, `${i + 1}. `)); });
+    return lines.filter((x) => x).join('\n');
+  }
+  return [...(ir.title ? [String(ir.title)] : []), ...one(ir)].join('\n');
+}
+
+/** A turn that ended on a question, without the gateway's text copy of that question at the end of its last text
+ *  block (a block left empty goes). Only an exact copy is taken out: the agent's own words stay as written. */
+export function questionProseRemoved(blocks: Block[], ir: InputRequest | undefined): Block[] {
+  if (!ir) return blocks;
+  const prose = questionProse(ir).trim();
+  const i = blocks.map((b) => b.kind).lastIndexOf('text');
+  const b = i >= 0 ? blocks[i] : undefined;
+  if (!prose || !b || b.kind !== 'text' || b.error) return blocks;
+  const text = b.text.replace(/\s+$/, '');
+  if (!text.endsWith(prose)) return blocks;
+  const kept = text.slice(0, text.length - prose.length).replace(/\s+$/, '');
+  return kept ? [...blocks.slice(0, i), { ...b, text: kept }, ...blocks.slice(i + 1)] : [...blocks.slice(0, i), ...blocks.slice(i + 1)];
+}
+
 export interface AsstMsg { role: 'assistant'; blocks: Block[]; files: RespFile[]; status: 'running' | 'done' | 'failed' | 'cancelled' | 'incomplete';
   /** Why an incomplete turn is incomplete (max_steps | timeout | interrupted) — from the
    *  gateway's incomplete_details. Absent on records from before the field existed, which is
@@ -214,6 +250,8 @@ export function msgsFromTurns(turns: SessionTurn[]): { msgs: Msg[]; running: boo
     const blocks: Block[] = [];
     if (steps.length) blocks.push({ kind: 'tools', reasoning: '', steps });
     if (t.assistant) blocks.push({ kind: 'text', text: t.assistant });
+    const asked = (t as { input_request?: InputRequest }).input_request || undefined;
+    if (asked) blocks.splice(0, blocks.length, ...questionProseRemoved(blocks, asked));
     // a failed turn's reason, the line the live stream appended as its error event
     const why = (t as { error?: string }).error;
     if (why && (t.status === 'failed' || t.status === 'error')) blocks.push(errorBlock(blocks, why));
@@ -425,7 +463,7 @@ function applyBusEvent(sid: string, responseId: string, ev: Record<string, unkno
       // sent one; the stored record has the same fields, so a reload agrees with what the live turn
       // showed
       const inc = (ev.response as { incomplete_details?: { reason?: string; detail?: string } } | undefined)?.incomplete_details;
-      busUpdateLast(sid, (a) => { a.status = 'incomplete'; if (inc?.reason) a.incompleteReason = inc.reason; if (inc?.detail) a.incompleteDetail = inc.detail; a.inputRequest = inputRequestOf(ev.response); });
+      busUpdateLast(sid, (a) => { a.status = 'incomplete'; if (inc?.reason) a.incompleteReason = inc.reason; if (inc?.detail) a.incompleteDetail = inc.detail; a.inputRequest = inputRequestOf(ev.response); a.blocks = questionProseRemoved(a.blocks, a.inputRequest); });
       setConvState(sid, { busy: false, prevId: responseId, firstTurn: false }); break;
     }
     case 'response.failed': {
@@ -1091,7 +1129,7 @@ export function useConversationTurn({ harnessId, sessionId, target, onRan, onSes
                 : (['failed', 'cancelled', 'incomplete'].includes(status) ? status as AsstMsg['status'] : 'failed');
               if (status === 'incomplete' && inc?.reason) a.incompleteReason = inc.reason;
               if (status === 'incomplete' && inc?.detail) a.incompleteDetail = inc.detail;
-              if (status === 'incomplete') a.inputRequest = inputRequestOf(response);
+              if (status === 'incomplete') { a.inputRequest = inputRequestOf(response); a.blocks = questionProseRemoved(a.blocks, a.inputRequest); }
             });
             const sk = sessionId ?? sidRef.current;
             const ms = getConvState(convKeyRef.current).msgs;
