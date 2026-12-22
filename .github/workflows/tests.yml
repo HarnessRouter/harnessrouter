@@ -158,6 +158,26 @@ jobs:
           "$vm/pip" install -q --disable-pip-version-check pytest
           "$vm/python" -m pytest runner/tests/test_vimax_driver.py runner/tests/test_vimax_media.py runner/tests/test_vimax_tools.py runner/tests/test_vimax_revision.py runner/tests/test_vimax_skills.py -q -rs -p no:cacheprovider
 
+  # The runner tests that start the real dsh, dcode, zcode, opencode, kilo and mimo. The runner suite skips them where the
+  # program isn't installed; the script installs each at the version pinned here, and a skipped test fails the job.
+  real-programs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # the last one is `python`; dcode's own is 3.14
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.14
+            3.12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python -m pip install -q -r runner/requirements.txt pytest pytest-asyncio httpx
+      - run: |
+          mkdir "$RUNNER_TEMP/real"
+          scripts/test-real-programs.sh "$RUNNER_TEMP/real"
+
   integration:
     runs-on: ubuntu-latest
     steps:
