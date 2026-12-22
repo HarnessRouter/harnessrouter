@@ -31835,6 +31835,51 @@ _VERTEX_CREDS: dict = {}
 _VERTEX_SIGN_IN_S = 10.0         # the longest this instance's sign-in to Google Cloud may take
 
 
+# On Azure (Container Apps, App Service) with no key file: a managed identity of this app proves itself to Google Cloud,
+# whose workload identity pool lets it act as one service account. All four or none:
+#   client_id        the managed identity's client id. Named, so no other identity of the app is ever used for this
+#   resource         the Azure app registration its token is made out to (api://...), which exists for this alone
+#   pool             the pool's provider, //iam.googleapis.com/projects/N/locations/global/workloadIdentityPools/P/providers/X
+#   service_account  the service account's address
+_VERTEX_AZURE = {"client_id": os.environ.get("HR_REALTIME_VERTEX_AZURE_CLIENT_ID", "").strip(),
+                 "resource": os.environ.get("HR_REALTIME_VERTEX_AZURE_RESOURCE", "").strip(),
+                 "pool": os.environ.get("HR_REALTIME_VERTEX_POOL", "").strip(),
+                 "service_account": os.environ.get("HR_REALTIME_VERTEX_SERVICE_ACCOUNT", "").strip()}
+
+
+def _azure_identity_token() -> str:
+    """The managed identity's token for _VERTEX_AZURE["resource"], from this replica's own identity endpoint. Its header
+    differs per replica, so it is read from the environment at each ask. No redirect is followed, and an error says the
+    status only, never the answer."""
+    endpoint, header = os.environ.get("IDENTITY_ENDPOINT", ""), os.environ.get("IDENTITY_HEADER", "")
+    if not (endpoint and header):
+        raise RuntimeError("this machine has no managed identity endpoint")
+    r = httpx.get(endpoint, params={"api-version": "2019-08-01", "resource": _VERTEX_AZURE["resource"],
+                                    "client_id": _VERTEX_AZURE["client_id"]},
+                  headers={"X-IDENTITY-HEADER": header}, timeout=_VERTEX_SIGN_IN_S, follow_redirects=False, trust_env=False)
+    token = r.json().get("access_token") if r.status_code == 200 else ""
+    if not token:
+        raise RuntimeError(f"the managed identity gave no token (HTTP {r.status_code})")
+    return str(token)
+
+
+def _vertex_azure_creds(scopes: list[str]):
+    """Google Cloud credentials by _VERTEX_AZURE. Part of it set is a mistake to be told of: nothing else is tried."""
+    if not (all(_VERTEX_AZURE.values()) and _VERTEX_AZURE["pool"].startswith("//iam.googleapis.com/projects/")
+            and re.fullmatch(r"[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com", _VERTEX_AZURE["service_account"])):
+        raise RuntimeError("the Google Cloud sign-in from Azure is only partly set")
+    from google.auth import identity_pool
+
+    class Supplier(identity_pool.SubjectTokenSupplier):
+        def get_subject_token(self, context, request) -> str:
+            return _azure_identity_token()
+    return identity_pool.Credentials(
+        audience=_VERTEX_AZURE["pool"], subject_token_type="urn:ietf:params:oauth:token-type:jwt",
+        token_url="https://sts.googleapis.com/v1/token", subject_token_supplier=Supplier(), scopes=scopes,
+        service_account_impersonation_url="https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+                                          f"{_VERTEX_AZURE['service_account']}:generateAccessToken")
+
+
 def _vertex_token() -> str:
     """This instance's Google Cloud access token: Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS: a
     service account's file or a workload identity's), kept until close to its end. Runs in a thread; never logged."""
@@ -31842,7 +31887,11 @@ def _vertex_token() -> str:
     import google.auth.transport.requests
     creds = _VERTEX_CREDS.get("c")
     if creds is None:
-        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+        if any(_VERTEX_AZURE.values()):
+            creds = _vertex_azure_creds(scopes)       # named, so this one and never whatever else the machine has
+        else:
+            creds, _ = google.auth.default(scopes=scopes)
         _VERTEX_CREDS["c"] = creds
     if not creds.valid:
         creds.refresh(functools.partial(google.auth.transport.requests.Request(), timeout=_VERTEX_SIGN_IN_S))
