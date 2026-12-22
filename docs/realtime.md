@@ -127,10 +127,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.14, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.16, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.14 change for an operator.**
+**What 0.4.8 to 0.4.16 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -159,6 +159,13 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
 - **A tool call waits for the setup's tool time limit** (0.4.13), on Streamable HTTP and SSE alike: it
   was cut after 30 seconds of silence before. A tool server whose connection broke is connected to
   again before the next call (`call.tool_server_reconnect`). 0.4.14 requires the MCP SDK 2.4 or later.
+- **While a call of the model's is still running, the caller hears only that the work is under way**
+  (0.4.15): never which tools it uses, or what it has so far.
+- **The latest mute or unmute is the one in force** (0.4.16). A page that muted and unmuted as its call
+  began could leave the whole call muted. Up to two minutes of audio sent before the provider is ready
+  is kept and reaches it in order.
+- **A task's result sent again goes into its call once** (0.4.16): the items route reads
+  `Idempotency-Key`.
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.
