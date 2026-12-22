@@ -190,7 +190,7 @@ def test_the_driver_hands_the_runtime_the_route_and_runs_no_relay_of_its_own(tmp
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("HR_DSH_RELAY_BASE", "http://127.0.0.1:4321/v1")
     monkeypatch.setenv("HR_DSH_RELAY_TOKEN", "hr-relay-abc")
-    job = {"prompt": "hi", "model": "claude-haiku-4-5", "cwd": str(tmp_path), "session_id": "",
+    job = {"prompt": "hi", "model": "claude-haiku-4-5", "cwd": str(tmp_path), "start_dir": "/start", "session_id": "",
            "mcp_servers": [], "llm": {"api": "anthropic-messages", "vision": True}}
     monkeypatch.setattr(sys, "argv", ["dsh_driver.py", json.dumps(job)])
     assert dsh_driver.main() == 0

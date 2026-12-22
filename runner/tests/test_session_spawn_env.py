@@ -37,6 +37,7 @@ class Sampler:
         self.secret = secret
         self.seen: set[str] = set()
         self.hits: set[str] = set()
+        self.refused = 0
         self.stop = threading.Event()
         self.t = threading.Thread(target=self.run, daemon=True)
 
@@ -50,6 +51,9 @@ class Sampler:
                         env = fh.read()
                     with open(f"{d}/stat", "rb") as fh:
                         start = fh.read().rsplit(b")", 1)[1].split()[19].decode()
+                except PermissionError:
+                    self.refused += 1
+                    continue
                 except (OSError, IndexError):
                     continue
                 key = f"{d}:{start}"
@@ -64,6 +68,11 @@ class Sampler:
     def __exit__(self, *exc):
         self.stop.set()
         self.t.join(5)
+
+    def could_look(self) -> None:
+        assert self.seen or not self.refused, (
+            f"couldn't look: this root may not read another process's environment ({self.refused} reads refused); "
+            f"in a container the test needs --cap-add SYS_PTRACE")
 
 
 def _workspace() -> str:
@@ -96,6 +105,7 @@ def test_the_sampler_sees_a_session_process_that_holds_the_secret():
                 subprocess.run(server._in_session(["sleep", "0.3"], ws, env), env=env, check=True)
         """, secret, ws)
     assert p.returncode == 0, p.stderr
+    s.could_look()
     assert s.hits, f"the sampler saw {len(s.seen)} process(es) at the session uid and missed the secret it was given"
 
 
@@ -119,6 +129,7 @@ def test_session_processes_never_show_the_runner_environment():
         """, secret, ws)
     assert p.returncode == 0, p.stderr
     assert f"uid {UID}" in p.stdout                      # the process ran as the session, not as root
+    s.could_look()
     assert len(s.seen) >= 20, f"the sampler saw only {len(s.seen)} session process(es): it was not looking"
     assert not s.hits, f"{len(s.hits)} process(es) at the session uid held the runner's environment"
 

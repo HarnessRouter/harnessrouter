@@ -194,7 +194,7 @@ def test_the_config_shuts_the_side_calls_the_phone_home_and_the_login_doors():
     assert all(v is False for v in doc["compat"]["claude"].values())
     assert all(v is False for v in doc["compat"]["cursor"].values())
     for k, v in (("GROK_SESSION_REGISTRY", "0"), ("GROK_TURN_TRANSIENT_RETRY", "0"),
-                 ("GROK_DISABLE_AUTOUPDATER", "1"), ("GROK_FOLDER_TRUST", "0")):
+                 ("GROK_DISABLE_AUTOUPDATER", "1"), ("GROK_FOLDER_TRUST", "1")):
         assert env[k] == v
 
 
@@ -282,7 +282,8 @@ def test_the_builder_refuses_without_a_key_or_an_endpoint():
 def test_registry_agent_doc_skills_and_checkpoint():
     assert BACKENDS["grok"]["normalize"] is _grok_to_claude
     assert BACKENDS["grok"]["default_model"] == "grok-4.6"
-    assert _agent_doc_path("/w", "grok").name == "AGENTS.md"
+    # in grok's own home, which it reads for every folder
+    assert _agent_doc_path("/w", "grok") == _grok_home(pathlib.Path("/w")) / "AGENTS.md"
     d = tempfile.mkdtemp()
     got = _write_skills(d, [{"name": "probe-skill", "content": "---\nname: probe-skill\ndescription: x\n---\n"}], "grok")
     assert got and (_grok_home(pathlib.Path(d)) / "skills" / "probe-skill" / "SKILL.md").is_file()

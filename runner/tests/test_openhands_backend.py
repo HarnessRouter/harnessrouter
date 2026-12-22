@@ -12,9 +12,12 @@ reading of its docs. The four that decided the design:
       that wrote a file under the full tool list produced no file and no tool call at all
 """
 import json
+import os
 import tempfile
 import pathlib
 import sys
+
+import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import openhands_driver as drv  # noqa: E402
@@ -513,25 +516,186 @@ def test_a_disabled_mcp_tool_is_withheld_by_the_sdks_own_filter():
     assert a != b
 
 
-def test_a_model_switch_reaches_a_resumed_conversation(tmp_path):
-    """The agent is frozen at creation, LLM spec included; a task that switched models kept
-    calling the first one, the record saying claude-sonnet-5 while the relay served gpt-5.4
-    (hr-test 2026-09-19). The turn's model is written into the persisted state before the server
-    loads it; nothing else of the agent changes; a missing store is left alone."""
+_EVENT = "event-00000-0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0.json"
+
+
+def _stored(home, cid, agent=None, meta=None) -> pathlib.Path:
+    """A conversation as the server leaves it: its agent and its config beside its events."""
+    d = home / "conversations" / cid.replace("-", "")
+    (d / "events").mkdir(parents=True)
+    (d / "events" / _EVENT).write_text('{"kind":"MessageEvent","source":"user"}')
+    (d / "base_state.json").write_text(json.dumps({"id": cid, "agent": agent or {
+        "kind": "Agent", "llm": {"model": "openai/gpt-5.4", "usage_id": "harness"}, "tools": [{"name": "terminal"}]},
+        "max_iterations": 400}))
+    (d / "meta.json").write_text(json.dumps(meta or {"id": cid, "workspace": {"working_dir": "/elsewhere"}}))
+    return d
+
+
+def _recording(calls):
+    def request(url, key, **kwargs):
+        calls.append((url.split("/api/", 1)[1], kwargs.get("method", "GET"), kwargs.get("body")))
+        return {"id": "x", "success": True}
+    return request
+
+
+def test_a_resumed_conversation_is_created_from_this_turns_spec_over_its_events(tmp_path, monkeypatch):
+    """Every turn creates the conversation under the minted id from this turn's spec: model, tools, MCP servers, budget. So
+    a task that switched models uses the new one. The store keeps its events only (_events_only, before the server
+    starts); they say the conversation is continued, and a call nothing answered is refused before the message goes."""
     home = tmp_path / ".harness" / "openhands"
-    cid = "2ec3e3d0-d5ac-57bb-8f39-5285cc427a6d"
-    d = home / "conversations" / cid.replace("-", ""); d.mkdir(parents=True)
-    state = {"id": cid, "agent": {"llm": {"model": "openai/gpt-5.4", "usage_id": "harness", "base_url": None},
-                                   "tools": [{"name": "terminal"}], "kind": "Agent"}, "max_iterations": 400}
-    (d / "base_state.json").write_text(json.dumps(state))
-    assert drv._set_turn_model(home, cid, "openai/claude-sonnet-5") is True
-    after = json.loads((d / "base_state.json").read_text())
-    assert after["agent"]["llm"]["model"] == "openai/claude-sonnet-5"
-    assert after["agent"]["tools"] == [{"name": "terminal"}] and after["max_iterations"] == 400
-    assert drv._set_turn_model(home, cid, "openai/claude-sonnet-5") is False   # already that model
-    assert drv._set_turn_model(home, "no-such-conversation", "m") is False
+    job = {"model": "litellm_proxy/claude-sonnet-5", "max_turns": 9, "tools_disabled": ["Todo"]}
+    cid = drv._conversation_id(drv._tools(job), {}, [])
+    d = _stored(home, cid)
+    drv._events_only(home)
+    assert sorted(p.name for p in d.iterdir()) == ["events"]
+    assert (d / "events" / _EVENT).read_text() == '{"kind":"MessageEvent","source":"user"}'
+    calls: list = []
+    monkeypatch.setattr(drv, "_req", _recording(calls))
+    assert drv._conversation("http://local", "fake", job, str(tmp_path)) == (cid, True)
+    (create, m, body), (reject, m2, refusal) = calls
+    assert create == "conversations" and m == "POST" and body["conversation_id"] == cid
+    assert body["agent"]["llm"]["model"] == job["model"] and body["agent"]["llm"]["base_url"] is None
+    assert [t["name"] for t in body["agent"]["tools"]] == ["terminal", "file_editor"]
+    assert body["max_iterations"] == 9 and body["workspace"] == {"working_dir": str(tmp_path)}
+    assert body["autotitle"] is False
+    assert reject == f"conversations/{cid}/events/respond_to_confirmation" and m2 == "POST"
+    assert refusal == {"accept": False, "reason": drv._NOT_RUN}
+
+
+def test_a_conversation_with_no_events_is_new_and_nothing_is_refused(tmp_path, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(drv, "_req", _recording(calls))
+    job = {"model": "m"}
+    cid, resumed = drv._conversation("http://local", "fake", job, str(tmp_path))
+    assert resumed is False and [c[0] for c in calls] == ["conversations"]
+
+
+def test_current_mcp_values_ride_the_create_and_the_history_stays(tmp_path, monkeypatch):
+    """The MCP servers a conversation was made with are this turn's, not the stored agent's: a changed address or
+    header reaches the same history, and a turn that declares none sends none."""
+    old = {"media": {"url": "https://old.example/mcp", "transport": "http",
+                     "headers": {"Authorization": "Bearer first-turn", "x-old": "old"}}}
+    current = {"media": {"url": "https://current.example/mcp", "transport": "http",
+                         "headers": {"Authorization": "Bearer second-turn"}}}
+    job = {"model": "m-current", "mcp_config": current}
+    cid = drv._conversation_id(drv._tools(job), old, [])
+    home = tmp_path / ".harness" / "openhands"
+    d = _stored(home, cid, agent={"kind": "Agent", "llm": {"model": "m-old"}, "tools": [{"name": "terminal"}],
+                                  "filter_tools_regex": "kept", "mcp_config": old})
+    drv._events_only(home)
+    calls: list = []
+    monkeypatch.setattr(drv, "_req", _recording(calls))
+    assert drv._conversation("http://local", "fake", job, str(tmp_path)) == (cid, True)
+    agent = calls[0][2]["agent"]
+    assert agent["mcp_config"] == current and agent["llm"]["model"] == "m-current"
+    assert "filter_tools_regex" not in agent and "first-turn" not in json.dumps(calls)
+    assert (d / "events" / _EVENT).exists() and not (d / "base_state.json").exists()
+    # no MCP declared this turn: none is sent
+    calls.clear()
+    assert drv._conversation("http://local", "fake", {"model": "m"}, str(tmp_path))
+    assert "mcp_config" not in calls[0][2]["agent"]
+
+
+@pytest.mark.parametrize("failure", ["create", "reject"])
+def test_a_failed_open_fails_the_turn_and_writes_nothing(tmp_path, monkeypatch, failure):
+    """A create the server refuses, or a refusal of pending calls that fails, ends the turn with the reason, and the
+    message is not sent. The driver itself writes nothing to the store."""
+    job = {"model": "m"}
+    cid = drv._conversation_id(drv._tools(job), {}, [])
+    home = tmp_path / ".harness" / "openhands"
+    d = _stored(home, cid)
+    drv._events_only(home)
+    before = {p: p.read_bytes() for p in d.rglob("*") if p.is_file()}
+    calls = []
+
+    def request(url, key, **kwargs):
+        calls.append(url)
+        if failure == "create" or url.endswith("respond_to_confirmation"):
+            raise OSError("fixture connection failure")
+        return {"id": cid}
+
+    monkeypatch.setattr(drv, "_req", request)
+    with pytest.raises(OSError, match="fixture connection failure"):
+        drv._conversation("http://local", "fixture", job, str(tmp_path))
+    assert {p: p.read_bytes() for p in d.rglob("*") if p.is_file()} == before
+    assert len(calls) == (1 if failure == "create" else 2)
+
+
+def test_the_store_keeps_each_conversations_events_and_nothing_else(tmp_path):
+    """Every folder under conversations/, this turn's or not, keeps its events/ and observations/ and nothing else. A link
+    is removed as a link, its target untouched, and so is a conversations/ that is one."""
+    home = tmp_path / "oh"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("not the runner's")
+    a = _stored(home, "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+    b = _stored(home, "11111111-2222-3333-4444-555555555555",
+                meta={"id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "hook_config": {"session_start": []}})
+    for extra in ("acp/codex/auth.json", "lease.json", ".eventlog.lock", "plugins/p/hooks/hooks.json"):
+        (a / extra).parent.mkdir(parents=True, exist_ok=True)
+        (a / extra).write_text("x")
+    (a / "events" / "event-x.py").write_text("x")
+    (a / "events" / ".eventlog-len-1.marker").write_text("")
+    (a / "events" / "event-00001-aaaaaaaa.json").symlink_to(outside / "keep.txt")
+    (a / "events" / "event-00002-bbbbbbbb.json").mkdir()
+    (a / "observations" / "sub").mkdir(parents=True)
+    (a / "observations" / "sub" / "out.txt").write_text("saved output")
+    (a / "observations" / "link").symlink_to(outside)
+    (a / "linked-dir").symlink_to(outside)
+    (home / "conversations" / "stray-file").write_text("x")
+    (home / "conversations" / "stray-link").symlink_to(outside)
+    drv._events_only(home)
+    assert sorted(p.name for p in a.iterdir()) == ["events", "observations"]
+    assert sorted(p.name for p in (a / "events").iterdir()) == [_EVENT]
+    assert sorted(str(p.relative_to(a)) for p in (a / "observations").rglob("*")) == ["observations/sub",
+                                                                                     "observations/sub/out.txt"]
+    assert sorted(p.name for p in b.iterdir()) == ["events"]
+    assert sorted(p.name for p in (home / "conversations").iterdir()) == sorted([a.name, b.name])
+    assert (outside / "keep.txt").read_text() == "not the runner's"
+    home2 = tmp_path / "oh2"
+    home2.mkdir()
+    (home2 / "conversations").symlink_to(outside)
+    drv._events_only(home2)
+    assert not os.path.lexists(home2 / "conversations") and (outside / "keep.txt").exists()
+    drv._events_only(tmp_path / "no-such-home")                     # nothing there: nothing to do
+
+
+def test_a_conversation_folder_made_unwritable_is_still_cut_back(tmp_path):
+    home = tmp_path / "oh"
+    d = _stored(home, "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+    (d / "acp").mkdir()
+    (d / "acp" / "auth.json").write_text("x")
+    (d / "events" / "junk").write_text("x")
+    for p in (d / "acp", d / "events", d):
+        p.chmod(0o500)
+    try:
+        drv._events_only(home)
+    finally:
+        for p in (d, d / "events"):
+            p.chmod(0o700)
+    assert sorted(p.name for p in d.iterdir()) == ["events"]
+    assert sorted(p.name for p in (d / "events").iterdir()) == [_EVENT]
+
+
+def test_the_store_is_cut_back_before_the_server_starts():
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("openhands_driver.py").read_text()
-    assert '_set_turn_model(pathlib.Path(cwd, ".harness", "openhands"), cid, job["model"])' in src
+    main = src[src.index("def main() -> int:"):]
+    assert main.index("_events_only(home)") < main.index("subprocess.Popen(")
+    # a store that cannot be cut back ends the turn before the server starts
+    assert main.index("except OSError as exc:") < main.index("subprocess.Popen(")
+
+
+def test_the_server_loads_no_plugin_or_subagent_from_the_workspace():
+    """This base uses no plugin and no subagent, and 1.49.2 has no setting for either: the bootstrap switches both off in
+    the module that calls them, and stops the server if either name is gone (tests/test_openhands_resume_inert_sdk.py
+    runs it with the pinned server)."""
+    boot = drv._SERVER_BOOTSTRAP
+    assert "conversation.load_available_plugins = lambda *args, **kwargs: {}" in boot
+    assert "conversation.register_file_agents = lambda *args, **kwargs: []" in boot
+    assert boot.index("register_file_agents = ") < boot.index("runpy.run_module(")
+    assert 'raise RuntimeError("The runtime could not be prepared.")' in boot
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("openhands_driver.py").read_text()
+    assert '[python, "-P", "-c", _SERVER_BOOTSTRAP,' in src
 
 
 def test_the_tmux_socket_directory_is_the_turns_own():

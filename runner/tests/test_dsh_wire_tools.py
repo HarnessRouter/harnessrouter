@@ -44,7 +44,9 @@ def _sent(tmp_path, tools_off):
     home, cwd = tmp_path / "home", tmp_path / "ws"
     home.mkdir()
     cwd.mkdir()
-    job = {"prompt": "hi", "model": "claude-haiku-5.5", "cwd": str(cwd), "session_id": "", "mcp_servers": [],
+    start = tmp_path / "start"
+    start.mkdir()
+    job = {"prompt": "hi", "model": "claude-haiku-5.5", "cwd": str(cwd), "start_dir": str(start), "session_id": "", "mcp_servers": [],
            "tools_off": tools_off, "llm": {"api": "anthropic-messages", "vision": True}}
     env = {"HOME": str(home), "PATH": os.environ["PATH"], "HR_DSH_RELAY_TOKEN": "placeholder",
            "HR_DSH_RELAY_BASE": f"http://127.0.0.1:{srv.server_port}/v1"}

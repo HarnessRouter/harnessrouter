@@ -119,7 +119,9 @@ def test_mimo_config_is_the_opencode_schema_with_the_key_named_not_written():
     # so what the config names and what the environment carries is a per-turn PLACEHOLDER.
     assert "sk-secret" not in json.dumps(cfg)
     assert env["HR_MIMO_KEY"].startswith("hr-relay-") and env["HR_MIMO_KEY"] != "sk-secret"
-    assert cfg["permission"] == {"bash": "deny"}
+    # the turn's deny, and the subagent types mimo's actor may start (_mimo_tool_config); bash is on no agent's list
+    assert cfg["permission"] == {"bash": "deny", "actor": {"*": "deny", "general": "allow", "explore": "allow"}}
+    assert "bash" not in cfg["agent"]["build"]["tool_allowlist"]
     # opencode's snapshot repo is a git repo of the workspace under $HOME; left on it reached
     # 699 MB in twenty turns (#193). The fork inherited it, so it is turned off here too.
     assert cfg["snapshot"] is False
