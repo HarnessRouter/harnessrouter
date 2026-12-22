@@ -416,7 +416,7 @@ an existing value of `{"a":{"keep":1,"remove":2}}` with `{"a":{"remove":null,"ad
   An empty object `{}` returns the current harness and its current `ETag` without writing or
   advancing the version.
 
-**Reference implementation.** HarnessRouter also accepts known snake_case field names and
+**Reference implementation.** The reference server also accepts known snake_case names and
 refuses both spellings of one member in the same patch with `400 invalid_input`. Its read-only
 extensions include `workspace`, `member`, `kit`, `notLoaded`, `source`, `memories`, `memory`,
 `memoryReason` and `memoryHint`. A harness's memory is managed through its own route

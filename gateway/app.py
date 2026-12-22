@@ -30986,19 +30986,9 @@ def _harness_base_check(v: dict, base) -> None:
                         "base", {"base": v.get("base")})
 
 
-async def _harness_public_update_out(org: str, v: dict, response: Response | None, *, patch: bool) -> dict:
+async def _harness_public_update_out(org: str, v: dict, response: Response | None) -> dict:
     _harness_etag(response, v)
-    out = _harness_out(v, await memory_plane.grant_counts(org))
-    if patch:
-        # A legacy row may still carry literal credentials. A patch can answer without running the
-        # GET route's write-on-read migration, so omit those values from the response.
-        for server in out["mcpServers"]:
-            if _mcp_is_literal(server.get("auth")):
-                del server["auth"]
-            if isinstance(server.get("headers"), dict):
-                server["headers"] = {k: value for k, value in server["headers"].items() if not _mcp_is_literal(value)}
-    out.update(await _harness_memory_live(org, v))
-    return out
+    return {**_harness_out(v, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, v)}
 
 
 async def _save_harness_public(hid: str, body: HarnessBody, _p: dict, v: dict, response: Response | None,
@@ -31068,7 +31058,7 @@ async def _save_harness_public(hid: str, body: HarnessBody, _p: dict, v: dict, r
     if mcp_changed and await memory_plane.granted(org, _agent(hid), v.get("workspace")):
         await _memories_ensure(org, hid, await _vertex_get(hid) or v)
     saved = await _vertex_get(hid) or {"id": hid}
-    return await _harness_public_update_out(org, saved, response, patch=fields is not None)
+    return await _harness_public_update_out(org, saved, response)
 
 
 @app.put("/v1/harnesses/{hid}")
@@ -31124,6 +31114,8 @@ async def patch_harness_public(hid: str, request: Request, response: Response) -
     """Apply a JSON Merge Patch to a harness (Harnesses §5.2)."""
     p = await _pub_principal(request)
     v = await _harness_in_reach(p, hid)
+    # Migration preserves an existing row. The nullable return is for callers passing None.
+    v = await _mcp_migrate(p["org"], hid, v)  # type: ignore[assignment]
     _harness_if_match(request, v)
     try:
         patch = await request.json()
@@ -31135,7 +31127,7 @@ async def patch_harness_public(hid: str, request: Request, response: Response) -
     if media not in (_HARNESS_PATCH_MEDIA, "application/json"):
         raise uhp_error(400, "invalid_input", "Send a JSON Merge Patch.", "body")
     if not patch:
-        return await _harness_public_update_out(p["org"], v, response, patch=True)
+        return await _harness_public_update_out(p["org"], v, response)
 
     normalized = {}
     fields = set()

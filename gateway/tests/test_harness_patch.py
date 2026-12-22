@@ -224,8 +224,9 @@ def test_stale_precondition_precedes_body_and_writes_nothing(client, harness, ra
     async def no_write(*args, **kwargs):
         pytest.fail("a stale PATCH entered the update pipeline")
 
-    for name in ("_vg_upsert", "_plugins_prepare", "_mcp_migrate"):
+    for name in ("_vg_upsert", "_plugins_prepare", "_mcp_secret_store"):
         monkeypatch.setattr(gw, name, no_write)
+    monkeypatch.setattr(gw.Request, "json", no_write)
     r = client.patch(harness, content=raw, headers={"If-Match": old.headers["etag"], "Content-Type": MERGE})
     assert r.status_code == 412, r.text
     assert r.json()["error"]["code"] == "precondition_failed"
@@ -239,7 +240,7 @@ def test_empty_patch_keeps_etag_and_avoids_update_pipeline(client, harness, monk
     async def no_write(*args, **kwargs):
         pytest.fail("an empty PATCH entered the update pipeline")
 
-    for name in ("_vg_upsert", "_plugins_prepare", "_mcp_migrate"):
+    for name in ("_vg_upsert", "_plugins_prepare", "_mcp_secret_store"):
         monkeypatch.setattr(gw, name, no_write)
     r = client.patch(harness, json={}, headers={"If-Match": before.headers["etag"]})
     assert r.status_code == 200, r.text
@@ -248,14 +249,93 @@ def test_empty_patch_keeps_etag_and_avoids_update_pipeline(client, harness, monk
     assert stored(harness) == row
 
 
-@pytest.mark.parametrize("patch", [{}, {"name": "renamed"}])
-def test_patch_never_returns_a_legacy_literal_mcp_secret(client, harness, patch):
+@pytest.fixture
+def legacy_mcp(harness):
     row = stored(harness)
-    asyncio.run(gw._vg_upsert("Harness", row["id"], {"mcp_servers": json.dumps([SERVER])}))
+    server = {**SERVER, "headers": {"X-Mcp-Token": "synthetic-legacy-header"}}
+    asyncio.run(gw._vg_upsert("Harness", row["id"], {"mcp_servers": json.dumps([server])}))
+    return server
+
+
+@pytest.mark.parametrize("patch", [{}, {"name": "renamed"}])
+def test_patch_migrates_legacy_mcp_credentials_and_returns_the_get_view(
+    client, harness, legacy_mcp, patch, monkeypatch, capsys,
+):
+    before = stored(harness)
     r = client.patch(harness, json=patch)
     assert r.status_code == 200, r.text
-    assert SERVER["auth"] not in r.text
-    assert json.loads(stored(harness)["mcp_servers"]) == [SERVER]
+    after = stored(harness)
+    (server,) = json.loads(after["mcp_servers"])
+    assert r.json()["mcpServers"] == [server]
+    token = legacy_mcp["auth"]
+    header = legacy_mcp["headers"]["X-Mcp-Token"]
+    log = capsys.readouterr()
+    use = gw._mcp_use_of_url(legacy_mcp["url"])
+    for literal, ref in ((token, server["auth"]), (header, server["headers"]["X-Mcp-Token"])):
+        assert ref.startswith("vault:")
+        assert literal not in r.text and literal not in after["mcp_servers"]
+        assert literal not in log.out and literal not in log.err
+        assert asyncio.run(gw._resolve_mcp_auth(ORG, ref, use=use, ws=after["workspace"])) == literal
+    assert after["name"] == patch.get("name", before["name"])
+    if not patch:
+        assert after == {**before, "mcp_servers": after["mcp_servers"]}
+    assert r.headers["etag"] == f'"{gw._harness_version(after)}"'
+
+    async def no_reseal(*args, **kwargs):
+        pytest.fail("already migrated credentials were stored again")
+
+    monkeypatch.setattr(gw, "_mcp_secret_store", no_reseal)
+    read = client.get(harness)
+    assert read.json() == r.json() and read.headers["etag"] == r.headers["etag"]
+    again = client.patch(harness, json={}, headers={"If-Match": r.headers["etag"]})
+    assert again.status_code == 200 and again.json() == r.json()
+    assert again.headers["etag"] == r.headers["etag"] and stored(harness) == after
+
+
+def test_patch_checks_if_match_against_the_migrated_record(client, harness, legacy_mcp):
+    before = stored(harness)
+    old_tag = f'"{gw._harness_version(before)}"'
+    refused = client.patch(harness, json={"name": "stale edit"}, headers={"If-Match": old_tag})
+    assert refused.status_code == 412, refused.text
+    assert refused.json()["error"]["code"] == "precondition_failed"
+
+    migrated = stored(harness)
+    assert migrated["mcp_servers"] != before["mcp_servers"]
+    assert migrated == {**before, "mcp_servers": migrated["mcp_servers"]}
+    assert legacy_mcp["auth"] not in migrated["mcp_servers"] and legacy_mcp["auth"] not in refused.text
+    read = client.get(harness)
+    assert read.headers["etag"] == f'"{gw._harness_version(migrated)}"' and read.headers["etag"] != old_tag
+    retried = client.patch(harness, json={"name": "fresh edit"}, headers={"If-Match": read.headers["etag"]})
+    assert retried.status_code == 200 and retried.json()["name"] == "fresh edit"
+    assert stored(harness)["mcp_servers"] == migrated["mcp_servers"]
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_public_updates_match_get_live_memory_view(client, harness, monkeypatch, deleted):
+    monkeypatch.setitem(gw.memory_plane.PROVIDERS, "patch-fixture", memory_fixture.FixtureProvider())
+    made = client.post("/v1/memories", json={"name": "Live memory", "provider": "patch-fixture"})
+    assert made.status_code == 200, made.text
+    mid = made.json()["id"]
+    attached = client.put(f"{harness}/memory", json={"memory": {"id": mid}})
+    assert attached.status_code == 200, attached.text
+    if deleted:
+        removed = client.delete(f"/v1/memories/{mid}")
+        assert removed.status_code == 200, removed.text
+
+    read = client.get(harness)
+    if deleted:
+        assert read.json()["memory"] is None and read.json()["memory_reason"] == "Its memory was deleted."
+    else:
+        assert read.json()["memory"]["id"] == mid
+    put = client.put(harness, json={**read.json(), "systemPrompt": "PUT edit"}, headers={"If-Match": read.headers["etag"]})
+    assert put.status_code == 200, put.text
+    after_put = client.get(harness)
+    assert put.json() == after_put.json() and put.headers["etag"] == after_put.headers["etag"]
+    patch = client.patch(harness, json={"systemPrompt": "PATCH edit"}, headers={"If-Match": put.headers["etag"]})
+    assert patch.status_code == 200, patch.text
+    after_patch = client.get(harness)
+    assert patch.json() == {**put.json(), "systemPrompt": "PATCH edit"} == after_patch.json()
+    assert patch.headers["etag"] == after_patch.headers["etag"]
 
 
 def test_same_base_is_allowed_and_put_still_replaces(client, harness):
