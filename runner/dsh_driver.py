@@ -192,6 +192,30 @@ def _install_skills(home: pathlib.Path, cwd: str) -> list[str]:
     return installed
 
 
+# The loader rows that are built into the runtime and are no package. dsh's typert-loader looks for a package of every
+# row's name; an empty package of the name in the profile's own node_modules answers for these. dsh links every other
+# row's package into $DSH_HOME/profiles/node_modules itself. runner/patches/dsh_builtin_rows_check.py, run at install,
+# checks that the runtime has no other such row.
+BUILTIN_ROWS = ("cordis:include", "cordis:group")
+
+
+def _fresh_profile(home: pathlib.Path) -> None:
+    """Make dsh's profile folder new, with the BUILTIN_ROWS packages in it. dsh fills in the rest at its start, as it does
+    in an empty $DSH_HOME."""
+    import shutil
+    dsh = home / ".dsh"
+    profiles = dsh / "profiles"
+    for p in (dsh, profiles):
+        if p.is_symlink() or (p.exists() and not p.is_dir()):
+            p.unlink()
+    if profiles.exists():
+        shutil.rmtree(profiles)
+    for name in BUILTIN_ROWS:
+        d = profiles / "sdk" / "node_modules" / name
+        d.mkdir(parents=True)
+        (d / "package.json").write_text(json.dumps({"name": name, "private": True}))
+
+
 def main() -> int:
     job = json.loads(sys.argv[1] if len(sys.argv) > 1 else os.environ.pop("HR_DRIVER_JOB"))
     # The runner's relay and this turn's route on it (server.py, _build_dsh). Neither is a
@@ -204,6 +228,7 @@ def main() -> int:
         return 2
     home = pathlib.Path(os.environ.get("HOME") or ".")
     cwd = job.get("cwd") or os.getcwd()
+    _fresh_profile(home)
     try:
         _install_skills(home, cwd)
     except OSError as e:   # a turn without its skills still runs, and says why on the runner's log
@@ -228,7 +253,7 @@ def main() -> int:
     # keeps sessions under $DSH_HOME/sessions, so ~/.dsh/sessions is where every earlier
     # runtime already put them.
     kwargs = dict(provider=("hr" if llm else "deepseek-official"), model=job["model"],
-                  cwd=cwd, dsh_home=str(home / ".dsh"),
+                  cwd=cwd, runtime_cwd=job["start_dir"], dsh_home=str(home / ".dsh"),
                   patches=(_compose_patch(home, job.get("mcp_servers") or [], llm=llm,
                                           relay_base=relay_base, model=job["model"], cwd=cwd,
                                           tools_off=job.get("tools_off") or ()),),

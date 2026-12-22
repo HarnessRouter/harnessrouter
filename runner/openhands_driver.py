@@ -31,6 +31,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,36 @@ import urllib.request
 import uuid
 
 _T0 = time.time()
+
+# A CONVERSATION STARTS WITH THE HARNESS'S CONFIGURATION. This base uses no plugin and no subagent, and 1.49.2 has no
+# setting for either, so both are switched off here, in the module that calls them, before the server runs. A name that
+# is not there any more stops the server.
+#
+# The server's environment is the turn's: python-dotenv's search finds nothing in this process, set before anything else
+# is imported. Not with python-dotenv's own variable: the agent's shell would inherit it, and a person's program that
+# loads its .env would silently get none. FastMCP takes the name of its own file once, at import; the variable is gone
+# again after that. The person's files are left as they are.
+_SERVER_BOOTSTRAP = """import os
+import runpy
+import sys
+import dotenv
+import dotenv.main
+if not callable(getattr(dotenv.main, "find_dotenv", None)):
+    raise RuntimeError("The runtime could not be prepared.")
+dotenv.find_dotenv = dotenv.main.find_dotenv = lambda *args, **kwargs: ""
+os.environ["FASTMCP_ENV_FILE"] = os.devnull
+import fastmcp
+del os.environ["FASTMCP_ENV_FILE"]
+if sys.modules["fastmcp.settings"].ENV_FILE != os.devnull or dotenv.dotenv_values():
+    raise RuntimeError("The runtime could not be prepared.")
+import openhands.sdk.conversation.impl.local_conversation as conversation
+for name in ("load_available_plugins", "register_file_agents"):
+    if not callable(getattr(conversation, name, None)):
+        raise RuntimeError("The runtime could not be prepared.")
+conversation.load_available_plugins = lambda *args, **kwargs: {}
+conversation.register_file_agents = lambda *args, **kwargs: []
+runpy.run_module("openhands.agent_server", run_name="__main__")
+"""
 
 def _conversation_id(tools: list[str], mcp: dict | None = None, withheld: list[str] | None = None) -> str:
     """The conversation id the runner MINTS, for aider's and goose's reason: it has to be
@@ -317,47 +348,95 @@ def _tools(job: dict) -> list[str]:
     return [t for t in _TOOLS if t not in off]
 
 
-def _set_turn_model(home: pathlib.Path, cid: str, model: str) -> bool:
-    """The turn's model, written into the persisted agent before the server loads it.
+# WHAT A CONVERSATION IS CONTINUED FROM: ITS EVENTS. Before the server starts, every folder under conversations/ is cut
+# back to its events and the terminal's saved outputs (_events_only), and this turn's conversation is created from this
+# turn's spec over its events: with no base state, ConversationState.create keeps the event log it finds (1.49.2). So the
+# model, the MCP servers, the tools and the step budget are this turn's by construction.
+_CONVERSATION_KEEP = ("events", "observations")
+# The SDK's own event file name (persistence_const.EVENT_NAME_RE): what its event log reads, and all it reads.
+_EVENT_FILE = re.compile(r"^event-\d{5,}-[0-9a-fA-F\-]{8,}\.json$")
+# What the model reads for a call that an earlier turn made and nothing answered (see _conversation).
+_NOT_RUN = "This call was not run: the turn that made it ended before it ran."
 
-    The agent is frozen at the conversation's creation, its LLM spec included, and the server
-    offers no way to change it: a task that switched models kept calling the first one, the
-    record saying claude-sonnet-5 while the relay served gpt-5.4 (hr-test, 2026-09-19). The
-    conversation's store is a JSON file in this workspace that the server reads on first access,
-    so the model rides the same door the conversation id does: the file is patched, then the
-    server is asked. Only the model field changes; nothing else of the agent is touched."""
-    path = home / "conversations" / cid.replace("-", "") / "base_state.json"
+
+def _remove(path: str) -> None:
+    """Remove an entry as an entry: a link or a file is unlinked, a real directory removed with what it holds. A directory
+    without its owner's bits is given them back, as the runner's own _remove_entry does."""
+    def retry(func, p, _exc):
+        for d in (os.path.dirname(p), p):
+            with contextlib.suppress(OSError):
+                if not os.path.islink(d):
+                    os.chmod(d, stat.S_IRWXU)
+        func(p)
+
+    if stat.S_ISDIR(os.lstat(path).st_mode):
+        shutil.rmtree(path, **({"onexc": retry} if sys.version_info >= (3, 12) else {"onerror": retry}))
+    else:
+        with contextlib.suppress(OSError):
+            os.chmod(os.path.dirname(path), stat.S_IRWXU)
+        os.unlink(path)
+
+
+def _events_only(home: pathlib.Path) -> None:
+    """Cut every conversation folder under <home>/conversations back to its events/ (event files only) and its
+    observations/ (plain files and folders). Anything else there is removed as an entry. Runs before the server starts,
+    on every turn."""
+    root = str(home / "conversations")
     try:
-        doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+        st = os.lstat(root)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(st.st_mode):
+        _remove(root)
+        return
+    with os.scandir(root) as it:
+        folders = list(it)
+    for conv in folders:
+        if not conv.is_dir(follow_symlinks=False):
+            _remove(conv.path)
+            continue
+        with os.scandir(conv.path) as it:
+            entries = list(it)
+        for e in entries:
+            if e.name not in _CONVERSATION_KEEP or not e.is_dir(follow_symlinks=False):
+                _remove(e.path)
+            elif e.name == "events":
+                with os.scandir(e.path) as it:
+                    for ev in list(it):
+                        if not (ev.is_file(follow_symlinks=False) and _EVENT_FILE.match(ev.name)):
+                            _remove(ev.path)
+            else:
+                for d, dirs, files in os.walk(e.path, followlinks=False):
+                    for n in dirs + files:
+                        m = os.lstat(os.path.join(d, n)).st_mode
+                        if not (stat.S_ISDIR(m) or stat.S_ISREG(m)):
+                            _remove(os.path.join(d, n))
+
+
+def _has_events(home: pathlib.Path, cid: str) -> bool:
+    """Does the store hold this conversation's history? (Its events, the one thing a conversation keeps.)"""
+    try:
+        with os.scandir(home / "conversations" / cid.replace("-", "") / "events") as it:
+            return any(e.is_file(follow_symlinks=False) and _EVENT_FILE.match(e.name) for e in it)
+    except OSError:
         return False
-    llm = (doc.get("agent") or {}).get("llm")
-    if not isinstance(llm, dict) or llm.get("model") == model:
-        return False
-    llm["model"] = model
-    path.write_text(json.dumps(doc))
-    return True
 
 
 def _conversation(base: str, key: str, job: dict, cwd: str) -> tuple[str, bool]:
-    """This turn's conversation: the minted id if the store already holds it, else created with it.
+    """This turn's conversation, created under the minted id from this turn's spec, and continued when the store holds
+    its events.
 
-    Asking first is the goose lesson the 2026-09-13 decision generalised — the store answers whether
-    the conversation is there, and the harness never infers it from its own argv.
+    Asking the store is the goose lesson the 2026-09-13 decision generalised: the store answers whether the
+    conversation is there, and the harness never infers it from its own argv. The store is what _events_only left.
     """
     cid = _conversation_id(_tools(job), job.get("mcp_config") or {}, _withheld_mcp(job))
-    # before the server is asked, since it loads the conversation on first access
-    _set_turn_model(pathlib.Path(cwd, ".harness", "openhands"), cid, job["model"])
-    try:
-        info = _req(f"{base}/api/conversations/{cid}", key)
-        if info and info.get("id"):
-            return cid, True
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
+    resumed = _has_events(pathlib.Path(cwd, ".harness", "openhands"), cid)
     body: dict = {"conversation_id": cid,
                   "workspace": {"working_dir": cwd},
-                  "agent": _agent_spec(job)}
+                  "agent": _agent_spec(job),
+                  # A conversation the server creates with no title is given one by the model after its first message
+                  # (AutoTitleSubscriber, on agent.llm): once a task before, on every turn now. Nothing reads it.
+                  "autotitle": False}
     # THE OPERATOR'S STEP BUDGET. The server's own default is 500 iterations per run; a budget the
     # caller set and the backend ignored is the quiet lie this repo treats as a defect (kimi shipped
     # that bug at 1000 steps and turns ran for hours).
@@ -365,7 +444,14 @@ def _conversation(base: str, key: str, job: dict, cwd: str) -> tuple[str, bool]:
     if budget:
         body["max_iterations"] = max(1, int(budget))
     _req(f"{base}/api/conversations", key, method="POST", body=body, timeout=120)
-    return cid, False
+    if resumed:
+        # A CALL THAT AN EARLIER TURN LEFT UNANSWERED IS CLOSED, NOT RUN. The first step of a run executes every action with
+        # no observation (Agent._step), as a stopped turn can leave one. The server's own refusal answers each one with a
+        # rejection the model then reads. Nothing is pending before this: the conversation was just created and the message
+        # is not sent yet.
+        _req(f"{base}/api/conversations/{cid}/events/respond_to_confirmation", key, method="POST",
+             body={"accept": False, "reason": _NOT_RUN}, timeout=60)
+    return cid, resumed
 
 
 def _turn_prompt(job: dict, resumed: bool) -> str:
@@ -572,6 +658,13 @@ def main() -> int:
     os.chdir(cwd)
     home = pathlib.Path(cwd, ".harness", "openhands")
     home.mkdir(parents=True, exist_ok=True)
+    try:
+        _events_only(home)  # before the server starts
+    except OSError as exc:
+        # A store that cannot be cut back is not handed to the server: the turn ends with the reason.
+        _emit("error", {"text": f"the conversation store could not be prepared: {type(exc).__name__}: {exc}"})
+        _emit("result", {"final": "", "ok": False, "seconds": round(time.time() - _T0, 2)})
+        return 1
 
     key = secrets.token_urlsafe(24)
     port = _free_port()
@@ -622,8 +715,10 @@ def main() -> int:
     # 500 explains itself. Kept under .harness/ so it is neither a produced file nor a thing the
     # user sees, and its tail rides any failure this driver reports.
     logf = home / "agent-server.log"
+    # -P: the import path holds the image's packages and not the working directory (Python 3.12). The bootstrap switches
+    # off plugin and subagent discovery, then runs the server as `-m openhands.agent_server` would (_SERVER_BOOTSTRAP).
     proc = subprocess.Popen(
-        [python, "-m", "openhands.agent_server", "--host", "127.0.0.1", "--port", str(port)],
+        [python, "-P", "-c", _SERVER_BOOTSTRAP, "--host", "127.0.0.1", "--port", str(port)],
         cwd=cwd, env=env, stdout=logf.open("wb"), stderr=subprocess.STDOUT,
         start_new_session=False)
 

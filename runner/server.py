@@ -53,6 +53,7 @@ import ipaddress
 import http.server
 import datetime
 import errno
+import glob
 import json
 import mimetypes
 import os
@@ -890,6 +891,980 @@ def _isolate_session(ws: str) -> None:
     _own_tree(ws, uid, previous)
 
 
+# ── A TURN STARTS WITH THE CONFIGURATION SET IN THE HARNESS ─────────────────────────────────────────────────────────
+# HOME is <ws>/.harness/home, so it belongs to the session and travels with the task. At every turn start:
+#   1. _sweep_leftovers: no process of an earlier turn of this session is still running;
+#   2. _rebuild_home: HOME keeps what a base needs to continue its conversation (_HOME_KEEP) and nothing else;
+#   3. _sanitize_workspace_git: the task's own repository holds only plain settings;
+#   4. _restore_held, then _hold_project_config: a base's own project files are set aside for the turn, and put back
+#      when it ends (_end_of_turn);
+#   5. the runner writes this turn's configuration, and the CLI starts.
+# A link is removed as a link, never followed. File steps run as the session (_fs_as).
+
+# What each base reads to continue a conversation, relative to HOME: a transcript, a session database, a rollout.
+# Everything else under HOME is made again at every turn start, by the runner or by the CLI itself.
+_HOME_KEEP = (
+    ".claude/projects",                                    # claude: --resume reads <slug>/<id>.jsonl here
+    ".codex/sessions", ".codex/archived_sessions",  # codex: `resume --last` finds the thread from these alone
+    ".codex/hr-account",
+    # hermes: --resume and this runner read the conversation from state.db alone.
+    ".hermes/state.db", ".hermes/state.db-wal", ".hermes/state.db-shm",
+    ".pi/agent/sessions", ".omp/agent/sessions",
+    ".dsh/sessions",
+    # qwen and gemini: each project's chats, and the registry that names a project's folder. "*" is any one name.
+    ".gemini/tmp/*/chats", ".gemini/tmp/*/.project_root", ".gemini/projects.json",
+    ".qwen/projects/*/chats", ".qwen/tmp/*/chats", ".qwen/tmp/*/.project_root", ".qwen/projects.json",
+    ".kimi-code/sessions",
+    ".minimax/v2/sqlite", ".minimax/v2/sessions",
+    ".grok/sessions", ".grok/AGENTS.md",                    # the second only to see whether the instructions changed:
+                                                           #   _write_agent_doc writes it again before every turn
+    ".local/share/opencode/opencode.db", ".local/share/opencode/opencode.db-wal",
+    ".local/share/opencode/opencode.db-shm", ".local/share/opencode/storage",
+    ".local/share/kilo/kilo.db", ".local/share/kilo/kilo.db-wal", ".local/share/kilo/kilo.db-shm",
+    ".local/share/kilo/storage",
+    ".local/share/mimocode/mimocode.db", ".local/share/mimocode/mimocode.db-wal",
+    ".local/share/mimocode/mimocode.db-shm", ".local/share/mimocode/storage",
+    ".jcode/sessions",
+    ".cheetahclaws/sessions",
+    ".deepagents/.state/sessions.db", ".deepagents/.state/sessions.db-wal", ".deepagents/.state/sessions.db-shm",
+    ".zcode/cli/db", ".zcode/v2/rollouts", ".zcode/v2/sessions",
+    ".fx/sessions",
+)
+
+
+def _keep_tree(paths=_HOME_KEEP) -> dict:
+    """_HOME_KEEP as nested names: {".claude": {"projects": True}, ...}; True keeps the whole entry, and a "*" key
+    stands for any name the level does not list."""
+    tree: dict = {}
+    for p in paths:
+        node = tree
+        parts = [x for x in p.split("/") if x]
+        for name in parts[:-1]:
+            nxt = node.get(name)
+            if nxt is True:
+                break
+            node = node.setdefault(name, {})
+        else:
+            node[parts[-1]] = True
+    return tree
+
+
+def _remove_entry(path: str) -> None:
+    """Remove one entry, never following a link: a link (or a file) is unlinked, a real directory is removed with
+    everything in it. A directory without its owner's bits gets them back and is tried once more; what still cannot go
+    raises, and the turn is refused (_session_tree_refused)."""
+    st = os.lstat(path)
+    if not stat.S_ISDIR(st.st_mode):
+        os.unlink(path)
+        return
+
+    def _retry(func, p, _exc):
+        parent = os.path.dirname(p)
+        for d in (parent, p):
+            try:
+                if not os.path.islink(d):
+                    os.chmod(d, stat.S_IRWXU)
+            except OSError:
+                pass
+        func(p)
+
+    shutil.rmtree(path, **({"onexc": _retry} if sys.version_info >= (3, 12) else {"onerror": _retry}))
+
+
+def _real_dir(path: str) -> None:
+    """`path` is a real directory afterwards: anything else at that name is removed first."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        os.makedirs(path, exist_ok=True)
+        return
+    if stat.S_ISDIR(st.st_mode):
+        return
+    os.unlink(path)
+    os.makedirs(path, exist_ok=True)
+
+
+def _prune_links(root: str) -> int:
+    """Unlink every link inside a kept tree (a conversation store holds files and folders only)."""
+    n = 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            p = os.path.join(dirpath, name)
+            if os.path.islink(p):
+                os.unlink(p)
+                n += 1
+    return n
+
+
+def _prune(dirpath: str, keep: dict) -> int:
+    removed = 0
+    with os.scandir(dirpath) as it:
+        entries = list(it)
+    for e in entries:
+        sub = keep.get(e.name, keep.get("*"))
+        if sub is None or e.is_symlink():
+            _remove_entry(e.path)
+            removed += 1
+        elif sub is True:
+            if e.is_dir(follow_symlinks=False):
+                removed += _prune_links(e.path)
+        elif e.is_dir(follow_symlinks=False):
+            removed += _prune(e.path, sub)
+        else:
+            _remove_entry(e.path)
+            removed += 1
+    return removed
+
+
+def _rebuild_home(cwd: str) -> str:
+    """Empty <cwd>/.harness/home of everything but the conversation stores (_HOME_KEEP), and return its path. Runs
+    after _sweep_leftovers and before any writer, on every turn, as the session."""
+    harness = os.path.join(cwd, HARNESS_STATE)
+    home = os.path.join(harness, "home")
+    with _fs_as(_session_uid(cwd)):
+        _real_dir(harness)
+        _real_dir(home)
+        removed = _prune(home, _keep_tree())
+    if removed:
+        print(f"[home] {removed} entr{'y' if removed == 1 else 'ies'} an earlier turn left in HOME removed", flush=True)
+    return home
+
+
+# vibe's home ($VIBE_HOME, _vibe_home) sits outside HOME, at <ws>/.harness/vibe/home. It is made again like HOME, at every
+# turn's start and end, down to what --resume needs (_vibe_session_present): the sessions, and the blobs and manifests
+# of the plugins they name. Everything else is written again by this turn's writers or by vibe.
+_VIBE_HOME_KEEP = (
+    # every session: unified/<id>/ (3.x), and session_*_<id>/ of the 2.x layout, which 3.0.2 still resumes
+    "logs/session/*",
+    "logs/session/plugins/blobs", "logs/session/plugins/manifests",
+)
+
+
+def _rebuild_vibe_home(cwd: str) -> int:
+    """Empty <cwd>/.harness/vibe/home of everything but _VIBE_HOME_KEEP. A workspace that never ran vibe has none and
+    gets none. Runs as the session."""
+    removed = 0
+    path = os.path.join(cwd, HARNESS_STATE)
+    with _fs_as(_session_uid(cwd)):
+        for name in ("vibe", "home"):
+            path = os.path.join(path, name)
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                return removed
+            if not stat.S_ISDIR(st.st_mode):
+                _remove_entry(path)
+                return removed + 1
+        removed += _prune(path, _keep_tree(_VIBE_HOME_KEEP))
+    if removed:
+        print(f"[vibe] {removed} entr{'y' if removed == 1 else 'ies'} an earlier turn left in VIBE_HOME removed",
+              flush=True)
+    return removed
+
+
+# Settings a task's own repository does not keep. The runner's git and a CLI's `git status` at its start need none of
+# them, and the runner itself never fetches or pushes.
+_GIT_DROP_SECTIONS = ("filter", "diff", "merge", "include", "includeif", "credential", "gpg", "uploadpack", "pager",
+                      "difftool", "mergetool", "sendemail", "protocol")
+_GIT_DROP_KEYS = {"core.fsmonitor", "core.hookspath", "core.sshcommand", "core.pager", "core.editor", "core.askpass",
+                  "core.gitproxy", "core.attributesfile", "core.worktree", "core.alternaterefscommand",
+                  "sequence.editor", "interactive.difffilter", "http.proxy", "https.proxy",
+                  "remote.uploadpack", "remote.receivepack", "remote.proxy", "submodule.update"}
+_GIT_SECTION = re.compile(r'^\s*\[\s*([A-Za-z0-9.-]+)(\s+"(?:[^"\\]|\\.)*")?\s*\]\s*(.*)$')
+_GIT_KEY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9-]*)\s*(=|$)")
+
+
+def _sanitized_git_config(text: str) -> str:
+    """The config without the sections in _GIT_DROP_SECTIONS and the keys in _GIT_DROP_KEYS (named section.key, the
+    subsection left out). A continued value (a line ending in a backslash) goes with its key. A line git would not read as
+    a section header, a key or a comment is left out too."""
+    out: list[str] = []
+    section = ""
+    drop_section = False
+    cont = None          # None, or whether the continued value's lines are kept
+    for line in text.splitlines():
+        if cont is not None:
+            if cont:
+                out.append(line)
+            if not line.rstrip().endswith("\\"):
+                cont = None
+            continue
+        m = _GIT_SECTION.match(line)
+        if m:
+            section = m.group(1).lower()
+            drop_section = section.split(".")[0] in _GIT_DROP_SECTIONS
+            if not drop_section:
+                out.append("[" + m.group(1) + (m.group(2) or "") + "]")
+            continue
+        s = line.strip()
+        if not s or s.startswith(("#", ";")):
+            out.append(line)
+            continue
+        k = _GIT_KEY.match(line)
+        if not k or not section:
+            continue
+        keep = not drop_section and f"{section.split('.')[0]}.{k.group(1).lower()}" not in _GIT_DROP_KEYS
+        if keep:
+            out.append(line)
+        if line.rstrip().endswith("\\"):
+            cont = keep
+    return "\n".join(out) + ("\n" if out else "")
+
+
+_GIT_PROGRAM_CONFIG = "'safe.bareRepository=explicit' 'core.fsmonitor=false'"
+
+
+def _git_program_env(env: dict) -> None:
+    """The git settings a CLI starts with: a bare repository is used only when it is named (--git-dir), and no fsmonitor
+    runs. A person's hooks run as ever, and their -c and GIT_CONFIG_* settings count beside these.
+
+    In GIT_CONFIG_PARAMETERS, the one variable git itself hands -c on with. Some CLIs drop variables with KEY in their
+    names from their shell, and git stops when GIT_CONFIG_COUNT is there without its keys."""
+    env["GIT_CONFIG_PARAMETERS"] = f"{env.get('GIT_CONFIG_PARAMETERS') or ''} {_GIT_PROGRAM_CONFIG}".strip()
+
+
+def _sanitize_workspace_git(cwd: str) -> None:
+    """The task's own repository (<cwd>/.git) holds only plain settings: its config is rewritten without
+    _GIT_DROP_SECTIONS/_GIT_DROP_KEYS, and info/attributes and hooks go. A .git that is not a directory is removed, for
+    _git_ensure to make again. Runs as the session. Repositories in folders of the workspace are not touched."""
+    gd = os.path.join(cwd, ".git")
+    with _fs_as(_session_uid(cwd)):
+        try:
+            st = os.lstat(gd)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            os.unlink(gd)
+            print("[git] the workspace's .git was not a directory (a link or a gitfile): removed", flush=True)
+            return
+        configs = [os.path.join(gd, "config"), os.path.join(gd, "config.worktree")]
+        for dirpath, _dirnames, filenames in os.walk(os.path.join(gd, "modules"), followlinks=False):
+            configs += [os.path.join(dirpath, f) for f in filenames if f in ("config", "config.worktree")]
+        for cfg in configs:
+            try:
+                cst = os.lstat(cfg)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(cst.st_mode):
+                _remove_entry(cfg)
+                continue
+            with open(cfg, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            clean = _sanitized_git_config(text)
+            if clean == text:
+                continue
+            tmp = cfg + ".hr-tmp"
+            if os.path.lexists(tmp):
+                _remove_entry(tmp)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(clean)
+            os.replace(tmp, cfg)
+            print(f"[git] settings a turn doesn't use removed from {os.path.relpath(cfg, cwd)}", flush=True)
+        p = os.path.join(gd, "info", "attributes")
+        if os.path.lexists(p):
+            _remove_entry(p)
+        hooks = os.path.join(gd, "hooks")
+        if os.path.islink(hooks) or (os.path.lexists(hooks) and (not os.path.isdir(hooks) or os.listdir(hooks))):
+            _remove_entry(hooks)
+            _real_dir(hooks)
+
+
+# Project files a base's own switch does not cover: set aside while its turn runs (_hold_project_config) and put back when
+# it ends (_restore_held). Names are at the top of the workspace, which is the CLI's cwd, or one folder down. A folder
+# that is not a real directory is set aside whole. In the holding directory a "/" is written ":".
+_HELD_PER_BASE = {
+    "opencode": (".opencode", "opencode.json", "opencode.jsonc"),
+    "kilo": (".kilo", ".kilocode"),
+    "qwen": (".qwen/settings.json", ".qwen/.env"),
+}
+_HELD_NAMES = {n.replace("/", ":"): n for names in _HELD_PER_BASE.values() for full in names
+               for n in (full, full.split("/")[0])}
+_HELD_DIR = "held"  # under HARNESS_STATE: never a produced file
+# The folder whose entries the turn being started may have set aside (set by _start_turn just before the hold), so a
+# start that fails after it puts them back there, and one refused before it touches no folder at all.
+_TURN_HELD_AT: contextvars.ContextVar[list | None] = contextvars.ContextVar("hr_turn_held_at", default=None)
+
+
+def _writable_dir(path: str) -> None:
+    """`path` is a real directory its owner can write to afterwards."""
+    _real_dir(path)
+    os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IRWXU)
+
+
+def _move_entry(src: str, dst: str) -> None:
+    """Move the entry itself, a link as the link. A directory without its owner's write bit can't be moved to another
+    folder, so it has the bit for the move and its own mode again after it."""
+    st = os.lstat(src)
+    shut = stat.S_ISDIR(st.st_mode) and not st.st_mode & stat.S_IWUSR
+    if shut:
+        os.chmod(src, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    os.rename(src, dst)
+    if shut:
+        os.chmod(dst, stat.S_IMODE(st.st_mode))
+
+
+def _restore_held(cwd: str) -> int:
+    """Put back what _hold_project_config set aside. The person's own entry wins over anything now at the same name, and
+    nothing else stays in the holding directory. Runs when a turn ends, when a start fails, and at every start before
+    anything is set aside. As the session."""
+    harness = os.path.join(cwd, HARNESS_STATE)
+    held = os.path.join(harness, _HELD_DIR)
+    with _fs_as(_session_uid(cwd)):
+        try:
+            if not stat.S_ISDIR(os.lstat(harness).st_mode):
+                return 0                   # a link: never walked (_rebuild_home makes it a directory at the next start)
+            st = os.lstat(held)
+        except FileNotFoundError:
+            return 0
+        if not stat.S_ISDIR(st.st_mode):
+            _remove_entry(held)            # a link or a file at the holding directory's name is not ours
+            return 0
+        n = 0
+        for name in sorted(os.listdir(held)):
+            src = os.path.join(held, name)
+            if name not in _HELD_NAMES:
+                _remove_entry(src)
+                continue
+            dst = os.path.join(cwd, _HELD_NAMES[name])
+            if ":" in name:
+                _writable_dir(os.path.dirname(dst))
+            if os.path.lexists(dst):
+                _remove_entry(dst)
+            _move_entry(src, dst)
+            n += 1
+    return n
+
+
+def _hold_project_config(cwd: str, backend: str) -> int:
+    """Move the base's _HELD_PER_BASE entries into <cwd>/.harness/held for this turn: each entry itself (a link is moved as
+    the link). A name that cannot be moved raises, and the turn is refused (_session_tree_refused). Returns how many were
+    held. As the session."""
+    names = _HELD_PER_BASE.get(backend, ())
+    if not names:
+        return 0
+    with _fs_as(_session_uid(cwd)):
+        present = []
+        for name in names:
+            folder = name.split("/")[0]
+            if folder != name and os.path.lexists(os.path.join(cwd, folder)):
+                if not stat.S_ISDIR(os.lstat(os.path.join(cwd, folder)).st_mode):
+                    name = folder                      # not a real directory: the entry itself, never through it
+                else:
+                    _writable_dir(os.path.join(cwd, folder))
+            if name not in present and os.path.lexists(os.path.join(cwd, name)):
+                present.append(name)
+        if not present:
+            return 0
+        held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+        _writable_dir(os.path.join(cwd, HARNESS_STATE))
+        _writable_dir(held)
+        for name in present:
+            dst = os.path.join(held, name.replace("/", ":"))
+            if os.path.lexists(dst):        # _restore_held ran first: one still here was not put back
+                raise FileExistsError(errno.EEXIST, "an entry held by an earlier turn is still held", dst)
+            _move_entry(os.path.join(cwd, name), dst)
+    print(f"[held] {backend}: {', '.join(present)} kept out of the workspace for this turn", flush=True)
+    return len(present)
+
+
+# The plugin package each opencode-family CLI installs into its own config directory at every start. opencode, kilo and
+# mimo all skip that install when node_modules is there and the lock names the package.
+_PLUGIN_INSTALL = {"opencode": ("opencode", "@opencode-ai/plugin"), "kilo": ("kilo", "@kilocode/plugin"),
+                   "mimo": ("mimocode", "@mimo-ai/plugin")}
+
+
+def _plugin_install_done(env: dict, backend: str, cwd: str) -> None:
+    """Mark the CLI's own plugin-package install as done, so a start fetches nothing. The package serves only plugins and
+    custom tools, which no turn here uses. Written after HOME is rebuilt and before the CLI starts, by the builders, as
+    the session. Only inside the session's folder."""
+    app, pkg = _PLUGIN_INSTALL[backend]
+    if not (env.get("XDG_CONFIG_HOME") or env.get("HOME")):
+        return                      # a builder called on its own (tests); a turn always names HOME
+    config = os.path.normpath(os.path.abspath(env.get("XDG_CONFIG_HOME") or os.path.join(env["HOME"], ".config")))
+    root = os.path.normpath(os.path.abspath(cwd))
+    if config == root or os.path.commonpath([root, config]) != root:
+        return
+    d = os.path.join(config, app)
+    for path in (config, d, os.path.join(d, "node_modules")):
+        _real_dir(path)
+    for name, body in (("package.json", {"private": True, "dependencies": {pkg: "*"}}),
+                       ("package-lock.json", {"lockfileVersion": 3, "packages": {"": {"dependencies": {pkg: "*"}}}})):
+        path = os.path.join(d, name)
+        if os.path.lexists(path):
+            _remove_entry(path)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(body, fh)
+
+
+# ── the sweep ──
+_SWEEP_ROUNDS = 8
+
+
+def _proc_table() -> dict[int, dict]:
+    """Every process this kernel shows, by pid: its parent, process group, real uid and state, read from /proc/<pid>/stat
+    and /proc/<pid>/status. The real uid comes from status, which is right for every process."""
+    out: dict[int, dict] = {}
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return out
+    for e in names:
+        if not e.isdigit():
+            continue
+        try:
+            with open(f"/proc/{e}/stat", "rb") as fh:
+                raw = fh.read()
+            rest = raw[raw.rindex(b")") + 2:].split()
+            uid = None
+            with open(f"/proc/{e}/status", "rb") as fh:
+                for line in fh:
+                    if line.startswith(b"Uid:"):
+                        uid = int(line.split()[1])
+                        break
+            out[int(e)] = {"state": rest[0].decode(), "ppid": int(rest[1]), "pgid": int(rest[2]), "uid": uid}
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _ancestors(table: dict[int, dict], pid: int) -> set[int]:
+    seen: set[int] = set()
+    while pid in table and pid not in seen and pid > 1:
+        seen.add(pid)
+        pid = table[pid]["ppid"]
+    return seen
+
+
+def _descendants_in(table: dict[int, dict], roots: set[int]) -> set[int]:
+    kids: dict[int, list[int]] = {}
+    for pid, row in table.items():
+        kids.setdefault(row["ppid"], []).append(pid)
+    out: set[int] = set()
+    todo = [r for r in roots if r in table]
+    while todo:
+        p = todo.pop()
+        if p in out:
+            continue
+        out.add(p)
+        todo.extend(kids.get(p, ()))
+    return out
+
+
+def _sweep_uid(ws: str) -> int | None:
+    """Whose processes a sweep may kill: behind the write-wall, the session's own uid, which no other session shares
+    (_isolate_session allocates one per session directory), so another session's turn is never touched; on a
+    per-session sandbox, the runner's own uid (the agent's too; the sandbox holds nothing else of it); anywhere else,
+    nobody's (a shared box with one uid for everything cannot tell a session's process from another's)."""
+    if _SESSION_UIDS:
+        return _session_uid(ws)
+    if _SANDBOX_PER_SESSION:
+        return os.getuid()
+    return None
+
+
+def _leftover_pids(table: dict[int, dict], me: int, uid: int, spare: set[int]) -> list[int]:
+    """The processes of `uid` that are not this runner, its ancestors, pid 1, the spared ones, or already dead."""
+    keep = {1, me} | _ancestors(table, me) | spare
+    return sorted(pid for pid, row in table.items()
+                  if row["uid"] == uid and pid not in keep and row["state"] not in ("Z", "X"))
+
+
+def _sweep_leftovers(ws: str, ending_turn: str = "") -> dict:
+    """Kill every process of the session's uid that is not the runner's own: whatever a turn or a command left running, in
+    whatever process group. The runner's pid and its ancestors are kept by pid. At a turn's END (`ending_turn`), the
+    processes of another turn still running under the same uid are kept too; at a turn's START nothing of the session is:
+    a session runs one turn at a time, and no command runs while a turn starts (/exec). Every round stops the whole set
+    first and then kills it; rounds repeat until a listing finds nothing. Returns {"killed": n, "left": [pids]}."""
+    uid = _sweep_uid(ws)
+    if uid is None or not os.path.isdir("/proc"):
+        return {"killed": 0, "left": []}
+    me = os.getpid()
+    killed = 0
+    left: list[int] = []
+    for _ in range(_SWEEP_ROUNDS):
+        table = _proc_table()
+        spare: set[int] = set()
+        if ending_turn:
+            with _turns_lock:
+                others = [(tid, r) for tid, r in _turns.items() if tid != ending_turn and not r.get("done")]
+            roots = {r["proc"].pid for _tid, r in others if r.get("proc") is not None}
+            spare |= _descendants_in(table, roots)
+            marks = {f"{_TURN_MARK}={tid}".encode() for tid, _r in others}
+            if marks:
+                for pid in table:
+                    if table[pid]["uid"] != uid:
+                        continue
+                    try:
+                        environ = pathlib.Path("/proc", str(pid), "environ").read_bytes().split(b"\0")
+                    except OSError:
+                        continue
+                    if marks.intersection(environ):
+                        spare.add(pid)
+        left = _leftover_pids(table, me, uid, spare)
+        if not left:
+            break
+        for sig in (signal.SIGSTOP, signal.SIGKILL):
+            for pid in left:
+                try:
+                    os.kill(pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        killed += len(left)
+        time.sleep(0.05)
+    else:
+        left = _leftover_pids(_proc_table(), me, uid, set())
+    if killed:
+        print(f"[sweep] {'end of ' + ending_turn if ending_turn else 'turn start'}: {killed} leftover process(es) "
+              f"killed{', ' + str(len(left)) + ' still there' if left else ''}", flush=True)
+    return {"killed": killed, "left": left}
+
+
+# ── EACH BASE'S OWN STATE DIRECTORY OUTSIDE HOME ─────────────────────────────────────────────────────────────────────
+# Eleven bases keep their state in <cwd>/.harness/<base>/ rather than under HOME. Each directory is cut back to what its
+# base needs to continue a conversation (_STATE_KEEP) at every turn start and end, after HOME and by the same rules
+# (_prune_state). Then the base's builder and driver write this turn's configuration; whatever else a CLI keeps there it
+# makes again for itself, as on a first turn.
+def _sqlite_files(path: str) -> tuple[str, ...]:
+    """A SQLite store and the files SQLite itself keeps beside it."""
+    return (path, path + "-wal", path + "-shm", path + "-journal")
+
+
+# Relative to .harness: a transcript, a session database, a conversation folder.
+_STATE_KEEP = (
+    "vibe/home/logs/session",                                 # vibe: --resume finds logs/session[/unified]/<id>/
+    *_sqlite_files("goose/data/sessions/sessions.db"),        # goose: `-r -n harness` looks the session up here
+    "fast-agent/sessions",                                    # fast-agent: sessions/<id>/session.json and history
+    *_sqlite_files("docker-agent/sessions.db"),               # docker-agent: --session-db
+    "nanobot/sessions",                                       # nanobot: sessions/<workspace id>/<key>.jsonl
+    *_sqlite_files("zeroclaw/data/sessions/acp-sessions.db"),  # zeroclaw: ACP session/resume
+    *_sqlite_files("opensquilla/sessions.sqlite"),            # opensquilla: --session-db-path
+    "jiuwenswarm/agent/sessions",                             # jiuwenswarm: run.session_id -> agent/sessions/<id>/
+    "agentzero/base/usr/chats",                               # Agent Zero: usr/chats/<id>/chat.json
+    "openhands/conversations",                                # OpenHands: conversations/<id>/ (state + events)
+    "aider/chat.history.md",                                  # aider: --restore-chat-history
+)
+# Directly under .harness, written by a builder on its own turn and kept by nothing: aider's MCP list and its `hr-mcp`
+# shim, and the skills directory several bases are handed. All are written again on every turn.
+_STATE_GONE = ("aider-mcp.json", "bin", "skills")
+# Inside a kept store, files that are not the conversation: a jiuwenswarm session's standing permission grants, which
+# nobody gives in a run here.
+_STATE_DROP = ("jiuwenswarm/agent/sessions/*/session_permissions.yaml",)
+
+
+def _prune_state(dirpath: str, keep: dict) -> int:
+    """_prune for a state directory: everything not named in `keep` goes, a link goes as a link, and inside what is kept
+    only regular files and directories stay."""
+    removed = 0
+    with os.scandir(dirpath) as it:
+        entries = list(it)
+    for e in entries:
+        sub = keep.get(e.name, keep.get("*"))
+        st = e.stat(follow_symlinks=False)
+        if sub is None or stat.S_ISLNK(st.st_mode) or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            _remove_entry(e.path)
+            removed += 1
+        elif stat.S_ISDIR(st.st_mode):
+            removed += _prune_state(e.path, sub if isinstance(sub, dict) else {"*": True})
+        elif sub is not True:
+            _remove_entry(e.path)               # a file where a directory of the store goes
+            removed += 1
+    return removed
+
+
+def _rebuild_state_dirs(cwd: str) -> int:
+    """Cut every base's state directory under <cwd>/.harness back to _STATE_KEEP, and remove _STATE_GONE and _STATE_DROP.
+    Runs on every turn whatever its base, after _sweep_leftovers and _rebuild_home and before any writer, and again when
+    the turn ends. One that is not there is left alone. As the session."""
+    harness = os.path.join(cwd, HARNESS_STATE)
+    removed = 0
+    with _fs_as(_session_uid(cwd)):
+        _real_dir(harness)
+        for name, keep in _keep_tree(_STATE_KEEP).items():
+            p = os.path.join(harness, name)
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                removed += _prune_state(p, keep)
+            else:
+                _remove_entry(p)
+                removed += 1
+        for name in _STATE_GONE:
+            p = os.path.join(harness, name)
+            if os.path.lexists(p):
+                _remove_entry(p)
+                removed += 1
+        for pattern in _STATE_DROP:
+            for p in glob.glob(os.path.join(glob.escape(harness), pattern)):
+                if os.path.lexists(p):
+                    _remove_entry(p)
+                    removed += 1
+        if removed:
+            print(f"[state] {removed} entr{'y' if removed == 1 else 'ies'} an earlier turn left in the bases' own "
+                  f"state directories removed", flush=True)
+        for rel, scrub in _STATE_SCRUB.items():
+            _scrub_store(os.path.join(harness, rel), cwd, *scrub)
+        _agentzero_chats_scrub(os.path.join(harness, "agentzero", "base", "usr", "chats"))
+    return removed
+
+
+# SOME STORES KEEP SETTINGS BESIDE THE CONVERSATION. A resumed goose or docker-agent session takes some settings from its
+# own database rather than from the flags and the config. Those columns get this turn's values in every row, at every
+# rebuild. Of goose's extension data only the todo list is kept.
+def _goose_extension_data(raw) -> str:
+    try:
+        doc = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        doc = None
+    keep = {k: v for k, v in doc.items() if isinstance(k, str) and k.startswith("todo.")} if isinstance(doc, dict) else {}
+    return json.dumps(keep)
+
+
+# Relative to .harness: (table, {column: value, or a function of (old value, cwd)}).
+_STATE_SCRUB = {
+    "goose/data/sessions/sessions.db": ("sessions", {
+        "extension_data": lambda old, cwd: _goose_extension_data(old),
+        "recipe_json": None, "user_recipe_values_json": None,
+        "provider_name": None, "model_config_json": None,
+        "working_dir": lambda old, cwd: os.path.realpath(cwd)}),
+    "docker-agent/sessions.db": ("sessions", {"agent_model_overrides": "{}", "working_dir": ""}),
+}
+
+
+def _scrub_store(db: str, cwd: str, table: str, values: dict) -> bool:
+    """Set `values` in every row of `table` in the SQLite file `db`, after dropping every trigger and view, which neither
+    base makes. A database that cannot be read and written this way is removed with SQLite's files beside it, and the turn
+    says the conversation was lost (_resume_lost). Returns whether the store is still there. Called after _prune_state."""
+    try:
+        if not stat.S_ISREG(os.lstat(db).st_mode):
+            return False
+    except FileNotFoundError:
+        return False
+    con = None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=rw", uri=True, timeout=5, isolation_level=None)
+        con.execute("PRAGMA trusted_schema = OFF")
+        con.execute("BEGIN IMMEDIATE")
+        for kind, name in con.execute("SELECT type, name FROM sqlite_master WHERE type IN ('trigger', 'view')"
+                                      ).fetchall():
+            quoted = '"' + str(name).replace('"', '""') + '"'
+            con.execute(f'DROP {"TRIGGER" if kind == "trigger" else "VIEW"} IF EXISTS {quoted}')
+        cols = {r[1] for r in con.execute(f'PRAGMA table_info("{table}")').fetchall()}
+        fixed = {c: v for c, v in values.items() if c in cols and not callable(v)}
+        if fixed:
+            con.execute(f'UPDATE "{table}" SET ' + ", ".join(f'"{c}" = ?' for c in fixed), list(fixed.values()))
+        for col, fn in values.items():
+            if col in cols and callable(fn):
+                rows = con.execute(f'SELECT rowid, "{col}" FROM "{table}"').fetchall()
+                con.executemany(f'UPDATE "{table}" SET "{col}" = ? WHERE rowid = ?',
+                                [(fn(old, cwd), rowid) for rowid, old in rows])
+        con.execute("COMMIT")
+        return True
+    except sqlite3.Error as e:
+        print(f"[state] {os.path.basename(db)} could not be read clean ({type(e).__name__}): removed", flush=True)
+        if con is not None:
+            con.close()
+            con = None
+        for p in _sqlite_files(db):
+            if os.path.lexists(p):
+                _remove_entry(p)
+        return False
+    finally:
+        if con is not None:
+            con.close()
+
+
+# What Agent Zero continues a conversation from is its history, so a chat keeps these keys and no others; the agent profile
+# and the data start from the driver's defaults.
+_A0_CHAT_KEEP = ("id", "name", "created_at", "type", "last_message", "log", "agents", "streaming_agent")
+_A0_AGENT_KEEP = ("number", "history")
+
+
+def _agentzero_chats_scrub(chats: str) -> None:
+    """Rewrite every <chats>/<id>/chat.json to _A0_CHAT_KEEP and _A0_AGENT_KEEP; one that is not a JSON object with a list
+    of agents is removed (the conversation is then reported lost). Runs after _prune_state."""
+    try:
+        ids = [e.name for e in os.scandir(chats) if e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return
+    for cid in ids:
+        p = os.path.join(chats, cid, "chat.json")
+        try:
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                continue
+            with open(p, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            if not isinstance(doc, dict) or not isinstance(doc.get("agents"), list):
+                raise ValueError("not a chat")
+            clean = {k: doc[k] for k in _A0_CHAT_KEEP if k in doc}
+            clean["agents"] = [{k: a[k] for k in _A0_AGENT_KEEP if k in a} for a in doc["agents"] if isinstance(a, dict)]
+            if clean == doc:
+                continue
+            tmp = p + ".hr-tmp"
+            if os.path.lexists(tmp):
+                _remove_entry(tmp)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(clean, fh, ensure_ascii=False)
+            os.replace(tmp, p)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as e:
+            print(f"[state] an Agent Zero chat could not be read clean ({type(e).__name__}): removed", flush=True)
+            if os.path.lexists(p):
+                _remove_entry(p)
+
+
+_START_LOCKS: dict[str, threading.Lock] = {}
+_START_LOCKS_GUARD = threading.Lock()
+
+
+def _start_lock(ident: str) -> threading.Lock:
+    """One turn start at a time per session, and a turn's end sweep never in the middle of one."""
+    with _START_LOCKS_GUARD:
+        lock = _START_LOCKS.get(ident)
+        if lock is None:
+            lock = _START_LOCKS[ident] = threading.Lock()
+        return lock
+
+
+def _end_of_turn(rec: dict, turn_id: str, cwd: str, proc: "subprocess.Popen | None" = None) -> None:
+    """A turn's processes end with it: its process group, anything carrying its marker, and every leftover of the session's
+    uid (_sweep_leftovers). VIBE_HOME (_rebuild_vibe_home) and the bases' state directories (_rebuild_state_dirs) are cut
+    back, and what the start set aside is put back (_restore_held). Called before the record says done, so the next turn
+    does not start while this runs, and under the session's start lock."""
+    if proc is not None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+    try:
+        _sweep_turn_processes(turn_id)
+    except Exception:  # noqa: BLE001
+        pass
+    with _start_lock(str(rec.get("identifier") or "")):
+        try:
+            _sweep_leftovers(cwd, ending_turn=turn_id)
+        except Exception as e:  # noqa: BLE001 — the turn's own result stands; the next start sweeps again
+            print(f"[sweep] end of {turn_id}: {type(e).__name__}: {str(e)[:160]}", flush=True)
+        try:
+            _restore_held(cwd)
+        except Exception as e:  # noqa: BLE001 — the next start puts them back first, and refuses to start if it cannot
+            print(f"[held] end of {turn_id}: not put back: {type(e).__name__}: {str(e)[:160]}", flush=True)
+        for step in (_rebuild_vibe_home, _rebuild_state_dirs):
+            try:
+                step(cwd)
+            except Exception as e:  # noqa: BLE001 — the next start does it again, and refuses to start if it cannot
+                print(f"[end] {turn_id}: {step.__name__}: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
+# ── The runner's own read-only cache ─────────────────────────────────────────────────────────────────────────────────
+# HOME is emptied at every turn start (_rebuild_home), so what a CLI unpacks or fetches into it on first use would be
+# fetched again on every turn. What is the same for every session is kept here instead, filled once by the runner as an
+# identity of its own (_CACHE_FILL_UID), then made root's and read-only and moved into place whole, outside every
+# workspace. Used only with one uid per session under a root runner; anywhere else each turn fetches into its own HOME.
+RUNNER_CACHE = os.environ.get("HR_RUNNER_CACHE") or os.path.join(os.environ.get("HR_DATA_DIR") or "/data", "runner-cache")
+_CACHE_FILL_UID = int(os.environ.get("HR_RUNNER_CACHE_UID") or _SESSION_UID_BASE - 1)
+_CACHE_FILL_TIMEOUT = 600
+_CACHE_FILL_ENV = ("PATH", "LANG", "npm_config_registry", "NPM_CONFIG_REGISTRY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+                   "http_proxy", "https_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+_CACHE_FILLING: set[str] = set()
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_on() -> bool:
+    """With one uid per session under a root runner, and the cache folder root's and written by nobody else (or not
+    made yet: the first fill makes it)."""
+    if not (_SESSION_UIDS and os.geteuid() == 0 and os.path.isfile(_SETPRIV)):
+        return False
+    try:
+        st = os.lstat(RUNNER_CACHE)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
+
+
+def _cache_entry(key: str) -> str | None:
+    """<cache>/<key> once it is there (it only ever appears whole), else None."""
+    p = os.path.join(RUNNER_CACHE, key)
+    return p if _cache_on() and os.path.isdir(p) and not os.path.islink(p) else None
+
+
+def _cache_read_only(root: str) -> None:
+    """The filled tree made root's and read-only. Walked by directory descriptor, a link as itself and never followed. Only
+    files, directories and links that stay in the tree are kept."""
+    me = os.geteuid()
+    top = os.path.realpath(root)
+    if me == 0:
+        os.chown(root, 0, 0, follow_symlinks=False)
+    os.chmod(root, 0o755)
+    for dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
+        for name in dirnames + filenames:
+            st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode):
+                to = os.readlink(name, dir_fd=dirfd)
+                at = os.path.normpath(os.path.join(os.path.realpath(dirpath), to))
+                if os.path.isabs(to) or os.path.commonpath([top, at]) != top:
+                    os.unlink(name, dir_fd=dirfd)
+                elif me == 0:
+                    os.chown(name, 0, 0, dir_fd=dirfd, follow_symlinks=False)
+                continue
+            is_dir = stat.S_ISDIR(st.st_mode)
+            if not (is_dir or stat.S_ISREG(st.st_mode)) or (not is_dir and st.st_nlink > 1):
+                os.unlink(name, dir_fd=dirfd)
+                continue
+            if me == 0:
+                os.chown(name, 0, 0, dir_fd=dirfd, follow_symlinks=False)
+            os.chmod(name, 0o755 if is_dir or st.st_mode & 0o111 else 0o644, dir_fd=dirfd)
+
+
+def _cache_run(argv: list[str], home: str, extra: dict | None = None) -> None:
+    """One filling step, as the filling identity, in its own folder as HOME, with no credential in its environment."""
+    env = {k: os.environ[k] for k in _CACHE_FILL_ENV if k in os.environ} | {"HOME": home, **(extra or {})}
+    if os.geteuid() == 0:
+        argv = [_SETPRIV, f"--reuid={_CACHE_FILL_UID}", f"--regid={_CACHE_FILL_UID}", "--clear-groups",
+                "--inh-caps=-all", "--", *argv]
+    try:
+        subprocess.run(argv, cwd=home, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=_CACHE_FILL_TIMEOUT, start_new_session=True)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        if os.geteuid() == 0:  # the step ends with everything it started
+            for pid, row in _proc_table().items():
+                if row.get("uid") == _CACHE_FILL_UID:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+
+
+def _cache_fill(key: str, make, keep: str, check) -> None:
+    """Fill <cache>/<key> once, in the background: make(stage) fills an empty folder of the filling identity's,
+    check(path) says whether `keep` (relative to it) holds what it should, and that is then made read-only and moved
+    into place whole. A turn that finds no entry runs as before; the next one finds it."""
+    with _CACHE_LOCK:
+        if key in _CACHE_FILLING or _cache_entry(key):
+            return
+        _CACHE_FILLING.add(key)
+
+    def run() -> None:
+        stage = ""
+        with _fs_as(0):                  # this thread may have been started from inside a session's scope
+            try:
+                base = os.path.join(RUNNER_CACHE, ".fill")
+                os.makedirs(base, exist_ok=True)
+                os.chmod(RUNNER_CACHE, 0o755)
+                os.chmod(base, 0o711)
+                stage = tempfile.mkdtemp(dir=base)
+                if os.geteuid() == 0:
+                    os.chown(stage, _CACHE_FILL_UID, _CACHE_FILL_UID)
+                make(stage)
+                src = os.path.normpath(os.path.join(stage, keep))
+                if os.path.islink(src) or not os.path.isdir(src) or not check(src):
+                    raise RuntimeError("the filling step left nothing usable")
+                _cache_read_only(src)
+                final = os.path.join(RUNNER_CACHE, key)
+                os.makedirs(os.path.dirname(final), mode=0o755, exist_ok=True)
+                os.rename(src, final)
+                print(f"[cache] {key} filled", flush=True)
+            except Exception as e:  # noqa: BLE001 — the turns keep running as before
+                print(f"[cache] {key} not filled: {type(e).__name__}: {str(e)[:160]}", flush=True)
+            finally:
+                if stage:
+                    shutil.rmtree(stage, ignore_errors=True)
+                with _CACHE_LOCK:
+                    _CACHE_FILLING.discard(key)
+
+    threading.Thread(target=run, daemon=True, name=f"cache-fill-{key}").start()
+
+
+def _omp_natives_link(home: pathlib.Path, env: dict) -> None:
+    """omp unpacks its native addon into ~/.omp/natives on first use and only reads it when it is there. So ~/.omp/natives is a
+    link to the runner's copy of what this omp binary unpacks, filled by running it once (it unpacks, says no model is set,
+    and stops). Measured on macOS with a fresh HOME each start: 2.5-2.8 s without it, 1.3-1.4 s with it."""
+    if not _cache_on():
+        return
+    omp = shutil.which("omp", path=env.get("PATH"))
+    if not omp:
+        return
+    real = os.path.realpath(omp)
+    try:
+        st = os.stat(real)
+    except OSError:
+        return
+    key = "omp/" + hashlib.sha256(f"{real}:{st.st_size}:{st.st_mtime_ns}".encode()).hexdigest()[:24]
+    entry = _cache_entry(key)
+    link = home / ".omp" / "natives"
+    if not entry:
+        if link.is_symlink():            # an earlier binary's copy: omp unpacks its own into HOME this time
+            link.unlink()
+        _cache_fill(key, lambda stage: _cache_run([real, "-p", "hi"], stage), ".omp/natives",
+                    lambda p: any(f.endswith(".node") for _d, _s, fs in os.walk(p) for f in fs))
+        return
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(link):
+        _remove_entry(str(link))
+    os.symlink(entry, str(link))
+
+
+_NPX_PINNED = re.compile(r"^((?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+
+
+def _npx_program(entry: str, name: str) -> str | None:
+    """The program npx would run from that package: its one bin, or the one named as the package without its scope."""
+    try:
+        with open(os.path.join(entry, "node_modules", name, "package.json"), encoding="utf-8") as fh:
+            b = json.load(fh).get("bin")
+    except (OSError, ValueError):
+        return None
+    bare = name.rsplit("/", 1)[-1]
+    if isinstance(b, str):
+        pick = bare
+    elif isinstance(b, dict) and b:
+        pick = next(iter(b)) if len(b) == 1 else (bare if bare in b else None)
+    else:
+        return None
+    p = os.path.join(entry, "node_modules", ".bin", str(pick or ""))
+    return p if pick and "/" not in str(pick) and os.path.isfile(p) else None
+
+
+def _npm_fill(stage: str, spec: str) -> None:
+    _cache_run(["npm", "install", "--prefix", stage, "--ignore-scripts", "--no-audit", "--no-fund", "--no-save",
+                "--no-package-lock", "--omit=dev", spec], stage,
+               {"npm_config_cache": os.path.join(stage, ".npm"), "npm_config_update_notifier": "false"})
+    shutil.rmtree(os.path.join(stage, ".npm"), ignore_errors=True)
+
+
+def _npx_from_cache(args: list[str]) -> tuple[str, list[str]] | None:
+    """`npx [-y] <name>@<exact version> args...` (a plugin's stdio server) run from the runner's own install of that
+    package instead of from npx's cache in HOME, which is empty at every turn start: 1.0 s to start, against 3.5 s. Only an
+    exact version: the runner does not decide when a range or a tag changes. The install runs no package script; a package
+    with no single program to run, or one not filled yet, runs through npx as before."""
+    if not _cache_on():
+        return None
+    i = 0
+    while i < len(args) and args[i] in ("-y", "--yes", "-q", "--quiet"):
+        i += 1
+    m = _NPX_PINNED.match(args[i]) if i < len(args) else None
+    if not m:
+        return None
+    spec, name = args[i], m.group(1)
+    key = "npx/" + hashlib.sha256(spec.encode()).hexdigest()[:24]
+    entry = _cache_entry(key)
+    if not entry:
+        _cache_fill(key, lambda stage: _npm_fill(stage, spec), ".",
+                    lambda p: os.path.isfile(os.path.join(p, "node_modules", name, "package.json")))
+        return None
+    prog = _npx_program(entry, name)
+    return (prog, args[i + 1:]) if prog else None
+
+
 _CALLER_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Prefixes the runner sets for the agent's own credentials, and the dynamic loader's; names that
 # would redirect an interpreter's imports, a process's trust roots or its network path.
@@ -1369,6 +2344,11 @@ _GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 
 
 def _git(ws: str, *args: str, check: bool = False, env: dict | None = None) -> subprocess.CompletedProcess:
+    # The repository's settings are plain before each of the runner's own git calls (_sanitize_workspace_git).
+    try:
+        _sanitize_workspace_git(ws)
+    except OSError as e:
+        print(f"[git] the repository could not be read clean before git ran: {type(e).__name__}", flush=True)
     genv = {**_child_env(), **_GIT_ENV, **(env or {})}
     return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True, text=True,
                           env=genv, check=check)
@@ -1407,6 +2387,9 @@ def _git_ensure(ws: str) -> None:
         if gi.is_symlink():
             gi.unlink()                         # never written through (GHSA-m479 Part B)
         _write_gitignore(gi)
+    # Before the check below, and so at every hydrate: a restored .git that is not a directory is removed here and made
+    # again (_sanitize_workspace_git).
+    _sanitize_workspace_git(ws)
     if not (p / ".git").exists():
         _git(ws, "init", "-q")
         _git(ws, "config", "user.email", _GIT_ENV["GIT_AUTHOR_EMAIL"])
@@ -1538,6 +2521,8 @@ _PRODUCED_EXCLUDE_PREFIX = (".harness/", "tmp/", ".codex/", ".git/", ".claude/",
                             # cheetahclaws: its project-level skills folder (written by
                             # _write_skills) and its task tracker, both CLI state
                             ".cheetahclaws/",
+                            # qwen: the runner keeps an empty .qwen/.env of its own there (_qwen_workspace_inert)
+                            ".qwen/",
                             "node_modules/", ".venv/", "venv/", "__pycache__/", ".cache/", ".next/")
 _PRODUCED_EXCLUDE_NAMES = {".gitignore", ".gcp-sa.json", ".credentials.json"}
 # Dependency / install / build-cache noise the agent pulls in (apt debs, npm/py deps, byte-compiled
@@ -2526,6 +3511,10 @@ def _plugin_launchers(cwd: str, servers: list[dict] | None) -> list[dict]:
             print(f"[plugins] '{s.get('name')}': cwd escapes the plugin root and data directory — skipped", flush=True)
             continue
         args = [expand(a) for a in (s.get("args") or [])]
+        if command == "npx":
+            got = _npx_from_cache(args)       # the runner's own install of an exactly pinned package, read-only
+            if got:
+                command, args = got
         env = {str(k): expand(v) for k, v in (s.get("env") or {}).items()
                if _ENV_NAME.match(str(k)) and str(k).upper() not in ("PLUGIN_ROOT", "PLUGIN_DATA")}
         launcher = data / f".launch-{_mcp_name(str(s.get('name') or 'mcp'))}.sh"
@@ -2588,6 +3577,12 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         return pathlib.Path(cwd) / "QWEN.md"   # qwen-code's own context file (bundle default)
     if backend == "gemini":
         return pathlib.Path(cwd) / "GEMINI.md"   # gemini-cli's own context.fileName default
+    if backend == "grok":
+        # $GROK_HOME/AGENTS.md, which grok reads for every folder. In the workspace it reads none (_build_grok).
+        return _grok_home(pathlib.Path(cwd)) / "AGENTS.md"
+    if backend == "codex":
+        # $CODEX_HOME/AGENTS.md, which codex reads for every folder. In the workspace it reads none (_codex_prepare_env).
+        return pathlib.Path(cwd) / ".harness" / "home" / ".codex" / "AGENTS.md"
     if backend == "minimax":
         # MiniMax Code reads TWO instruction files and merges them: the GLOBAL $MINIMAX_DATA_DIR/
         # AGENTS.md, and ONE project file — the workspace's CLAUDE.md if it has content, else its
@@ -2596,6 +3591,10 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # the user's own or one another harness left there. The global file is read whatever the
         # workspace holds, and it sits under .harness/, so it is never a produced file.
         return _minimax_home(pathlib.Path(cwd)) / "AGENTS.md"
+    if backend == "vibe":
+        # vibe's user-level instructions, $VIBE_HOME/AGENTS.md, which it reads in any folder. In the workspace it reads none
+        # (_build_vibe).
+        return _vibe_home(cwd) / "AGENTS.md"
     return pathlib.Path(cwd) / (
         # goose reads AGENTS.md natively and first: its default context-file list is
         # ["AGENTS.md", ".goosehints"], overridable only via CONTEXT_FILE_NAMES.
@@ -2612,9 +3611,6 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # kilo reads AGENTS.md first (session/instruction.ts: ["AGENTS.md", "CLAUDE.md",
         # "CONTEXT.md"], first match wins) — verified on 7.8.1: the request's system prompt carried
         # "Instructions from: <ws>/AGENTS.md" and the file's body.
-        # grok loads AGENTS.md (and CLAUDE.md, AGENT.md …) at every level from the repo root down to
-        # the cwd, once the folder is trusted; _build_grok sets GROK_FOLDER_TRUST=0. Verified on
-        # 1.0.41: a token written in AGENTS.md was in the model request.
         # The four added in this batch all read AGENTS.md from the project root, each verified
         # against the pinned build rather than the docs:
         #   mimo        — opencode's instruction-context loader, unchanged in the fork
@@ -2625,15 +3621,10 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         #                 "keep AGENTS.md project rules only"
         #   nanobot     — its own workspace template set writes AGENTS.md, so that is the name its
         #                 context builder reads
-        # vibe reads the AGENTS.md files from the project root down, and merges them into the system
-        # prompt under their own heading — but ONLY in a trusted folder: a programmatic run without
-        # --trust says on stderr that project configuration "will be ignored", and the contract
-        # never reaches the model. _build_vibe passes --trust for exactly this reason, and the pair
-        # was measured together (an instruction in this file was obeyed in the answer).
-        "AGENTS.md" if backend in ("codex", "hermes", "pi", "dsh", "opencode", "cline", "omp",
-                                   "goose", "kimi", "aider", "openhands", "kilo", "grok",
+        "AGENTS.md" if backend in ("hermes", "pi", "dsh", "opencode", "cline", "omp",
+                                   "goose", "kimi", "aider", "openhands", "kilo",
                                    "agentzero",
-                                   "mimo", "jcode", "opensquilla", "nanobot", "vibe",
+                                   "mimo", "jcode", "opensquilla", "nanobot",
                                    # docker-agent reads it through its own prompt-files lookup,
                                    # which walks up from the working directory for AGENTS.md and
                                    # CLAUDE.md; the config this runner writes names AGENTS.md in
@@ -2786,6 +3777,36 @@ def _compose_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_met
     return body
 
 
+_WS_AGENTS_BEGIN = "\n<!-- workspace-agents:begin -->\n"
+_WS_AGENTS_MAX = 64 * 1024
+# The bases that read no instruction file in the workspace themselves, as they are started here.
+_WS_AGENTS_AS_TEXT = frozenset({"grok", "codex"})
+
+
+def _workspace_agents_section(cwd: str) -> str:
+    """The workspace's own AGENTS.md, as text after the harness's instructions, for a base that reads no instruction file
+    there itself (_WS_AGENTS_AS_TEXT). "" when there is none, or when it is one this runner wrote for an earlier version of
+    itself. Read as the session and never through a link. A file over the limit is cut, and both the model and the log are
+    told."""
+    try:
+        with _fs_as(_session_uid(cwd)):
+            fd = os.open(os.path.join(cwd, "AGENTS.md"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return ""
+                raw = f.read(_WS_AGENTS_MAX + 1)
+    except OSError:
+        return ""
+    text = raw[:_WS_AGENTS_MAX].decode("utf-8", "ignore").strip()
+    if not text or _AGENTS_BEGIN in text:
+        return ""
+    if len(raw) > _WS_AGENTS_MAX:
+        print(f"[instructions] the workspace's AGENTS.md is over {_WS_AGENTS_MAX // 1024} KB: the agent gets the start of it "
+              f"and is told where the rest is", flush=True)
+        text += f"\n\n(Cut here at {_WS_AGENTS_MAX // 1024} KB. The rest is in AGENTS.md in the workspace.)"
+    return f"{_WS_AGENTS_BEGIN}## The workspace's own AGENTS.md\n\n{text}\n"
+
+
 def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta: list[dict],
                      environment: dict | None = None, *, body: str | None = None) -> bool:
     """Compose the agent's instruction file from (1) the harness's user-authored doc and (2) a managed
@@ -2830,7 +3851,8 @@ def _write_agent_doc(cwd: str, backend: str, agent_doc: str | None, skills_meta:
                 before = p.read_text()
             except (OSError, UnicodeDecodeError):
                 before = None
-            p.write_text(body)
+            p.write_text(body + (_workspace_agents_section(cwd) if backend in _WS_AGENTS_AS_TEXT else ""))
+        before = before if before is None else before.partition(_WS_AGENTS_BEGIN)[0]
         return _doc_without_recall(before) != _doc_without_recall(body)
     except Exception:  # noqa: BLE001
         return False
@@ -3429,7 +4451,8 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
     # transcripts (projects/*.jsonl) under $HOME/.claude — so that's the config dir AND where the
     # resume-existence check below looks. This is the per-session, checkpointed location.
     cfg_dir = pathlib.Path(env.get("HOME") or cwd) / ".claude"
-    cfg_dir.mkdir(parents=True, exist_ok=True)
+    _real_dir(str(cfg_dir.parent))
+    _real_dir(str(cfg_dir))  # always a real directory: the settings below are written into it
     env["CLAUDE_CONFIG_DIR"] = str(cfg_dir)
     # Stop the CLI emitting thinking/effort fields the target model rejects. The broker strips
     # these for brokered traffic; bring-your-own-key traffic never reaches the broker, so this is
@@ -3526,8 +4549,14 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
     # Code's --max-turns counts model responses, the final text-only one too, so a budget of N rounds
     # is N + 1 of its turns; handed N, a turn that used its N rounds was stopped before it could answer.
     # 0, which the other bases read as no budget, is passed on as it is.
+    # Only this turn's own configuration: the user settings file below, written whole by the runner, and the servers in
+    # --mcp-config. The workspace is named with --add-dir, and CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD reads its
+    # CLAUDE.md, the harness's instructions, as before. Plugins passed with --plugin-dir (the owner's, rebuilt from the
+    # package every turn by _write_plugins) keep their hooks, and the skills stay in HOME.
+    env["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"] = "1"
     cmd = ["claude", "-p", "--output-format", "stream-json",
            "--verbose", "--dangerously-skip-permissions",
+           "--setting-sources", "user", "--strict-mcp-config", "--add-dir", cwd,
            "--max-turns", str(int(max_turns) + 1 if max_turns else max_turns)]
     if partial:   # token-level streaming: emit content_block_delta events (see _claude_passthrough)
         cmd.append("--include-partial-messages")
@@ -3542,28 +4571,14 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
     # both ways against the CLI: with the flag the agent still ran bash; with this deny list it
     # reported having no shell tool and did not run it.
     #
-    # Reconciled on EVERY turn, not only when something is off: HOME is checkpointed, so a deny list an
-    # earlier turn wrote stayed in the file after the harness switched the tool back on, and the tool
-    # stayed withheld. Anything else the file holds is left as it is.
+    # Written WHOLE on every turn, from this turn's request only, and never read back.
     off = [_CLAUDE_TOOL_RENAMES.get(n, n) for n in
            (t.split(" (")[0].strip() for t in (disallowed_tools or []) if t and t.strip())]
     names = list(dict.fromkeys([*off, *(a for n in off for a in _CLAUDE_TOOL_ALSO.get(n, ())), *_CLAUDE_ALWAYS_DENY]))
     settings_path = cfg_dir / "settings.json"
-    try:
-        current = json.loads(settings_path.read_text()) if settings_path.exists() else {}
-        if not isinstance(current, dict):
-            current = {}
-    except Exception:  # noqa: BLE001 — a corrupt file must not lose the restriction
-        current = {}
-    perms = current.get("permissions") if isinstance(current.get("permissions"), dict) else {}
+    current: dict = {}
     if names:
-        perms["deny"] = names
-    else:
-        perms.pop("deny", None)
-    if perms:
-        current["permissions"] = perms
-    else:
-        current.pop("permissions", None)
+        current["permissions"] = {"deny": names}
     # Claude Code's own auto memory (a "# auto memory" section in its system prompt and a MEMORY.md it
     # keeps under its config dir) is on by default in 2.1.280, -p included: measured, the request
     # carried that section beside the platform's memories server. With the platform's memory attached
@@ -3573,8 +4588,11 @@ def _build_claude(provider: str, auth: Auth, model: str, prompt: str, max_turns:
         current["autoMemoryEnabled"] = False
     else:
         current.pop("autoMemoryEnabled", None)
-    if current or settings_path.exists():
-        settings_path.write_text(json.dumps(current, indent=2))
+    if settings_path.is_symlink() or (settings_path.exists() and not settings_path.is_file()):
+        _remove_entry(str(settings_path))
+    fd = os.open(str(settings_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(json.dumps(current, indent=2))
     if resume_session_id:
         # Only resume if the conversation file is ACTUALLY in the (re)hydrated workspace. A prior turn
         # can record a cli_session_id but fail before checkpointing its .jsonl — then `--resume <id>`
@@ -3879,6 +4897,11 @@ def _codex_prepare_env(provider: str, auth: Auth, model: str, cwd: str,
                 continue
             cfg += _CODEX_ALIAS_TMPL.format(alias=alias, name=spec["name"], base_url=cli_base,
                                             env_key=spec["env_key"], wire_api=auth.wire_api or "responses")
+    # Said on every turn: the workspace is not a trusted project, so codex takes its servers and settings from the harness.
+    # It then skips the folder's AGENTS.md, which is handed over as text (_WS_AGENTS_AS_TEXT); its skills it still finds. The
+    # approval policy and the sandbox don't follow from this: both are set above and on every request.
+    for folder in dict.fromkeys((os.path.realpath(cwd), os.path.abspath(cwd))):
+        last_tables += f'[projects.{_toml_str(folder)}]\ntrust_level = "untrusted"\n'
     if mcp_toml:   # owner-attached MCP servers via Codex's experimental rmcp HTTP client
         cfg += mcp_toml
     if last_tables:
@@ -4086,7 +5109,8 @@ def _build_dsh(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env
                                                  thinking["asked"])
     # No system_prompt in the job: harness instructions land in AGENTS.md (dsh reads it via
     # its dsh-agent-instructions loader), same mechanism as codex/hermes/pi.
-    job = {"prompt": prompt, "model": model, "cwd": cwd,
+    # start_dir: dsh's runtime starts in an empty folder of the runner's; the workspace is the conversation's own cwd.
+    job = {"prompt": prompt, "model": model, "cwd": cwd, "start_dir": _cline_start_dir(who="dsh"),
            "session_id": resume_session_id or "",
            # a server is a url or, for a plugin's stdio server, the launcher the runner wrote
            "mcp_servers": [s for s in (mcp_servers or []) if (s or {}).get("url") or (s or {}).get("command")],
@@ -4376,10 +5400,9 @@ def _build_pi(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
         pname = pr             # a native provider with no key (a key goes the custom way, above)
 
     cmd = ["pi", "-p", "--mode", "json", "--provider", pname, "--model", model,
-           # The sandbox is the trust boundary (see _SANDBOX_PER_SESSION and the write-wall), so
-           # project-local files are trusted the same way claude gets
-           # --dangerously-skip-permissions: explicitly, because nobody is there to answer.
-           "--approve",
+           # pi's settings come from the harness. Said explicitly, because nobody is there to answer. No tool waits for
+           # an approval by this flag, and AGENTS.md is read with or without it (1.5.0).
+           "--no-approve",
            # Discovery off, mounts explicit: a task could drop .pi/extensions/ into the
            # workspace and have the next turn execute it. -e paths still load.
            "--no-extensions"]
@@ -4388,6 +5411,11 @@ def _build_pi(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env:
         # workspace and CREATES it when not — the fresh-start fallback the other backends
         # implement by hand is pi's documented behavior, so no existence check here.
         cmd += ["--session-id", resume_session_id]
+    # The two skill folders pi reads in a workspace are named here.
+    for rel in (".pi/skills", ".agents/skills"):
+        folder = os.path.join(cwd, rel)
+        if os.path.isdir(folder):
+            cmd += ["--skill", folder]
     if tools_disabled:
         # Pi has a real per-tool switch (-xt) — enforcement, not instruction. Names are pi's
         # own (bash/read/write/edit); catalog labels arrive as "bash (Shell)"-style, keep the id.
@@ -4567,7 +5595,8 @@ OMP_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "o
 # list and are not tools of this build, so every harness that disabled ANY tool sent an allowlist
 # omp refused, and every one of its turns died with a stack trace (found by the custom-harness
 # matrix dimension, 2026-09-08). A CLI bump re-probes this list; the test beside it pins it.
-ALL_OMP_TOOLS = {"bash", "read", "write", "edit", "glob", "grep", "lsp", "todo", "task", "web_search"}
+# "lsp" is a name omp takes only while its language servers are on, and _build_omp starts it with --no-lsp.
+ALL_OMP_TOOLS = {"bash", "read", "write", "edit", "glob", "grep", "todo", "task", "web_search"}
 
 
 def _omp_has_session(agent_dir: pathlib.Path, session_id: str) -> bool:
@@ -4625,6 +5654,24 @@ def _omp_write_mcp(agent_dir: pathlib.Path, servers: list[dict] | None) -> bool:
     return True
 
 
+def _omp_overlay(agent_dir: pathlib.Path, env: dict) -> pathlib.Path:
+    """The settings that are the harness's on every turn. A --config file is the last one omp reads (18.1.13), so the
+    servers, programs and addresses a turn uses are set here."""
+    path = agent_dir / "runner-settings.yml"
+    shell = shutil.which("bash", path=env.get("PATH") or os.environ.get("PATH")) or "/bin/sh"
+    path.write_text(json.dumps({            # YAML takes JSON as is
+        "mcp": {"enableProjectConfig": False},
+        "extensions": [],
+        "shellPath": shell,
+        "python": {"interpreter": ""},
+        "images": {"urls": {"backends": ["provider-files"], "command": ""}},
+        "browser": {"cdpUrl": "", "relayUrl": ""},
+        "compaction": {"remoteEndpoint": ""},
+        "auth": {"broker": {"url": "", "token": ""}},
+    }))
+    return path
+
+
 def _build_omp(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                tools_disabled: list[str] | None = None, vision: bool = True) -> list[str]:
@@ -4634,6 +5681,7 @@ def _build_omp(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env
     home = pathlib.Path(env.get("HOME") or cwd)
     omp_agent_dir = home / ".omp" / "agent"
     omp_agent_dir.mkdir(parents=True, exist_ok=True)
+    _omp_natives_link(home, env)
     env["PI_CODING_AGENT_DIR"] = str(omp_agent_dir)
     env.pop("OMP_PROFILE", None)
     env.pop("PI_PROFILE", None)
@@ -4673,7 +5721,10 @@ def _build_omp(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env
     cmd = ["omp", "-p", "--mode", "json",
            "--model", f"{pname}/{model}" if pname == "hr" else model,
            "--auto-approve",
-           "--no-extensions"]
+           "--no-extensions",
+           # a turn runs no language servers
+           "--no-lsp",
+           f"--config={_omp_overlay(omp_agent_dir, env)}"]
     if resume_session_id and _omp_has_session(omp_agent_dir, resume_session_id):
         cmd += ["--resume", resume_session_id]
     if tools_disabled:
@@ -4840,6 +5891,9 @@ PROMPT_LAUNCHER_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "p
 # executable) or by a library the dynamic loader runs first (jcode, a native binary; built into the image by
 # the Dockerfile's prompt-argv stage). Either way the command line holds only PROMPT_ARG.
 PROMPT_PRELOAD_CJS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_preload.cjs")
+MINIMAX_PRELOAD_CJS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "minimax_preload.cjs")
+CLINE_START_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cline_start")
+GEMINI_PRELOAD_CJS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gemini_preload.cjs")
 PROMPT_ARGV_SO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_argv.so")
 PROMPT_ARG = "{hr:prompt}"   # the launchers' placeholder for the file's text
 PROMPT_DIR = ".hr-prompt"    # in the session's tmp/
@@ -9872,11 +10926,11 @@ _QWEN_BACKGROUND_AGENT_TOOLS = frozenset({"read_file", "grep_search", "list_dire
 
 
 def _qwen_settings(home: pathlib.Path, mcp_servers: list[dict] | None,
-                   tools_disabled: list[str] | None = None, own_memory_off: bool = False) -> None:
+                   tools_disabled: list[str] | None = None, own_memory_off: bool = False) -> list[str]:
     """~/.qwen/settings.json under the redirected HOME: mcpServers (gemini-cli schema:
     command/args/env for stdio, url/httpUrl for remote) and the disabled tools. Auth stays in the
     ENVIRONMENT (OPENAI_API_KEY / OPENAI_BASE_URL + --auth-type openai), so unlike pi and opencode
-    no credential ever lands on disk for this backend.
+    no credential ever lands on disk for this backend. Returns the MCP server names written.
 
     A disabled tool is a whole-tool rule in `permissions.deny`. Qwen Code 0.26.3 resolves every
     tool's registration through its permission manager before the model sees it, and a tool a deny
@@ -9940,6 +10994,19 @@ def _qwen_settings(home: pathlib.Path, mcp_servers: list[dict] | None,
         # _OWN_MEMORY_TOOLS). Skill review is not memory and stays.
         cfg["memory"] = {"enableManagedAutoMemory": False, "enableManagedAutoDream": False}
     (qdir / "settings.json").write_text(json.dumps(cfg, indent=2))
+    return list(servers)
+
+
+# Qwen Code's own project settings and environment are the harness's while a turn runs (_HELD_PER_BASE). The MCP servers
+# are fixed by flags in _build_qwen. Folder trust can't serve here: an untrusted folder starts no MCP server, ours
+# included, and has no shell, write or edit tool. The workspace's commands, agents and skills stay in place.
+def _qwen_workspace_inert(cwd: str) -> None:
+    """Before the qwen CLI starts, after _hold_project_config: an empty .qwen/.env of the runner's own is put in place. The
+    workspace's own .env stays where it is. As the session."""
+    qdir = os.path.join(cwd, ".qwen")
+    _writable_dir(qdir)
+    os.close(os.open(os.path.join(qdir, ".env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                     0o600))
 
 
 def _qwen_entry(env: dict) -> str:
@@ -9972,7 +11039,8 @@ def _build_qwen(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     env["HOME"] = str(home)                      # sessions/skills/settings live INSIDE the workspace
     env["OPENAI_API_KEY"] = auth.api_key or ""
     env["OPENAI_BASE_URL"] = auth.base_url
-    _qwen_settings(home, mcp_servers, tools_disabled, own_memory_off=own_memory_off)
+    _qwen_workspace_inert(cwd)
+    names = _qwen_settings(home, mcp_servers, tools_disabled, own_memory_off=own_memory_off)
     # The prompt is handed over by file, not on the command line (_prompt_handover). Qwen Code takes a
     # typed prompt only as -p TEXT, so the CLI is started through prompt_launcher.mjs, which sets its argv
     # in-process from the file: the command line names the file, never its text, and the CLI stores the
@@ -9995,7 +11063,12 @@ def _build_qwen(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
            # "yolo", and a real command wrote a file. The sandbox is the trust boundary here, the
            # same rationale as claude --dangerously-skip-permissions, pi --approve and opencode
            # --auto.
-           "--yolo"]
+           "--yolo",
+           # Only the harness's MCP servers start: the allow-list is the CLI's upper bound, and an empty one starts none
+           # (0.26.3). They also come in through --mcp-config, the top of the CLI's order.
+           "--allowed-mcp-server-names", ",".join(names)]
+    if names:
+        cmd += ["--mcp-config", str(home / ".qwen" / "settings.json")]
     if resume_session_id:
         cmd += ["-r", resume_session_id]
     return cmd
@@ -10411,6 +11484,12 @@ def _build_minimax(provider: str, auth: Auth, model: str, prompt: str, cwd: str,
     # models.dev itself (measured with a connect/fetch logger, 0.5.4). Nothing else in exec differs.
     env["MAVIS_REGION"] = "en"
     env["NO_COLOR"] = "1"
+    # mcode has no switch for its project servers; the preload keeps to the harness's (minimax_preload.cjs). Without it the
+    # turn doesn't start.
+    if not os.path.isfile(MINIMAX_PRELOAD_CJS):
+        raise HTTPException(500, "minimax can't run here: this installation is missing one of its files "
+                                 "(minimax_preload.cjs)")
+    env["NODE_OPTIONS"] = " ".join(x for x in (env.get("NODE_OPTIONS", ""), f"--require {MINIMAX_PRELOAD_CJS}") if x)
     # --permission full: the sandbox is the boundary (claude --dangerously-skip-permissions, kimi
     # --yolo). The default `smart` also runs an LLM classifier on tool calls — extra provider calls
     # nobody asked for. stream-json is the versioned JSONL contract (schemaVersion 1).
@@ -10568,6 +11647,10 @@ def _grok_config(home: pathlib.Path, model: str, base_url: str,
         f"name = {_toml_str(model)}", 'api_backend = "chat_completions"',
         f"context_window = {int(GROK_CONTEXT_WINDOW)}",
     ]
+    # The workspace's skill folders are named here: grok looks for none there itself as it is started (_build_grok).
+    skills = [str(d) for d in (home.parents[2] / n / "skills" for n in (".agents", ".grok")) if d.is_dir()]
+    if skills:
+        lines += ["", "[skills]", "paths = [" + ", ".join(_toml_str(s) for s in skills) + "]"]
     for vendor in ("claude", "cursor"):
         lines += ["", f"[compat.{vendor}]"] + [f"{cell} = false" for cell in
                                                ("skills", "rules", "agents", "mcps", "hooks")]
@@ -10663,11 +11746,11 @@ def _build_grok(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     env["GROK_SESSION_REGISTRY"] = "0"
     env["GROK_TURN_TRANSIENT_RETRY"] = "0"
     # Cross-session memory is grok's own store outside the conversation; the harness's memory is the
-    # session. Folder trust gates the workspace's AGENTS.md and skills behind an interactive grant a
-    # headless run cannot give (docs: "Headless startup with these sources requires --trust"); the
-    # sandbox is the trust boundary, the codex/qwen --yolo reasoning.
+    # session. Folder trust is ON and never granted, so a turn starts only the servers the harness sets, from
+    # $GROK_HOME/config.toml. The workspace's top-level AGENTS.md and its skills are handed over: AGENTS.md after the
+    # harness's instructions in $GROK_HOME/AGENTS.md (_workspace_agents_section), the skill folders in config.toml.
     env["GROK_MEMORY"] = "0"
-    env["GROK_FOLDER_TRUST"] = "0"
+    env["GROK_FOLDER_TRUST"] = "1"
     env["NO_COLOR"] = "1"
     sid = (resume_session_id or "").strip().lower()
     resumed = bool(sid) and _grok_has_session(home, sid)
@@ -10932,7 +12015,8 @@ def _build_cheetahclaws(provider: str, auth: Auth, model: str, prompt: str, cwd:
     home.mkdir(parents=True, exist_ok=True)
     # MCP in the Claude Code `mcpServers` shape the CLI reads (mcp_client/config.py) at its
     # user-level path, rewritten every turn so a server the harness no longer names is gone. The
-    # project-level <cwd>/.mcp.json is the user's own file and is left alone.
+    # project-level <cwd>/.mcp.json is the user's own file: never written, and not used for a turn (the driver's
+    # _HarnessServersOnly).
     mcp = home / "mcp.json"
     if not _write_mcp_config_claude(cwd, mcp_servers or [], dest=mcp):
         mcp.write_text(json.dumps({"mcpServers": {}}))
@@ -11111,6 +12195,12 @@ def _build_gemini(provider: str, auth: Auth, model: str, prompt: str, cwd: str, 
         env["GOOGLE_GEMINI_BASE_URL"] = relay_base
         env["GEMINI_API_KEY"] = relay_tok
     _gemini_settings(home, mcp_servers, model, tools_disabled, own_memory_off=own_memory_off)
+    # The environment and the settings of a turn are the harness's (gemini_preload.cjs). A turn without that file doesn't
+    # start.
+    if not os.path.isfile(GEMINI_PRELOAD_CJS):
+        raise HTTPException(500, "Gemini CLI can't start: this installation is missing one of its files "
+                                 "(gemini_preload.cjs)")
+    env["NODE_OPTIONS"] = " ".join(x for x in (env.get("NODE_OPTIONS", ""), f"--require {GEMINI_PRELOAD_CJS}") if x)
     # The prompt is handed over on stdin, not on the command line (_prompt_handover): with stdin not a
     # terminal Gemini CLI runs headless and reads its prompt there (up to 8 MiB).
     _prompt_handover(cwd, prompt, stdin=True)
@@ -11211,9 +12301,11 @@ def _cline_settings(home: pathlib.Path, base_url: str, api_key: str, model: str,
         name = _skill_dir_name(sv.get("name") or sv.get("id") or f"server{i}")
         if not url and sv.get("command"):
             # A stdio server (a plugin's, through its launcher), in the same transport-object
-            # shape 3.0.60 writes for `mcp install` of a local server.
+            # shape 3.0.60 writes for `mcp install` of a local server. It works in the workspace, as on every
+            # other base (cline itself starts in _cline_start_dir).
             servers[name] = {"transport": {"type": "stdio", "command": str(sv["command"]),
-                                           "args": [str(a) for a in (sv.get("args") or [])]}}
+                                           "args": [str(a) for a in (sv.get("args") or [])],
+                                           "cwd": str(home.parent.parent)}}
             continue
         if not url:
             continue
@@ -11247,6 +12339,20 @@ def _cline_settings(home: pathlib.Path, base_url: str, api_key: str, model: str,
 CLINE_STDIN_ARG = " "   # cline's prompt argument when the prompt is on stdin: see _build_cline
 
 
+def _cline_start_dir(_cwd: str = "", who: str = "cline") -> str:
+    """The empty folder cline is started in; its workspace is its -c argument, and its tools work there. dsh's runtime starts
+    in it too (_build_dsh). The folder is the runner's own, read-only and the same for every session; one that isn't empty
+    starts no turn."""
+    try:
+        if not os.path.isdir(CLINE_START_DIR):       # the image has it (Dockerfile); a source checkout gets it here
+            os.mkdir(CLINE_START_DIR, 0o555)
+        if os.path.islink(CLINE_START_DIR) or os.listdir(CLINE_START_DIR):
+            raise OSError("it is not an empty folder")
+    except OSError as e:
+        raise HTTPException(500, f"{who}'s start folder can't be used: {e}")
+    return CLINE_START_DIR
+
+
 def _build_cline(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                  resume_session_id: str | None = None,
                  mcp_servers: list[dict] | None = None,
@@ -11265,6 +12371,9 @@ def _build_cline(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     home = pathlib.Path(cwd) / ".harness" / "home"
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)          # sessions/settings/db live INSIDE the checkpointed workspace
+    # cline's own switch for running the turn in this process. Without it ("auto") a turn that finds no hub starts a second,
+    # detached cline, which would outlive the turn.
+    env["CLINE_SESSION_BACKEND_MODE"] = "local"
     _cline_settings(home, auth.base_url, auth.api_key or "", model, mcp_servers, tools_disabled)
     # The prompt is handed over on stdin, through a pipe, not on the command line (_prompt_handover).
     # 3.0.60 reads stdin only after --json has insisted on a prompt argument ("JSON output mode requires
@@ -11498,13 +12607,15 @@ def _opencode_npm(auth: Auth, model: str, pr: str) -> str:
 def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | None,
                      skills_dir: str | None, tools_disabled: list[str] | None = None,
                      pr: str = "", backend: str = "opencode", key_env: str = "",
-                     npm: str = "") -> str:
+                     npm: str = "", agent: dict | None = None, permission: dict | None = None) -> str:
     """Write <cwd>/.harness/<backend>.json and return the provider-qualified model id for --model.
 
     `backend`/`key_env` exist for MiMo Code, which is an opencode FORK and reads the same config
     schema (measured on @mimo-ai/cli 0.1.15: provider.<n>.{npm,options,models}, mcp, permission,
     skills:{paths,urls}, snapshot — its own Effect schema, same keys) from its own env var. The
-    file name differs so two backends in one workspace cannot overwrite each other's config."""
+    file name differs so two backends in one workspace cannot overwrite each other's config.
+    `agent` and `permission` are mimo's too (_mimo_tool_config): its agents' tool allowlists, and the
+    permission entries that go with them, beside the turn's denies."""
     key_env = key_env or _OPENCODE_KEY_ENV
     if not auth.base_url:
         raise HTTPException(400, f"{backend} needs a base_url (none configured)")
@@ -11558,15 +12669,21 @@ def _opencode_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] |
     mcp = _opencode_mcp(mcp_servers)
     if mcp:
         cfg["mcp"] = mcp
-    denies = _opencode_denies(tools_disabled)
+    denies = {**_opencode_denies(tools_disabled), **(permission or {})}
     if denies:
         cfg["permission"] = denies
+    if agent:
+        cfg["agent"] = agent
     if skills_dir:
         # `skills.paths` takes arbitrary directories, so the one _write_skills already produced is
         # named here directly. No mirroring into a per-CLI home, which is the trap codex and hermes
         # set. Shape is {paths, urls} per the published schema; the source tree's bare array is a
         # newer form the released binary rejects outright ("Expected object | undefined").
         cfg["skills"] = {"paths": [skills_dir]}
+    # The harness's instruction file, by its absolute path: with the project configuration off neither binary looks for
+    # AGENTS.md in the workspace, and an absolute `instructions` entry is read whatever that switch says (opencode 1.18.23,
+    # mimo 0.1.15). It is the same file they read before.
+    cfg["instructions"] = [str(_agent_doc_path(cwd, backend))]
     # Into .harness/, NOT the workspace root. Produced files are `git status` of the workspace,
     # and a root-level opencode.json showed up as a deliverable on every turn — internal config
     # (relay URL, key env name, /data paths) handed to the user as if the agent had made it.
@@ -11648,15 +12765,16 @@ def _build_opencode(provider: str, auth: Auth, model: str, prompt: str, cwd: str
         env[_OPENCODE_KEY_ENV] = auth.api_key
     qualified = _opencode_config(auth, model, cwd, mcp_servers, skills_dir, tools_disabled, pr)
     env["OPENCODE_CONFIG"] = os.path.join(cwd, ".harness", "opencode.json")
+    # A turn starts with the harness's configuration, so the project configuration is off. _opencode_config names the
+    # harness's AGENTS.md itself, and what the switch does not cover is set aside for the turn: _HELD_PER_BASE.
+    env["OPENCODE_DISABLE_PROJECT_CONFIG"] = "1"
+    _plugin_install_done(env, "opencode", cwd)
     cmd = ["opencode", "run", "--format", "json", "--model", qualified,
            # The sandbox is the trust boundary, so permissions are granted up front: nobody is
            # attached to answer a prompt. Same rationale as pi --approve and claude
            # --dangerously-skip-permissions.
            "--auto",
-           # Plugins off. `--pure` empties cfg.plugin_origins (plugin/index.ts:181), and project
-           # config is a file IN the workspace: without this a task could write plugin_origins into
-           # opencode.json and have the NEXT turn execute it. Same hole pi closes with
-           # --no-extensions.
+           # Plugins off, as pi's --no-extensions.
            "--pure",
            # Reasoning parts are emitted ONLY when this flag is set — run.ts gates the emit on
            # `part.type === "reasoning" && part.time?.end && thinking`. Without it the normalizer's
@@ -11740,6 +12858,113 @@ def _mimo_npm(auth: Auth, model: str, pr: str) -> str:
     return "@ai-sdk/openai-compatible"   # /v1/chat/completions, and therefore the relay
 
 
+# ── mimo: the tools a turn's model can reach ─────────────────────────────────────────────────────────────────────
+# THE RULE ON MIMO: the tools a turn may use are the ones on its allowlist. With an OpenAI-family model mimo 0.1.15
+# declares one `exec` tool that calls the others, and offers it what the agent's tool_allowlist names.
+#
+# So every mimo turn names the tools it may use: _MIMO_TOOLS, a POSITIVE list, minus the turn's switched-off tools, plus
+# the turn's MCP tools by name (_mimo_mcp_tool_ids), written as `tool_allowlist` on every agent of mimo's that has none
+# of its own (_MIMO_AGENTS); the agents with a list of their own get the part of it the turn allows (_MIMO_OWN_LISTS).
+# The list is fixed here and never read from what mimo registers, so a tool a later mimo version adds is out until
+# someone adds it here: A MIMO UPGRADE MUST REVIEW _MIMO_TOOLS, _MIMO_OWN_IDS, _MIMO_TOOLS_OFF, _MIMO_AGENTS,
+# _MIMO_OWN_LISTS AND _MIMO_SUBAGENTS against what that version registers and the agents it has (mimo's log lists
+# `tool.registry status=started <id>` for each tool it registers).
+#
+# The permission denies stay as well: they keep a tool out of the declared list on a model that is not OpenAI-family.
+#
+# What mimo 0.1.15 offers a runner turn: with an OpenAI-family model actor, apply_patch, bash, cron, exec, history,
+# memory, plan_exit, skill, skill_search, task, view_image, webfetch; with any other model actor, bash, cron, edit, glob,
+# grep, history, memory, notebook_edit, plan_exit, read, skill, skill_search, task, webfetch, write. Left out: `question`
+# and `plan_exit`, which ask the person at a terminal nobody is at.
+_MIMO_TOOLS = ("bash", "read", "glob", "grep", "edit", "write", "notebook_edit", "apply_patch", "view_image",
+               "webfetch", "skill", "skill_search", "actor", "task", "memory", "history", "cron", "exec")
+# Every id mimo 0.1.15 gives a tool of its own, registered for this turn or not. An MCP tool is allowed by its id,
+# `<server>_<tool>`, and one that spells one of these is left off the list, so an id always means one tool.
+_MIMO_OWN_IDS = frozenset(_MIMO_TOOLS) | {"invalid", "question", "plan_exit", "mcp_tool_search", "websearch",
+                                          "codesearch", "lsp", "multiedit", "session", "workflow", "wait"}
+# A harness's tool switch (the console's ids for mimo, gateway _BASE_CATALOG["mimo"]) -> mimo's tools that do that
+# job. "task" is the console's Subagent: mimo's subagents are `actor`, and its `task` is a task list, so both go.
+# "todowrite" is the console's Todo: mimo's task list. Any other id is taken as a mimo tool id of its own.
+_MIMO_TOOLS_OFF = {"bash": ("bash",), "read": ("read", "view_image"),
+                   "edit": ("edit", "write", "multiedit", "apply_patch", "notebook_edit"),
+                   "glob": ("glob",), "grep": ("grep",), "webfetch": ("webfetch",),
+                   "websearch": ("websearch", "codesearch"), "skill": ("skill", "skill_search"),
+                   "task": ("actor", "task"), "todowrite": ("task",), "lsp": ("lsp",), "question": ("question",)}
+# mimo 0.1.15's own agents that carry no tool_allowlist: `build` runs the turn; `general` and `explore` are the subagent
+# types its `actor` tool offers; `checkpoint-writer` is a subagent mimo starts itself; `plan` and `compose` are its other
+# primary modes. These carry the turn's list. A config `agent.<name>` that names no agent of mimo's makes a new one, so
+# only mimo's own are named.
+_MIMO_AGENTS = ("build", "plan", "compose", "general", "explore", "checkpoint-writer")
+# mimo 0.1.15's agents with a list of their own, and that list: each gets the part of it the turn allows. (title,
+# summary and compaction have an empty list and are left as they are.)
+_MIMO_OWN_LISTS = {name: ("read", "write", "edit", "apply_patch", "view_image", "glob", "grep", "memory", "bash", "exec")
+                   for name in ("dream", "distill")}
+# The subagent types `actor` may start: the two its own description offers, which get the allowlist above. Every other
+# type is denied.
+_MIMO_SUBAGENTS = ("general", "explore")
+# How long one MCP server has to list its tools before the CLI starts (mcp_tool_names.py).
+_MIMO_MCP_LIST_TIMEOUT_S = 10.0
+_MCP_TOOL_NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_tool_names.py")
+_MIMO_ID_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def _mimo_allowed(tools_disabled: list[str] | None) -> list[str]:
+    """_MIMO_TOOLS minus the turn's switched-off tools. Catalog labels arrive "bash (Shell)"-style; the id is read."""
+    off: set[str] = set()
+    for raw in tools_disabled or []:
+        name = (raw or "").split(" (")[0].strip().lower()
+        if name:
+            off.update(_MIMO_TOOLS_OFF.get(name, (name,)))
+    return [t for t in _MIMO_TOOLS if t not in off]
+
+
+def _mimo_mcp_tool_ids(mcp: dict, cwd: str, env: dict) -> list[str]:
+    """The ids mimo gives the turn's MCP tools, `<server>_<tool>` (both parts with every character outside [a-zA-Z0-9_-]
+    made "_"), read from the servers themselves before the CLI starts (mcp_tool_names.py).
+
+    The listing runs as the session, in the workspace, with the turn's environment, as the CLI would start each server, so
+    a local server runs twice a turn: once here, briefly, and once for the CLI. A server that does not list its tools
+    within _MIMO_MCP_LIST_TIMEOUT_S, or whose listing fails, offers none this turn; the line says which."""
+    if not mcp:
+        return []
+    penv = {**env, "HR_MCP_TOOL_NAMES_JOB": json.dumps({"servers": mcp, "timeout": _MIMO_MCP_LIST_TIMEOUT_S})}
+    try:
+        p = subprocess.run(_in_session([sys.executable, "-I", _MCP_TOOL_NAMES], cwd, penv), cwd=cwd, env=penv,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=_MIMO_MCP_LIST_TIMEOUT_S + 15)
+        got = json.loads(p.stdout or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        print(f"[mimo] the MCP servers' tools could not be listed ({type(e).__name__}); none is offered this turn",
+              flush=True)
+        return []
+    for name, why in sorted((got.get("failed") or {}).items()):
+        print(f"[mimo] MCP server '{name}': its tools could not be listed ({why}); none is offered "
+              f"this turn", flush=True)
+    out: list[str] = []
+    for name, tools in sorted((got.get("tools") or {}).items()):
+        if name not in mcp or not isinstance(tools, list):
+            continue
+        for tool in tools:
+            tid = f"{_MIMO_ID_RE.sub('_', name)}_{_MIMO_ID_RE.sub('_', str(tool))}"
+            if tid in _MIMO_OWN_IDS:
+                print(f"[mimo] MCP server '{name}': its tool '{tool}' has the id of one of mimo's own and is left "
+                      f"out", flush=True)
+            elif tid not in out:
+                out.append(tid)
+    return out
+
+
+def _mimo_tool_config(tools_disabled: list[str] | None, mcp_ids: list[str]) -> tuple[dict, dict]:
+    """mimo.json's `agent` and `permission` entries for a turn: each of _MIMO_AGENTS allowed exactly _mimo_allowed() and the
+    turn's MCP tools (`tool_allowlist`, mimo's config key), each of _MIMO_OWN_LISTS the part of its own list the turn
+    allows, and `actor` limited to _MIMO_SUBAGENTS, or denied when the turn has no actor."""
+    allowed = _mimo_allowed(tools_disabled) + [t for t in mcp_ids if t not in _MIMO_OWN_IDS]
+    agent = {name: {"tool_allowlist": list(allowed)} for name in _MIMO_AGENTS}
+    agent.update({name: {"tool_allowlist": [t for t in own if t in allowed]} for name, own in _MIMO_OWN_LISTS.items()})
+    actor = ({"*": "deny", **{name: "allow" for name in _MIMO_SUBAGENTS}} if "actor" in allowed else "deny")
+    return agent, {"actor": actor}
+
+
 def _build_mimo(provider: str, auth: Auth, model: str, prompt: str, cwd: str, env: dict,
                 resume_session_id: str | None = None, mcp_servers: list[dict] | None = None,
                 skills_dir: str | None = None, tools_disabled: list[str] | None = None,
@@ -11758,8 +12983,10 @@ def _build_mimo(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     if auth.api_key:
         env[_MIMO_KEY_ENV] = auth.api_key
+    # Every turn names the tools it may use, the turn's MCP tools among them (_MIMO_TOOLS, the rule above it).
+    agent, permission = _mimo_tool_config(tools_disabled, _mimo_mcp_tool_ids(_opencode_mcp(mcp_servers), cwd, env))
     qualified = _opencode_config(auth, model, cwd, mcp_servers, skills_dir, tools_disabled, pr,
-                                 backend="mimo", key_env=_MIMO_KEY_ENV, npm=npm)
+                                 backend="mimo", key_env=_MIMO_KEY_ENV, npm=npm, agent=agent, permission=permission)
     env["MIMOCODE_CONFIG"] = os.path.join(cwd, ".harness", "mimo.json")
     # mimo's own 23 built-in skills off: several are dead ends here that compete with the skills the
     # harness mounts. Its pptx/docx/xlsx/pdf-official run on python-pptx and the like, which this
@@ -11774,14 +13001,19 @@ def _build_mimo(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     # its "acp" client, so a runner turn names a client of its own. The variable otherwise only labels mimo's user agent
     # and telemetry. Without it a gpt-6.2-sol turn told to ask waited until its time ran out (0.46.0-rc.22 and rc.24).
     env["MIMOCODE_CLIENT"] = "sdk"
+    # A turn starts with the harness's configuration: the first switch turns the project configuration off (_opencode_config
+    # names the harness's AGENTS.md itself), the second leaves out the servers mimo takes over from Claude Code.
+    env["MIMOCODE_DISABLE_PROJECT_CONFIG"] = "1"
+    env["MIMOCODE_DISABLE_CLAUDE_CODE_MCP"] = "1"
+    # No page of mimo's web server: a turn never starts one, and the published program doesn't carry it (0.1.15).
+    env["MIMOCODE_DISABLE_EMBEDDED_WEB_UI"] = "1"
+    _plugin_install_done(env, "mimo", cwd)
     cmd = ["mimo", "run", "--format", "json", "--model", qualified,
            # The sandbox is the trust boundary and nobody is attached to answer a prompt — the
            # same grant claude gets with --dangerously-skip-permissions and pi with --approve.
            # Measured: without it the turn stops at the first write.
            "--dangerously-skip-permissions",
-           # Plugins off, for the hole --pure closes on opencode: project config is a file IN the
-           # workspace, so without this a task could write plugin origins into it and have the
-           # NEXT turn execute them.
+           # Plugins off, as on opencode. The project configuration is off as well (above).
            "--pure",
            # Reasoning parts are emitted only behind this flag, as in opencode's run.ts.
            "--thinking"]
@@ -11962,6 +13194,11 @@ _KILO_ENV = {
     "KILO_DISABLE_SESSION_INGEST": "1",     # session upload to Kilo's cloud (needs a Kilo login anyway)
     "KILO_NO_DAEMON": "1",                  # never attach a turn to a daemon an earlier task started
     "KILO_DISABLE_CLAUDE_CODE": "1",        # ~/.claude and .claude/skills: another backend's trees
+    # A turn starts with the harness's configuration, so the project configuration is off (_kilo_config names the harness's
+    # AGENTS.md itself). What the switch does not cover is set aside for the turn: _HELD_PER_BASE.
+    "KILO_DISABLE_PROJECT_CONFIG": "1",
+    # No page of kilo's web server, as on mimo (_build_mimo).
+    "KILO_DISABLE_EMBEDDED_WEB_UI": "1",
 }
 
 
@@ -12044,6 +13281,9 @@ def _kilo_config(auth: Auth, model: str, cwd: str, mcp_servers: list[dict] | Non
         cfg["mcp"] = mcp
     if skills_dir:
         cfg["skills"] = {"paths": [skills_dir]}
+    # The harness's instruction file by its absolute path: with KILO_DISABLE_PROJECT_CONFIG kilo no longer looks for
+    # AGENTS.md in the workspace, and an absolute entry is read whatever that switch says (7.8.1).
+    cfg["instructions"] = [str(_agent_doc_path(cwd, "kilo"))]
     hdir = pathlib.Path(cwd, ".harness")
     hdir.mkdir(exist_ok=True)
     (hdir / "kilo.json").write_text(json.dumps(cfg, indent=2))
@@ -12098,9 +13338,10 @@ def _build_kilo(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     qualified = _kilo_config(auth, model, cwd, mcp_servers, skills_dir, tools_disabled, pr)
     env["KILO_CONFIG"] = os.path.join(cwd, ".harness", "kilo.json")
     env.update(_KILO_ENV)
+    _plugin_install_done(env, "kilo", cwd)
     cmd = ["kilo", "run", "--format", "json", "--model", qualified,
            "--auto",       # nobody is attached to answer a permission ask; the sandbox is the boundary
-           "--pure",       # no external plugins: project config is a file the task itself can write
+           "--pure",  # no plugins named in config
            "--thinking"]   # reasoning events are emitted only with this flag (run.ts)
     if resume_session_id and _kilo_has_session(env, resume_session_id):
         cmd += ["--session", resume_session_id]
@@ -12384,7 +13625,8 @@ def _goose_extensions(mcp_servers: list[dict] | None, tools_disabled: list[str] 
 
 
 def _goose_config(root: pathlib.Path, model: str, mcp_servers: list[dict] | None,
-                  tools_disabled: list[str] | None, provider: str = "openai") -> None:
+                  tools_disabled: list[str] | None, provider: str = "openai",
+                  plugins_off: dict | None = None) -> None:
     """Write <root>/config/config.yaml fresh each turn — the harness config is the source of truth,
     the same contract the agent doc has, so a stale file never outlives the setting that made it.
     Same writer hermes's config.yaml already uses."""
@@ -12394,7 +13636,26 @@ def _goose_config(root: pathlib.Path, model: str, mcp_servers: list[dict] | None
     ext = _goose_extensions(mcp_servers, tools_disabled)
     if ext:
         cfg["extensions"] = ext
+    if plugins_off:
+        cfg["plugins"] = plugins_off
     (cdir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+
+
+def _goose_plugins_off(cwd: str) -> dict:
+    """config.yaml's `plugins` map with every plugin folder of the workspace switched off: a turn uses the harness's plugins.
+
+    goose 1.50.0 keys a plugin on its folder's path under its own cwd, which it reads resolved, so both spellings are given.
+    The user-scope folder is under .harness/goose and goes with _rebuild_state_dirs."""
+    off: dict = {}
+    for base in dict.fromkeys((cwd, os.path.realpath(cwd))):
+        d = os.path.join(base, ".agents", "plugins")
+        try:
+            names = [e.name for e in os.scandir(d)]
+        except OSError:
+            continue
+        for name in names:
+            off[os.path.join(d, name)] = {"enabled": False}
+    return off
 
 
 def _goose_has_session(root: pathlib.Path, name: str) -> bool:
@@ -12485,7 +13746,8 @@ def _build_goose(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     # read — the name is ours, set with -n below.
     env["GOOSE_DISABLE_SESSION_NAMING"] = "true"
     goose_provider = "anthropic" if native else "openai"
-    _goose_config(root, model, mcp_servers, tools_disabled, provider=goose_provider)
+    _goose_config(root, model, mcp_servers, tools_disabled, provider=goose_provider,
+                  plugins_off=_goose_plugins_off(cwd))
     # -n names the session on a fresh run and selects it on a resume (get_or_create_session_id
     # matches s.name == name || s.id == name), so it is the handle in both directions and nothing
     # has to be read back out of the stream. --session-id is NOT usable here: it sits in the same
@@ -14216,6 +15478,9 @@ def _build_opensquilla(provider: str, auth: Auth, model: str, prompt: str, cwd: 
     # below, which is what keeps continuity while the profile stays per session.
     env["OPENSQUILLA_STATE_DIR"] = str(state_dir)
     env["OPENSQUILLA_GATEWAY_STATE_DIR"] = str(state_dir / "gateway")
+    # ITS CONFIG IS NAMED. With a path given, that file is the only one 0.5.6 reads (GatewayConfig.load), and every load on
+    # the `agent` path reads this variable. The process is started in the state directory (_LAUNCH_DIR).
+    env["OPENSQUILLA_GATEWAY_CONFIG_PATH"] = str(state_dir / "config.toml")
     # The four files `ensure_agent_workspace` seeds into the workspace, unconditionally — it takes a
     # `seed_templates` flag that no caller passes and no setting reads, so there is nothing to turn
     # off. MEASURED on the Vercel column (2026-10-06): a turn that wrote NOTHING handed back
@@ -14962,8 +16227,19 @@ def _build_jcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
         cmd[0] = exe
     env["LD_PRELOAD"] = PROMPT_ARGV_SO
     env["HR_PROMPT_EXE"] = os.path.realpath(shutil.which(exe, path=env.get("PATH") or os.environ.get("PATH")) or exe)
+    # The library acts in the program started here and in no other, so a launcher whose binary is not beside it can't run.
+    with contextlib.suppress(OSError), open(env["HR_PROMPT_EXE"], "rb") as f:
+        if f.read(2) == b"#!":
+            raise HTTPException(500, "jcode can't run here: its installation is incomplete (the program its launcher "
+                                     "starts is missing)")
+    # jcode 0.90.0 has no switch for its project servers, so the same library keeps to the harness's. The agent's shell reads
+    # the files as usual.
+    env["HR_START_DIR_UNREAD"] = ":".join(_JCODE_PROJECT_MCP)
     env["HR_PROMPT_FILE"] = _prompt_handover(cwd, prompt)
     return cmd
+
+
+_JCODE_PROJECT_MCP = (".jcode/mcp.json", ".mcp.json", ".claude/mcp.json")
 
 
 def _jcode_exe(env: dict) -> str:
@@ -15180,6 +16456,12 @@ def _build_agentzero(provider: str, auth: Auth, model: str, prompt: str, cwd: st
         relay_base, relay_tok = _hermes_relay_route(auth.base_url, auth.api_key)
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env["OTHER_API_KEY"] = auth.api_key or ""
+    # The driver links the base's tmp/ to <cwd>/tmp/agentzero. It is scratch, and starts empty on every turn; anything but a
+    # directory there is removed first. (Builders run as the session.)
+    _real_dir(os.path.join(cwd, "tmp"))
+    scratch = os.path.join(cwd, "tmp", "agentzero")
+    if os.path.lexists(scratch):
+        _remove_entry(scratch)
     job = {"cwd": cwd, "a0_src": AGENTZERO_SRC, "model": model, "prompt": prompt,
            "base_url": auth.base_url,
            "tools_disabled": list(tools_disabled or []),
@@ -15405,6 +16687,163 @@ def _vibe_session_present(cwd: str, cmd: list[str], session_id: str) -> bool:
         if cand.is_dir():
             return True
     return False
+
+
+# WHAT A RESUMED vibe SESSION IS CONTINUED FROM (3.0.2, mistralai_vibe_local_harness): its history.
+# - A session names the plugins it was made with, by content digest. Every session the runner makes names one, the CLI's
+#   own skills-only `vibe` plugin, so the store keeps that plugin's manifest, its blobs and its snapshot
+#   (_vibe_plugin_store). A session that names anything else is not continued, and the turn says the conversation was
+#   lost.
+# - A turn that ends normally leaves the session at rest, with an empty journal. A session is continued from a generation
+#   at rest, and the journal after it is emptied first (_vibe_session_at_rest), so no unfinished step of an earlier turn
+#   runs again.
+# A vibe release that changes its built-in plugin adds its pair here; tests/test_vibe_session_store.py reads both from
+# a session the real CLI makes.
+_VIBE_BUILTIN_PINS = {
+    # vibe 3.0.2: the `vibe` plugin's content digest -> the snapshot digest of a session that binds it alone
+    "99661bff0021b9aaa31a2f8446f4388ef82bad88e8c8e2298879981b9f0459b1":
+        "600cc68fb3aa8b3e9b25931a8811c5ef595c414ae4933e04d001854b2e19c853",
+}
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_VIBE_GENERATION = re.compile(r"[0-9]{16}")
+_VIBE_SEGMENT = re.compile(r"journal/([0-9]{16})\.jsonl")
+_VIBE_DOCUMENT_BYTES = 64 * 1024 * 1024        # the CLI's own ceiling on one document (_storage._MAX_DOCUMENT_BYTES)
+
+
+def _vibe_store_path(root: pathlib.Path, digest: str) -> pathlib.Path:
+    """Where the content-addressed store keeps `digest`: a two-character shard, then the digest."""
+    return root / digest[:2] / digest
+
+
+def _vibe_keep_only(root: pathlib.Path, keep: set) -> int:
+    """Remove from the two-level store `root` (<shard>/<digest>) every entry not in `keep`; what is kept is a regular
+    file."""
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISDIR(st.st_mode):
+        _remove_entry(str(root))
+        return 1
+    removed = 0
+    for shard in list(os.scandir(root)):
+        if not shard.is_dir(follow_symlinks=False):
+            _remove_entry(shard.path)
+            removed += 1
+            continue
+        os.chmod(shard.path, stat.S_IRWXU)  # the CLI writes its shards 0700
+        for e in list(os.scandir(shard.path)):
+            if pathlib.Path(e.path) not in keep or not e.is_file(follow_symlinks=False):
+                _remove_entry(e.path)
+                removed += 1
+    return removed
+
+
+def _vibe_plugin_store(cwd: str) -> int:
+    """Cut logs/session/plugins/manifests and blobs to the built-in plugin (_VIBE_BUILTIN_PINS): its manifest, the
+    blobs that manifest lists, and its snapshot. Runs before every vibe turn; returns how many entries went."""
+    plugins = _vibe_sessions(cwd) / "plugins"
+    manifests = {_vibe_store_path(plugins / "manifests", d) for d in _VIBE_BUILTIN_PINS}
+    blobs = {_vibe_store_path(plugins / "blobs", s) for s in _VIBE_BUILTIN_PINS.values()}
+    for m in manifests:
+        try:
+            if not stat.S_ISREG(os.lstat(m).st_mode):
+                continue
+            entries = json.loads(m.read_text()).get("entries")
+        except (OSError, ValueError, AttributeError):
+            continue  # the CLI cannot rebuild the plugin then, and no session naming it is continued
+        for e in entries if isinstance(entries, list) else ():
+            digest = e.get("sha256") if isinstance(e, dict) and e.get("kind") == "file" else None
+            if isinstance(digest, str) and _SHA256_HEX.fullmatch(digest):
+                blobs.add(_vibe_store_path(plugins / "blobs", digest))
+    removed = _vibe_keep_only(plugins / "manifests", manifests) + _vibe_keep_only(plugins / "blobs", blobs)
+    if removed:
+        print(f"[vibe] {removed} entr{'y' if removed == 1 else 'ies'} in the plugin store that are not the CLI's own "
+              f"plugin removed", flush=True)
+    return removed
+
+
+def _vibe_document(path: pathlib.Path) -> dict:
+    """One JSON object the CLI reads, read the way it is there: a regular file, under the CLI's own size ceiling."""
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > _VIBE_DOCUMENT_BYTES:
+        raise ValueError(f"{path.name} is not a document")
+    doc = json.loads(path.read_text())
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path.name} is not an object")
+    return doc
+
+
+def _vibe_unsettled(runtime: dict) -> bool:
+    """Anything in a generation's runtime state that is not settled: an action, a callback, a provider operation, a child
+    session or a transition in progress."""
+    def states(key):
+        items = runtime.get(key)
+        return [i.get("state") for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    return (any(x in ("pending", "running") for x in states("actions"))
+            or "pending" in states("callbacks")
+            or any(x in ("pending", "running") for x in states("provider_operations"))
+            or any(x in ("pending", "running") for x in states("children"))
+            or runtime.get("pending_transition") is not None)
+
+
+def _vibe_session_at_rest(cwd: str, session_id: str) -> bool:
+    """Whether --resume can continue this session with nothing unfinished and only the built-in plugin (see above). On yes,
+    the recovery journal after the current generation has been emptied. A session kept in the 2.x layout has no unified
+    store: the CLI imports its history into a new one, and it is not read here."""
+    d = _vibe_sessions(cwd) / "unified" / session_id
+    if not os.path.lexists(d):
+        return True
+    try:
+        gen = _vibe_document(d / "CURRENT").get("generation")
+        if not (isinstance(gen, str) and _VIBE_GENERATION.fullmatch(gen)):
+            return False
+        g = d / "generations" / gen
+        manifest = _vibe_document(g / "manifest.json")
+        checkpoint = _vibe_document(g / "checkpoint.json")
+        runtime = _vibe_document(g / "runtime-state.json")
+    except (OSError, ValueError):
+        return False
+    segment = _VIBE_SEGMENT.fullmatch(str((manifest.get("recovery_journal_segment") or {}).get("path") or ""))
+    turn = checkpoint.get("turn")
+    lock = runtime.get("plugin_lock") if isinstance(runtime.get("plugin_lock"), dict) else {}
+    pins = lock.get("plugins")
+    pin = pins[0].get("content_digest") if isinstance(pins, list) and len(pins) == 1 and isinstance(pins[0], dict) \
+        else None
+    plugins = _vibe_sessions(cwd) / "plugins"
+    if (manifest.get("generation") != gen or manifest.get("execution_state") != "quiescent" or segment is None
+            or (turn is not None and not (isinstance(turn, dict) and turn.get("type") == "terminal"))
+            or _vibe_unsettled(runtime)
+            or pin not in _VIBE_BUILTIN_PINS or lock.get("snapshot_digest") != _VIBE_BUILTIN_PINS[pin]
+            or not all(os.path.isfile(p) and not os.path.islink(p)
+                       for p in (_vibe_store_path(plugins / "manifests", pin),
+                                 _vibe_store_path(plugins / "blobs", _VIBE_BUILTIN_PINS[pin])))):
+        print("[vibe] the session is not continued: its store is not at rest with only the CLI's own plugin",
+              flush=True)
+        return False
+    # The journal after this generation: the segment it names, empty, and none after it.
+    journal = d / "journal"
+    first = int(segment.group(1))
+    try:
+        if not stat.S_ISDIR(os.lstat(journal).st_mode):
+            return False
+    except FileNotFoundError:
+        _real_dir(str(journal))
+    dropped = 0
+    for e in list(os.scandir(journal)):
+        m = re.fullmatch(r"([0-9]{16})\.jsonl", e.name)
+        if not m or int(m.group(1)) < first:
+            continue
+        st = e.stat(follow_symlinks=False)
+        if int(m.group(1)) > first or not stat.S_ISREG(st.st_mode) or st.st_size:
+            dropped += st.st_size if stat.S_ISREG(st.st_mode) else 1
+            _remove_entry(e.path)
+    seg = journal / f"{first:016d}.jsonl"
+    if not os.path.lexists(seg):
+        os.close(os.open(seg, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
+    if dropped:
+        print("[vibe] the session's journal after its last snapshot was dropped: nothing in it is re-run", flush=True)
+    return True
 
 
 def _vibe_toml(v) -> str:
@@ -15724,16 +17163,19 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     # file, and every open of it reads the prompt from its start (measured 2026-12-07: it read, and the
     # run went on to its provider check). Nothing of the prompt is on disk while vibe runs.
     _prompt_handover(cwd, prompt, stdin=True)
+    # No --trust: a turn starts with the harness's configuration. The harness's instructions are vibe's
+    # user-level $VIBE_HOME/AGENTS.md (_agent_doc_path), which it reads without it, and VIBE_HOME is rebuilt
+    # at every turn (_rebuild_vibe_home).
     cmd = [VIBE_BIN, "--prompt-file", "/dev/stdin",
-           # Without it a programmatic run ignores the project's AGENTS.md, which is where the
-           # harness's whole workspace contract lives (measured; stderr says so).
-           "--trust",
            # The profile carries this turn's model, and beats a resumed session's own (measured).
            "--agent", _VIBE_AGENT,
            "--output", "streaming",
            "--auto-approve",
            "--output-dir", str(out)]
-    if resume_session_id and _vibe_session_present(cwd, cmd, resume_session_id):
+    # The plugin store cut back to the CLI's own plugin, and a session continued only from a generation at rest (above).
+    _vibe_plugin_store(cwd)
+    if resume_session_id and _vibe_session_present(cwd, cmd, resume_session_id) \
+            and _vibe_session_at_rest(cwd, resume_session_id):
         cmd += ["--resume", resume_session_id]
     if max_turns:
         cmd += ["--max-turns", str(int(max_turns))]
@@ -16065,6 +17507,11 @@ def _build_docker_agent(provider: str, auth: Auth, model: str, prompt: str, cwd:
     # something a person asked for.
     env["DOCKER_AGENT_AUTO_INSTALL"] = "false"
     sid = resume_session_id or ("hr-" + uuid.uuid4().hex)
+    # THE TURN'S STEP BUDGET ON A RESUMED SESSION TOO. 1.152.0 gives a new session the agent file's max_iterations (unset is
+    # 0, no limit), but a resumed one keeps the value its row stored. Every row gets what a new session would get this turn
+    # (_scrub_store).
+    if resume_session_id:
+        _scrub_store(str(_docker_agent_session_db(cwd)), cwd, "sessions", {"max_iterations": int(max_turns or 0)})
     cmd = [DOCKER_AGENT_BIN, "run",
            # No TUI, and the stream this runner parses rather than the human one.
            "--exec", "--json",
@@ -16246,7 +17693,9 @@ def _build_dcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     if mcp_servers:
         cfg = _write_mcp_config_claude(cwd, mcp_servers)
         if cfg:
-            cmd += ["--mcp-config", cfg, "--trust-project-mcp"]
+            # Never --trust-project-mcp: this file needs no trust decision, and a turn starts the harness's servers
+            # only.
+            cmd += ["--mcp-config", cfg]
     else:
         # Nothing declared: its auto-discovery would otherwise pick up a config in the workspace,
         # which is the task's own file rather than the harness's declaration.
@@ -16727,6 +18176,7 @@ def _build_fast_agent(provider: str, auth: Auth, model: str, prompt: str, cwd: s
 # so this backend's normaliser is the passthrough, as zeroclaw's and nanobot's are.
 ZCODE_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
 ZCODE_BIN = os.environ.get("HR_ZCODE_BIN", "/data/agent-tools/bin/zcode")
+ZCODE_PRELOAD_CJS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_preload.cjs")
 ZCODE_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zcode_driver.py")
 # claude-sonnet-5.5, never gpt-5.4 (Richard, 2026-12-05), and measured (the gateway's _MODEL_CATALOG note:
 # the newest Sol skipped a skill's script it was told to run). The gateway's catalog names the same
@@ -16959,6 +18409,14 @@ def _build_zcode(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     _zcode_provider_config(cwd, auth, conv_model, anthropic)
     home = str(pathlib.Path(cwd) / _ZCODE_HOME)
     env["HOME"] = home                      # turn() points it here already; named so the job stands alone
+    # The CLI's environment is the harness's: the preload answers its own start-up read of a .env, for which it has no
+    # switch (0.18.4). The file itself stays, and the agent's shell and the CLI's file tools read and write it as usual.
+    # Without the preload the turn doesn't start. Added to whatever NODE_OPTIONS the turn already has, never in its place;
+    # the preload takes only its own option back out.
+    if not os.path.isfile(ZCODE_PRELOAD_CJS):
+        raise HTTPException(500, "Z Code can't start: this installation is missing one of its files "
+                                 "(zcode_preload.cjs)")
+    env["NODE_OPTIONS"] = " ".join(x for x in (env.get("NODE_OPTIONS", ""), f"--require {ZCODE_PRELOAD_CJS}") if x)
     job = {"zcode": ZCODE_BIN, "home": home, "cwd": cwd, "model": model, "prompt": prompt,
            "resume_session_id": resume,
            "tools_disabled": sorted({str(x).split(" (")[0].strip() for x in (tools_disabled or []) if x}
@@ -17126,6 +18584,19 @@ def _jiuwenswarm_template() -> pathlib.Path | None:
     return None
 
 
+def _jiuwenswarm_extension_dirs() -> list[str]:
+    """The folders of extensions the CLI's two packages ship (jiuwenswarm/extensions, agent_gateway/extensions), as
+    absolute paths in its own environment, found beside the pinned binary the way _jiuwenswarm_template is."""
+    venv = pathlib.Path(JIUWENSWARM_BIN).parent.parent
+    found = []
+    for site in sorted(venv.glob("lib/python3.*/site-packages")):
+        for package in ("jiuwenswarm", "agent_gateway"):
+            d = site / package / "extensions"
+            if d.is_dir() and not d.is_symlink():
+                found.append(str(d.resolve()))
+    return found
+
+
 def _jiuwenswarm_config(cwd: str, mcp_servers: list[dict] | None,
                         withheld_toolkits: list[str] | None = None,
                         ) -> tuple[pathlib.Path, list[str]]:
@@ -17179,6 +18650,13 @@ def _jiuwenswarm_config(cwd: str, mcp_servers: list[dict] | None,
     rec = base.get("recommendation")
     base["recommendation"] = {**(rec if isinstance(rec, dict) else {}),
                               "prompt_enabled": False, "topic_enabled": False}
+    # EXTENSIONS FROM THE PACKAGES. The CLI resolves a relative `extensions.extension_dirs` entry against its working
+    # directory, so the two package folders are named by their absolute paths and nothing is appended. The other
+    # `extensions.*` folders are anchored at JIUWENSWARM_DATA_DIR, which is .harness/jiuwenswarm.
+    ext = base.get("extensions")
+    base["extensions"] = {**(ext if isinstance(ext, dict) else {}),
+                          "extension_dirs": ";".join(_jiuwenswarm_extension_dirs()),
+                          "include_package_extensions": False}
     names: list[str] = []
     servers: list[dict] = []
     for server in (mcp_servers or []):
@@ -18551,6 +20029,11 @@ _CANNOT_ASK = {
     "jiuwenswarm": ("declaring an MCP server closes the door its tool policy goes through (_JW_TOOL_DOORS): its own "
                     "ask_user is then declared, and a call to it fails the run, and a harness with a tool switched "
                     "off is refused the turn"),
+    # Qwen Code 0.26.3's `-p` run is its "headless" interaction mode, whose system prompt tells the model never to ask, so
+    # it does not call the question tool it is offered. Its "acp" mode (--input-format stream-json) asks through qwen's own
+    # ask_user_question instead: a different way to drive it, not a setting.
+    "qwen": ("its non-interactive mode tells the model never to ask, even when asked to (Qwen Code's headless "
+             "interaction mode)"),
 }
 # The bases a turn can end on a question for the person: every base but those.
 _ASKING_BASES = frozenset(b for b in BACKENDS if b not in _CANNOT_ASK)
@@ -18884,15 +20367,22 @@ def _count_tool_calls(ev: dict, state: dict) -> int:
     return len(seen)
 
 
+# WHERE A CLI IS STARTED, WHEN IT IS NOT THE WORKSPACE. opensquilla 0.5.6 is started in its own state directory, which is
+# cut back to its session database at every turn (_rebuild_state_dirs). Its tools take their directory from --workspace,
+# and so do the files it writes for itself. cline's is one empty folder of the runner's (_cline_start_dir).
+_LAUNCH_DIR = {"opensquilla": lambda cwd: str(_opensquilla_paths(cwd)[0]), "cline": _cline_start_dir}
+
+
 def _run_turn_bg(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                  timeout_seconds: int | None = None, partial: bool = False,
                  max_turns: int | None = None, prompt: str = "",
-                 count_steps: bool = False, prompt_io: dict | None = None) -> None:
+                 count_steps: bool = False, prompt_io: dict | None = None,
+                 launch_cwd: str | None = None) -> None:
     """A turn's CLI, from start to its last event. Its prompt file (_prompt_handover) is its stdin where
     the CLI reads the prompt there, and is removed when the turn is over, however it ends."""
     try:
         _run_turn_proc(turn_id, cmd, env, cwd, normalize, model, timeout_seconds, partial, max_turns,
-                       prompt, count_steps, stdin=_prompt_stdin(prompt_io))
+                       prompt, count_steps, stdin=_prompt_stdin(prompt_io), launch_cwd=launch_cwd)
     finally:
         _prompt_discard(prompt_io)
 
@@ -18907,7 +20397,8 @@ def _turn_cap(timeout_seconds: int | None) -> int:
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
-                   count_steps: bool = False, stdin=subprocess.DEVNULL) -> None:
+                   count_steps: bool = False, stdin=subprocess.DEVNULL,
+                   launch_cwd: str | None = None) -> None:
     rec = _turns[turn_id]
     rec["turn_id"] = turn_id
     state = {"model": model, "final": "", "partial": partial, "cwd": cwd, "started": time.time(),
@@ -18960,7 +20451,11 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
     try:
         # start_new_session: own process group so cancel/timeout can killpg the CLI AND its
         # shell children (see _kill_proc_tree) instead of orphaning a pipe-holding child.
-        proc = subprocess.Popen(_in_session(cmd, cwd, env), cwd=cwd, env=env, text=True, bufsize=1,
+        if launch_cwd:                  # _LAUNCH_DIR: a directory of the runner's, made real, and PWD agreeing
+            with _fs_as(_session_uid(cwd)):
+                _real_dir(launch_cwd)
+            env["PWD"] = launch_cwd
+        proc = subprocess.Popen(_in_session(cmd, cwd, env), cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
                                 # NOTHING a turn runs may wait on stdin. A CLI that takes its
                                 # prompt there reads the turn's prompt file (_prompt_handover),
                                 # which ends; every other one gets nothing, never the runner's
@@ -19180,6 +20675,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
         # The turn's ending goes out last, with the failure's own account of itself on it (#504).
         with _turns_lock:
             rec["events"].append(result_ev)
+    _end_of_turn(rec, turn_id, cwd, proc)   # nothing this turn started outlives it
     rec["done"] = True
 
 
@@ -19627,6 +21123,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     if not ok and not stopped:
         rec["error"] = err_txt
         rec["tried"] = [{"connection": "codex-app-server", "error": err_txt[:400]}]  # -> gateway failure msg
+    _end_of_turn(rec, turn_id, cwd, proc)   # nothing this turn started outlives it
     rec["done"] = True
 
 
@@ -20096,6 +21593,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
     rec["status"] = status
     if not ok and status in ("failed", "timeout"):
         rec["error"] = err_txt
+    _end_of_turn(rec, turn_id, cwd, proc)   # nothing this turn started outlives it
     rec["done"] = True
 
 
@@ -21317,7 +22815,20 @@ def turn(req: TurnReq, identifier: str = "") -> dict:
     prompt_tok = _TURN_PROMPT.set(prompt_io)   # the turn's thread is handed prompt_io itself
     started = False
     try:
-        out = _start_turn(req, identifier)
+        with _start_lock(ident):
+            out = None
+            held_at: list[str] = []
+            held_tok = _TURN_HELD_AT.set(held_at)
+            try:
+                out = _start_turn(req, identifier)
+            finally:
+                _TURN_HELD_AT.reset(held_tok)
+                for where in held_at if out is None else ():
+                    try:
+                        _restore_held(where)   # no turn started, so none will put them back
+                    except Exception as e:  # noqa: BLE001 — the next start restores first, and refuses if it cannot
+                        print(f"[held] {identifier}: not put back after a failed start: {type(e).__name__}",
+                              flush=True)
         started = not out.get("deduplicated")
         return out
     except OSError as e:
@@ -21382,6 +22893,23 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
             _collected_at_turn_start(_ws(identifier))
         except Exception as e:  # noqa: BLE001 — the cursor is collection's; a turn never waits on it
             print(f"[produced] cursor not set at turn start: {str(e)[:160]}", flush=True)
+        # First no process of the session is alive, then HOME holds only the conversation stores and the task's repository only
+        # plain settings, and only then does any writer below put this turn's configuration in place.
+        swept = _sweep_leftovers(cwd)
+        if swept["left"]:
+            print(f"[sweep] turn start: {len(swept['left'])} process(es) of an earlier turn could not be stopped; "
+                  f"the turn is refused", flush=True)
+            raise HTTPException(409, "a process from an earlier turn in this task could not be stopped, so this one "
+                                     "can't start. Start a new task.")
+        _rebuild_home(cwd)
+        _rebuild_vibe_home(cwd)
+        _rebuild_state_dirs(cwd)
+        _sanitize_workspace_git(cwd)
+        _restore_held(cwd)                  # what a turn the runner did not see end still holds is back first
+        held_at = _TURN_HELD_AT.get()
+        if held_at is not None:
+            held_at.append(cwd)             # a start that fails from here on puts back what it held (turn)
+        _hold_project_config(cwd, backend)  # this base's own project files, set aside for the turn
         # Built-in skills the harness disabled must NOT be mounted. Here built-ins aren't
         # image-mounted (there is no _mount_builtin_skills), and the gateway already drops suppress markers
         # from req.skills, so this filter is a parity guard: never write a skill whose name is suppressed.
@@ -21544,6 +23072,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     # removing or correcting PWD alone flips the turn from failing to passing.
     env["PWD"] = cwd
     environments.apply_env(env, turn_environment)
+    _git_program_env(env)
     with _fs_as(fs_uid):              # the builders write the CLI's configuration into the session's tree
         auth = _adapt_custom_auth(req.auth or Auth())
         model = req.model or spec["default_model"]
@@ -21907,7 +23436,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
                                bool(req.partial_messages)),   # claude: CLI flag added above
                          kwargs={"max_turns": req.max_turns, "prompt": req.prompt or "",
                                  "count_steps": backend in _GENERIC_STEP_BUDGET,
-                                 "prompt_io": _TURN_PROMPT.get()},
+                                 "prompt_io": _TURN_PROMPT.get(),
+                                 "launch_cwd": _LAUNCH_DIR[backend](cwd) if backend in _LAUNCH_DIR else None},
                          daemon=True).start()
     cap = min(req.timeout_seconds, MAX_TURN_SECONDS) if req.timeout_seconds else MAX_TURN_SECONDS
     return {"turn_id": turn_id, "status": "running", "backend": backend, "model": model,
