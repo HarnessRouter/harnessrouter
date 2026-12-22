@@ -210,6 +210,10 @@ never measured.
 
 OpenRouter's `/api/v1/models` no longer lists `tencent/hy3`, and its endpoints list for the id is empty (read 2026-12-11), so a request for `hunyuan-3` there would be rejected. Vercel still lists `tencent/hy3`. So `hunyuan-3` stays in the catalog and comes off OpenRouter's table only, through `_OPENROUTER_NO_CHANNEL`: a setup on it runs through a Vercel AI Gateway connection. `hunyuan-4` and `hunyuan-4-flash` still run through either.
 
+## Models changed 2026-12-22
+
+**ling-3.0-flash.** OpenRouter no longer lists `inclusionai/ling-3.0-flash`, and its endpoints route for the id answers 404 (read 2026-12-22 19:08Z). It is off OpenRouter's table and stays in the catalog through Vercel, which still lists it.
+
 ## 0.44.5: skills from a git source, the Cloudron community package, a shared web search recipe (2026-12-11)
 
 No base, model or provider changed, so the matrix is the same as 0.44.4's.

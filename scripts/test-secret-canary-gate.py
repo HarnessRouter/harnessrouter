@@ -2,10 +2,13 @@
 handed a CLI (tmp/.hr-prompt/): opening one can make the runner remove it before the CLI reads it, which blinds
 the gate to that harness on that run. The scan after the turns still reads everything."""
 import ast
+import http.server
 import importlib.util
-from pathlib import Path
 import tempfile
+import threading
 import unittest
+import urllib.request
+from pathlib import Path
 
 HERE = Path(__file__).with_name("secret-canary-gate.py")
 spec = importlib.util.spec_from_file_location("gate", HERE)
@@ -70,6 +73,40 @@ class ScanTreeTests(unittest.TestCase):
             served.unlink()                         # the turn ended, and its list went
             gate.folders_with_an_address(found, str(root))
             self.assertEqual(found, {"s1"})
+
+    def test_the_first_model_call_is_answered_only_after_the_folders_were_looked_through(self):
+        """A turn that ends the moment it is answered, and takes its list with it, still counts."""
+        with tempfile.TemporaryDirectory() as d:
+            served = Path(d) / "s1" / "aider-mcp.json"
+            served.parent.mkdir()
+            served.write_text('{"url": "http://127.0.0.1:9/hr-mcp-sample"}')
+            found, looks = set(), []
+            hold, look = gate.HOLD_S, gate.Stand.look
+            gate.HOLD_S = 0
+            gate.Stand.look = staticmethod(lambda: (looks.append(1), gate.folders_with_an_address(found, d)))
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), gate.StandHandler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                for _ in range(2):
+                    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/sample-base/v1/chat/completions",
+                                                 data=b'{"messages": []}', headers={"content-type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        self.assertEqual(r.status, 200)
+                    served.unlink(missing_ok=True)      # the turn ended, and its list went
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                gate.HOLD_S, gate.Stand.look = hold, staticmethod(look)
+                gate.Stand.held.discard("sample-base")
+                gate.Stand.model_reached.discard("sample-base")
+            self.assertEqual(found, {"s1"})
+            self.assertEqual(len(looks), 1)             # once a base, not at every call
+
+    def test_the_run_looks_through_the_real_folders_at_that_moment(self):
+        src = HERE.read_text()
+        main = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "main")
+        body = ast.get_source_segment(src, main)
+        self.assertLess(body.index("Stand.look = staticmethod(lambda: folders_with_an_address(addressed))"), body.index("ex.map("))
 
 
 if __name__ == "__main__":
