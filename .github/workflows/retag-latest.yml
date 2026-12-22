@@ -33,6 +33,8 @@ permissions: {}
 jobs:
   retag:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the last step marks the GitHub Release
     steps:
       - name: Check the version is a real published tag
         run: |
@@ -79,3 +81,9 @@ jobs:
           [ "$A" = "$DIGEST" ] && [ "$B" = "$DIGEST" ] || { echo "::error::$V and latest are not both the digest given"; exit 1; }
           echo "### latest now serves $V" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$A\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # The repository's Latest release is the version latest serves (release.yml makes every Release without it).
+      - name: Mark the GitHub Release as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v$V" --repo "$GITHUB_REPOSITORY" --latest

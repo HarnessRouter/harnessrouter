@@ -27,6 +27,9 @@
 #        DOCKERHUB_TOKEN    = the token from step 1
 #   Nothing after that: the tag drives the build, and the last step turns it into a GitHub
 #   Release so the Releases page matches what is actually on Docker Hub.
+#
+# This workflow never moves `latest`. A version is published here, checked, and then latest is moved
+# in one place, retag-latest.yml, to the digest that was checked.
 name: release
 
 on:
@@ -37,10 +40,6 @@ on:
       version:
         description: 'Version to publish, without the v (e.g. 0.4.3)'
         required: true
-      latest:
-        description: 'Also move the :latest tag'
-        type: boolean
-        default: true
 
 # The manifest job creates the GitHub Release at the end, so it needs write access to them.
 permissions:
@@ -395,11 +394,7 @@ jobs:
             echo "$(basename "$f") $(cat "$f")"
           done
           [ -n "$REFS" ] || { echo "::error::no digests to merge"; exit 1; }
-          TAGS="-t ${{ env.IMAGE }}:$V"
-          if [ "${{ github.event_name }}" != workflow_dispatch ] || [ "${{ inputs.latest }}" = true ]; then
-            TAGS="$TAGS -t ${{ env.IMAGE }}:latest"
-          fi
-          docker buildx imagetools create $TAGS $REFS
+          docker buildx imagetools create -t "${{ env.IMAGE }}:$V" $REFS
 
       # Read the published manifest back: the promise of this workflow is that the tag serves both
       # architectures, and only the registry can confirm it.
@@ -459,18 +454,10 @@ jobs:
           # release, its /releases/latest link and its sidebar pointed at an unreleased branch's
           # candidate: 0.29.0-rc.5 on 2026-10-03, then 0.30.0-rc.3 hours after 0.29.0 itself was
           # published. A version with a pre-release part (anything after a hyphen, the semver rule)
-          # is a pre-release and never Latest. A numbered version is Latest exactly when this run
-          # also moves the image's :latest tag: always on a tag push, and on a dispatch unless
-          # `latest` was unticked, which is how a fix for an older line is published without
-          # displacing the newest one.
-          latest=true
-          if [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.latest }}" != true ]; then
-            latest=false
-          fi
-          case "$V" in
-            *-*) flags=(--prerelease --latest=false) ;;
-            *)   flags=(--latest="$latest") ;;
-          esac
+          # is a pre-release and never Latest. A numbered version becomes Latest when retag-latest.yml
+          # moves the image's latest tag to it, so the page and the tag name the same version.
+          flags=(--latest=false)
+          case "$V" in *-*) flags+=(--prerelease) ;; esac
           # --generate-notes works out the previous tag itself; passing --notes-start-tag from a
           # `gh release list` subshell added a second thing that needed the repo and could fail.
           gh release create "v$V" --repo "$REPO" --title "v$V" --generate-notes --target "$GITHUB_SHA" "${flags[@]}"
