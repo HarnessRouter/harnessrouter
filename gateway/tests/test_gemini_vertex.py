@@ -254,3 +254,11 @@ def test_the_voice_service_never_receives_a_bare_handle_through_the_relay(client
         ws.send_text(json.dumps(SETUP))
         u = json.loads(_recv(ws)["text"])["sessionResumptionUpdate"]
     assert u["newHandle"] != "g-9" and gw._resume_handle(out["call_id"], u["newHandle"]) == "g-9"
+
+
+@pytest.mark.parametrize("raw", [
+    '{"clientContent": {"turns": [{"parts": [{"fileData": {"fileUri": "gs://a/b"}}]}]}, "clientContent": {"turns": []}}',
+    '{"clientContent": {"turns": [{"parts": [{"fileData": {"fileUri": "gs://a/b"}}], "parts": [{"text": "hi"}]}]}}',
+    '{"toolResponse": {"functionResponses": [{"id": "1", "parts": [{"fileData": {}}], "parts": []}]}}'])
+def test_a_key_named_twice_at_any_depth_is_refused_since_google_may_read_the_other_copy(raw):
+    assert gw._gemini_frame_refusal(raw, False, NAME, CALL) and gw._gemini_frame_refusal(raw.encode(), False, NAME, CALL)
