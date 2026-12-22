@@ -10468,9 +10468,13 @@ _GROK_TOOL_POLICY_IDS = {
 # once, measured. So the console's Shell switch withholds monitor and Agent with it.
 _GROK_TOOL_IMPLIES = {"run_terminal_command": ("monitor", "Agent")}
 # Withheld on every turn, whatever the harness says. The media tools call xAI's Imagine models by an
-# xAI id at the turn's endpoint, which no other provider serves; send_feedback reports to xAI.
+# xAI id at the turn's endpoint, which no other provider serves; send_feedback reports to xAI. Plan mode,
+# both of its tools together (exit_plan_mode requires enter_plan_mode, so neither goes alone): its
+# exit_plan_mode waits for the person to approve a plan, as kimi's, zcode's, dsh's and roder's do, and the
+# question for the person is the platform's ask_user. Left in, grok named both to its model with asking off
+# (0.46.0-rc.22, 2026-12-21).
 _GROK_ALWAYS_WITHHELD = ("image_gen", "image_edit", "image_to_video", "reference_to_video",
-                         "send_feedback")
+                         "send_feedback", "enter_plan_mode", "exit_plan_mode")
 
 
 def _grok_home(ws: pathlib.Path) -> pathlib.Path:
@@ -18543,6 +18547,12 @@ _OWN_QUESTION_TOOLS = {"claude": ("AskUserQuestion",), "grok": ("ask_user_questi
                        # kimi: its plan-mode tools too, whose descriptions name AskUserQuestion (enter-plan-mode.md,
                        # 2.0.0) and whose ExitPlanMode waits for the person to approve: as zcode's (_ZCODE_NEVER)
                        "kimi": ("AskUserQuestion", "EnterPlanMode", "ExitPlanMode"),
+                       # gemini and cheetahclaws: their plan mode, whose exit waits for the person to approve a plan,
+                       # as kimi's does. Left in, both named it to their model with asking off (0.46.0-rc.22,
+                       # 2026-12-21). gemini's goes in tools.exclude; cheetahclaws' own question tool is withheld on
+                       # every turn already (ALWAYS_WITHHELD).
+                       "gemini": ("enter_plan_mode", "exit_plan_mode"),
+                       "cheetahclaws": ("EnterPlanMode", "ExitPlanMode"),
                        "codex": ("request_user_input",),
                        "opencode": ("question",), "kilo": ("question",), "mimo": ("question",),
                        "cline": ("ask_question",), "opensquilla": ("request_user_input",), "hermes": ("clarify",)}
@@ -18557,8 +18567,23 @@ _AUTONOMOUS_LINE = ask_user_mcp.AUTONOMOUS_LINE
 _ASK_TOOL_SERVED_AS = {"gemini": "ask_person"}
 
 
+# Where the question tool is, for a base whose model reaches an MCP tool some other way than as a tool it is sent:
+#   * fx lists the MCP servers of its config file in its toolbox, never with the tools it sends (an editor's server
+#     alone can be always loaded: ACP `_meta.fx.alwaysLoaded`, src/core/mcp_host/config.zig at v0.0.20). Not told,
+#     gpt-5.5 answered "the ask_user tool is not available in this run" (0.46.0-rc.22, 2026-12-21).
+#   * aider reaches an MCP server only through the hr-mcp command it proposes (_aider_mcp_block). Not told,
+#     claude-haiku-5.5 wrote the call out as text, which runs nothing (0.46.0-rc.22).
+_ASK_TOOL_WHERE = {
+    "fx": f" It is in your toolbox, under {_ASK_SERVER_NAME}: open {_ASK_SERVER_NAME} there, then call {_FX_ASK_TOOL}.",
+    "aider": f" You reach it with the hr-mcp command, proposed in a bash block: hr-mcp call {_ASK_SERVER_NAME} "
+             f"{ask_user_mcp.TOOL_NAME} --params '{{\"question\": \"...\", \"kind\": \"choice\", "
+             f"\"options\": [{{\"label\": \"...\"}}]}}'",
+}
+
+
 def _asking_line(backend: str) -> str:
-    return ask_user_mcp.ASKING_LINE.format(tool=_ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME))
+    return (ask_user_mcp.ASKING_LINE.format(tool=_ASK_TOOL_SERVED_AS.get(backend, ask_user_mcp.TOOL_NAME))
+            + _ASK_TOOL_WHERE.get(backend, ""))
 # The most of a recorded question the runner reads: a form of eight long questions is far below it.
 _ASK_RECORD_MAX = 1 << 20
 

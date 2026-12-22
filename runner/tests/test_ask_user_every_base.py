@@ -160,6 +160,7 @@ def test_every_own_question_tool_is_a_name_its_base_knows():
     assert set(server._OWN_QUESTION_TOOLS["kimi"]) <= set(server._KIMI_TOOLS)
     assert set(server._OWN_QUESTION_TOOLS["grok"]) <= set(server._GROK_TOOL_POLICY_IDS)
     assert set(server._OWN_QUESTION_TOOLS["opensquilla"]) <= set(server.OPENSQUILLA_TOOLS)
+    assert set(server._OWN_QUESTION_TOOLS["cheetahclaws"]) <= set(server.CHEETAHCLAWS_TOOLS)
     # hermes 0.19.0's toolsets.py: "clarify": {"tools": ["clarify"]}
     assert server._hermes_toolsets_off(list(server._OWN_QUESTION_TOOLS["hermes"])) == ["clarify"]
     assert "opensquilla" in server._TOOLS_OFF_BY_REQUEST
@@ -266,3 +267,35 @@ def test_dcode_starts_through_its_launcher_with_its_own_ask_user_never_built(sta
     assert "deepagents_code" not in launch.__dict__ and not seen, "nothing of dcode's is imported until it runs"
     assert launch.main() == 0
     assert seen["enable_ask_user"] is False and seen["assistant_id"] == "a"
+
+
+def test_plan_mode_whose_exit_waits_for_the_person_is_never_offered_asking_or_autonomous(start):
+    """gemini, grok and cheetahclaws named their plan-mode tools to the model with asking off (0.46.0-rc.22): the
+    exit waits for the person to approve a plan, as kimi's does, so it goes with the question tool."""
+    for backend, names in (("gemini", {"enter_plan_mode", "exit_plan_mode"}),
+                           ("cheetahclaws", {"EnterPlanMode", "ExitPlanMode"})):
+        for kw in ({"input_requests": True}, {"autonomous": True}):
+            _, _, off = start(backend, **kw)
+            assert names <= set(off), (backend, kw)
+    # grok's go together on every turn: exit_plan_mode requires enter_plan_mode, so neither is a switch of its own.
+    assert {"enter_plan_mode", "exit_plan_mode"} <= set(server._GROK_ALWAYS_WITHHELD)
+    assert not {"enter_plan_mode", "exit_plan_mode"} & set(server._GROK_TOOL_POLICY_IDS)
+
+
+def test_fx_is_told_its_question_tool_is_in_its_toolbox():
+    """fx lists a config file's MCP servers in its toolbox, never with the tools it sends, and gpt-5.5 told the person
+    "the ask_user tool is not available in this run" (0.46.0-rc.22). The line says where it is, by fx's own name."""
+    line = server._asking_line("fx")
+    assert "toolbox" in line and server._ASK_SERVER_NAME in line and line.endswith(server._FX_ASK_TOOL + ".")
+    assert "toolbox" not in server._asking_line("claude") and "hr-mcp" not in server._asking_line("codex")
+
+
+def test_aider_is_told_the_command_its_gate_reads_as_the_question_tool():
+    """aider reaches an MCP server only through `hr-mcp call`, and claude-haiku-5.5 wrote the call out as text instead
+    (0.46.0-rc.22). The command it is shown is one the driver's gate reads as a call of the platform's ask_user."""
+    import aider_driver
+    line = server._asking_line("aider")
+    cmd = line[line.index("hr-mcp call"):]
+    m = aider_driver._HR_MCP_CALL.search(cmd)
+    assert m and (m.group(1), m.group(2)) == (server._ASK_SERVER_NAME, "ask_user")
+    assert json.loads(cmd.split("--params ", 1)[1].strip("'"))["kind"] == "choice"
