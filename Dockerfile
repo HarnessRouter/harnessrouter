@@ -227,7 +227,7 @@ COPY --from=ui /ui/THIRD-PARTY-console.txt /app/THIRD-PARTY-console.txt
 # privately, GHSA-mm72-wr37-26pv). The gateway's and the console's own code are root's too: neither
 # writes there at run time but for Next's cache, and code that cannot change itself cannot keep a
 # compromise across a restart. Compiled here because `agent` cannot write __pycache__. The prompt
-# launchers (runner/prompt_launcher.py and .mjs, prompt_preload.cjs, prompt_argv.so) run as each session's uid, so
+# launchers (runner/prompt_launcher.py and .mjs, prompt_preload.cjs, minimax_preload.cjs, gemini_preload.cjs, zcode_preload.cjs, prompt_argv.so) run as each session's uid, so
 # they are read-only to everyone.
 RUN useradd -m -u 10001 agent \
     && rm -rf /home/agent/.npm /root/.npm \
@@ -235,10 +235,22 @@ RUN useradd -m -u 10001 agent \
     && chown -R root:root /app \
     && chmod -R go-w,a+rX /app \
     && chmod 0444 /app/runner/prompt_launcher.py /app/runner/prompt_launcher.mjs /app/runner/prompt_preload.cjs \
+                  /app/runner/minimax_preload.cjs \
+                  /app/runner/gemini_preload.cjs \
+                  /app/runner/zcode_preload.cjs \
     && chmod 0555 /app/runner/prompt_argv.so \
+    && mkdir -p /app/runner/cline_start && chmod 0555 /app/runner/cline_start \
     && python -m compileall -q /app/gateway /app/runner \
     && chown -R agent:agent /data /home/agent /app/ui/.next/cache \
     && chmod -R a+rX /opt/harnessrouter/skills /opt/harnessrouter/kits
+# ...and the build checks it: the runner's own code is read-only for `agent` and for a session's uid.
+RUN command -v setpriv >/dev/null || { echo "setpriv is missing" >&2; exit 1; }; \
+    for u in 10001 20000; do \
+      if setpriv --reuid="$u" --regid="$u" --clear-groups sh -c \
+           'touch /app/runner/server.py || touch /app/runner/.hr-write-check || touch /app/runner/cline_start/.hr-write-check || touch /app/.hr-write-check' 2>/dev/null; then \
+        echo "/app is writable by uid $u" >&2; exit 1; \
+      fi; \
+    done
 
 EXPOSE 3000
 VOLUME ["/data"]
