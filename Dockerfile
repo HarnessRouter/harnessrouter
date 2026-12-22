@@ -193,6 +193,7 @@ COPY gateway/ /app/gateway/
 COPY runner/  /app/runner/
 COPY --from=prompt-argv /src/prompt_argv.so /app/runner/prompt_argv.so
 COPY docker/entrypoint.sh /app/entrypoint.sh
+COPY docker/starting.py /app/starting.py
 # The hash-locked dependency trees the first-boot installer fills vibe's, fast-agent's and dcode's
 # venvs from (pip --require-hashes): part of this reviewed image, never fetched at boot.
 COPY docker/locks/ /app/locks/
@@ -259,7 +260,9 @@ LABEL io.harnessrouter.role=instance
 
 # The UI is the only published port. The gateway and runner stay on loopback — nothing else
 # needs to be reachable from outside the container.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s \
+# The first start installs the agents before the gateway is up, about 13 minutes on our test machine. The start period is
+# longer than that: until it is over the container reads "starting", not "unhealthy", and the first answer makes it healthy.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45m \
   CMD curl -fsS http://127.0.0.1:8080/healthz >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
