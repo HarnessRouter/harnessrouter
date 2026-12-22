@@ -105,7 +105,8 @@ def test_every_agent_is_counted_and_the_page_leaves_before_the_console_starts():
     assert len(names) > 30 and names == asked
     order = [EP.index(x) for x in ("\nstarting_up\ninstall_backends\n", "\nstarting_down\n", "exec node server.js")]
     assert order == sorted(order)
-    assert "--reuid=65534" in _fn("starting_up") and "env -i" in _fn("starting_up")
+    # no secret in its environment, and a uid no other process of the instance has
+    assert "env -i" in _fn("starting_up") and EP.count("--reuid=65533") == 1 and "--reuid=65533" in _fn("starting_up")
 
 
 def test_docker_waits_longer_than_a_first_start_before_it_says_unhealthy():

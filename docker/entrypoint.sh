@@ -430,7 +430,8 @@ starting_up() {
   for b in $(printf '%s\n' ${HR_BACKENDS//,/ } | sort -u); do [ -z "$(backend_bin "$b")" ] || n=$((n + 1)); done
   : > "$STARTING_DIR/seen"; : > "$STARTING_DIR/now"; printf '%s\n' "$n" > "$STARTING_DIR/total"
   chmod 755 "$STARTING_DIR"; chmod 644 "$STARTING_DIR"/*
-  env -i PATH=/usr/bin:/bin setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
+  # A uid of its own (65533): nobody is the Realtime Harness's below, and that one's environment holds a key.
+  env -i PATH=/usr/bin:/bin setpriv --reuid=65533 --regid=65533 --clear-groups --no-new-privs \
     "$PY" -I /app/starting.py "$PORT" "$STARTING_DIR" /app/ui/public/harnessrouter-wordmark.svg &
   STARTING_PID=$!
 }
