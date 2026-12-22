@@ -177,7 +177,7 @@ in it as [step 5](#5-connect-a-model-provider) describes.
 
 **Do not open the browser yet.** `docker run` gives your prompt back in about a second, but the
 first start downloads and installs the agents before the console opens. With the default agents that
-took 11 minutes 24 seconds on our test machine (0.46.0); yours will differ. Until it finishes,
+took about 11 minutes on our test machine (0.46.0); yours will differ. Until it finishes,
 <http://localhost:3000> does not open and Docker can report the container as `unhealthy`. That is the
 first start still working, not a broken container.
 
