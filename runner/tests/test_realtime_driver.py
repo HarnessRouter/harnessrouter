@@ -23,6 +23,12 @@ What these pin:
       response the provider itself ended incomplete is incomplete for the provider's reason
   a mint the provider refuses is a failed turn whose message carries no credential, and its prompt
       is not kept, so a retry does not ask twice
+  a turn whose first try failed before anything reached the runner, for a reason a new connection may
+      not meet, with nothing billed, is tried once more on a new mint and a new connection, and its
+      result says so (attempts, first_attempt_error as codes); never after a tool ran or text was
+      handed on, after tokens were counted, or for a request the provider refused
+  the setup's context settings in the job become the turn's harness configuration, each one the
+      installed harness knows
 
 They run on the Realtime Harness's own package (a venv of its own in the image: its MCP SDK is a
 major version ahead of the runner's), against a scripted provider on the OpenAI realtime wire,
@@ -68,7 +74,10 @@ class FakeRealtime:
 
     Each `response.create` takes the next entry: ("say", text) or ("call", tool, arguments), or
     ("incomplete", text, reason) for a response the provider ends itself, or ("stall",) for one it
-    never answers, or a function of the connection's state that returns one. A stalled response
+    never answers, or ("error", {type, code, ...}) for an `error` event in its place, or ("broken", text,
+    {type, code, ...}) for a response that begins (its message, the text as one delta) and then errors, or
+    ("failed", {type, code, ...}) for a response it ends `failed` with its usage, or a function of the
+    connection's state that returns one. A stalled response
     answers `response.cancel` with its `response.done` (status cancelled, with usage) when
     `answers_cancel`, and not at all otherwise. With the script used up it says "Hello."
     Every connection's state is kept: the headers it opened with, the instructions and tools it
@@ -131,6 +140,21 @@ class FakeRealtime:
                         await self._call(send, step[1], step[2])
                     elif step[0] == "incomplete":
                         await self._say(send, step[1], ended=step[2])
+                    elif step[0] == "error":
+                        await send({"type": "error", "error": step[1]})
+                    elif step[0] == "broken":
+                        await send({"type": "response.created", "response": {"id": "resp_b", "status": "in_progress"}})
+                        await send({"type": "response.output_item.added", "response_id": "resp_b", "output_index": 0,
+                                    "item": {"id": "item_b", "type": "message", "role": "assistant",
+                                             "status": "in_progress", "content": []}})
+                        await send({"type": "response.output_text.delta", "response_id": "resp_b", "item_id": "item_b",
+                                    "output_index": 0, "content_index": 0, "delta": step[1]})
+                        await send({"type": "error", "error": step[2]})
+                    elif step[0] == "failed":
+                        await send({"type": "response.done", "response": {
+                            "id": "resp_f", "status": "failed", "output": [],
+                            "status_details": {"type": "failed", "error": step[1]},
+                            **({"usage": self.usage} if self.usage else {})}})
                     elif step[0] == "stall":
                         s["stalled"] = True
                         await send({"type": "response.created", "response": {"id": "resp_s", "status": "in_progress"}})
@@ -198,7 +222,8 @@ class Mint:
                 if mint.status != 200 or self.headers.get("authorization") != f"Bearer {PLACEHOLDER}":
                     # a provider's refusal quotes what it was sent: the driver must not repeat it
                     out, code = {"error": {"code": "invalid_api_key",
-                                           "message": f"Incorrect key provided: {self.headers.get('authorization')}"}}, 401
+                                           "message": f"Incorrect key provided: {self.headers.get('authorization')}"}}, (
+                        mint.status if mint.status != 200 else 401)
                 else:
                     out, code = {"value": SECRET, "expires_at": int(time.time()) + 120,
                                  "session": {"type": "realtime", "model": body.get("session", {}).get("model")}}, 200
@@ -371,7 +396,7 @@ def test_a_tool_call_is_run_answered_and_shown_with_its_server(tmp_path, mint, m
     use = events[1]["message"]["content"][0]
     assert use["name"] == "mcp__weather_desk__weather" and use["input"] == {"city": "Paris"}
     res = events[2]["message"]["content"][0]
-    assert res["tool_use_id"] == use["id"] and res["is_error"] is False and '"celsius": 18' in res["content"]
+    assert res["tool_use_id"] == use["id"] and res["is_error"] is False and json.loads(res["content"]).get("celsius") == 18
     assert result["result"] == "Paris is clear, 18 degrees."
     assert "weather" in offered and "step" in offered
     assert [i["type"] for i in handed] == ["message", "function_call_output"]
@@ -492,6 +517,23 @@ def test_a_turn_with_no_skills_tells_the_model_nothing_about_them(tmp_path, mint
     assert not [e for e in events if e["type"] == "system" and e["subtype"] == "skills_unavailable"]
 
 
+def test_every_skill_is_listed_whole_and_a_list_too_long_for_the_model_refuses_the_turn_before_the_mint(tmp_path, mint):
+    long_desc = "How to refund an order, step by step. " * 40               # about 1,500 characters, whole
+    with FakeRealtime() as fake:
+        events, result = turn(tmp_path, fake, mint, agent_doc="You answer for the store.", model="gpt-realtime-2.1",
+                              skills=[_skill(tmp_path, f"s{i}", {"SKILL.md": REFUNDS}, long_desc) for i in range(3)])
+        told = fake.sessions[0]["instructions"]
+    assert all(f"- s{i}: {long_desc.strip()}" in told for i in range(3)) and result["subtype"] == "success"
+    with FakeRealtime() as fake:
+        events, result = turn(tmp_path, fake, mint, agent_doc="You answer for the store.", model="gpt-realtime-2.1",
+                              skills=[_skill(tmp_path, f"t{i}", {"SKILL.md": REFUNDS}, long_desc) for i in range(60)])
+        assert fake.sessions == []                          # nothing was opened
+    assert len(mint.requests) == 1                          # the first turn's mint only: none for the refused one
+    assert result["subtype"] == "error" and result["is_error"] is True and result["reason"] == "invalid_input"
+    assert result["result"].startswith("This turn's instructions are longer than its model takes: about ")
+    assert "the model takes 16,384" in result["result"]
+
+
 def test_a_harness_that_disables_load_skill_gets_no_skills_and_is_told_so(tmp_path, mint):
     with FakeRealtime() as fake:
         events, _ = turn(tmp_path, fake, mint, tools_disabled=["load_skill"],
@@ -543,6 +585,25 @@ def test_a_refused_mint_is_a_failed_turn_whose_message_carries_no_credential(tmp
     assert PLACEHOLDER not in json.dumps(events) and "Incorrect key" not in json.dumps(events)
 
 
+def test_a_refused_mint_is_tried_once_and_a_mint_the_provider_failed_on_its_own_side_twice(tmp_path):
+    """A request the provider refused (401) would be refused again: one try. A mint it failed on its own side (5xx) is
+    the turn's credential failing, and a new mint may not: the turn is tried once more, never a third time."""
+    for status, tries in ((401, 1), (403, 1), (503, 2), (429, 2)):
+        m = Mint(status=status)
+        try:
+            with FakeRealtime() as fake:
+                _e, result = turn(tmp_path, fake, m)
+                assert fake.sessions == []
+        finally:
+            m.close()
+        assert len(m.requests) == tries, status
+        assert result["is_error"] is True and result["reason"] == "provider" and result["attempts"] == tries
+        assert ("first_attempt_error" in result) is (tries == 2)
+        if tries == 2:
+            assert result["first_attempt_error"] == {"type": "harness_error", "code": "provider_unavailable",
+                                                     "param": None}
+
+
 def test_a_provider_that_cannot_be_reached_is_a_failed_turn_not_a_crash(tmp_path, mint):
     events: list[dict] = []
     result = drv.run_turn({"cwd": str(tmp_path), "model": "gpt-realtime-2-1", "prompt": "hi", "mint_url": mint.url,
@@ -573,6 +634,142 @@ def test_a_prompt_the_model_never_got_is_not_kept_so_a_retry_asks_once(tmp_path,
                      prompt="Never sent.", resume_session_id=sid)
     assert third["is_error"] is True
     assert "Never sent." not in path.read_text(encoding="utf-8")
+
+
+# ── the one retry (Realtime Harness 0.4.10) ──
+SERVER_ERROR = {"type": "server_error", "code": "server_error", "message": "The server had an error."}
+
+
+def test_a_turn_whose_first_try_failed_on_the_providers_side_is_answered_on_a_new_connection(tmp_path, mint):
+    with FakeRealtime([("error", SERVER_ERROR), ("say", "Answered.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, prompt="Say it.")
+        first, second = fake.sessions
+    assert result["subtype"] == "success" and result["result"] == "Answered." and result["attempts"] == 2
+    # the first try's codes, never its words
+    assert result["first_attempt_error"] == {"type": "server_error", "code": "server_error", "param": None}
+    assert "The server had an error." not in json.dumps(events)
+    # each try its own mint and its own connection; the prompt asked once on each, and kept once
+    assert len(mint.requests) == 2
+    assert [i for i in first["items"] if i.get("role") == "user"] == [i for i in second["items"] if i.get("role") == "user"]
+    assert kinds(events) == ["system/init", "text", "result"]
+    kept = _kept(tmp_path, result["session_id"])
+    assert ["".join(c.get("text") or "" for c in i.get("content") or []) for i in kept] == ["Say it.", "Answered."]
+
+
+def test_a_turn_whose_first_socket_did_not_open_is_tried_on_a_new_connection(tmp_path, mint):
+    opened: list[str] = []
+
+    def connect(model):
+        opened.append(model)
+        return Connection(url=(f"ws://127.0.0.1:{free_port()}/gone" if len(opened) == 1 else fake.url),
+                          headers={}, model=model, ref={})
+    with FakeRealtime([("say", "There.")]) as fake:
+        events: list[dict] = []
+        result = drv.run_turn({"cwd": str(tmp_path), "model": "m", "prompt": "hi"}, emit=events.append, connect=connect)
+    assert len(opened) == 2 and result["subtype"] == "success" and result["attempts"] == 2
+    assert result["first_attempt_error"] == {"type": "harness_error", "code": "provider_unavailable", "param": None}
+
+
+def test_a_turn_that_fails_twice_says_its_second_failure_and_is_never_tried_a_third_time(tmp_path, mint):
+    with FakeRealtime([("error", SERVER_ERROR), ("error", {**SERVER_ERROR, "code": "internal_error"})]) as fake:
+        _e, result = turn(tmp_path, fake, mint)
+        assert len(fake.sessions) == 2
+    assert result["is_error"] is True and result["attempts"] == 2 and len(mint.requests) == 2
+    assert result["first_attempt_error"]["code"] == "server_error"
+
+
+def test_a_turn_once_a_tool_ran_is_never_tried_again(tmp_path, mint, mcp_url):
+    with FakeRealtime([("call", "weather", {"city": "Paris"}), ("error", SERVER_ERROR)]) as fake:
+        events, result = turn(tmp_path, fake, mint, mcp_servers=[{"name": "weather desk", "url": mcp_url}])
+        assert len(fake.sessions) == 1
+    assert result["is_error"] is True and result["attempts"] == 1 and "first_attempt_error" not in result
+    assert len(mint.requests) == 1 and "tool_result" in kinds(events)
+
+
+def test_a_turn_once_text_was_handed_on_is_never_tried_again(tmp_path, mint):
+    with FakeRealtime([("broken", "Half of it", SERVER_ERROR)], usage=None) as fake:
+        events, result = turn(tmp_path, fake, mint, partial=True)
+        assert len(fake.sessions) == 1
+    assert "stream_event" in kinds(events)
+    assert result["is_error"] is True and result["attempts"] == 1 and len(mint.requests) == 1
+
+
+@pytest.mark.parametrize("step,usage", [(("error", {"type": "invalid_request_error", "code": "invalid_value",
+                                                     "message": "no"}), None),
+                                        (("failed", SERVER_ERROR), USAGE)])
+def test_a_refused_request_or_a_billed_one_is_never_tried_again(tmp_path, mint, step, usage):
+    """A request the provider refused would be refused again; a response it counted tokens for was billed."""
+    with FakeRealtime([step], usage=usage) as fake:
+        _e, result = turn(tmp_path, fake, mint)
+        assert len(fake.sessions) == 1
+    assert result["is_error"] is True and result["attempts"] == 1 and len(mint.requests) == 1
+
+
+def test_a_failed_response_with_nothing_billed_is_tried_again(tmp_path, mint):
+    with FakeRealtime([("failed", SERVER_ERROR), ("say", "Fine.")], usage=None) as fake:
+        _e, result = turn(tmp_path, fake, mint)
+    assert result["subtype"] == "success" and result["attempts"] == 2 and len(mint.requests) == 2
+
+
+def test_a_turn_answered_on_its_first_try_says_one_attempt(tmp_path, mint):
+    with FakeRealtime() as fake:
+        _e, result = turn(tmp_path, fake, mint)
+    assert result["attempts"] == 1 and "first_attempt_error" not in result and len(mint.requests) == 1
+
+
+def test_a_harness_without_the_one_retry_tries_a_turn_once_a_failed_mint_included(tmp_path, monkeypatch):
+    """An instance pinned to a release before 0.4.10 runs as it did: no second try, whatever failed."""
+    from realtime_harness import textturn
+    assert drv.retries(textturn) is True                       # 0.4.10 has it
+    monkeypatch.setattr(drv, "retries", lambda _textturn: False)
+    m = Mint(status=503)
+    try:
+        with FakeRealtime() as fake:
+            _e, refused = turn(tmp_path, fake, m)
+    finally:
+        m.close()
+    assert len(m.requests) == 1 and refused["attempts"] == 1
+    _e, gone = turn(tmp_path, type("Gone", (), {"url": f"ws://127.0.0.1:{free_port()}/x"})(), Mint())
+    assert gone["is_error"] is True and gone["attempts"] == 1
+
+
+def test_billed_is_any_token_counted():
+    assert not drv.billed(None) and not drv.billed({}) and not drv.billed({"input_tokens": 0, "output_tokens": 0})
+    assert drv.billed({"input_tokens": 1}) and drv.billed({"total_tokens": 3})
+
+
+# ── the setup's context settings ──
+def test_the_jobs_context_settings_become_the_turns_harness_configuration(tmp_path, mint, monkeypatch):
+    from realtime_harness import config
+    made: list[dict] = []
+
+    class Seen(config.HarnessConfig):
+        def __init__(self, *a, **kw):
+            made.append(kw)
+            super().__init__(*a, **kw)
+    monkeypatch.setattr(config, "HarnessConfig", Seen)
+    ctx = {"when_context_is_full": "drop_oldest", "context_window_tokens": 32000, "context_reserve_percent": 25,
+           "context_target_percent": 50}
+    with FakeRealtime() as fake:
+        _e, result = turn(tmp_path, fake, mint, context=ctx)
+        _e, plain = turn(tmp_path, fake, mint)
+    assert result["subtype"] == "success" and plain["subtype"] == "success"
+    assert {k: made[0][k] for k in ctx} == ctx
+    assert not set(ctx) & set(made[1])               # a job without them: the harness's own
+
+
+def test_a_harness_without_the_context_fields_is_handed_none_of_them():
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Old:
+        id: str = ""
+        tool_timeout_seconds: float = 0.0
+    job = {"context": {"when_context_is_full": "end_call", "context_window_tokens": 9000}}
+    assert drv.context_fields(job, Old) == {}
+    from realtime_harness.config import HarnessConfig
+    assert drv.context_fields(job, HarnessConfig) == job["context"]
+    assert drv.context_fields({}, HarnessConfig) == {} and drv.context_fields({"context": "x"}, HarnessConfig) == {}
 
 
 # ── the process ──
@@ -1007,3 +1204,41 @@ def test_a_secret_answer_stays_out_of_the_record_and_out_of_a_commands_reach(tmp
     kept = (tmp_path / ".harness" / "realtime" / first["session_id"] / "items.json").read_text(encoding="utf-8")
     assert secret not in json.dumps(events) and secret not in kept and secret not in handed
     assert name in kept                                      # the reference is what the conversation holds
+
+
+# ── a form of questions, and an autonomous turn (UEP #944, contract §4) ──
+FORM = {"title": "Before I draft it", "questions": [
+    {"question": "Who reads it?", "options": [{"label": "Engineers", "description": "the team"},
+                                              {"label": "Board", "description": "the directors"}]},
+    {"question": "How many words at most?", "kind": "number", "min": 50, "max": 2000}]}
+
+
+def test_a_form_is_the_turns_one_question(tmp_path, mint):
+    with FakeRealtime([("call", "ask_user", FORM), ("say", "Never asked for.")]) as fake:
+        events, result = turn(tmp_path, fake, mint, input_requests=True)
+    assert result["subtype"] == "incomplete" and result["reason"] == "input_required"
+    assert result["input_request"] == ask_user_mcp.validate_request(FORM)[0]
+    assert result["input_request"]["kind"] == "form" and len(result["input_request"]["questions"]) == 2
+
+
+def test_an_autonomous_turn_offers_no_ask_user_and_is_told_to_choose(tmp_path, mint):
+    with FakeRealtime([("say", "I chose English, since the request was in English.")]) as fake:
+        _events, result = turn(tmp_path, fake, mint, input_requests=True, autonomous=True, agent_doc="Be brief.")
+        offered, told = fake.sessions[0]["tools"], fake.sessions[0]["instructions"]
+    assert "ask_user" not in offered
+    assert told.startswith("Be brief.") and ask_user_mcp.AUTONOMOUS_LINE in told
+    assert result["subtype"] == "success"
+
+
+def test_a_turn_that_is_not_autonomous_is_not_told_so(tmp_path, mint):
+    with FakeRealtime([("say", "ok")]) as fake:
+        turn(tmp_path, fake, mint, input_requests=True, agent_doc="Be brief.")
+        offered, told = fake.sessions[0]["tools"], fake.sessions[0]["instructions"]
+    assert "ask_user" in offered and ask_user_mcp.AUTONOMOUS_LINE not in told
+
+
+def test_the_autonomous_line_is_the_one_every_base_is_told():
+    import server
+    assert drv.instructions_of({"agent_doc": "", "autonomous": True}) == ask_user_mcp.AUTONOMOUS_LINE
+    assert server._AUTONOMOUS_LINE is ask_user_mcp.AUTONOMOUS_LINE
+    assert drv.asks({"input_requests": True}) and not drv.asks({"input_requests": True, "autonomous": True})

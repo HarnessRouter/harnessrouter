@@ -95,6 +95,15 @@ def _compose_patch(home: pathlib.Path, servers: list[dict], llm: dict | None = N
     entries.append({"id": "tool-web", "config": web})
     # A disabled tool whose row registers nothing else: the row off, so the tool is not offered.
     entries += [{"id": row, "disabled": True} for row in _rows_off(tools_off)]
+    # Plan mode off on every turn. Its exit_plan_mode stays registered while plan mode is inactive ("so the request
+    # tool catalog is stable", @deepseek-ai/dsh-plan-mode) and presents a plan "for the user's review": a tool for a
+    # person, which a turn here never has, since only the human /plan command enters plan mode. A call asks the
+    # session's user-questions service, which this server does not provide, and fails. dsh's own ask_user_question
+    # needs that service to register at all (dsh-tool-ask-user injects userQuestions), so it is never offered.
+    # The question for the person is the platform's ask_user (runner/server.py, _OWN_QUESTION_TOOLS).
+    # The row is `plan-mode`, the plugin itself: `planning` is the group around it, and a disabled group still loads
+    # its child (0.1.2rc1, read off the request: exit_plan_mode was sent with `planning` off, gone with this row off).
+    entries.append({"id": "plan-mode", "disabled": True})
     cjs = home / ".dsh" / "hr_dsh_server.mjs"
     inserted: list = [{"id": "hr-sdk-jsonrpc-server", "name": str(cjs),
                        "inject": ["sdkAppStartup", "loader"],

@@ -33,6 +33,17 @@ THE SESSION IS A FILE IN THE WORKSPACE: `.harness/realtime/<session>/items.json`
 every earlier turn. Each turn replays them to a new connection, so a follow-up and a turn after a
 sandbox recycle answer from the same history, and nothing of the session lives in a process.
 
+A TURN THAT FAILS BEFORE IT BEGINS IS TRIED ONCE MORE (the Realtime Harness's own rule for a typed turn, 0.4.10): when
+its first try failed for a reason a new connection may not meet (the provider could not be reached, or failed on its own
+side), before anything reached the runner and with nothing billed, it mints again (the relay's route mints twice for
+this, server.py _realtime_mint) and opens a new connection. The result says how many tries there were (`attempts`)
+and, after two, the first one's codes (`first_attempt_error`).
+
+THE SETUP'S CONTEXT SETTINGS RIDE THE JOB (`context`: when_context_is_full and the sizes, as a call's set-up sends them)
+and become the turn's harness configuration, each one the installed harness has a field for (context_fields). A text
+turn is read whole, so they change nothing on this turn's wire today; they keep a call and a typed turn of one setup on
+one configuration.
+
 The file is written as the turn goes, after every answer and every tool result, beside and renamed,
 so a turn the runner kills still leaves what it finished: a tool call that ran is in the record and
 is not run again by the next turn. A turn whose prompt never reached the model (a refused mint, a
@@ -125,7 +136,13 @@ def _emit(ev: dict) -> None:
 
 class MintError(RuntimeError):
     """The provider would not mint a session secret. The message is the provider's code, never its
-    body: a body can quote the request, and the request carried the placeholder."""
+    body: a body can quote the request, and the request carried the placeholder. `retry`: whether a
+    new mint may not fail the same way (the provider could not be reached, failed on its own side
+    or asked for a moment), for the turn's one retry (_run); never for a request it refused."""
+
+    def __init__(self, message: str, retry: bool = False):
+        super().__init__(message)
+        self.retry = retry
 
 
 def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TTL_S, provider: str = "azure") -> str:
@@ -149,13 +166,13 @@ def mint_secret(mint_url: str, token: str, model: str, *, ttl_s: int = SECRET_TT
         except (ValueError, AttributeError):
             code = ""
         raise MintError(f"The model's provider refused to start a session (HTTP {e.code}"
-                        + (f", {code}" if code else "") + ").") from None
+                        + (f", {code}" if code else "") + ").", retry=e.code >= 500 or e.code == 429) from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        raise MintError(f"The model's provider could not be reached ({type(e).__name__}).") from None
+        raise MintError(f"The model's provider could not be reached ({type(e).__name__}).", retry=True) from None
     # Azure answers the secret as `value`; Google, the ephemeral token as `name` (auth_tokens/…)
     secret = str((doc or {}).get("name" if provider == "google" else "value") or "") if isinstance(doc, dict) else ""
     if not secret or (provider == "google" and not secret.startswith("auth_tokens/")):
-        raise MintError("The model's provider answered without a session secret.")
+        raise MintError("The model's provider answered without a session secret.", retry=True)
     return secret
 
 
@@ -512,10 +529,12 @@ class Stoppable:
     def __getattr__(self, name: str):
         return getattr(self._inner, name)
 
-    async def call(self, name: str, arguments):
+    async def call(self, name: str, arguments, call_id: str | None = None):
+        # call_id: the provider's id for the function call, which the harness passes on to the tool (Realtime
+        # Harness 0.2.8 and later)
         if self._stop.is_set():
             return dict(self.STOPPED)
-        call = asyncio.ensure_future(self._inner.call(name, arguments))
+        call = asyncio.ensure_future(self._inner.call(name, arguments, call_id))
         halt = asyncio.ensure_future(self._stop.wait())
         try:
             await asyncio.wait({call, halt}, return_when=asyncio.FIRST_COMPLETED)
@@ -530,6 +549,33 @@ class Stoppable:
 # The name the trace gives the built-in `ask_user`: the one the runner ends a turn at (server.py _is_ask_tool), which
 # a CLI base's call to the runner's own MCP server carries. A customer's tool of the same name keeps its server's.
 ASK_SHOWN = f"mcp__harnessrouter__{ask_user_mcp.TOOL_NAME}"
+
+
+def asks(job: dict) -> bool:
+    """Whether the turn takes a question for the person: the job's word, and never on an autonomous turn."""
+    return bool(job.get("input_requests")) and not job.get("autonomous")
+
+
+# What a setup says of its model's context, as the Realtime Harness's own fields (0.4.8 and 0.4.9): the job carries the
+# ones the setup gives (realtime_backend.context_of), and the turn's configuration takes each one this harness knows.
+CONTEXT_FIELDS = ("when_context_is_full", "context_window_tokens", "context_reserve_percent", "context_target_percent")
+
+
+def context_fields(job: dict, config) -> dict:
+    """The job's context settings as `config` (the harness's HarnessConfig) takes them: each the job gives and the
+    harness has a field for, {} for none. A harness before 0.4.8 has no such field, and the turn runs as before."""
+    ctx = job.get("context") if isinstance(job.get("context"), dict) else {}
+    known = getattr(config, "__dataclass_fields__", {})
+    return {k: ctx[k] for k in CONTEXT_FIELDS if k in ctx and k in known}
+
+
+def instructions_of(job: dict) -> str:
+    """The harness's instructions for the turn, and on an autonomous one the line every base is told then
+    (ask_user_mcp.AUTONOMOUS_LINE; a CLI base reads it in its agent doc)."""
+    doc = str(job.get("agent_doc") or "")
+    if job.get("autonomous"):
+        doc = (doc.rstrip() + "\n\n" if doc.strip() else "") + ask_user_mcp.AUTONOMOUS_LINE
+    return doc
 
 
 class AskTool:
@@ -566,9 +612,9 @@ class AskTool:
     def owns(self, name: str) -> bool:
         return self.asking and name == ask_user_mcp.TOOL_NAME
 
-    async def call(self, name: str, arguments) -> dict:
+    async def call(self, name: str, arguments, call_id: str | None = None) -> dict:
         if not self.owns(name):
-            return await self._inner.call(name, arguments)
+            return await self._inner.call(name, arguments, call_id)
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments or "{}")
@@ -640,6 +686,37 @@ def _cap(job: dict) -> float | None:
     return cap if cap > 0 else None
 
 
+def retries(textturn) -> bool:
+    """Whether the installed Realtime Harness has 0.4.10's rule for a typed turn's one retry: its failures say whether a
+    new connection may not meet them (textturn.failure, `retry`). Before it, a turn is tried once."""
+    return callable(getattr(textturn, "failure", None))
+
+
+def billed(usage: dict | None) -> bool:
+    """Whether a response's usage, as the provider sent it, counts any token: one that does was billed (the Realtime
+    Harness's own rule, call.billed in 0.4.10)."""
+    if not isinstance(usage, dict):
+        return False
+    try:
+        return any(int(usage.get(k) or 0) > 0 for k in ("input_tokens", "output_tokens", "total_tokens"))
+    except (TypeError, ValueError):
+        return True
+
+
+def first_attempt_error(error: dict | None) -> dict:
+    """A failed first attempt's error as the turn's result says it once the turn was asked again: the provider's own
+    type, code and param when it gave them, else harness_error and the turn's own code; codes only, never words (the
+    Realtime Harness's `first_attempt_error`, 0.4.10)."""
+    err = error if isinstance(error, dict) else {}
+    said = err.get("provider") if isinstance(err.get("provider"), dict) else {}
+
+    def word(v) -> str | None:
+        return re.sub(r"[^A-Za-z0-9_.-]", "_", str(v))[:64] if v not in (None, "") else None
+    return {"type": word(said.get("type")) or "harness_error",
+            "code": word(said.get("code")) or word(err.get("code")) or "harness_error",
+            "param": word(said.get("param"))}
+
+
 def _reason_word(reason) -> str:
     """The provider's own word for why a response ended (status_details.reason), as a reason."""
     return re.sub(r"[^a-z0-9_]", "", str(reason or "").lower())[:40]
@@ -680,11 +757,12 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     if dropped:
         emit({"type": "system", "subtype": "mcp_unavailable", "servers": dropped})
     harness = HarnessConfig(
-        id="turn", name="turn", instructions=str(job.get("agent_doc") or ""),
+        id="turn", name="turn", instructions=instructions_of(job),
         mcp_servers=[McpServer(name=s["name"], url=s["url"], transport=s["transport"], headers=s["headers"],
                                enabled=s["enabled"], disabled_tools=s["disabled_tools"]) for s in usable],
         disabled_tools=disabled,
-        **({"tool_timeout_seconds": float(job["tool_timeout_seconds"])} if job.get("tool_timeout_seconds") else {}))
+        **({"tool_timeout_seconds": float(job["tool_timeout_seconds"])} if job.get("tool_timeout_seconds") else {}),
+        **context_fields(job, HarnessConfig))
     stored, unreplayable = load_items(cwd, sid) if resume and sid == resume else ([], 0)
     text = str(job.get("prompt") or "")
     # run_command, on the runner's word that this turn runs in a sandbox. A job without the word offers no shell and
@@ -704,7 +782,7 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     def ask_person(question: dict) -> None:
         asked.append(question)
         halt("input_required")
-    ask = AskTool(skill_tools, offered=bool(job.get("input_requests")), ask=ask_person, disabled=harness.disabled_tools)
+    ask = AskTool(skill_tools, offered=asks(job), ask=ask_person, disabled=harness.disabled_tools)
     executor = realtime_shell.ShellTools(ask, cwd=str(cwd), env=dict(os.environ), offered=shell_on,
                                          why=(str(shell.get("why") or "") or realtime_shell.NO_SANDBOX) if shell else "",
                                          disabled=harness.disabled_tools, left=time_left,
@@ -716,6 +794,9 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     events = ProviderEvents()
     seen: list[dict] = []                   # every item as it finished, for a turn cut short
     heard: list[bool] = [False]             # whether the model answered this turn's prompt
+    streamed: list[bool] = [False]          # whether any of the answer's text was handed on as it came
+    attempts: list[int] = [1]               # the turn's tries: its first, and the one retry (again)
+    first_error: dict = {}                  # the first try's codes, when the turn was asked again
     user_item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
 
     def record() -> list[dict]:
@@ -735,6 +816,7 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
     class Trace(Listener):
         async def text_delta(self, item: dict, delta: str) -> None:
             if partial and delta:
+                streamed[0] = True
                 emit({"type": "stream_event", "event": {"type": "content_block_delta",
                                                          "delta": {"type": "text_delta", "text": delta}}})
 
@@ -792,26 +874,56 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         note = left_out_note(unreplayable, not_offered)
         if note:
             emit(note)
-        if connect is not None:
-            conn = connect(model)
-        else:
-            if str(job.get("provider") or "") == "google" and "provider" not in getattr(Connection, "__dataclass_fields__", {}):
-                # refused before the mint: nothing is minted that this harness could not open
-                return TurnResult(status="failed", error={"code": "provider_unavailable", "message": (
-                    "The Realtime Harness installed on this instance does not run Gemini Live models; "
-                    "a release that does is needed.")}), "provider"
-            try:
-                secret = await asyncio.to_thread(mint_secret, str(job.get("mint_url") or ""),
-                                                 str(job.get("api_key") or ""), model,
-                                                 provider=str(job.get("provider") or "azure"))
-            except MintError as e:
-                return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e)}), "provider"
-            conn = connection_for(job, secret, model, Connection)
+        # Every skill is listed whole, so a turn whose instructions are longer than its model takes is refused here,
+        # before anything is minted or opened, naming both: the provider would drop the set-up whole otherwise.
         instructions = realtime_skills.with_catalog(harness.instructions, skill_tools.skills)
-        with reading_along(textturn, events.see):
-            return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),
-                                       history=history, text=text, listener=Trace(), cancelled=stop,
-                                       max_step=max_step), ""
+        too_long = realtime_skills.instructions_refusal(instructions, model)
+        if too_long:
+            return TurnResult(status="failed", error={"code": "invalid_input", "message": too_long}), "invalid_input"
+
+        async def attempt():
+            """One try: its own mint and its own connection."""
+            if connect is not None:
+                conn = connect(model)
+            else:
+                if str(job.get("provider") or "") == "google" and "provider" not in getattr(Connection, "__dataclass_fields__", {}):
+                    # refused before the mint: nothing is minted that this harness could not open
+                    return TurnResult(status="failed", error={"code": "provider_unavailable", "message": (
+                        "The Realtime Harness installed on this instance does not run Gemini Live models; "
+                        "a release that does is needed.")}), "provider"
+                try:
+                    secret = await asyncio.to_thread(mint_secret, str(job.get("mint_url") or ""),
+                                                     str(job.get("api_key") or ""), model,
+                                                     provider=str(job.get("provider") or "azure"))
+                except MintError as e:
+                    return TurnResult(status="failed", error={"code": "provider_unavailable", "message": str(e),
+                                                              "retry": e.retry}), "provider"
+                conn = connection_for(job, secret, model, Connection)
+            with reading_along(textturn, events.see):
+                return await run_text_turn(conn, instructions=instructions, executor=Stoppable(executor, stop),
+                                           history=history, text=text, listener=Trace(), cancelled=stop,
+                                           max_step=max_step), ""
+
+        def again(result) -> bool:
+            """Whether the first try is asked once more, on a new mint and a new connection (the Realtime Harness's own
+            rule for a typed turn, 0.4.10): it failed for a reason a new connection may not meet (the harness's `retry`:
+            the provider could not be reached, or failed on its own side; never a timeout, a stop, a full context or a
+            refused request), before anything reached the runner (no item, no streamed text, so no tool ran), and with
+            nothing billed. A Realtime Harness before 0.4.10 has no such rule (textturn.failure), and its turn is tried
+            once, a failed mint included."""
+            err = result.error if isinstance(result.error, dict) else {}
+            return (retries(textturn)
+                    and result.status == "failed" and bool(err.get("retry")) and attempts[0] == 1 and not stop.is_set()
+                    and not seen and not streamed[0] and not result.output
+                    and not billed(result.usage) and not billed(events.usage))
+
+        first, reason = await attempt()
+        if not again(first):
+            return first, reason
+        attempts[0] = 2
+        # said on the result (attempts, first_attempt_error), never on stderr: the runner reads it with stdout
+        first_error.update(first_attempt_error(first.error))
+        return await attempt()
 
     timer = loop.call_later(max(started + cap - margin - time.monotonic(), 0.0), halt, "timeout") if cap else None
     try:
@@ -854,7 +966,10 @@ async def _run(job: dict, emit, connect=None, started: float | None = None) -> d
         # for, and a result without one reads as "served model unreported", never as that id checked.
         served = str(getattr(result, "model", "") or "") or events.model
         usage = result.usage if result.usage is not None else events.usage
-        out = {"type": "result", "session_id": sid, "usage": claude_usage(usage), **({"model": served} if served else {})}
+        out = {"type": "result", "session_id": sid, "usage": claude_usage(usage), **({"model": served} if served else {}),
+               # the turn's tries (1, or 2 when its first failed before anything reached the runner), and the first
+               # one's codes when there were two: never its words
+               "attempts": attempts[0], **({"first_attempt_error": dict(first_error)} if first_error else {})}
         if asked:
             # The turn ended on the person's question: whatever the harness says of the stop, the question is the
             # turn's verdict, as the runner's own reading of the trace makes it (server.py _run_turn_proc, _settle).

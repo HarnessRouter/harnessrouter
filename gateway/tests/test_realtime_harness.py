@@ -117,7 +117,18 @@ class Relay(World):
 
 @pytest.fixture
 def r(monkeypatch):
-    return Relay(monkeypatch)
+    relay = Relay(monkeypatch)
+    relay.waited = []
+
+    async def pause(s):                     # a wait for a call's credential passes on the test's clock
+        relay.waited.append(round(s, 2))
+        relay.now[0] += s
+    monkeypatch.setattr(rp, "pause", pause)
+
+    async def claim_pause(s):               # a wait for the claim: a turn of the loop, so the claim's holder runs
+        await asyncio.sleep(0)
+    monkeypatch.setattr(rp, "claim_pause", claim_pause)
+    return relay
 
 
 def _refused(fn) -> HTTPException:
@@ -222,11 +233,98 @@ def test_the_harness_is_given_a_provider_credential_per_connection_and_only_so_m
     sess = r.az.body()["session"]
     assert sess["instructions"] == "" and "tools" not in sess       # the harness sets both on its connection
     assert sess["audio"]["output"]["voice"] == "cedar" and r.az.calls[0].headers["api-key"] == AZURE_KEY
-    for _ in range(rp.MAX_UPSTREAM_MINTS - 1):
+    first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
+    for _ in range(first_minute - 1):
+        r.now[0] += rp.UPSTREAM_PACE_S                       # each at the pace: only the count is reached
         r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
     e = _refused(lambda: r.upstream(sid))
-    assert e.status_code == 429 and len(r.az.calls) == rp.MAX_UPSTREAM_MINTS
-    assert r.records[sid]["rt_upstream"] == str(rp.MAX_UPSTREAM_MINTS)
+    assert e.status_code == 429 and len(r.az.calls) == first_minute
+    assert r.records[sid]["rt_upstream"] == str(first_minute)
+
+
+def test_the_bound_grows_with_every_minute_the_call_has_started(r):
+    """A GPT-Live call opens a new voice each time the caller cuts in while the old one talks (Realtime Harness
+    0.4.2): no fixed count covers a long call."""
+    sid = r.create(max_minutes=5)["session_id"]
+    first_minute = rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE
+    for _ in range(first_minute):
+        r.now[0] += rp.UPSTREAM_PACE_S
+        r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
+    assert _refused(lambda: r.upstream(sid)).status_code == 429
+    r.now[0] = T0 + 61                                     # the second minute has started
+    for _ in range(rp.UPSTREAM_PER_MINUTE):
+        r.now[0] += rp.UPSTREAM_PACE_S
+        r.upstream(sid)
+    r.now[0] += rp.UPSTREAM_PACE_S
+    assert _refused(lambda: r.upstream(sid)).status_code == 429
+    assert r.records[sid]["rt_upstream"] == str(first_minute + rp.UPSTREAM_PER_MINUTE)
+
+
+def test_credentials_come_in_bursts_of_two_and_one_asked_for_too_soon_waits_its_turn_and_is_never_refused_for_it(r):
+    sid = r.create()["session_id"]
+    assert rp.UPSTREAM_BURST == 2
+    r.upstream(sid)
+    r.now[0] += 0.5
+    assert r.upstream(sid)["client_secret"] == SECRET       # a burst of two: the second at once (a cut-in's voice)
+    assert r.waited == []
+    r.now[0] += 0.5
+    assert r.upstream(sid)["client_secret"] == SECRET       # the third waits for the bucket's next one, then is given:
+    assert r.waited == [round(rp.UPSTREAM_PACE_S - 1.0, 2)]  # one pace after the first, 1.0 s after it was asked
+    assert r.records[sid]["rt_upstream"] == "3"
+    r.now[0] += rp.UPSTREAM_PACE_S + 1
+    r.upstream(sid)
+    assert r.waited == [round(rp.UPSTREAM_PACE_S - 1.0, 2)]  # one that comes after the pace does not wait
+
+
+def test_a_drop_right_after_two_quick_cut_ins_waits_and_is_served(r):
+    """A dropped connection's replacement that is refused ends the call (Realtime Harness 0.4.2): so the drop that
+    follows two cut-ins at once waits for the pace, at most UPSTREAM_PACE_S, and is given its credential."""
+    sid = r.create()["session_id"]
+    r.upstream(sid)                                          # the call's first connection
+    r.now[0] += 30
+    r.upstream(sid)                                          # a cut-in's new voice
+    r.now[0] += 0.1
+    r.upstream(sid)                                          # another cut-in at once
+    r.now[0] += 0.1
+    assert r.upstream(sid)["client_secret"] == SECRET       # then the connection drops: its replacement waits, served
+    assert len(r.waited) == 1 and 0 < r.waited[0] <= rp.UPSTREAM_PACE_S
+    assert r.records[sid]["rt_upstream"] == "4" and r.records[sid]["rt_open"] == "1"
+
+
+def test_a_request_that_finds_the_claim_held_waits_for_it(r):
+    sid = r.create()["session_id"]
+    claim = f"realtime-upstream::{sid}"
+    r.locks.add(claim)                                       # another connection's ask holds it
+    released = []
+
+    polls = []
+
+    async def claim_pause(s):
+        polls.append(s)
+        if len(polls) == 3 and not released:
+            r.locks.discard(claim)                           # ... and lets it go
+            released.append(True)
+    rp.claim_pause, keep = claim_pause, rp.claim_pause
+    try:
+        assert r.upstream(sid)["client_secret"] == SECRET and released == [True] and r.waited == []
+        r.locks.add(claim)
+        polls.clear()
+        e = _refused(lambda: r.upstream(sid))               # held past UPSTREAM_CLAIM_WAIT_S: 409, as before
+        assert e.status_code == 409 and sum(polls) == pytest.approx(rp.UPSTREAM_CLAIM_WAIT_S)
+    finally:
+        rp.claim_pause = keep
+        r.locks.discard(claim)
+
+
+def test_a_record_written_before_the_burst_refills_from_empty(r):
+    sid = r.create()["session_id"]
+    r.upstream(sid)
+    r.records[sid].pop("rt_upstream_bucket", None)            # as the last release wrote it: no bucket
+    r.now[0] += 0.5
+    assert r.upstream(sid)["client_secret"] == SECRET
+    assert r.waited == [round(rp.UPSTREAM_PACE_S - 0.5, 2)]   # one every UPSTREAM_PACE_S, as before
 
 
 def test_no_credential_for_a_call_that_is_over_past_its_time_unknown_or_not_relayed(r, monkeypatch):
@@ -264,13 +362,13 @@ def test_requests_that_arrive_together_are_not_given_more_than_a_call_can_need(r
     given = [o for o in answers if isinstance(o, dict)]
     refused = [o for o in answers if isinstance(o, HTTPException)]
     assert len(given) + len(refused) == len(answers)
-    for _ in range(rp.MAX_UPSTREAM_MINTS):
+    for _ in range(rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE):
         try:
             given.append(r.upstream(sid))
         except HTTPException as e:
             refused.append(e)
-    # the count holds: at most four were ever given, and the record counts exactly those given
-    assert 1 <= len(given) <= rp.MAX_UPSTREAM_MINTS and len(r.az.calls) == len(given)
+    # the count holds: at most a first minute's were ever given, and the record counts exactly those given
+    assert 1 <= len(given) <= rp.UPSTREAM_BASE + rp.UPSTREAM_PER_MINUTE and len(r.az.calls) == len(given)
     assert r.records[sid]["rt_upstream"] == str(len(given))
     assert {e.status_code for e in refused} <= {409, 429}
     assert f"realtime-upstream::{sid}" not in r.locks        # and the claim was let go
@@ -754,12 +852,12 @@ def test_a_follower_of_a_call_that_is_over_does_nothing(r):
     assert r.rth.calls == [] and len(r.posted) == 1
 
 
-def test_a_call_that_continues_a_session_is_told_what_was_said_in_it_and_no_more_than_the_bound():
+def test_a_call_that_continues_a_session_is_told_all_that_was_said_in_it():
     assert rp.instructions(PROMPT) == f"{PROMPT}\n\n{rp.CALL_NOTE}"
-    long = "user: " + "x" * (rp.CONTEXT_MAX * 2) + "\nassistant: the newest words"
+    long = "user: the oldest words " + "x" * 24_000 + "\nassistant: the newest words"
     out = rp.instructions(PROMPT, long)
     assert out.startswith(f"{PROMPT}\n\n{rp.CALL_NOTE}\n\nThis call continues a conversation")
-    assert out.endswith("the newest words") and len(out) < len(PROMPT) + len(rp.CALL_NOTE) + rp.CONTEXT_MAX + 200
+    assert out.endswith(long) and "the oldest words" in out                   # whole
     assert rp.instructions("", "  ") == rp.CALL_NOTE
 
 

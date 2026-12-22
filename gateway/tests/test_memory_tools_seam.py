@@ -158,11 +158,13 @@ def test_without_standing_records_the_instructions_say_nothing_of_them():
     assert "Standing instructions" not in section and "one exception" not in section and primed == {}
 
 
-def test_a_long_standing_record_is_cut_to_a_line():
+def test_a_long_standing_record_is_held_to_its_cap_on_one_line_and_says_where_the_rest_is():
     long = "Always " + "explain the reasoning in full detail " * 20
     section, _ = asyncio.run(mt.doc_section(Fake(standing={"m-notes": [_stand("s3", title=long)]})))
     line = next(x for x in section.splitlines() if x.startswith("  - [set by a person] Always"))
-    assert len(line) <= mt.STANDING_CAP + len("  - [set by a person] ") and line.endswith("…")
+    words = " ".join(long.split())
+    assert line == "  - [set by a person] " + words[:mt.STANDING_CAP].rstrip() + mt.STANDING_MORE
+    assert mt.STANDING_CAP == 300 and line.endswith("(longer: recall it to read it whole)")
 
 
 def _says_standing(section):

@@ -24,7 +24,7 @@ export interface OobHarness {
   defaultModel?: string;   // the backend default, NOT necessarily models[0]
   moreModels?: number;     // "+N" pill
   status: 'ready' | 'soon';
-  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | 'fx' | null; // gateway backend; null = coming soon
+  backend: 'claude' | 'codex' | 'hermes' | 'pi' | 'dsh' | 'opencode' | 'kilo' | 'qwen' | 'gemini' | 'cline' | 'omp' | 'goose' | 'kimi' | 'minimax' | 'aider' | 'openhands' | 'grok' | 'systemone' | 'cheetahclaws' | 'agentzero' | 'mimo' | 'jcode' | 'opensquilla' | 'nanobot' | 'zeroclaw' | 'zcode' | 'qoder' | 'vibe' | 'docker-agent' | 'fast-agent' | 'dcode' | 'roder' | 'realtime' | 'jiuwenswarm' | 'fx' | 'vimax' | null; // gateway backend; null = coming soon
   systemPrompt: string;    // the harness's built-in system prompt (shown read-only)
   tools: string[];         // built-in tools (read-only)
   skills: string[];        // built-in skills (read-only)
@@ -53,10 +53,16 @@ export interface CustomHarness {
   disabledTools?: string[];  // inherited/built-in tool names disabled for this harness
   maxStep?: number | null;        // default agent step budget per turn (blank = the server's runtime default)
   timeoutSeconds?: number | null; // default per-turn wall-clock cap (blank = the server's runtime default)
+  // Whether its agent may stop a task to ask the person (UHP Tasks 3.2): false = autonomous, it works on its own and
+  // never waits for an answer. Absent reads as true (a record from before the field, or one never changed).
+  askUser?: boolean;
   reasoningEffort?: string;       // how much the model thinks on this harness's Tasks ('' = the model's default)
   // The voice its calls speak in, for a setup whose model speaks (the Realtime base): one of its model's voices, as
   // the model catalog lists them (modelVoices). '' = the model's default.
   voice?: string;
+  // The brain model a voice model that only speaks and listens (GPT-Live) thinks and runs its tools with: one of its
+  // model's brains, as the model catalog lists them (modelBrains). null (or absent, from a service before it) for none.
+  brainModel?: string | null;
   // The environment (henv_) every Task of this Harness reads at its mount path, read-only; '' for none.
   environment?: string;
   additionalHeaders?: string[]; // declared header NAMES callers pass per request (app-level auth)
@@ -239,10 +245,20 @@ export const OOB: OobHarness[] = [
   { id: 'realtime', name: 'Realtime Harness', version: '0.1.0.dev0', backend: 'realtime', status: 'ready',
     // Placeholder only: the gateway's catalog wins once fetched. The realtime speech models the Realtime
     // Harness is measured on: gpt-realtime-2.1 (Azure OpenAI, the default) and gemini-3.8-live (Gemini
-    // Live). There is no chat model on this base: it opens the provider's realtime socket, which a chat
-    // model does not answer. Nothing is built in, so the tools are the harness's MCP servers'.
-    models: ['gpt-realtime-2.1', 'gemini-3.8-live'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
+    // Live), and gpt-live-1.2, a voice that hands its thinking to the setup's brain model (listed by the
+    // gateway only where it serves it). There is no chat model on this base: it opens the provider's
+    // realtime socket, which a chat model does not answer. Nothing is built in, so the tools are the
+    // harness's MCP servers'.
+    models: ['gpt-realtime-2.1', 'gemini-3.8-live', 'gpt-live-1.2'], defaultModel: 'gpt-realtime-2.1', moreModels: 0,
     systemPrompt: 'You are a realtime assistant. Answer briefly and plainly, in the language the person uses. Use a tool when the task needs one, and say what it returned.',
+    tools: [], skills: [] },
+  { id: 'vimax', name: 'ViMax', version: '1.2.0', backend: 'vimax', status: 'ready',
+    // Placeholder only: the gateway's catalog wins once fetched. ViMax plans and renders a film from an
+    // idea or a script. Still qualifying, so it offers the one model its default names. Its tools are
+    // its own (the gateway's catalog lists them), and its stills and clips are made by the media
+    // server its harness is given.
+    models: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4', 'gpt-5.2', 'claude-fable-5-2', 'claude-fable-5', 'claude-opus-5.5', 'claude-opus-5', 'claude-sonnet-5.5', 'claude-sonnet-5', 'claude-opus-4.8', 'claude-opus-4.7', 'claude-sonnet-4.6', 'claude-haiku-5.5', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'grok-4.7', 'grok-4.5', 'grok-4.3', 'grok-4.20', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'qwen4-max', 'qwen3.8-max', 'qwen4-35b-a3b', 'qwen3.8-2.4t-a95b', 'qwen3.8-flash', 'qwen3.8-omni-flash', 'qwen3.8-27b', 'qwen3.7-max', 'qwen3.7-plus', 'glm-5.4', 'glm-5.3', 'glm-5.3-flashx', 'glm-5.3-flash', 'mistral-large-4', 'mistral-medium-3.5', 'step-5', 'step-5-preview', 'step-3.7-flash', 'hunyuan-4', 'hunyuan-4-flash', 'mimo-v2.6-flash', 'seed-2.1-turbo'], defaultModel: 'gpt-5.5', moreModels: 0,
+    systemPrompt: "You make short films from an idea or a script. Ask what you need to know before you plan, keep the person's own words for the story, and say plainly what each step produced.",
     tools: [], skills: [] },
   { id: 'mimo', name: 'MiMo Code', version: 'v0.1.15', backend: 'mimo', status: 'ready',
     // Placeholder only, like every list above: the gateway's catalog wins once fetched. MiMo Code is
@@ -344,11 +360,18 @@ export type ModelCatalog = Record<string, {
   unavailable: string[];
   /** For each model that speaks (the Realtime base's), the voices it speaks in, as the server lists them. */
   voices?: Record<string, Voice[]>;
+  /** For each voice model that only speaks and listens (GPT-Live), the brain models it can think with here, as the
+   *  server lists them; an empty list when none is set up on this instance. Every other model has no entry. */
+  brains?: Record<string, Brain[]>;
 }>;
 
 /** One voice a model that speaks can speak in (GET /v1/models, a realtime model's `voices`): `id` is what a call and a
  *  setup name, as the vendor writes it; `label` is its name as a person reads it; one per model is its `default`. */
 export interface Voice { id: string; label: string; default: boolean }
+
+/** One brain model a GPT-Live voice model can think with (GET /v1/models, the model's `brains`): `id` is what a setup
+ *  names (`brain_model`), `label` its name as a person reads it. */
+export interface Brain { id: string; label: string }
 
 let _catalog: ModelCatalog | null = null;
 let _catalogInflight: Promise<ModelCatalog> | null = null;
@@ -367,15 +390,19 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
+          // kept even when empty: a GPT-Live model with no brain set up here still needs one, and says so
+          const brains: Record<string, Brain[]> = {};
+          for (const m of rows) { if (Array.isArray(m.brains)) brains[String(m.id)] = brainsOf(m.brains); }
           out[backend] = {
             default: String(c?.default || ''),
             models: rows.map((m) => String(m.id)),
             unavailable: rows.filter((m) => m.available === false).map((m) => String(m.id)),
             ...(Object.keys(voices).length ? { voices } : {}),
+            ...(Object.keys(brains).length ? { brains } : {}),
           };
         }
         if (Object.keys(out).length) { _catalog = out; break; }
@@ -440,6 +467,36 @@ export function voiceFor(voices: Voice[], chosen?: string | null, setup?: string
   return find(chosen) || find(setup) || voices.find((v) => v.default) || voices[0] || null;
 }
 
+/** A model's brains as the server lists them, well formed or left out. */
+function brainsOf(raw: unknown[]): Brain[] {
+  return raw.filter((b) => b && typeof b === 'object' && typeof (b as Brain).id === 'string' && (b as Brain).id)
+    .map((b) => { const x = b as Partial<Brain>; return { id: String(x.id), label: String(x.label || x.id) }; });
+}
+
+/** Whether a model thinks with a brain model of its own choosing (a GPT-Live voice model, which only speaks and
+ *  listens): the server's catalog lists `brains` on it, empty or not. False for every other model, and before the
+ *  catalog has landed. */
+export function modelTakesBrain(backend: string | null | undefined, model: string): boolean {
+  return !!(backend && model && _catalog?.[backend]?.brains?.[model]);
+}
+
+/** The brain models a GPT-Live voice model can think with on this instance, as the server's catalog lists them; [] for
+ *  a model that thinks for itself, for one with none set up here, and before the catalog has landed. */
+export function modelBrains(backend: string | null | undefined, model: string): Brain[] {
+  return (backend && model && _catalog?.[backend]?.brains?.[model]) || [];
+}
+
+/** The brain a new setup starts with, so it can take calls at once: on the Realtime base, on a model that thinks with a
+ *  brain (its model, or with none the base's default), the first brain the catalog offers for it; '' for any other
+ *  setup, and where none is set up. Reads the catalog first when it has not landed yet. */
+export async function firstBrainFor(base: string, model: string): Promise<string> {
+  if (!isVoiceBase(base)) return '';
+  await fetchModelCatalog();
+  const o = oobById(base);
+  const m = model || oobDefaultModel(o);
+  return modelTakesBrain(o?.backend, m) ? modelBrains(o?.backend, m)[0]?.id || '' : '';
+}
+
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */
 export function availabilityNote(state: ModelAvailability): string {
   return state === 'no' ? 'no provider' : state === 'unknown' ? 'checking providers' : '';
@@ -475,6 +532,9 @@ export interface BaseInfo {
    *  cloud, and the layer is mounted on this box's sandboxes only), so none is offered. Absent on
    *  older gateways, which is the same as true. */
   takesEnvironments?: boolean;
+  /** true where a task on this base can stop to ask the person (UHP Tasks 3.2); the switch that turns it off is shown
+   *  only there. Absent on older gateways, which is the same as false. */
+  takesInputRequests?: boolean;
 }
 
 let _bases: Record<string, BaseInfo> | null = null;
@@ -591,14 +651,23 @@ export async function gw<T>(method: string, path: string, body?: unknown, signal
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) {
-    let detail = `${r.status}`;
+    let detail = `${r.status}`, code = '', param = '';
     try {
-      const d = await r.json() as { detail?: unknown; error?: { message?: unknown } } | null;
+      const d = await r.json() as { detail?: unknown; error?: { message?: unknown; code?: unknown; param?: unknown } } | null;
       detail = String(d?.detail || d?.error?.message || detail);
+      code = typeof d?.error?.code === 'string' ? d.error.code : '';
+      param = typeof d?.error?.param === 'string' ? d.error.param : '';
     } catch { /* keep the status */ }
-    throw new Error(detail);
+    // the field the refusal names, and its code, ride with it, so a form can say it on that field (refusedParam)
+    throw Object.assign(new Error(detail), { status: r.status, code, param });
   }
   return r.json() as Promise<T>;
+}
+
+/** The field a refused write names (the service's error `param`, as gw carries it), '' when it named none. */
+export function refusedParam(e: unknown): string {
+  const p = e && typeof e === 'object' ? (e as { param?: unknown }).param : '';
+  return typeof p === 'string' ? p : '';
 }
 
 /** The record as the gateway takes it. Only the fields a harness has: the gateway refuses any other
@@ -617,9 +686,15 @@ function harnessBody(input: Partial<CustomHarness> & { name: string; base: strin
     plugins: input.plugins || [],
     max_step: input.maxStep || null,
     timeout_seconds: input.timeoutSeconds || null,
+    // only when the record has it or a person set it: a record without it reads as true, and is sent as it was
+    ...(typeof input.askUser === 'boolean' ? { ask_user: input.askUser } : {}),
     reasoning_effort: input.reasoningEffort || null,
     // only when chosen: a setup on a base that does not speak has none, and '' is the model's default
     ...(input.voice ? { voice: input.voice } : {}),
+    // the brain a GPT-Live voice model thinks with: sent when it has one; cleared (null) only on the Realtime base, the
+    // one base that has it, and only by a record that carries the field (a service before it has none to clear)
+    ...(input.brainModel ? { brain_model: input.brainModel }
+      : input.brainModel !== undefined && isVoiceBase(input.base) ? { brain_model: null } : {}),
     additional_headers: input.additionalHeaders || [],
     env: input.env || {},
     environment: input.environment || '',
@@ -762,15 +837,16 @@ export async function testDatabase(engine: string, connectionString: string):
 // gateway/tests/test_instruction_file_label.py now holds this map to the runner's function, so the
 // next base that chooses its own name cannot drift the same way.
 //
-// systemone, qoder and realtime have no file at all: systemone and realtime read no workspace file
-// and their instructions travel in the job, and qoder's travel with the hosted session it drives,
-// so the page calls the box "Instructions".
+// systemone, qoder, realtime and vimax have no file at all: systemone, realtime and vimax read no
+// workspace file and their instructions travel in the job, and qoder's travel with the hosted session
+// it drives, so the page calls the box "Instructions".
 export const INSTRUCTION_FILE: Record<string, string> = {
   qwen: 'QWEN.md',
   gemini: 'GEMINI.md',
   systemone: 'Instructions',
   qoder: 'Instructions',
   realtime: 'Instructions',
+  vimax: 'Instructions',
   // jiuwenswarm's project-memory rail reads JIUWENSWARM.md from the project root (CLAUDE.md
   // appears only in a rail's description, not in its PROJECT_MEMORY_FILES tuple).
   jiuwenswarm: 'JIUWENSWARM.md',

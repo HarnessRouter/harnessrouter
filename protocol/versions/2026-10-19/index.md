@@ -129,6 +129,13 @@ Against `2026-10-04`, one rule changes and the rest is additive.
   `input_response` item on the next task, chained on that response. Three refusals name what went
   wrong with an answer (`input_not_pending`, `input_request_expired`, `input_response_invalid`),
   and a secret answer never enters the conversation. A server without the capability never asks.
+- **Question sets, richer questions, and a harness that never asks**
+  ([Tasks §3.2.1](tasks.md#321-question-sets-and-richer-questions)), added after publication and
+  additive. With the `input_request_forms` capability:
+  - a question may be a `form` of several, or a `number`;
+  - a `choice` may take several options or the person's own words;
+  - any question may be skipped;
+  - a harness's `askUser: false` makes it autonomous, so its tasks never stop to ask.
 - **An interrupted turn can be resumed** ([Tasks §3.3](tasks.md#33-resuming-an-interrupted-turn)),
   added after publication and additive: with the `resume` capability, a `resume` item in `input`,
   chained on a response the server itself cut short (`failed`, `error.detail.reason` `interrupted`),

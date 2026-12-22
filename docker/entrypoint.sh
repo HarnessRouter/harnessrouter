@@ -352,6 +352,9 @@ backend_bin() {
     # realtime has no binary of its own either: the turn process is runner/realtime_driver.py on
     # the Realtime Harness, in a venv of its own (install_realtime).
     realtime) echo "$TOOLS/realtime-venv/bin/python" ;;
+    # vimax has no binary of its own either: the turn process is runner/vimax_driver.py, which
+    # imports ViMax from a venv of its own (install_vimax).
+    vimax) echo "$TOOLS/vimax-venv/bin/python" ;;
     mimo)   echo "$TOOLS/bin/mimo" ;;
     roder)  echo "$TOOLS/bin/roder" ;;
     jcode)  echo "$TOOLS/bin/jcode" ;;
@@ -456,7 +459,7 @@ install_base() {
 # can gain no privilege (--no-new-privs: no setuid program in the image changes its uid back).
 INSTALL_UID_BASE=19000
 # A new base goes at the END, so no base's uid moves.
-INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm fx "
+INSTALL_UID_ORDER=" claude codex hermes pi dsh opencode kilo qwen gemini cline omp goose kimi minimax grok aider openhands agentzero systemone cheetahclaws mimo jcode opensquilla nanobot zeroclaw qoder vibe docker-agent fast-agent dcode roder realtime zcode jiuwenswarm fx vimax "
 IU_UID=""; IU_HOME=""
 declare -A IU_HELD=()
 # Every directory the current install has filled, held or given back (a base can fill more than one:
@@ -1098,7 +1101,7 @@ if have != sys.argv[1]:
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
 # two LGPL dependencies (soxr; num2words and its docopt), which the harness does not use (its README,
 # "License"), so the venv holds none of them.
-REALTIME_PIN="${HR_REALTIME_VERSION:-0.2.7}"; REALTIME_PIN="${REALTIME_PIN#v}"
+REALTIME_PIN="${HR_REALTIME_VERSION:-0.4.16}"; REALTIME_PIN="${REALTIME_PIN#v}"
 # HR_REALTIME_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree
 # copied into a derived image), unlocked.
 # The gemini extra: Google's client library, which a call on a Gemini Live model runs on (0.2.0 and later).
@@ -1127,6 +1130,39 @@ if have != sys.argv[1]:
     sys.exit(f"realtime-harness reports {have}, wanted {sys.argv[1]}")
 ' "$REALTIME_PIN" || { rm -rf "$TOOLS/realtime-venv"; return 1; }
   [ -x "$TOOLS/realtime-venv/bin/rth" ] || { echo "realtime: no rth command in the venv"; rm -rf "$TOOLS/realtime-venv"; return 1; }
+}
+
+# ViMax (github.com/HKUDS/ViMax, MIT): an agent that plans and renders a film from an idea, a script
+# or a novel. The vimax base runs one turn of its loop per process, runner/vimax_driver.py, which
+# imports ViMax as it is published and changes none of its files. OPT-IN: it is not in the default
+# HR_BACKENDS above, because its tree is 73 distributions (numpy, OpenCV, FAISS, LangChain, MoviePy
+# among them) and an instance that makes no films should not carry it; add `vimax` to HR_BACKENDS.
+# Its own venv, for the reason systemone has one: its openai, pydantic and httpx are its own.
+# From docker/locks/vimax.lock.txt: the PyPI release by version and sha256, and every other
+# distribution by hash, at the versions ViMax's own lock names (runner/vimax-constraints.txt), so
+# nothing is built on the volume. The lock leaves out chardet (LGPL-2.1-or-later), which ViMax
+# declares and imports nowhere, so the venv does not hold it.
+VIMAX_PIN="${HR_VIMAX_VERSION:-1.2.0}"; VIMAX_PIN="${VIMAX_PIN#v}"
+# HR_VIMAX_SPEC overrides where pip takes the package from (a mirror, a fork, a local tree copied
+# into a derived image), unlocked.
+VIMAX_SPEC="${HR_VIMAX_SPEC:-vimax==${VIMAX_PIN}}"
+VIMAX_REQS=("$VIMAX_SPEC")
+install_vimax() {
+  # A failed install leaves NO venv behind: the executable is the definition of installed.
+  install_pinned_venv vimax "${HR_VIMAX_BASE_PYTHON:-python3}" "$TOOLS/vimax-venv" "" "${VIMAX_REQS[@]}" \
+    || { rm -rf "$TOOLS/vimax-venv"; return 1; }
+  # Everything runner/vimax_driver.py takes from ViMax, looked for by name by the driver itself, on
+  # the package as installed: a ViMax the driver was not written for fails HERE, not on a live turn.
+  iu "$TOOLS/vimax-venv/bin/python" /app/runner/vimax_driver.py --check >/dev/null \
+    || { rm -rf "$TOOLS/vimax-venv"; return 1; }
+  # the version it reports is the one pinned (an override says it is unverified, and is still checked)
+  iu "$TOOLS/vimax-venv/bin/python" -I -c '
+import sys
+from importlib.metadata import version
+have = version("vimax")
+if have != sys.argv[1]:
+    sys.exit(f"vimax reports {have}, wanted {sys.argv[1]}")
+' "$VIMAX_PIN" || { rm -rf "$TOOLS/vimax-venv"; return 1; }
 }
 
 # Agent Zero, MIT (agent0ai/agent-zero), pinned to v2.13 — a FRAMEWORK, not a CLI.
@@ -1665,7 +1701,7 @@ install_fx() {
   #     even the FX_HOME it is pointed at (measured) — and whose `fx_home` field is the proof that
   #     the variable the runner sets is the one this build reads.
   fx_help="$(iu "$TOOLS/bin/fx" ask --help </dev/null 2>&1 || true)"
-  for fx_flag in --stream-events --resume --full-access --model --provider; do
+  for fx_flag in --stream-events --resume --model --provider; do
     case "$fx_help" in
       *"$fx_flag"*) ;;
       *) echo "fx $FX_PIN: \`fx ask\` no longer takes $fx_flag"; rm -f "$TOOLS/bin/fx"; return 1 ;;
@@ -1678,8 +1714,8 @@ import json, sys
 d = json.load(sys.stdin)
 if d.get("fx_home") != "/nonexistent/fx-probe":
     sys.exit("fx status reports fx_home %r: FX_HOME is not what this build reads" % (d.get("fx_home"),))
-if {m.get("id") for m in d.get("modes") or ()} < {"auto", "full-access"}:
-    sys.exit("fx status names permission modes %r: the runner picks between auto and full-access"
+if "auto" not in {m.get("id") for m in d.get("modes") or ()}:
+    sys.exit("fx status names permission modes %r: every turn of the runner runs in auto"
              % (sorted(m.get("id") for m in d.get("modes") or ()),))
 ' || { rm -f "$TOOLS/bin/fx"; return 1; }
 }
@@ -2464,6 +2500,11 @@ install_backends() {
     install_base realtime "Realtime Harness" install_realtime || true
   fi
   [ -x "$TOOLS/realtime-venv/bin/python" ] && export HR_REALTIME_PYTHON="$TOOLS/realtime-venv/bin/python"
+  if wanted vimax && ! current vimax "$(pinned_ident vimax "${VIMAX_REQS[@]}")"; then
+    echo "[harnessrouter] installing ViMax $VIMAX_PIN (MIT)…"
+    install_base vimax "ViMax" install_vimax || true
+  fi
+  [ -x "$TOOLS/vimax-venv/bin/python" ] && export HR_VIMAX_PYTHON="$TOOLS/vimax-venv/bin/python"
   # The archive's digest and the lock its dependencies come from. The lock is used only when the
   # archive yields the requirements it was compiled from, which the pinned archive does (its digest
   # is checked first), so the pin and the default ipython are what decide it here.
@@ -2550,9 +2591,9 @@ install_backends() {
     install_base dcode "Deep Agents Code" install_dcode || true
   fi
   if [ -x "$TOOLS/dcode-venv/bin/dcode" ]; then
-    export HR_DCODE_BIN="$TOOLS/dcode-venv/bin/dcode"
     # The driver is stdlib-only, so the CLI's own interpreter runs it and no second venv exists
-    # for a backend to drift out of (nanobot's arrangement).
+    # for a backend to drift out of (nanobot's arrangement); the same interpreter starts dcode
+    # itself, through runner/dcode_launch.py.
     export HR_DCODE_PYTHON="$TOOLS/dcode-venv/bin/python"
   fi
   if wanted docker-agent && ! current docker-agent "$(ident "$DOCKER_AGENT_PIN" "$DOCKER_AGENT_SHA")"; then

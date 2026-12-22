@@ -88,7 +88,7 @@ for prov, rows in sorted(by.items()):
         elif tk.get('turns_with_usage') and tk.get('input'):
             share = tk.get('cache_read', 0) / max(tk.get('input', 0) + tk.get('cache_read', 0), 1)
             notes.append(f"cache {round(share * 100)}% of input")
-        out.append(f"| {r['harness']} | {r['model']} | {mark(r.get('first'))} | {mark(r.get('followup'))} | {mark(sw)}{(' ('+sw['to']+')') if sw.get('to') else ''} | {mark(r.get('artifact'))} | {mark(r.get('recycle'))} | {served} | {' ; '.join(notes).replace('|', '/')} |")
+        out.append(f"| {r['harness']} | {r['model']} | {mark(r.get('first'))} | {mark(r.get('followup'))} | {mark(sw)}{(' ('+sw['to']+')') if sw.get('to') else ''} | {mark(r.get('artifact'))} | {mark(r.get('recycle'))} | {served} | {' ; '.join(notes).replace('|', '/').replace(chr(13), ' ').replace(chr(10), ' ')} |")   # a line break ends a table row
     clean = [r for r in rows if not r.get('foreign') and not r.get('unlabelled') and not r.get('wrong_model')
              and all(alias_of(r['model'], x) for x in (r.get('substituted') or []))]
     ok = sum(1 for r in clean for sc in ('first','followup','switch','artifact','recycle') if (r.get(sc) or {}).get('ok') is True)

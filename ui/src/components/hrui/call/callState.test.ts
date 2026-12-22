@@ -1,7 +1,7 @@
 // Where a call stands, as the call bar shows it: idle, the microphone, calling, connecting, live, and why it ended
 // or failed, in the caller's words. What was said is the task's conversation, not this.
 import {
-  callReducer, clock, endWords, endingOf, inCall, initialCall, micError, placeError, stateWords,
+  NEEDS_BRAIN, callReducer, clock, endWords, endingOf, inCall, initialCall, micError, placeError, stateWords,
   type CallAction, type CallState, type ServerEvent,
 } from './callState';
 
@@ -133,4 +133,85 @@ test('a length reads as m:ss, and h:mm:ss past an hour', () => {
   expect(clock(61_000)).toBe('1:01');
   expect(clock(3_725_000)).toBe('1:02:05');
   expect(clock(-5)).toBe('0:00');
+});
+
+// ── a question on the caller's screen (UEP #944) ──
+
+const CHOICE = { id: 'inreq_1', kind: 'choice', prompt: 'Which day?', options: [{ id: 'mon', label: 'Monday' }, { id: 'tue', label: 'Tuesday' }] };
+const asking = (item: unknown = CHOICE) => callReducer(live(), ev({ type: 'realtime.input_request', item }));
+
+test('a question the call puts on the screen is held, the same item a task’s question is; a new one takes its place', () => {
+  const s = asking();
+  expect(s.ask).toEqual({ request: { ...CHOICE, allow_other: false }, state: 'open', shown: '', refused: null });
+  const next = callReducer(s, ev({ type: 'realtime.input_request', item: { id: 'inreq_2', kind: 'free_text', prompt: 'Why?' } }));
+  expect(next.ask?.request.id).toBe('inreq_2');
+  // nothing else of the call changes
+  expect({ ...next, ask: null }).toEqual({ ...live(), ask: null });
+});
+
+test('an item read strictly: own words only where it says allow_other true, options by their label when they have no id, a form’s questions numbered', () => {
+  const s = asking({ id: 'inreq_f', kind: 'form', prompt: 'Two things', questions: [
+    { kind: 'choice', prompt: 'Which?', allow_other: 'yes', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }, { nolabel: 1 }] },
+    { id: 'q2', kind: 'number', prompt: 'How many?', min: 1, max: 5, allow_other: true },
+  ] });
+  expect(s.ask?.request.questions).toEqual([
+    { id: 'q1', kind: 'choice', prompt: 'Which?', allow_other: false, options: [{ id: 'Red', label: 'Red', description: 'Warm' }, { id: 'Blue', label: 'Blue' }] },
+    { id: 'q2', kind: 'number', prompt: 'How many?', min: 1, max: 5, allow_other: true },
+  ]);
+  // not a question: nothing is held
+  for (const item of [null, 'x', { kind: 'choice', prompt: 'p' }, { id: 'inreq_x', prompt: 'p' }]) expect(asking(item).ask).toBeNull();
+  // and none once the call is over
+  const over = callReducer(live(), { type: 'local.hungup', at: 2 });
+  expect(callReducer(over, ev({ type: 'realtime.input_request', item: CHOICE }))).toBe(over);
+});
+
+test('the caller’s tap is on its way; the call taking it shows it answered, until it closes', () => {
+  let s = callReducer(asking(), { type: 'local.asked', id: 'inreq_1', shown: 'Tuesday' });
+  expect(s.ask).toMatchObject({ state: 'sending', shown: 'Tuesday', refused: null });
+  // a tap for another question changes nothing
+  expect(callReducer(s, { type: 'local.asked', id: 'inreq_9', shown: 'x' })).toBe(s);
+  s = callReducer(s, ev({ type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' }));
+  expect(s.ask).toMatchObject({ state: 'answered', shown: 'Tuesday' });
+  expect(callReducer(s, { type: 'local.ask_closed', id: 'inreq_9' })).toBe(s);
+  expect(callReducer(s, { type: 'local.ask_closed', id: 'inreq_1' }).ask).toBeNull();
+});
+
+test('an answer that did not fit keeps the question, with the call’s words; the next tap puts them away', () => {
+  let s = callReducer(asking(), { type: 'local.asked', id: 'inreq_1', shown: 'Tuesday' });
+  s = callReducer(s, ev({ type: 'realtime.input_response.refused', input_request_id: 'inreq_1', code: 'input_response_invalid', param: 'answer', message: 'Pick a day this week.' }));
+  expect(s.ask).toMatchObject({ state: 'open', refused: { message: 'Pick a day this week.', param: 'answer' } });
+  // a refusal for another question is not this one's
+  expect(callReducer(s, ev({ type: 'realtime.input_response.refused', input_request_id: 'inreq_9', message: 'x' }))).toBe(s);
+  s = callReducer(s, { type: 'local.asked', id: 'inreq_1', shown: 'Monday' });
+  expect(s.ask).toMatchObject({ state: 'sending', refused: null });
+  // an open question is never closed by the timer that closes an answered one
+  expect(callReducer(asking(), { type: 'local.ask_closed', id: 'inreq_1' }).ask).not.toBeNull();
+});
+
+test('the question goes when the call closes it (asked again in its place), and with the call however it ends', () => {
+  const s = asking();
+  expect(callReducer(s, ev({ type: 'realtime.input_request.closed', input_request_id: 'inreq_9', reason: 'replaced' }))).toBe(s);
+  expect(callReducer(s, ev({ type: 'realtime.input_request.closed', input_request_id: 'inreq_1', reason: 'replaced' })).ask).toBeNull();
+  expect(callReducer(s, ev({ type: 'realtime.session.ended', reason: 'hangup' })).ask).toBeNull();
+  expect(callReducer(s, { type: 'local.hungup', at: 2 }).ask).toBeNull();
+  expect(callReducer(s, { type: 'local.lost', at: 2 }).ask).toBeNull();
+  expect(callReducer(s, { type: 'local.failed', error: 'x', retry: true, at: 2 }).ask).toBeNull();
+  // a dropped connection being brought back keeps it
+  expect(callReducer(s, { type: 'local.reconnecting' }).ask).toBe(s.ask);
+});
+
+test('a voice model with no brain model is refused in the service’s words, with Settings as the way on; plain words only', () => {
+  const said = 'Choose a brain model in this agent’s settings to call gpt-live-1.2';
+  expect(placeError(422, 'brain_model_required', said)).toEqual({ error: `${said}.`, retry: true, fix: 'brain' });
+  // no words, or words that name how it is built: the console's own sentence
+  expect(placeError(422, 'brain_model_required').error).toBe(NEEDS_BRAIN);
+  expect(placeError(422, 'brain_model_required', 'The relay has no brain for this tenant.').error).toBe(NEEDS_BRAIN);
+  expect(NEEDS_BRAIN).not.toMatch(/gateway|runner|relay|socket|azure|token|realtime|plane|pipecat|—/i);
+  // the failure keeps the way on; a new call and a reset put it away
+  const s = run([{ type: 'local.start' }, { type: 'local.failed', ...placeError(422, 'brain_model_required', said), at: 5 }]);
+  expect([s.phase, s.fix, s.retry]).toEqual(['failed', 'brain', true]);
+  expect(callReducer(s, { type: 'local.start' }).fix).toBeUndefined();
+  expect(callReducer(s, { type: 'local.reset' })).toEqual(initialCall());
+  // every other refusal has none
+  expect(placeError(422, 'model_unavailable')).not.toHaveProperty('fix');
 });

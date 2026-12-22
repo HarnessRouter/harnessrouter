@@ -1892,6 +1892,13 @@ components:
             with reason `input_required` and an `input_request` item, and the answer is an
             `input_response` item on the next request, chained on that response. See Tasks §3.2.
             Optional at every class.
+        input_request_forms:
+          type: boolean
+          description: |
+            With `input_requests`: a question may be a `form` of several, a `number`, a `choice` of
+            several options (`multiple`) or with the person's own words beside its options
+            (`allow_other`), and any question may be skipped. A harness's `askUser: false` makes it
+            autonomous: its tasks never end on a question. See Tasks §3.2. Optional at every class.
         resume:
           type: boolean
           description: |
@@ -1958,6 +1965,12 @@ components:
           description: |
             The voice the harness's voice calls speak in, for a harness whose model speaks: one of that
             model's `voices` (`Voice.id`). Empty for the model's default (Tasks §8).
+        askUser:
+          type: boolean
+          description: |
+            Whether this harness's tasks may stop and ask the person (Tasks §3.2). `false`: autonomous;
+            its agent never waits for the person. Absent on a harness made before it: `true`.
+            Requires `input_request_forms`.
         createdAt: { type: integer, description: Unix milliseconds }
       additionalProperties: true
 
@@ -2252,6 +2265,11 @@ components:
             One of the harness model's `voices` (its `default_model`, else its base's default), any case;
             empty for the model's default. Any other, or one on a harness whose model does not speak, is
             `422 voice_unavailable` (Harnesses §5.1).
+        ask_user:
+          type: boolean
+          description: |
+            `false` makes the harness autonomous (`Harness.askUser`). Left out of an update, the stored
+            value stays. Requires `input_request_forms`.
       additionalProperties: true
 
     ModelCatalog:
@@ -2345,6 +2363,7 @@ components:
           properties:
             input_history: { type: boolean }
             input_requests: { type: boolean }
+            input_request_forms: { type: boolean }
           additionalProperties: true
         voiceCalls:
           type: [object, 'null']
@@ -2652,18 +2671,34 @@ components:
         output: { type: string }
         kind:
           type: string
-          enum: [choice, confirm, free_text, secret]
-          description: "`input_request`: what kind of answer the question takes (Tasks §3.2)."
-        prompt: { type: string, description: "`input_request`: the question, as the person reads it." }
+          enum: [choice, confirm, free_text, secret, number, form]
+          description: "`input_request`: what kind of answer the question takes (Tasks §3.2). `number` and `form` need `input_request_forms`."
+        prompt: { type: string, description: "`input_request`: the question, as the person reads it; a form's title or summary." }
         options:
           type: array
-          description: "`input_request`: the alternatives of a `choice` or `confirm`; the answer is one `id`."
+          description: "`input_request`: the alternatives of a `choice` or `confirm`; the answer is one `id` (several with `multiple`)."
           items:
             type: object
             required: [id, label]
             properties:
               id: { type: string }
               label: { type: string }
+              description: { type: string, description: "A line under the label (`input_request_forms`)." }
+        title: { type: string, description: "`input_request`: a short line above the question or form (`input_request_forms`)." }
+        header: { type: string, description: "`input_request`: a short name for the question (`input_request_forms`)." }
+        description: { type: string, description: "`input_request`: a helper line under the question (`input_request_forms`)." }
+        multiple: { type: boolean, description: "`input_request`, `choice`: the answer is one or more option ids (`input_request_forms`)." }
+        allow_other: { type: boolean, description: "`input_request`, `choice`: the person may answer in their own words (`input_request_forms`)." }
+        placeholder: { type: string, description: "`input_request`: example text for `free_text`, `secret` and `number` (`input_request_forms`)." }
+        min: { type: number, description: "`input_request`, `number`: the least answer." }
+        max: { type: number, description: "`input_request`, `number`: the greatest answer." }
+        step: { type: number, description: "`input_request`, `number`: the step a client's control moves by." }
+        questions:
+          type: array
+          minItems: 2
+          maxItems: 8
+          description: "`input_request`, `form`: its questions, each with an `id` and the fields of a single question; none is a form (`input_request_forms`)."
+          items: { type: object, required: [id, kind, prompt], additionalProperties: true }
         expires_at:
           type: integer
           description: "`input_request`: Unix seconds after which an answer is refused `input_request_expired`."
@@ -2671,7 +2706,10 @@ components:
 
     InputResponse:
       type: object
-      required: [type, input_request_id, answer]
+      required: [type, input_request_id]
+      anyOf:
+        - required: [answer]
+        - required: [answers]
       description: |
         The answer to an `input_request`, as an item of `CreateResponseRequest.input` on a request
         chained on the response that asked (Tasks §3.2). One per request.
@@ -2679,8 +2717,19 @@ components:
         type: { type: string, const: input_response }
         input_request_id: { type: string, pattern: '^inreq_' }
         answer:
-          type: string
-          description: An option `id` for `choice` and `confirm`; any text for `free_text` and `secret`.
+          type: [string, number, array, 'null']
+          items: { type: string }
+          description: |
+            An option `id` for `choice` and `confirm`; any text for `free_text` and `secret`. With
+            `input_request_forms`: an array of option ids for a `multiple` choice, the person's own words
+            on an `allow_other` choice, a number for `number`, `null` to skip the question, and on a
+            `form` a string answers the whole set in the person's own words.
+        answers:
+          type: object
+          additionalProperties: { type: [string, number, array, 'null'], items: { type: string } }
+          description: |
+            A `form`'s answers, from question `id` to answer as above; a question left out, or `null`,
+            is skipped (`input_request_forms`).
 
     Resume:
       type: object

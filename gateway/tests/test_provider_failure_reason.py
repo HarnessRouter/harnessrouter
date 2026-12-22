@@ -149,5 +149,5 @@ def test_the_refusal_branch_sets_the_message_and_the_detail_together():
     src = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text()
     i = src.index('rec["error_message"] = _refusal_message(conn, _last_err, _kind)')
     assert 'rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,' in src[i:i + 200]
-    # the provider's words reach both without the key
-    assert '_last_err = _without_key(_last_err, str(conn.get("api_key") or ""))' in src[i - 400:i]
+    # the provider's words reach both whole, without the key or any other credential
+    assert '_last_err = _error_words(_last_err, str(conn.get("api_key") or ""))' in src[i - 400:i]

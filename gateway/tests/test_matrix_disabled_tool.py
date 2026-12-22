@@ -64,8 +64,10 @@ def _plugin_dimension_bases() -> str:
 # The driver's own exclusion: a System One model chooses among offered actions and runs no shell, so
 # the fixture's script has nothing to run on it. The realtime base is left out too: a realtime model
 # has no file tools, and its one shell tool (run_command) runs a command with no network, which this
-# dimension's fixture is not written for; its other tools are its MCP servers'.
-EXCLUDED = {"systemone", "realtime"}
+# dimension's fixture is not written for; its other tools are its MCP servers'. The vimax base is left
+# out as well: ViMax's shell tool is withheld on every turn, it reads no skills and has no MCP client,
+# so the fixture's script, skill and server have nothing to run on.
+EXCLUDED = {"systemone", "realtime", "vimax"}
 
 
 def _tool_ids(spec: dict) -> list:

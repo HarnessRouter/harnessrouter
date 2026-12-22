@@ -294,7 +294,7 @@ def _stub_asyncpg(monkeypatch, conn):
 
     mod = types.ModuleType("asyncpg")
 
-    async def connect(dsn):
+    async def connect(dsn, **kw):
         return conn
 
     mod.connect = connect
@@ -507,3 +507,60 @@ def test_introspection_samples_identifiers_containing_quote_characters(
 
     assert "sample" in out["tables"][0]
     assert sample_sql[0].startswith(f"SELECT * FROM {quoted}")
+
+
+def test_no_row_cap_by_default_every_row_comes_back(monkeypatch):
+    """With no max_rows (the default), no LIMIT is added and every row the query answers comes back, read from the
+    driver a page at a time; a caller's own max_rows still caps, and says so."""
+    import asyncio
+    import sql_plane
+
+    assert sql_plane.DEFAULT_MAX_ROWS is None
+    real_pg = sql_plane._pg_query
+    seen = []
+
+    async def fake(dsn, sql, timeout, max_rows):
+        seen.append(sql)
+        return sql_plane._rows_out(["x"], [(i,) for i in range(12_000)], max_rows)
+    monkeypatch.setattr(sql_plane, "_pg_query", fake)
+    out = asyncio.run(sql_plane.run_query("postgres", "", "SELECT x FROM big"))
+    assert seen == ["SELECT x FROM big"] and out["row_count"] == 12_000 and out["truncated"] is False
+    assert out["limit_applied"] is None
+
+    class Paging(_PgCursor):
+        async def fetch(self, n):
+            page, self._rows = self._rows[:n], self._rows[n:]
+            return page
+
+    _stub_asyncpg(monkeypatch, _PgConn(Paging([_PgRecord({"x": i}) for i in range(2_500)])))
+    out = asyncio.run(real_pg("postgres://u@h/db", "SELECT x FROM t", 5.0, None))
+    assert out["row_count"] == 2_500 and out["rows"][-1] == [2_499] and out["truncated"] is False
+
+    class MyPaging(_MysqlCursor):
+        async def fetchmany(self, n):
+            page, self._rows = self._rows[:n], self._rows[n:]
+            return page
+
+    _stub_aiomysql(monkeypatch, _MysqlConn(MyPaging([(i,) for i in range(2_500)])))
+    out = asyncio.run(sql_plane._mysql_query("mysql://u@h/db", "SELECT x FROM t", 5.0, None))
+    assert out["row_count"] == 2_500 and out["truncated"] is False
+
+
+def test_a_schema_lists_every_table_and_column_and_a_long_error_whole(monkeypatch):
+    """No table count and no column count of ours; a database's error is handed on whole, its credential still out."""
+    import asyncio
+    import sql_plane
+
+    asked = []
+
+    async def fake(engine, dsn, sql, *, timeout=None, max_rows=None):
+        asked.append(max_rows)
+        rows = _schema_rows(250, 120)
+        return {"columns": [], "rows": rows, "row_count": len(rows), "truncated": False, "limit_applied": None}
+    monkeypatch.setattr(sql_plane, "run_query", fake)
+    out = asyncio.run(sql_plane.introspect("postgres", "postgres://u@h/db"))
+    assert asked == [None] and out["table_count"] == 250 and len(out["tables"]) == 250
+    assert all(len(t["columns"]) == 120 for t in out["tables"]) and out["truncated"] is False
+    long = "relation does not exist: " + "detail " * 200 + "at postgresql://app:hunter2@db.internal/x"
+    said = sql_plane._clean_db_error(Exception(long))
+    assert "hunter2" not in said and said.startswith("relation does not exist: " + "detail " * 200)

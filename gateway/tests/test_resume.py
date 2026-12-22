@@ -135,11 +135,10 @@ def test_a_resume_repeats_the_request_the_turn_was_cut_on(api, monkeypatch):
     assert prompt.index("working on was") < prompt.index("The person says")
 
 
-def test_a_long_request_is_repeated_up_to_a_bound():
-    rec = {"_input": [{"role": "user", "content": [{"type": "input_text", "text": "x" * 9000},
+def test_a_long_request_is_repeated_whole():
+    rec = {"_input": [{"role": "user", "content": [{"type": "input_text", "text": "x" * 90_000},
                                                    {"type": "input_file", "file_id": "f1"}]}]}
-    got = gw._interrupted_request(rec)
-    assert got.startswith("x" * 100) and got.endswith(" …") and len(got) <= gw._RESUME_REQUEST_MAX + 2
+    assert gw._interrupted_request(rec) == "x" * 90_000          # whole
     assert gw._interrupted_request({"_input": [{"type": "resume"}]}) == ""     # a resume of a resume
     assert "working on was" not in gw._resume_prompt({"error": gw._interrupted_error("kept")}, None)
 

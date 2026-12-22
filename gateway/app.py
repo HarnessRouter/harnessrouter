@@ -35,18 +35,21 @@ import difflib
 import functools
 import hashlib
 import ipaddress
+import math
 import mimetypes
 import pathlib
 import shutil
 import socket
+import signal
 import subprocess
 import tarfile
 import tempfile
+import typing
 
 import httpcore
 import httpx
 import redis.asyncio as aioredis
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
@@ -54,6 +57,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
+import body_ceiling          # a request body read whole, held to its door's most as it arrives
 import media_plane           # the media plane (capability catalog, provider adapters, ffmpeg)
 import plugs_plane           # the plugs surface: the vendor tools behind the hosted plugs server
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
@@ -197,7 +201,7 @@ async def _refresh_pricing_table() -> None:
             else:
                 why = "the response carried no table"
     except Exception as e:  # noqa: BLE001 — a refresh must never take a turn down with it
-        why = f"{type(e).__name__}: {str(e)[:120]}"
+        why = _error_shape(e)
     if why and not _pricing_warned:
         _pricing_warned = True
         print(f"[pricing] WARNING: could not load the price table ({why}). Every credit figure "
@@ -861,7 +865,8 @@ def _spawn_forever(name: str, fn) -> asyncio.Task:
         _BG_TASKS.pop(name, None)
         if t.cancelled():
             return                                   # shutdown
-        print(f"[bus] task {name} ended: {t.exception()!r}; restarting", flush=True)
+        print(f"[bus] task {name} ended: {_error_shape(t.exception()) if t.exception() else 'returned'}; restarting",
+              flush=True)
         if name == "redis-listen":
             _redis_ok["sub"] = False                 # until the new listener subscribes
         if not loop.is_closed():
@@ -1485,7 +1490,7 @@ def _auth_from_conn(conn: dict, sid: str = "", effort: str = "") -> dict | None:
     if provider not in _BROKERABLE_PROVIDERS or not sid or not _sandbox_broker_origin():
         log_reason = ("provider not brokerable" if provider not in _BROKERABLE_PROVIDERS
                       else "no session id" if not sid else "HARNESS_PUBLIC_BASE_URL unset")
-        print(f"[broker] refusing to build sandbox auth for provider={provider!r}: {log_reason}",
+        print(f"[broker] refusing to build sandbox auth for provider={_provider_label(provider)}: {log_reason}",
               flush=True)
         return None
     out["api_key"] = _mint_turn_cred(sid, str(conn.get("name") or ""), effort)
@@ -1728,6 +1733,21 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     ("openrouter", "roder"): "openai-api",     ("custom", "roder"): "openai-api",
     ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
     ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
+    # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
+    # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. That
+    # address is always the runner's relay, which reaches each connection on its own chat-completions
+    # route exactly as it does for kimi, jiuwenswarm and fx, whose clients are the same shape: Anthropic's
+    # and Azure's through the relay, Google's OpenAI-compatible address on `openai-api`. So vimax has the
+    # rows they have. (#815 left out Azure, Anthropic and Google, reading the client as building the
+    # address itself; the 0.46.0 matrix found a person whose only key is one of the three offered none
+    # of its 67 models, 2026-12-15, and measures the three columns.)
+    ("anthropic", "vimax"): "anthropic",
+    ("openai", "vimax"): "openai",
+    ("azure-foundry", "vimax"): "azure",
+    ("openrouter", "vimax"): "openai-api",     ("custom", "vimax"): "openai-api",
+    ("google", "vimax"): "openai-api",
+    ("tokenrouter", "vimax"): "tokenrouter",   ("vercel", "vimax"): "tokenrouter",
+    ("llmtr", "vimax"): "tokenrouter",         ("harnessrouter", "vimax"): "tokenrouter",
     # No vtcode rows: VT Code is not in this tree. It was built, measured (a column of 55 green
     # rows out of 56) and then taken out whole, because in `vtcode exec` a harness's MCP servers
     # cannot reach the model — the CLI spawns the server its config names and never sends
@@ -2311,17 +2331,18 @@ async def _sandbox_json(path: str, sid: str, method: str = "POST", body: dict | 
                 return r.json()
             last = f"HTTP {r.status_code}, {len(raw)}B body"
             if 400 <= r.status_code < 500 and r.status_code != 429:   # the server's verdict: waiting cannot change it
-                text = raw[:2000].decode("utf-8", "replace")
+                # whole, and without a credential: the runner's words can quote what it was sent (_error_words)
+                text = _error_words(raw.decode("utf-8", "replace"))
                 try:
-                    detail = str((json.loads(text) or {}).get("detail") or text)
-                except ValueError:
+                    detail = str((json.loads(raw.decode("utf-8", "replace")) or {}).get("detail") or text)
+                except (ValueError, AttributeError):
                     detail = text
                 raise _SandboxRefused(f"sandbox {path} failed after {i + 1} of {attempts} tries "
-                                      f"(HTTP {r.status_code}: {text[:300]})", r.status_code, detail[:600])
+                                      f"(HTTP {r.status_code}: {text})", r.status_code, _error_words(detail))
         except _SandboxRefused:
             raise                             # a verdict, not a transient: never retried
         except Exception as e:  # noqa: BLE001
-            last = f"{type(e).__name__}: {str(e)[:120]}"
+            last = f"{type(e).__name__}: {_error_words(e)}"
         if i < attempts - 1:
             await asyncio.sleep(min(base * (1.5 ** i), 15.0))
     raise RuntimeError(f"sandbox {path} failed after {i + 1} of {attempts} tries ({last})")
@@ -2371,6 +2392,30 @@ async def _blob_get_or_raise(file_id: str, kb: str = BLOB_KB) -> bytes | None:
 
 async def _blob_put(file_id: str, data: bytes, kb: str = BLOB_KB) -> bool:
     return await BACKING.blob.put(kb, file_id, data)
+
+
+# ── a stored object to and from a local file, streamed ── an export read every shot whole into this process's memory to
+# write it to disk, then read the finished film whole to store it. These hold one chunk, not the object. A store with no
+# streamed read or write (a test's stand-in) is read and written whole.
+async def _blob_to_file(file_id: str, path: str, kb: str = BLOB_KB) -> int:
+    """The object written to the local file `path` as it streams in: its size, 0 when there is none (as _blob_get's
+    None)."""
+    fn = getattr(BACKING.blob, "get_to_path", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    data = await _blob_get(file_id, kb=kb)
+    if not data:
+        return 0
+    await asyncio.to_thread(pathlib.Path(path).write_bytes, data)
+    return len(data)
+
+
+async def _blob_put_file(file_id: str, path: str, kb: str = BLOB_KB) -> bool:
+    """The local file `path` stored as the object, read in chunks, never whole."""
+    fn = getattr(BACKING.blob, "put_file", None)
+    if fn is not None:
+        return await fn(kb, file_id, path)
+    return await _blob_put(file_id, await asyncio.to_thread(pathlib.Path(path).read_bytes), kb=kb)
 
 
 def _ckpt_params(sid: str, commit: bool) -> dict:
@@ -2637,7 +2682,7 @@ async def _write_running_card(tr: dict, *, sid: str, org: str, member: str, harn
         # "Change primary color to brown".
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
-        "user_prompt": user_text[:1500], "status": "running",
+        "user_prompt": user_text, "status": "running",          # whole, as the person wrote it
         "trace_blob": tr.get("prefix"), "chunks": [],
         "finished_at": time.time(), "schema_version": 1,
         "credits": prior_credits, "usage": prior_usage,
@@ -2874,11 +2919,12 @@ async def _trace_finalize(sid: str, rec: dict) -> None:
         "backend": rec.get("backend"), "model": rec.get("model") or "",
         "title": title,
         **({"title_custom": "1"} if chosen else {}),
-        "user_prompt": prompt[:1500], "status": rec.get("status"),
+        # the message and the answer whole, as GET /v1/sessions/{id} reads them
+        "user_prompt": prompt, "status": rec.get("status"),
         "connection": rec.get("connection"), "cli_session_id": rec.get("cli_session_id"),
         "served_model": rec.get("served_model") or None,
         "served_model_reason": rec.get("served_model_reason") or None,
-        "result": (rec.get("result") or "")[:4000],
+        "result": rec.get("result") or "",
         "elapsed": rec.get("elapsed") or (round(time.time() - rec["started"], 1) if rec.get("started") else None),
         "event_count": real_count, "trace_blob": tr.get("prefix"),
         "chunks": [f"events/{cid.rsplit('/', 1)[-1]}" for cid in _chunk_ids],
@@ -3011,15 +3057,19 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
                 # its class.
                 rec["hydrated"] = False
                 rec["hydrate"] = None
-                rec["hydrate_error"] = f"{type(e).__name__}: {str(e)[:160]}".rstrip(": ")
+                rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+                rec["hydrate_code"] = type(e).__name__
+                why_log = _error_shape(e)
             else:
                 rec["hydrated"] = r.status_code < 400
                 rec["hydrate"] = r.json() if r.headers.get("content-type", "").startswith("application/json") else None
                 if rec["hydrated"]:
                     break
-                rec["hydrate_error"] = f"HTTP {r.status_code} {(r.text or '')[:200]}"
+                rec["hydrate_error"] = f"HTTP {r.status_code} {_error_words(r.text or '')}"
+                rec["hydrate_code"] = f"HTTP {int(r.status_code)}"
+                why_log = _error_shape(text=r.text or "", status=r.status_code)
                 refused = r.status_code == 429
-            print(f"[hydrate] restore failed sid={sid} attempt={attempt + 1} {rec['hydrate_error']}", flush=True)
+            print(f"[hydrate] restore failed sid={sid} attempt={attempt + 1} {why_log}", flush=True)
             if not (want_sha or refused):
                 break
             if pause is not None:
@@ -3037,8 +3087,9 @@ async def _hydrate(sid: str, rec: dict, force: bool = False) -> None:
             # checkpoint over the good blob from a workspace that isn't that checkpoint.
             rec["hydrate_failed_with_checkpoint"] = True
     except Exception as e:  # noqa: BLE001
-        rec["hydrate_error"] = f"{type(e).__name__}: {str(e)[:160]}".rstrip(": ")
-        print(f"[hydrate] restore raised sid={sid} {rec['hydrate_error']}", flush=True)
+        rec["hydrate_error"] = f"{type(e).__name__}: {_error_words(e)}".rstrip(": ")
+        rec["hydrate_code"] = type(e).__name__
+        print(f"[hydrate] restore raised sid={sid} {_error_shape(e)}", flush=True)
         if str(v.get("ws_sha") or ""):
             rec["hydrate_failed_with_checkpoint"] = True
 
@@ -3156,7 +3207,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             else:
                 rec["checkpoint_error"] = "durable workspace upload failed; ws_sha not advanced"
     except Exception as e:  # noqa: BLE001
-        rec["checkpoint_error"] = str(e)[:200]
+        rec["checkpoint_error"] = _error_words(e)
     return point
 
 
@@ -3236,7 +3287,7 @@ async def _step_checkpoint_run(sid: str, rec: dict, st: dict) -> None:
     except asyncio.CancelledError:
         pass
     except Exception as e:  # noqa: BLE001 — a mid-turn checkpoint never fails the turn
-        print(f"[checkpoint] mid-turn sid={sid} {type(e).__name__}: {str(e)[:160]}", flush=True)
+        print(f"[checkpoint] mid-turn sid={sid} {_error_shape(e)}", flush=True)
 
 
 async def _step_checkpoint(sid: str, rec: dict, st: dict) -> None:
@@ -3390,25 +3441,22 @@ async def _trace_terminal_status(base: str, since_ms: int = 0) -> str | None:
 
 # A memory tool's answer is kept on a reopened turn, so it can still say what a recall found ("Found 3 things",
 # "Recalled 3 things"): the memory_* tools of the memories server, under whatever prefix the agent's CLI gives a
-# server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). At most this many
-# bytes of each, redacted as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a
-# call's turn keeps every tool's answer the same way (its steps are what was said and done in a call no one can replay,
-# and the thread showed them while it went on), capped and redacted alike, and a share link shows none of them.
+# server's tools (memories.memory_recall, mcp__memories__memory_recall, memories_2/memory_recall). Each whole, redacted
+# as everything a memory keeps is. Any other tool's output is not kept here, on a typed turn: a call's turn keeps every
+# tool's answer the same way (its steps are what was said and done in a call no one can replay, and the thread showed
+# them while it went on), whole and redacted alike, and a share link shows none of them.
 _MEMORY_TOOL = re.compile(r"(?:^|__|\.|:|/)memory_[a-z_]+$")
-_TURN_TOOL_OUTPUT_MAX = 8 * 1024
 
 
 def _turn_tool_output(text) -> str:
-    out = _memory_redact(str(text or ""))
-    raw = out.encode()
-    return out if len(raw) <= _TURN_TOOL_OUTPUT_MAX else raw[:_TURN_TOOL_OUTPUT_MAX].decode("utf-8", "ignore")
+    return _memory_redact(str(text or ""))
 
 
 def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
     render a turn identically. A memory tool's call carries its answer as `output` (_MEMORY_TOOL);
-    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, capped and redacted alike."""
+    with `every_answer` (a call's turn, _realtime_turns) every tool's call does, whole and redacted alike."""
     asst_parts: list[str] = []
     tools: list[dict] = []
     files: list[dict] = []
@@ -4002,7 +4050,7 @@ async def _start_secrets_at_rest() -> None:
     try:
         n = await reencrypt()
     except Exception as e:  # noqa: BLE001 — the store still reads both forms; not a reason not to start
-        print(f"[secrets] could not re-encrypt stored records ({e}); they are read as before", flush=True)
+        print(f"[secrets] could not re-encrypt stored records ({_error_shape(e)}); they are read as before", flush=True)
         return
     if n:
         print(f"[secrets] {n} record(s) stored before this install had a key are now encrypted", flush=True)
@@ -4020,7 +4068,7 @@ async def _start_media_policy() -> None:
     try:
         await _media_policy_load()
     except Exception as e:  # noqa: BLE001 — a missing preference is not a reason not to start
-        print(f"[media] could not read the routing preference ({e}); using the catalog order",
+        print(f"[media] could not read the routing preference ({_error_shape(e)}); using the catalog order",
               flush=True)
 
 
@@ -4316,7 +4364,10 @@ async def _resolve_mcp_auth(org: str, auth: str, *, use: str, ws, any_ws: bool =
         key = auth[len("vault:"):]
         tenant = _org_tenant(org)
         if not tenant or not key.startswith(_MCP_SECRET_PREFIX) or key.startswith(_HOSTED_SECRET_PREFIX):
-            print(f"[mcp] refusing to resolve {key[:40]!r} for {org}: not an MCP secret of this org", flush=True)
+            # The text after "vault:" is whatever was written in an auth or environment field, so the line names it by
+            # its length and fingerprint (_mcp_sha8), as the refusal below does, never by its characters.
+            print(f"[mcp] refusing to resolve a reference ({len(key)} characters, {_mcp_sha8(key)}) for {org}: "
+                  f"not an MCP secret of this org", flush=True)
             return ""
         bound = await _mcp_binding_get(tenant, key)
         why = ("not bound" if bound is None else "not stored for this use" if (not use or use not in bound["uses"])
@@ -4499,6 +4550,12 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
                 # (System One, runner/server.py _is_platform_memory) leaves it out by this. Set here only, so a
                 # person's own server never carries it.
                 entry["platform"] = _MEMORIES_SERVER
+            elif hosted == _HOSTED_MCP_PREFIX + _MEDIA_SERVER:
+                # The same word for the media server, for the same reason: after the relay the address
+                # no longer says which server this is. A base whose driver calls the media server
+                # itself (ViMax, runner/vimax_media.py) finds it by this, and the relay lets that
+                # entry's two file routes through beside its MCP endpoint.
+                entry["platform"] = _MEDIA_SERVER
             mcp_out.append(entry)
             continue
 
@@ -4574,8 +4631,8 @@ async def _harness_plugins(harness_id: str, org: str, hdr_vals: dict[str, str] |
         if not files and not sk.get("content") and not sk.get("blob") and name in builtins:
             files = builtins[name]["files"]
             title = str(builtins[name].get("title") or "")
-        # Large skill bundles (the Agent Skills folders exceed the 64k vertex-prop cap) live in a
-        # blob; the vertex prop carries only {name, enabled, blob}. Resolve the full files here.
+        # Large skill bundles (past _SKILL_INLINE_MAX) live whole in a blob; the record carries only
+        # {name, enabled, blob}. Resolve the full files here.
         if not files and sk.get("blob"):
             raw = await _blob_get(f"skills/{sk['blob']}.json", kb=BLOB_KB)
             if raw:
@@ -4896,13 +4953,19 @@ _CONN_HEADERS_CUSTOMER_PREFIX = ("cf-aig-", "cf-access-client-")
 _CONN_HEADERS_REFUSED_PROVIDERS = frozenset({"bedrock", "vertex", "qoder", "elevenlabs"})
 
 
+def _conn_header_reserved(name: str) -> bool:
+    """Whether `name` is a header name the gateway sets itself, by name or by prefix, in any case."""
+    low = name.lower()
+    return bool(_HEADER_NAME_RE.match(name)) and (
+        low in _CONN_HEADERS_RESERVED or (low.startswith(_CONN_HEADERS_RESERVED_PREFIX)
+                                          and not low.startswith(_CONN_HEADERS_CUSTOMER_PREFIX)))
+
+
 def _conn_header_problem(name: str, value, carried_ok: bool) -> str:
     """Why one header cannot be sent, "" when it can."""
     if not _HEADER_NAME_RE.match(name):
         return f"{name!r} is not a header name"
-    low = name.lower()
-    if low in _CONN_HEADERS_RESERVED or (low.startswith(_CONN_HEADERS_RESERVED_PREFIX)
-                                         and not low.startswith(_CONN_HEADERS_CUSTOMER_PREFIX)):
+    if _conn_header_reserved(name):
         return f"the {name} header is set by the gateway, not by a connection"
     if not isinstance(value, str):
         return f"the {name} header's value is text"
@@ -4951,10 +5014,14 @@ def _conn_headers(conn: dict | None) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
     out: dict[str, str] = {}
-    for k, v in raw.items():
+    for i, (k, v) in enumerate(raw.items(), 1):
         name = str(k).strip()
         if _conn_header_problem(name, v, carried_ok=False) or name.lower() in {n.lower() for n in out}:
-            print(f"[broker] connection {str((conn or {}).get('name') or '')!r}: header {name!r} not sent "
+            # A name the gateway reserves is said as written. Any other is said by its place and length, never its
+            # text: a name that is not a header name is most often a whole header line, value and all, pasted into
+            # the name, and a name refused for its value can be a key typed into the name instead of the value.
+            said = repr(name) if _conn_header_reserved(name) else f"{i} of {len(raw)} ({len(name)} characters)"
+            print(f"[broker] connection {str((conn or {}).get('name') or '')!r}: header {said} not sent "
                   f"(not a header the gateway lets a connection set)", flush=True)
             continue
         out[name] = v.strip()
@@ -5305,6 +5372,26 @@ def _with_gemini_schemas(body: bytes) -> bytes:
     return json.dumps(doc).encode() if changed else body
 
 
+# A model id as providers write them: letters, digits and . _ : / @ - (claude-sonnet-4-5, openai/gpt-5, gemini-2.5@001).
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}")
+
+
+def _model_label(name: str) -> str:
+    """A model a request named, as a log line says it: the id itself when it is shaped like one and nothing in it is a
+    credential's shape, else its length (the field is the caller's to fill, and a log line holds ids, never a caller's
+    text)."""
+    name = str(name or "")
+    if _MODEL_ID.fullmatch(name) and _error_words(name) == name:
+        return repr(name)
+    return f"(a model name of {len(name)} characters)"
+
+
+def _route_label(request) -> str:
+    """The route a request matched, as its template (/v1/sessions/{sid}/files/{path:path}): never the path itself,
+    which can carry a file's name or a value the caller chose; "-" when no route matched."""
+    return str(getattr(request.scope.get("route"), "path", "") or "-")
+
+
 def _body_model_name(body: bytes) -> str:
     """The model a chat request names, or "" (the body is not a JSON object)."""
     try:
@@ -5487,6 +5574,172 @@ def _without_key(text: str, key: str) -> str:
     return text
 
 
+# This instance's own credentials, as its environment names them (a vendor's key, a token, a password, a connection
+# string): read once, the first time an error is cleaned (_error_words).
+_PLATFORM_SECRET_NAME = re.compile(r"(?i)(?:_API_KEY|_KEY|_TOKEN|_SECRET|_SECRET_KEY|PASSWORD|_PASS|_PWD|_DSN|"
+                                   r"_CREDENTIALS?|_CONNECTION_STRING)$|_SECRET_|^HARNESS_INTERNAL_KEY$")
+_PLATFORM_SECRETS: list[str] = []
+
+
+def _platform_secrets() -> list[str]:
+    if not _PLATFORM_SECRETS:
+        _PLATFORM_SECRETS.extend(sorted({v for k, v in os.environ.items()
+                                         if _PLATFORM_SECRET_NAME.search(k) and len(v.strip()) >= 12},
+                                        key=len, reverse=True) or [""])
+    return [v for v in _PLATFORM_SECRETS if v]
+
+
+def _error_words(text, *secrets) -> str:
+    """An error's words as a person, an agent or a stored record reads them: whole, with no length of ours, and with
+    every credential taken out first. Taken out: each of `secrets` (the connection's own key or token, the turn's
+    secret values), with any run of _SCRUB_MIN or more of its characters (_without_key); this instance's own
+    credentials (_platform_secrets, and _memory_redact's internal and secret keys); every key this process sends or
+    sealed, and every credential's shape (a bearer, a URL's userinfo and its key, token, password or signature
+    parameters: media_plane.scrub). An error that echoes the request it answered (its headers, an address with a query
+    string, a body) reaches nobody with a credential in it."""
+    out = str(text or "")
+    for s in secrets:
+        s = str(s or "")
+        # a secret shorter than _SCRUB_MIN (a six-digit answer the person was asked for) by its exact value
+        out = out.replace(s, "[redacted]") if 0 < len(s) < _SCRUB_MIN else _without_key(out, s)
+    for own in _platform_secrets():
+        if own in out:
+            out = out.replace(own, "[redacted]")
+    return _memory_redact(out)
+
+
+def _scrub_leaves(obj, *secrets):
+    """`obj` (a record's detail) with every string in it through _error_words, its shape kept."""
+    if isinstance(obj, str):
+        return _error_words(obj, *secrets)
+    if isinstance(obj, list):
+        return [_scrub_leaves(x, *secrets) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _scrub_leaves(v, *secrets) for k, v in obj.items()}
+    return obj
+
+
+# A field of a turn's request whose value is a credential, by its name: a key, a token, a secret, a password, an
+# authorization header (X-Api-Key, Authorization), a connection string. idempotency_key is the turn's own id.
+_CREDENTIAL_FIELD = re.compile(r"(?i)(?:^|[_-])(?:api[_-]?key|key|token|secret|password|passwd|pass|pwd|auth|"
+                               r"authorization|bearer|credentials?|dsn)$|_(?:token|key|secret)s?(?:_|$)")
+
+
+def _turn_body_secrets(body: dict, hdr_vals: dict | None = None) -> list[str]:
+    """The secret values a turn's request to the runner carries, for _error_words: its secret variables (env_secret),
+    every value under a credential's name anywhere in it (the connection's key, an MCP server's token and its
+    authorization headers, the turn's own credentials), and the values the request's declared headers passed in.
+    A secret answer (HR_INPUT_*) at any length: a six-digit code is what the person was asked for."""
+    out: list = []
+    env = body.get("env") if isinstance(body.get("env"), dict) else {}
+    out += [env.get(str(n)) for n in body.get("env_secret") or []]
+    out += [str(v) for v in (hdr_vals or {}).values() if v]
+    answers = [str(env.get(str(n)) or "") for n in body.get("env_secret") or [] if str(n).startswith("HR_INPUT_")]
+
+    def walk(x, name: str = "") -> None:
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, str(k))
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                walk(v, name)
+        elif isinstance(x, str) and name != "idempotency_key" and _CREDENTIAL_FIELD.search(name):
+            out.append(x)
+    walk(body)
+    return [v for v in dict.fromkeys(out) if isinstance(v, str) and (len(v) >= _SCRUB_MIN or (v and v in answers))]
+
+
+def _url_secrets(url: str) -> list[str]:
+    """What an address carries that may be a credential, for _error_words: its userinfo, and every query value."""
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return []
+    out = [u.password or "", u.username or ""] + [v for _k, v in urllib.parse.parse_qsl(u.query, keep_blank_values=False)]
+    return [v for v in out if len(v) >= _SCRUB_MIN]
+
+
+def _key_secrets(*values) -> list[str]:
+    """A connection's keys, for _error_words: each value long enough to be one (_SCRUB_MIN characters or more). A
+    shorter value is no vendor's key, and _error_words removes a short secret wherever its characters appear."""
+    return [str(v) for v in values if v and len(str(v)) >= _SCRUB_MIN]
+
+
+def _address_secrets(url: str) -> list[str]:
+    """What an address that is itself a credential carries (a browser's connect or live-view address, which lets
+    whoever holds it drive the browser), for _error_words: _url_secrets, and each part of its path and each label of
+    its host that has a digit in it (a session id, a token), at _SCRUB_MIN characters or more."""
+    out = _url_secrets(url)
+    try:
+        u = urllib.parse.urlsplit(str(url or ""))
+    except ValueError:
+        return out
+    parts = [p for p in u.path.split("/") if p] + (u.hostname or "").split(".")
+    return out + [p for p in parts if len(p) >= _SCRUB_MIN and any(c.isdigit() for c in p)]
+
+
+def _browser_secrets(rec=None, tool: str = "", args: dict | None = None) -> tuple:
+    """The browser connection's own secrets, for _error_words: the vendor's key, what the operator's browser address
+    and the session's connect and live-view addresses carry (`rec`, a record or an attachment), and the text a `type`
+    call was entering (a password the agent was given)."""
+    def field(k: str) -> str:
+        return str((rec.get(k) if isinstance(rec, dict) else getattr(rec, k, "")) or "") if rec is not None else ""
+    text = str((args or {}).get("text") or "") if tool == "type" else ""
+    return (*_key_secrets(browser_plane.api_key(), text), *_address_secrets(browser_plane.CDP_URL),
+            *_address_secrets(field("cdp_url")), *_address_secrets(field("live_url")))
+
+
+def _media_error_words(e, prov: dict | None = None, url: str = "") -> str:
+    """A media error's words for the job record and the agent: _error_words, with the provider connection's key and
+    what the result's address carries (a signed download link) taken out."""
+    return _error_words(e, *_key_secrets((prov or {}).get("api_key")), *_url_secrets(url))
+
+
+def _error_shape(err=None, *, text=None, status=None) -> str:
+    """What a log line says of an error: its type and the length of its words, with an HTTP status or code when there
+    is one; never the words themselves (they can echo a request, a key or a person's data)."""
+    words = str(err) if text is None and err is not None else str(text or "")
+    kind = type(err).__name__ if isinstance(err, BaseException) else "text"
+    if status in (None, ""):
+        status = getattr(err, "status_code", None) or getattr(err, "status", None)
+    code = getattr(err, "code", None)
+    return (f"type={kind} len={len(words)}" + (f" status={status}" if isinstance(status, int) else "")
+            + (f" code={code}" if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", code) else ""))
+
+
+_TURN_INTERNAL_ERROR = "The turn stopped on an internal error. Try again."
+
+
+def _turn_stop_words(e: BaseException) -> str:
+    """What a turn that stopped on an exception tells its caller. An HTTPException's detail is the sentence this service
+    wrote for the caller, said through _error_words. Any other exception is this service's own fault and is said as
+    that (_TURN_INTERNAL_ERROR, as the synchronous path says it), never by its text, which can name an internal address
+    or echo what the turn sent; the log line beside it has its shape and the response id."""
+    if isinstance(e, HTTPException):
+        return _error_words(_uhp_message(e))
+    return _TURN_INTERNAL_ERROR
+
+
+def _dsn_secrets(dsn) -> list[str]:
+    """The credential values in a database connection string, for _error_words: the password in its userinfo, and the
+    value of every parameter named like a credential, in its query or written key=value (password=, sslpassword=), each
+    as written and decoded."""
+    dsn, out = str(dsn or ""), []
+    try:
+        u = urllib.parse.urlsplit(dsn)
+        out += [u.password or "", urllib.parse.unquote(u.password or "")]
+        out += [v for k, v in urllib.parse.parse_qsl(u.query)
+                if _CREDENTIAL_FIELD.search(k) or re.search(r"(?i)pass|pwd|secret|token", k)]
+    except ValueError:
+        pass
+    # key=value, its value bare or single-quoted (libpq's form, where a quoted value may hold spaces and \' or \\),
+    # a quoted one both as written and unescaped, since a driver may echo either
+    for quoted, bare in re.findall(r"(?i)\b\w*(?:pass|pwd|secret|token)\w*\s*=\s*(?:'((?:[^'\\]|\\.)*)'|([^\s'&]+))",
+                                   dsn):
+        out += [bare, quoted, re.sub(r"\\(.)", r"\1", quoted)]
+    return [v for v in dict.fromkeys(out) if v]
+
+
 # The names a person knows each provider by, as Bring Your Own Key lists them (ui/src/lib/providers.ts), for the
 # provider ids a connection carries: "Your tokenrouter key was refused" named the provider by its wiring's id (a
 # hosted customer's failed tasks, 11-28). A name not here (a custom endpoint's, which the operator chose) is said as it is.
@@ -5495,6 +5748,16 @@ _PROVIDER_BRANDS = {"anthropic": "Anthropic", "openai": "OpenAI", "openai-api": 
                     "tokenrouter": "TokenRouter", "vercel": "Vercel AI Gateway", "llmtr": "LLMTR",
                     "elevenlabs": "ElevenLabs", "azure-foundry": "Azure OpenAI", "azure": "Azure OpenAI",
                     "bedrock": "AWS Bedrock", "deepseek": "DeepSeek", "harnessrouter": "HarnessRouter"}
+
+
+# Every provider id this gateway knows, for a log line: a connection's provider is a name by contract, but it is typed
+# onto the record that holds the key and nothing stops a key being typed into it, so a line names it only when it is one.
+_KNOWN_PROVIDERS = tuple(sorted({*_PROVIDER_BRANDS, *_BROKERABLE_PROVIDERS, *_PROVIDER_BASE}))
+
+
+def _provider_label(provider) -> str:
+    """`provider` as a log line says it: the known id it equals (_KNOWN_PROVIDERS), else "other"."""
+    return next((known for known in _KNOWN_PROVIDERS if known == provider), "other")
 
 
 def _provider_brand(label: str) -> str:
@@ -5740,8 +6003,9 @@ async def _entra_token(conn: dict) -> str:
             # Entra's own code and first sentence (AADSTS7000215: Invalid client secret provided...)
             # are what the person fixing the connection needs; neither carries the secret. Its
             # trace and correlation ids follow on new lines or, for some codes, on the same one.
-            why = re.split(r"\s*(?:\r?\n|Trace ID:)", str((doc or {}).get("error_description") or (doc or {}).get("error")
-                                                         or f"HTTP {r.status_code}"), maxsplit=1)[0][:300]
+            why = _error_words(re.split(r"\s*(?:\r?\n|Trace ID:)", str((doc or {}).get("error_description")
+                                                                      or (doc or {}).get("error") or f"HTTP {r.status_code}"),
+                                        maxsplit=1)[0], secret)
             if r.status_code in (400, 401, 403):
                 # A directory, application or secret Entra does not accept is this connection's own
                 # credentials being wrong: the same thing as a provider refusing an API key, and
@@ -5964,8 +6228,8 @@ def _same_model(asked: str, served: str) -> bool:
 def _provider_error_said(body: bytes) -> str:
     """The provider's own words for a refusal, from its error body: `error.message` with its code or type in front when
     it names one (OpenAI, Anthropic, TokenRouter, OpenRouter, Google's `error.status`), a top-level `message`, `detail`
-    or `error` string, else the body's text. One line, at most 400 characters; the key is taken out by the caller."""
-    raw = (body or b"")[:20000].decode("utf-8", "replace")
+    or `error` string, else the body's text. One line, whole; the credentials are taken out by the caller (_error_words)."""
+    raw = (body or b"").decode("utf-8", "replace")
     text = ""
     try:
         doc = json.loads(raw)
@@ -5987,7 +6251,7 @@ def _provider_error_said(body: bytes) -> str:
         if not text:
             text = str(doc.get("message") or doc.get("Message") or (det if isinstance(det, str) else "")  # AWS: Message
                        or doc.get("error_description") or "")
-    return " ".join((text or raw).split())[:400]
+    return " ".join((text or raw).split())
 
 
 # A key refused with a 400. Google's Gemini API answers a key it does not know with 400 INVALID_ARGUMENT ("API key not
@@ -6024,8 +6288,8 @@ async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: st
                               body: bytes) -> dict | None:
     """Record, for the task `sid`, a provider's refusal of a model call that no retry can change (_relay_refusal_kind);
     None when the answer is not one. Kept in this process and in the control store, so the turn's own loop sees it on
-    whichever replica it runs (_turn_relay_refusal). The provider's words go without the connection's key
-    (_without_key). Never raises: the answer goes back to the agent as it came either way."""
+    whichever replica it runs (_turn_relay_refusal). The provider's words go whole, without the connection's key or any
+    other credential (_error_words). Never raises: the answer goes back to the agent as it came either way."""
     try:
         said = _provider_error_said(body)
         kind = _relay_refusal_kind(int(status), said)
@@ -6033,13 +6297,13 @@ async def _note_relay_refusal(sid: str, conn: dict, conn_name: str, provider: st
             return None
         rec = {"at": time.time(), "kind": kind, "status": int(status), "provider": str(provider or ""),
                "conn": str(conn_name or ""), "model": str(native or ""),
-               "said": _without_key(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))[:400]}
+               "said": _error_words(f"{int(status)}: {said}" if said else str(int(status)), str(conn.get("api_key") or ""))}
         if len(_relay_refusals) >= _RELAY_REFUSALS_KEEP:
             _relay_refusals.clear()
         _relay_refusals[sid] = rec
         _relay_refusal_counts.bump(kind)
-        print(f"[broker] the provider refused the connection provider={provider} status={int(status)} kind={kind} "
-              f"model={native!r} sid={sid}", flush=True)
+        print(f"[broker] the provider refused the connection provider={_provider_label(provider)} status={int(status)} "
+              f"kind={kind} model={native!r} sid={sid}", flush=True)
         if control_store.enabled():
             try:
                 await control_store.refusal_put(sid, rec)
@@ -6114,6 +6378,8 @@ def _unread(up: httpx.Response, data: bytes) -> httpx.Response:
 
 @app.api_route("/v1/llm/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def llm_broker(path: str, request: Request):
+    if _broker_token(request).startswith(_BRAIN_PREFIX):
+        return await _brain_door(request, path, _broker_token(request))   # a GPT-Live call's brain: its own credential
     if _broker_token(request).startswith(memory_relay.PREFIX):
         return await _memory_relay(_broker_token(request), path, request)
     claims = _verify_turn_cred(_broker_token(request))
@@ -6203,7 +6469,7 @@ async def llm_broker(path: str, request: Request):
         if up.status_code == 400:
             # The refusal reaches the harness, which shows it as "400 (no body)"; the cause is here.
             print(f"[broker] google refused sid={sid} path={suffix!r}: "
-                  f"{refused[:300].decode('utf-8', 'replace')!r}", flush=True)
+                  f"{_error_shape(text=refused.decode('utf-8', 'replace'), status=400)}", flush=True)
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
             # to process error response") instead of reading the refusal, 2026-09-06.
@@ -6216,8 +6482,8 @@ async def llm_broker(path: str, request: Request):
         await up.aclose()
         if _effort_shape_refused(refused):
             body = _without_field(body, "reasoning_effort")
-            print(f"[broker] {provider} refused reasoning_effort's thinking shape for {_body_model_name(body)!r}; "
-                  f"sent again without it sid={sid}", flush=True)
+            print(f"[broker] {_provider_label(provider)} refused reasoning_effort's thinking shape for "
+                  f"{_model_label(_body_model_name(body))}; sent again without it sid={sid}", flush=True)
             req = rc.build_request(request.method, url, headers=headers, content=body or None)
             up = await _broker_send(rc, req, org_supplied, sid)
         else:
@@ -6305,6 +6571,10 @@ UHP_CAPABILITIES = {
     # `input_response` item on the next request, chained on the response. Served to the bases in
     # _INPUT_REQUEST_BASES (GET /v1/bases says which).
     "input_requests": True,
+    # Tasks §3.2 (#944): the question may be a form of several, and a question may take several options,
+    # a number, the person's own words beside its options, or be skipped. A harness may be made
+    # autonomous (`askUser: false`), and then never asks.
+    "input_request_forms": True,
     "memories": True,
     # Sessions §1.1: `branch: true` beside previous_response_id starts a new session from that
     # response's committed files and transcript (_branch_source, _branch_prepare). Optional at every
@@ -6317,11 +6587,25 @@ UHP_CAPABILITIES = {
     "resume": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
-# The bases the runner serves `ask_user` to and ends a turn at its call: claude as an MCP server
-# (runner/ask_user_mcp.py), realtime as a tool built into its typed turns (runner/realtime_driver.py
-# AskTool; a voice call has none, the model asks aloud). The others ask in prose until each gets its
-# own wiring. Each one's catalog entry says `input_requests` too (GET /v1/bases takesInputRequests).
-_INPUT_REQUEST_BASES = {"claude", "realtime"}
+# The bases the runner serves `ask_user` to and ends a turn at its call (Tasks §3.2, #476, #944):
+# - every base that takes MCP servers, as an MCP server (runner/ask_user_mcp.py). It is given a code for
+#   the turn and returns it with the question, so the runner ends the turn however the base names tools.
+#   A base's own question tool is never in the tools its model is sent, on a turn that asks and on an
+#   autonomous one: withheld by the base's own switch, never asked off in its instructions (runner
+#   _OWN_QUESTION_TOOLS).
+# - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
+#   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
+# The three below cannot ask, so their harnesses ask in prose:
+# - qoder: its runtime is remote and reaches only HTTP servers, never the runner's local one.
+# - systemone: it takes one MCP server, its environment, and ignores a second.
+# - jiuwenswarm: declaring any MCP server turns off its tool allow-list, so its own ask_user comes back
+#   and fails the run.
+# A harness whose askUser is false is served none, on any base (_harness_asks). GET /v1/bases says which can.
+_INPUT_REQUEST_BASES = {
+    "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
+    "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
+    "opencode", "openhands", "opensquilla", "pi", "qwen", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -6391,6 +6675,15 @@ async def _secrets_not_configured(request: Request, exc: backing.SecretsNotConfi
     err = {k: err.get(k) for k in ("type", "code", "message", "param", "detail")}
     return JSONResponse({"error": err, "detail": err["message"]}, status_code=501,
                         headers={"UHP-Version": UHP_VERSION})
+
+
+@app.exception_handler(backing.StoreTooLong)
+async def _store_too_long(request: Request, exc: backing.StoreTooLong):
+    """A write the store refused as too long to keep in one record (its own limit): 413 too_long naming the record's size
+    and the most, nothing written. The one length a record's text has: nothing of ours cuts or refuses it before."""
+    print(f"[store] too_long on {request.method} {_route_label(request)}", flush=True)
+    err = {"type": "invalid_request_error", "code": "too_long", "message": exc.said, "param": None, "detail": None}
+    return JSONResponse({"error": err, "detail": err["message"]}, status_code=413, headers={"UHP-Version": UHP_VERSION})
 
 
 @app.exception_handler(HTTPException)
@@ -6474,14 +6767,14 @@ async def readyz(response: Response) -> dict:
         await asyncio.wait_for(BACKING.blob.probe(), timeout=5)
         checks["blob"] = True
     except Exception as e:  # noqa: BLE001
-        checks["blob"] = f"down: {str(e)[:80]}"; ok = False
+        checks["blob"] = f"down: {_error_shape(e)}"; ok = False
     # Durable control store (idempotency/lease/cancel authority).
     if control_store.enabled():
         try:
             checks["control_store"] = await asyncio.wait_for(control_store.healthcheck(), timeout=8)
             ok = ok and bool(checks["control_store"])
         except Exception as e:  # noqa: BLE001
-            checks["control_store"] = f"down: {type(e).__name__}: {str(e)[:200]}"; ok = False
+            checks["control_store"] = f"down: {_error_shape(e)}"; ok = False
     else:
         checks["control_store"] = "disabled"
     checks["redis"] = {"configured": bool(REDIS_URL), **_redis_ok}   # reported, not gating
@@ -6836,7 +7129,7 @@ async def patch_session(sid: str, body: SessionPatch, request: Request) -> dict:
     title = (body.title or "").strip()
     if not title:
         raise uhp_error(400, "invalid_title", "A title is required.", "title")
-    title = title[:120]
+    # kept as the person wrote it
     # The vertex for anything reading the session directly, AND the trace manifest, because that
     # blob is what every LIST renders. Writing only the vertex looks like it worked and reverts on
     # the next load. `title_custom` is what stops the next turn regenerating it from your message.
@@ -7567,7 +7860,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                # anthropic-messages, and the runner writes the first — so a custom integration
                # declaring the OpenAI chat format is offered the path the runner actually takes for
                # it, and the other two stay off these sets until a turn has run on one.
-               "fx"},
+               "fx",
+               # vimax: its client is the OpenAI SDK's chat.completions on a base address, and nothing else
+               "vimax"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
     # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
@@ -8106,7 +8401,7 @@ async def _key_test_call(provider: str, cfg: dict, model: str, pid: str) -> tupl
         r = await asyncio.wait_for(_key_test_client().post(url, headers=headers, json=body), _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001 — a vendor that does not answer in time leaves the key untested, never refused
         return "", 0, ""
-    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()),
+    said = _error_words(_provider_error_said(str(r.text or "").encode()),
                         str(cfg.get("api_key") or cfg.get("aws_bearer_token") or ""))
     return _key_test_verdict(r.status_code, said), r.status_code, said
 
@@ -8138,7 +8433,7 @@ async def _key_test_read(provider: str, cfg: dict) -> tuple[str, int, str]:
         r = await asyncio.wait_for(_key_test_client().get(url, headers={"authorization": f"Bearer {key}"}), _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001 - no answer in time leaves the key untested, never refused
         return "", 0, ""
-    said = _without_key(_provider_error_said(str(r.text or "")[:20000].encode()), key)
+    said = _error_words(_provider_error_said(str(r.text or "").encode()), key)
     if 200 <= r.status_code < 300:
         return "ok", r.status_code, ""
     if r.status_code in (401, 403) and not _OWN_KEY_SCOPED_RE.search(said):
@@ -8161,7 +8456,7 @@ async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
                                    _KEY_TEST_TIMEOUT_S)
     except Exception:  # noqa: BLE001
         return "", 0, ""
-    text = str(r.text or "")[:20000]
+    text = str(r.text or "")
     try:
         doc = json.loads(text)
     except Exception:  # noqa: BLE001
@@ -8172,7 +8467,7 @@ async def _key_test_account(provider: str, cfg: dict) -> tuple[str, int, str]:
             return "quota", 200, f"{used:,} of {limit:,} {check.get('unit') or 'units'} used this period"
         return "ok", 200, ""
     det = doc.get("detail") if isinstance(doc, dict) else None
-    said = _without_key(" ".join(str(det.get("message") or det.get("status") or "").split())[:400] if isinstance(det, dict)
+    said = _error_words(" ".join(str(det.get("message") or det.get("status") or "").split()) if isinstance(det, dict)
                         else _provider_error_said(text.encode()), key)
     if r.status_code == 401 and not (check.get("not_a_refusal") and str(check["not_a_refusal"]) in text):
         return "refused", 401, said
@@ -8214,7 +8509,7 @@ async def _key_test_one(integ: dict, fresh: bool, routed: list[str]) -> dict:
         return rec                               # signing in is checked where the connection is used
 
     def note(model: str, verdict: str, status: int) -> None:
-        print(f"[key-test] connection={name!r} provider={provider} model={model} status={status} "
+        print(f"[key-test] connection={name!r} provider={_provider_label(provider)} model={model} status={status} "
               f"verdict={verdict or 'unread'}", flush=True)
 
     if media_plane.provider_meta(provider).get("key_check"):
@@ -8570,8 +8865,8 @@ async def _vg_upsert(label: str, vid: str, props: dict, *, raise_on_fail: bool =
         return
     try:
         await BACKING.graph.upsert(label, vid, props, raise_on_fail=raise_on_fail)
-    except HTTPException:
-        raise
+    except (HTTPException, backing.StoreTooLong):
+        raise                                 # a store's too_long reaches the writer in words (_store_too_long)
     except Exception as e:  # noqa: BLE001
         if raise_on_fail:
             raise HTTPException(502, "graph write failed") from e
@@ -8656,7 +8951,7 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
         # as the reply's own text rather than as an answer the model gave.
         text = str(ev.get("text") or "").strip()
         if text:
-            out.append(("text", f"\n\n_Note: {text[:500]}_\n"))
+            out.append(("text", f"\n\n_Note: {text}_\n"))
     elif t == "system" and ev.get("subtype") == "mcp_unavailable":
         # A CLI that runs the turn without an MCP server it could not reach, and says nothing (Kimi
         # Code CLI does exactly that), leaves a person wondering why the agent never used their
@@ -8682,10 +8977,10 @@ def _blocks_from_canonical(ev: dict) -> list[tuple[str, object]]:
         left = [(str(s.get("name") or ""), str(s.get("reason") or "")) for s in ev.get("skills") or []
                 if isinstance(s, dict) and s.get("name") and str(s.get("name")) not in builtin]
         if left:
-            said = "; ".join(f'"{n}" ({why[:120]})' if why else f'"{n}"' for n, why in left[:12])
-            more = f", and {len(left) - 12} more" if len(left) > 12 else ""
+            # every skill left out, each with its whole reason
+            said = "; ".join(f'"{n}" ({why})' if why else f'"{n}"' for n, why in left)
             word = "skill was" if len(left) == 1 else "skills were"
-            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}{more}._\n"))
+            out.append(("text", f"\n\n_Note: the {word} not offered on this reply: {said}._\n"))
     return out
 
 
@@ -8817,13 +9112,10 @@ class _RespTranslator:
                 "metadata": meta}
 
     def set_input_request(self, req: dict) -> None:
-        """The question the runner reported (kind, prompt, options, expires_at), given its id here:
-        the id is the response's to hand out, since it is what the answer names."""
-        ir: dict = {"id": _rid("inreq"), "kind": str(req.get("kind") or "free_text"),
-                    "prompt": str(req.get("prompt") or "")}
-        if isinstance(req.get("options"), list):
-            ir["options"] = [{"id": str(o.get("id")), "label": str(o.get("label") or o.get("id"))}
-                             for o in req["options"] if isinstance(o, dict) and o.get("id")]
+        """The question the runner reported (Tasks §3.2: kind, prompt, options, expires_at, and since #944
+        a form's questions and each question's richer fields), given its id here: the id is the
+        response's to hand out, since it is what the answer names."""
+        ir: dict = {"id": _rid("inreq"), **_ir_clean(req)}
         if req.get("expires_at"):
             ir["expires_at"] = int(req["expires_at"])
         self.input_request = ir
@@ -8835,9 +9127,12 @@ class _RespTranslator:
         ir = self.input_request
         if not ir:
             return None
+        # `spec` is the whole question (#944), what an answer to a form or a richer question is checked
+        # against; a record kept before it has only the first fields and is checked as it was
         return {"id": ir["id"], "kind": ir["kind"], "prompt": ir["prompt"],
                 "option_ids": [o["id"] for o in ir.get("options") or []],
-                "expires_at": ir.get("expires_at"), "state": "pending"}
+                "expires_at": ir.get("expires_at"), "state": "pending",
+                "spec": {k: v for k, v in ir.items() if k not in ("id", "expires_at")}}
 
     def start(self) -> list[dict]:
         snap = {**self._response_obj("in_progress"), "output": []}
@@ -9013,8 +9308,7 @@ class _RespTranslator:
             evs += self._close_cur()
             self.out_index += 1
             item = {"id": self.input_request["id"], "type": "input_request", "status": "completed",
-                    **{k: self.input_request[k] for k in ("kind", "prompt", "options", "expires_at")
-                       if k in self.input_request}}
+                    **{k: v for k, v in self.input_request.items() if k != "id"}}
             evs.append(self._ev("response.output_item.added", output_index=self.out_index,
                                 item={**item, "status": "in_progress"}))
             evs.append(self._ev("response.output_item.done", output_index=self.out_index, item=item))
@@ -9161,13 +9455,90 @@ def _parse_input(inp) -> tuple[str, list[dict], list[dict]]:
 
 
 # ── a question for the person, and its answer (Tasks §3.2, capability input_requests) ──────────
+# What a question may carry (Tasks §3.2, and since #944 a form of several, with richer fields). The runner validated
+# what the model gave (runner/ask_user_mcp.py); this keeps only these fields, of these types, whatever reaches the
+# gateway, so what a client reads and what an answer is checked against agree. The question, its texts, its options
+# and its questions have no length or count of ours: each is kept whole.
+_IR_KINDS = ("choice", "confirm", "free_text", "secret", "number")
+_IR_TEXTS = ("title", "header", "description", "placeholder")
+
+
+def _ir_num(v) -> float | int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return int(v) if float(v).is_integer() else float(v)
+
+
+def _ir_question(q: dict, kind: str) -> dict:
+    """One question's fields, as a client reads them and an answer is checked against them."""
+    out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")}
+    for f in _IR_TEXTS:
+        if f != "title" and isinstance(q.get(f), str) and q[f].strip():
+            out[f] = q[f].strip()
+    if kind in ("choice", "confirm") and isinstance(q.get("options"), list):
+        opts = []
+        for o in q["options"]:
+            if isinstance(o, dict) and str(o.get("id") or "").strip():
+                opt = {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
+                if isinstance(o.get("description"), str) and o["description"].strip():
+                    opt["description"] = o["description"].strip()
+                opts.append(opt)
+        out["options"] = opts
+    if kind == "choice":
+        for f in ("multiple", "allow_other"):
+            if q.get(f) is True:
+                out[f] = True
+    if kind == "number":
+        for f in ("min", "max", "step"):
+            n = _ir_num(q.get(f))
+            if n is not None:
+                out[f] = n
+    return out
+
+
+def _ir_clean(req: dict) -> dict:
+    """The question the runner reported, as the item's fields (no id): a single question, or a `form` of 1 to 8."""
+    kind = str(req.get("kind") or "free_text")
+    title = req.get("title")
+    head = {"title": title.strip()} if isinstance(title, str) and title.strip() else {}
+    if kind == "form" and isinstance(req.get("questions"), list):
+        qs = []
+        for i, q in enumerate(req["questions"], 1):
+            k = str(q.get("kind") or "free_text") if isinstance(q, dict) else ""
+            if k in _IR_KINDS:
+                qs.append({"id": str(q.get("id") or f"q{i}")[:40], **_ir_question(q, k)})
+        if len(qs) > 1:
+            return {"kind": "form", "prompt": str(req.get("prompt") or head.get("title") or qs[0]["prompt"]),
+                    **head, "questions": qs}
+        if qs:      # a form of one is that one question
+            return {**head, **{k: v for k, v in qs[0].items() if k != "id"}}
+    return {**head, **_ir_question(req, kind if kind in _IR_KINDS else "free_text")}
+
+
+def _ir_options(q: dict) -> list[dict]:
+    """A question's options as it is answered: a confirm with none is answered yes or no."""
+    opts = q.get("options") or []
+    if not opts and q.get("kind") == "confirm":
+        return [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    return opts
+
+
 def _input_request_text(ir: dict) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
-    items still shows what the person is asked (Tasks §3.1)."""
-    lines = [str(ir.get("prompt") or "")]
-    for o in ir.get("options") or []:
-        lines.append(f"- {o.get('label')} ({o.get('id')})")
-    return "\n".join(lines)
+    items still shows what the person is asked (Tasks §3.1). A form lists every question."""
+    def one(q: dict, lead: str = "") -> list[str]:
+        lines = [lead + str(q.get("prompt") or "")]
+        if q.get("description"):
+            lines.append(str(q["description"]))
+        for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
+            lines.append(f"- {o.get('label')} ({o.get('id')})")
+        return lines
+    if ir.get("kind") == "form":
+        lines = [str(ir.get("title") or ir.get("prompt") or "")]
+        for i, q in enumerate(ir.get("questions") or [], 1):
+            lines += one(q, f"{i}. ")
+        return "\n".join(x for x in lines if x)
+    return "\n".join(([str(ir["title"])] if ir.get("title") else []) + one(ir))
 
 
 def _split_input_response(inp) -> tuple[dict | None, object]:
@@ -9235,23 +9606,109 @@ async def _input_response_accept(org: str, prev_id: str, prev_rec: dict | None, 
                                                       "has to ask again.",
                         "input.input_request_id", {"input_request_id": rid_q, "expires_at": int(exp)})
     kind = str(pend.get("kind") or "free_text")
-    ids = [str(x) for x in (pend.get("option_ids") or [])]
-    answer = item.get("answer")
-    if kind in ("choice", "confirm"):
-        if not isinstance(answer, str) or answer not in ids:
-            raise uhp_error(422, "input_response_invalid",
-                            f"The answer to a {kind} question is one of its option ids.",
-                            "input.answer", {"input_request_id": rid_q, "kind": kind, "options": ids})
-    elif not isinstance(answer, str) or not answer.strip():
-        raise uhp_error(422, "input_response_invalid", f"The answer to a {kind} question is a non-empty string.",
-                        "input.answer", {"input_request_id": rid_q, "kind": kind})
+    # the whole question (#944); a record kept before it is checked from its first fields, as it was
+    spec = pend.get("spec") if isinstance(pend.get("spec"), dict) else {
+        "kind": kind, "prompt": str(pend.get("prompt") or ""),
+        "options": [{"id": str(x), "label": str(x)} for x in (pend.get("option_ids") or [])]}
+    answers = _answer_check(rid_q, spec, item)
     if not await _input_request_settle(org, prev_id, prev_rec, "answered", claim=True):
         raise uhp_error(409, "input_not_pending", "That input request was already answered.",
                         "input.input_request_id", {"input_request_id": rid_q, "state": "answered"})
-    return {"id": rid_q, "kind": kind, "prompt": str(pend.get("prompt") or ""), "answer": answer}
+    first = answers[0] if len(answers) == 1 and spec.get("kind") != "form" else None
+    return {"id": rid_q, "kind": kind, "prompt": str(pend.get("prompt") or ""), "title": spec.get("title") or "",
+            "answer": first["value"] if first else item.get("answer"), "answers": answers}
 
 
-def _answer_prompt(acc: dict, secret_env: str | None) -> str:
+def _invalid_answer(rid_q: str, field: str, why: str, **detail) -> HTTPException:
+    return uhp_error(422, "input_response_invalid", why, field, {"input_request_id": rid_q, **detail})
+
+
+def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
+    """One question's answer checked against it (Tasks §3.2, #944) → {qid, kind, prompt, value, shown, own,
+    skipped}: `value` as the server keeps it, `shown` as the harness reads it (option labels, not ids). `null` is
+    a skip. A refusal is 422 input_response_invalid, naming the field, and the request stays pending."""
+    kind = str(q.get("kind") or "free_text")
+    base = {"qid": str(q.get("id") or ""), "kind": kind, "prompt": str(q.get("prompt") or ""),
+            "header": str(q.get("header") or "")}
+    if value is None:
+        return {**base, "value": None, "shown": "", "own": False, "skipped": True}
+    if kind in ("choice", "confirm"):
+        opts = _ir_options(q)
+        labels = {str(o["id"]): str(o.get("label") or o["id"]) for o in opts}
+        other = kind == "choice" and q.get("allow_other") is True
+        many = kind == "choice" and q.get("multiple") is True
+        picks = value if many and isinstance(value, list) else [value] if many and isinstance(value, str) else None
+        if many:
+            if not picks or not all(isinstance(v, str) and v.strip() for v in picks):
+                raise _invalid_answer(rid_q, field, "The answer to this question is a list of one or more of its "
+                                      "option ids" + (", or the person's own words." if other else "."),
+                                      kind=kind, multiple=True, options=list(labels))
+            picks = list(dict.fromkeys(v.strip() if v.strip() not in labels else v for v in picks))
+            own = [v for v in picks if v not in labels]
+            if own and (not other or len(own) > 1):
+                raise _invalid_answer(rid_q, field, "An answer to this question picks from its options"
+                                      + (", with at most one answer in the person's own words." if other else "."),
+                                      kind=kind, multiple=True, options=list(labels))
+            shown = ", ".join(labels.get(v) or f'(in their own words) "{v}"' for v in picks)
+            return {**base, "value": picks, "shown": shown, "own": bool(own), "skipped": False}
+        if not isinstance(value, str) or not value.strip():
+            raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is one of its option ids"
+                                  + (", or the person's own words." if other else "."), kind=kind, options=list(labels))
+        if value in labels:
+            return {**base, "value": value, "shown": labels[value], "own": False, "skipped": False}
+        if not other:
+            raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is one of its option ids.",
+                                  kind=kind, options=list(labels))
+        v = value.strip()
+        return {**base, "value": v, "shown": f'(in their own words) "{v}"', "own": True, "skipped": False}
+    if kind == "number":
+        n = _ir_num(value) if not isinstance(value, str) else None
+        if isinstance(value, str):
+            with contextlib.suppress(ValueError):
+                n = _ir_num(float(value.strip()))
+        lo, hi = _ir_num(q.get("min")), _ir_num(q.get("max"))
+        if n is None or (lo is not None and n < lo) or (hi is not None and n > hi):
+            raise _invalid_answer(rid_q, field, "The answer to a number question is a number"
+                                  + (f" from {lo} to {hi}." if lo is not None and hi is not None else
+                                     f" of at least {lo}." if lo is not None else
+                                     f" of at most {hi}." if hi is not None else "."),
+                                  kind=kind, **({"min": lo} if lo is not None else {}), **({"max": hi} if hi is not None else {}))
+        return {**base, "value": n, "shown": str(n), "own": False, "skipped": False}
+    if not isinstance(value, str) or not value.strip():
+        raise _invalid_answer(rid_q, field, f"The answer to a {kind} question is a non-empty string.", kind=kind)
+    return {**base, "value": value, "shown": value, "own": False, "skipped": False}
+
+
+def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
+    """Every answer an `input_response` gives, checked: one for a single question (`answer`; `null` skips it), one
+    per question for a form (`answers`, a question left out or `null` skipped), or, for a form, the person's own
+    words for the whole set (a plain-string `answer`)."""
+    if spec.get("kind") == "form":
+        qs = [q for q in (spec.get("questions") or []) if isinstance(q, dict)]
+        if "answers" in item:
+            given = item.get("answers")
+            if not isinstance(given, dict):
+                raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers`, an object from "
+                                      "question id to answer.", kind="form")
+            known = {str(q.get("id")) for q in qs}
+            stray = [k for k in given if k not in known]
+            if stray:
+                raise _invalid_answer(rid_q, "input.answers", f"The form has no question {stray[0]!r}.",
+                                      kind="form", questions=sorted(known))
+            return [_one_answer(rid_q, q, given.get(str(q.get("id"))), f"input.answers.{q.get('id')}") for q in qs]
+        a = item.get("answer")
+        if isinstance(a, str) and a.strip():
+            return [{"qid": "", "kind": "free_text", "prompt": str(spec.get("title") or spec.get("prompt") or ""),
+                     "header": "", "value": a, "shown": a, "own": True, "skipped": False, "whole": True}]
+        raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers` (an object from question id "
+                              "to answer), or with `answer`, the person's own words for the whole set.", kind="form")
+    if "answer" not in item:
+        raise _invalid_answer(rid_q, "input.answer", "An input_response carries `answer` (null skips the question).",
+                              kind=str(spec.get("kind") or ""))
+    return [_one_answer(rid_q, spec, item.get("answer"), "input.answer")]
+
+
+def _answer_prompt(acc: dict, secret_env: str | dict | None) -> str:
     """The answer as the next turn's user message, carrying the question back with it, so the
     turn does not depend on the ask surviving in the base's transcript. A secret is never in the
     message: the harness is told where in its environment the value is.
@@ -9259,13 +9716,41 @@ def _answer_prompt(acc: dict, secret_env: str | None) -> str:
     The question and a choice's option ids are the model's own words, written after whatever it read
     in the task, and this message reaches it as the person's. So they come back as quoted strings
     that can't close their quotes or start a line of their own. What a person typed stays as typed."""
-    q = json.dumps(_import_text(acc.get("prompt")), ensure_ascii=False)
-    if secret_env:
+    def quoted(x) -> str:
+        return json.dumps(_import_text(x), ensure_ascii=False)
+    envs = secret_env if isinstance(secret_env, dict) else {}
+    answers = acc.get("answers")
+    if acc.get("kind") == "form" or (isinstance(answers, list) and len(answers) > 1):
+        # a form (#944): every question, its answer by label, and which the person skipped
+        if answers and answers[0].get("whole"):
+            return (f'The person answered your questions {quoted(acc.get("title") or acc.get("prompt"))} in their '
+                    f'own words, not one by one: {answers[0]["value"]}')
+        lines = [f'The person answered your questions{" " + quoted(acc["title"]) if acc.get("title") else ""}:']
+        for i, a in enumerate(answers or [], 1):
+            q = quoted(a.get("prompt"))
+            if a.get("skipped"):
+                lines.append(f"{i}. {q}: skipped")
+            elif a.get("kind") == "secret":
+                lines.append(f"{i}. {q}: a secret, in the environment variable {envs.get(a['qid'], '')}. Read it from "
+                             "there when you need it; never print, repeat or store it.")
+            elif a.get("kind") in ("choice", "confirm") and not a.get("own"):
+                lines.append(f"{i}. {q}: {a['shown']}")
+            else:
+                lines.append(f"{i}. {q}: {a['shown']}")
+        return "\n".join(lines)
+    q = quoted(acc.get("prompt"))
+    one = (answers or [None])[0] or {}
+    if one.get("skipped"):
+        return f"The person skipped your question {q}, and left it to you."
+    if secret_env and not isinstance(secret_env, dict):
         return (f'Answer to your question {q}: a secret, in the environment variable {secret_env}. '
                 "Read it from there when you need it; never print, repeat or store it.")
+    if one and (one.get("own") or isinstance(one.get("value"), list) or one.get("kind") == "number"):
+        return f'Answer to your question {q}: {one.get("shown")}'
     answer = acc.get("answer")
     if acc.get("kind") in ("choice", "confirm"):
-        answer = json.dumps(_import_text(answer), ensure_ascii=False)
+        shown = one.get("shown")
+        answer = quoted(answer) + (f" ({quoted(shown)})" if shown and shown != acc.get("answer") else "")
     return f'Answer to your question {q}: {answer}'
 
 
@@ -9306,9 +9791,6 @@ _RESUME_WORKSPACE = {
 }
 
 
-_RESUME_REQUEST_MAX = 4000      # characters of the cut turn's request repeated in a resume's instruction
-
-
 def _interrupted_request(rec: dict) -> str:
     """The words of the request the cut turn was running, from its own record (`_input`, the way a
     branch reads its history). A harness whose conversation did not survive needs them to know what it
@@ -9323,7 +9805,7 @@ def _interrupted_request(rec: dict) -> str:
             parts.extend(str(p.get("text") or "") for p in content
                          if isinstance(p, dict) and p.get("type") == "input_text")
     text = "\n".join(x for x in parts if x.strip()).strip()
-    return text if len(text) <= _RESUME_REQUEST_MAX else text[:_RESUME_REQUEST_MAX].rstrip() + " …"
+    return text                     # whole
 
 
 def _resume_prompt(rec: dict, note: str | None) -> str:
@@ -9388,14 +9870,9 @@ async def _resume_release(org: str, prev_id: str) -> None:
 # the last user message is the turn's own. Instructions (system, developer) apply to the turn as
 # before, and a continuation's input is read exactly as it always was.
 #
-# Bounded, because the agent receives them inside its prompt and the prompt reaches every base's CLI
-# as one argument, which Linux caps at 128 KiB (MAX_ARG_STRLEN): 24,000 characters are at most 96 KB
-# of UTF-8. Over either cap nothing is imported and the request is read exactly as it was before
-# this existed, every user message joined into the one turn: no request an API caller sent before is
-# refused for it now. Counted on /readyz (input_history_over_cap) and logged with counts alone, never
-# the text.
-_IMPORT_MAX_MESSAGES = 20
-_IMPORT_MAX_CHARS = 24_000
+# No count or length of ours: every earlier message is imported and the agent reads all of it. The runner hands a
+# prompt to a base's CLI by file or standard input, never as one command-line argument, so its length is not bounded
+# by the command line. input_history_over_cap on /readyz stays, at 0.
 _input_history_over_cap = {"n": 0}
 # what nobody reads and a terminal may act on: C0 and C1 controls (not the tab or the line break), DEL,
 # lone surrogates (no UTF-8 for them, so no argument either) and the direction overrides; listings'
@@ -9416,20 +9893,11 @@ def _message_role(it) -> str:
     return str(it.get("role") or "user")
 
 
-def _input_history_as_before(inp, org: str, cap: str, earlier: int) -> tuple[list[dict], object]:
-    """Over a cap: nothing imported, the input read whole as before; counted and logged (counts only)."""
-    _input_history_over_cap["n"] += 1
-    print(f"[input-history] over the {cap} cap earlier_messages={earlier}: "
-          f"read as one turn, nothing imported", flush=True)
-    return [], inp
-
-
 def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
     """→ (earlier turns, the rest of the input) of a request that starts a task. Each earlier turn is
     {"user", "assistant", "files"}: a user message, the assistant messages that followed it, and the
     user message's input_file/input_image parts. ([], inp) when there are none: a string, a single
-    user message, or nothing before the last user message but instructions; and over a cap, when the
-    request is read as before (_input_history_as_before)."""
+    user message, or nothing before the last user message but instructions. Every one is imported, whole."""
     if not isinstance(inp, list):
         return [], inp
     roles = [_message_role(it) for it in inp]
@@ -9437,10 +9905,7 @@ def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
     earlier = [i for i in range(last) if roles[i] in ("user", "assistant")]
     if not earlier:
         return [], inp
-    if len(earlier) > _IMPORT_MAX_MESSAGES:
-        return _input_history_as_before(inp, org, "messages", len(earlier))
     turns: list[dict] = []
-    chars = 0
     for i in earlier:
         content = inp[i].get("content")
         texts = [content] if isinstance(content, str) else []
@@ -9453,9 +9918,6 @@ def _input_history(inp, org: str = "") -> tuple[list[dict], object]:
             elif p.get("type") in ("input_file", "input_image") and roles[i] == "user":
                 files.append(p)
         text = _import_text("\n\n".join(t for t in texts if isinstance(t, str) and t))
-        chars += len(text)
-        if chars > _IMPORT_MAX_CHARS:
-            return _input_history_as_before(inp, org, "characters", len(earlier))
         if roles[i] == "user" or not turns:
             turns.append({"user": "", "assistant": "", "files": []})
         if roles[i] == "user":
@@ -11215,6 +11677,47 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
 # one model its process suite has run until its live provider column is measured, so it is named in
 # _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
 _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
+# vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
+# (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
+# release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the five models a first try
+# failed there or on its family tour are in _NOT_OFFERED. It offered the 68 models that passed all five on Vercel, in cline's order
+# (the candidates were cline's list: the measured base that speaks chat completions as this one
+# does). Left out, with the reason in docs/support-matrix-notes.md: grok-4.6 (declined the first turn
+# twice), mimo-v2.6-pro (one run, a follow-up answered off the question), and Meta's six (refused for
+# the region the column ran in, so not measured). Its stills and clips come from the media server
+# (runner/vimax_media.py).
+# gpt-5.5: ViMax's own default (its agent_runtime/config.py DEFAULT_LLM_MODEL, 1.2.0), the model its
+# prompts were written on, and one of the 68. Not _CHAT_BASE_DEFAULT (claude-sonnet-5.5), which the
+# other bases that speak chat/completions default to: those refused the newest GPT with function
+# tools on a common connection, and gpt-5.5 does not. Measured on this base 2026-12-09, on Vercel and
+# on TokenRouter: a skill loaded, a skill's script run and a command run, each a function tool over
+# chat/completions. It was gpt-5.4 until the merge of 0.44.0; GPT 5.4 is never a default anywhere
+# (Richard, 2026-12-05). One film and its follow-up turns are measured on gpt-5.5 (2026-12-09), the
+# earlier ones on gpt-5.4. Its first
+# default, gpt-6.1-sol, was never measured and failed its first live turn
+# (2026-12-02, TokenRouter, a request with function tools on /chat/completions): HTTP 400
+# "'reasoning_effort' does not support 'none' with this model. Supported values are: 'low',
+# 'medium', 'high', and 'xhigh'". ViMax sends no reasoning_effort and the turn asked for no level,
+# so the 'none' was the relay's own (it sets it when a provider's refusal names that fix, the
+# gpt-5.6 pattern, and logs only the last refusal: the first one was not seen). On Vercel it passed
+# the column.
+_MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
+    "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
+    "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.2", "claude-fable-5-2",
+    "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+    "claude-haiku-5.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
+    "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7",
+    "grok-4.5", "grok-4.3", "grok-4.20", "deepseek-v4.1-flash", "deepseek-v4-pro",
+    "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen4-max", "qwen3.8-max",
+    "qwen4-35b-a3b", "qwen3.8-2.4t-a95b", "qwen3.8-flash", "qwen3.8-omni-flash", "qwen3.8-27b",
+    "qwen3.7-max", "qwen3.7-plus", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
+    "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash",
+    "hunyuan-4", "hunyuan-4-flash",
+    "mimo-v2.6-flash", "seed-2.1-turbo"
+]}   # 62: the first column's 68 less hunyuan-4-preview (out of the catalog since 2026-12-09) and the five the
+     # 0.46.0 columns and family tour took off (_NOT_OFFERED["vimax"])
 # Z Code (opt-in) takes the chat-completions list in the loop above, as vibe, docker-agent and
 # fast-agent did before their columns ran, so its provider columns measure every id on it; it is
 # therefore not in _STILL_QUALIFYING, which is for a base that offers only the ids it has run. A
@@ -11228,7 +11731,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -11267,7 +11770,10 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
 # (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
 # provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
 # (_STILL_QUALIFYING): this instance's own provider column has not run.
-_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1", "models": ["gpt-realtime-2.1", "gemini-3.8-live"]}
+# GPT-Live (realtime_plane.LIVE_MODEL): a voice that hands its reasoning to the setup's brain model, listed only where the
+# instance names its deployment (HR_REALTIME_LIVE_DEPLOYMENT, _live_unserved) and available where a brain is offered too.
+_MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1",
+                              "models": ["gpt-realtime-2.1", "gemini-3.8-live", realtime_plane.LIVE_MODEL]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
 # harness (2026-09-13, five scenarios each): llama-4-maverick on OpenRouter under qwen writes the
 # tool call as prose; llama-3.3-70b on OpenRouter fails the recall under goose, the artifact under
@@ -11465,6 +11971,31 @@ _NOT_OFFERED: dict[str, frozenset[str]] = {
     #   grok-4.20        on the artifact turn, narrated the write ("Creating hello-fx.txt … Next: calling write_file
     #                    tool") and called no tool, so no file (Vercel; #876's first run, the same)
     "fx": frozenset({"muse-spark-1.1", "glm-5.3-flash", "grok-4.20"}),
+    # vimax, its Vercel column (2026-12-08; docs/support-matrix-notes.md, "vimax: the first provider column"):
+    #   grok-4.6         declines the FIRST turn, twice: ViMax's own instructions make the model a video
+    #                    assistant, and it will not repeat a word on those grounds
+    # and its 0.46.0 columns (2026-12-15; docs/support-matrix-notes.md "0.46.0"). Each failed on a first try, and
+    # a base offers only what runs every time (only-reliable, 2026-10-12); a later pass does not erase it:
+    #   claude-fable-5-1 asked after a recycle for the first message's word, answered "Apologies for the earlier
+    #                    false DONE" and wrote the artifact turn's file then: it had said DONE without making it
+    #                    (OpenRouter and TokenRouter, one try each)
+    #   claude-haiku-4.5 asked after a recycle for the first message's word, answered "HELLO" (the artifact turn's
+    #                    content): TokenRouter and the HarnessRouter API, one try each; its re-run passed
+    #   nemotron-3-super asked after a recycle for the first message's word, answered garbled text in two scripts
+    #                    (Vercel); its re-run passed
+    # and its 0.46.0 family tour (one conversation, a family a turn, each asked for one change to a deck; Vercel):
+    #   gpt-5.4-mini            changed the title, then stopped to ask the person which way to add the footer
+    #                           where every other family finished the change (turn 2)
+    #   nemotron-3.5-lightning  said a change was saved with no tool called, three tours running; the last on
+    #                           rc.9, the fixed driver, after eight turns that each carried a true note of its tools
+    # Five others missed the same way while the driver was at fault (it kept each earlier turn as its final
+    # sentence alone, then a note a model could copy): mistral-medium-3.5, kimi-k3, deepseek-v4-flash, mimo-v2.6-flash
+    # and seed-2.1-turbo. The driver was fixed (a system note on each request of the tools its reply ran; a note a
+    # model writes is stripped) and all five passed on rc.9, so they stay: a product bug is fixed and re-measured,
+    # never a reason to drop a model. step-3.7-flash asked which of two footer texts the tour meant (the tour's own
+    # contradiction, since fixed in family-tour.mjs); it passed on rc.6 and rc.8 and is measured on the fixed tour.
+    "vimax": frozenset({"grok-4.6", "claude-fable-5-1", "claude-haiku-4.5", "nemotron-3-super", "gpt-5.4-mini",
+                        "nemotron-3.5-lightning"}),
 }
 # Muse Wonder (muse-wonder-1.0), on every base that offers the Meta family, review instance
 # 0.34.0-rc.7 (2026-10-15): the five scenarios passed on all 21 through OpenRouter and through Vercel;
@@ -11526,7 +12057,9 @@ CHAT_ONLY_BACKENDS = ("qwen", "cline", "goose", "kimi", "aider", "openhands", "m
                       # fx: the runner writes its connection as openai-chat-completions and fx
                       # appends /chat/completions to the base it is given (measured on 0.0.20), so
                       # a Responses-API-only id would be a picker row that fails on send here too.
-                      "fx")
+                      "fx",
+                      # vimax: ViMax's client calls chat.completions and has no Responses path
+                      "vimax")
 _BARE_MODELS = {"", "claude", "codex", "anthropic", "bedrock", "openai", "hermes", "pi", "dsh", "deepseek", "omp"}
 # Models whose serving CHANNEL refuses image input outright. Measured, not assumed — probed
 # 2026-08-19 on the TokenRouter connection with a data-URI image in a user message:
@@ -11676,6 +12209,15 @@ for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
     _CHANNEL_REFUSES[(_p, "fx")] = (_CHANNEL_REFUSES.get((_p, "fx"), frozenset())
                                     | _SOL_PASSTHROUGH_REFUSED)
 _CHANNEL_REFUSES[("harnessrouter", "fx")] = _HR_API_SOL_REFUSED
+# vimax: ViMax's AgentLoop sends its tool registry with every chat-completions request (the base speaks chat
+# completions only, CHAT_ONLY_BACKENDS), so the pass-through channels refuse the Sol line for it as they do for fx,
+# and the HarnessRouter API refuses 6.1 alone. Measured on 0.46.0-rc.1 (2026-12-15), the matrix's model switch from
+# gpt-6.2-sol on the HarnessRouter API: gpt-6.1-sol answered 400 "'reasoning_effort' does not support 'none' with
+# this model", while Vercel ran the same switch.
+for _p in ("tokenrouter", "openai", "openai-api", "azure-foundry", "azure"):
+    _CHANNEL_REFUSES[(_p, "vimax")] = (_CHANNEL_REFUSES.get((_p, "vimax"), frozenset())
+                                       | _SOL_PASSTHROUGH_REFUSED)
+_CHANNEL_REFUSES[("harnessrouter", "vimax")] = _HR_API_SOL_REFUSED
 # TokenRouter's route for claude-fable-5-1 declines docker-agent's first turn before a word is written
 # (finish_reason content_filter, 3 of 3, 2026-10-25), while on the same route vibe passes with it and
 # docker-agent passes with claude-fable-5, claude-opus-5.5 and claude-sonnet-5.5, and docker-agent
@@ -11972,6 +12514,20 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
     return servable
 
 
+def _live_unserved(model: str, backend: str) -> bool:
+    """GPT-Live on the realtime base of an instance that does not serve it (no HR_REALTIME_LIVE_DEPLOYMENT): never listed
+    as one of its models, nor a harness's model there. A call on such a harness runs on the base's default voice instead."""
+    return backend == realtime_plane.KIND and realtime_plane.is_live(model) and not realtime_plane.live_on()
+
+
+def _model_brains(backend: str, model: str, brains: list[str]) -> dict:
+    """The brain models a GPT-Live model on the realtime base takes, the values a harness's `brain_model` takes:
+    {"brains": [{id, label}]}; {} for every other model."""
+    if backend != realtime_plane.KIND or not realtime_plane.is_live(model):
+        return {}
+    return {"brains": [{"id": m, "label": m} for m in brains]}
+
+
 def _model_voices(backend: str, model: str) -> dict:
     """A model's voices, for a model that speaks (the realtime base's): {"voices": [{id, label, default}]}, the values
     a call's and a setup's `voice` take (realtime_plane.voice_catalog); {} for every other model, which has none."""
@@ -11981,13 +12537,19 @@ def _model_voices(backend: str, model: str) -> dict:
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
     `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
-    lists its voices (_model_voices)."""
+    lists its voices (_model_voices), and a GPT-Live model the brain models it takes (`brains`)."""
     cat = _MODEL_CATALOG.get(backend, {})
     default = _harness_model_default(hv, backend)
-    curated = cat.get("models", [])
-    ok = (lambda m: True) if servable is None else (lambda m: m in servable)
+    curated = [m for m in cat.get("models", []) if not _live_unserved(m, backend)]
+    plain = (lambda m: True) if servable is None else (lambda m: m in servable)
+    brains = await _realtime_brains() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
+    live_ok = bool(brains) and await _realtime_live_ready()
+
+    def ok(m: str) -> bool:
+        # GPT-Live is served by its own deployment and a brain, not by a vendor table's row
+        return live_ok if backend == realtime_plane.KIND and realtime_plane.is_live(m) else plain(m)
     models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
-               **_model_voices(backend, m)}
+               **_model_voices(backend, m), **_model_brains(backend, m, brains)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -12931,11 +13493,11 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     runner_prompt = prompt
     if not resume and (_session_trace.get(sid) or {}).get("branched_from"):
         # A lost first native turn must not silently lose the branch's transcript either.
-        _hist = (await _session_turns_data(sid, limit=_HISTORY_MAX_TURNS, strict=True)).get("turns") or []
+        _hist = (await _session_turns_data(sid, strict=True)).get("turns") or []
         runner_prompt = _history_prompt([t for t in _hist if t["id"] != translator.resp_id], prompt)
     elif backend in _NO_RESUME_BACKENDS and resume:
         try:
-            _hist = (await _session_turns_data(sid, limit=_HISTORY_MAX_TURNS)).get("turns") or []
+            _hist = (await _session_turns_data(sid)).get("turns") or []
             runner_prompt = _history_prompt(_hist, prompt)
         except Exception:  # noqa: BLE001
             pass
@@ -13049,8 +13611,17 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 # The harness's own variables, then the platform's HR_ names for a harness that drives
                 # another one; the platform's win.
                 "env": {**turn_env, **(_calibration_env(hv, org, sid, timeout_s) or {})}, "env_secret": turn_secret,
-                # Whether this base is served `ask_user` and its turn ends at the call (§3.2, #476).
-                "input_requests": conn.get("backend", backend) in _INPUT_REQUEST_BASES,
+                # Whether this base is served `ask_user` and its turn ends at the call (§3.2, #476): a base
+                # that can ask, on a harness whose owner did not make it autonomous (#944).
+                "input_requests": conn.get("backend", backend) in _INPUT_REQUEST_BASES and _harness_asks(hv),
+                # The owner turned asking off: the agent never waits on the person. The runner withholds every
+                # question tool, the base's own included, and tells the agent to decide for itself (#944).
+                "autonomous": not _harness_asks(hv),
+                # A setup on the realtime base: what its model does when the conversation fills the model's window, and the
+                # sizes that is read by (realtime_plane.context_settings_of), the same its calls are placed with. Only what
+                # the setup gives; None on every other base, and for a setup that gives none, which runs as before.
+                "realtime_context": ((realtime_plane.context_settings_of(hv) or None)
+                                     if conn.get("backend", backend) == realtime_plane.KIND else None),
                 # A probe (docs/dual-loop.md, Appendix B): `metadata.systemone.script` names the
                 # actions a scripted provider answers instead of the model. The additive
                 # extension point of the protocol; nothing else of the metadata reaches the runner.
@@ -13095,12 +13666,14 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # with a model its catalog does not list, 2026-10-12): that is the reason the person
             # needs, so it carries a status like a connection that ran. Without one, the turn read
             # "No connection on this account serves claude-sonnet-5.5-direct".
-            rec["tried"].append({"connection": name, "tenant": src, "status": e.status, "error": e.detail})
+            # whole, and without the turn's credentials: a refusal can quote the request it refused
+            rec["tried"].append({"connection": name, "tenant": src, "status": e.status,
+                                 "error": _error_words(e.detail, *_turn_body_secrets(body, hdr_vals))})
             continue
         except Exception as e:  # noqa: BLE001
             # The connection was usable and the runner never took the turn. With no status this read as a
             # connection skipped: "No connection on this account serves <model>", after five minutes of tries.
-            print(f"[turn] {sid}: the turn never started on {name}: {str(e)[:200]}", flush=True)
+            print(f"[turn] {sid}: the turn never started on {name}: {_error_shape(e)}", flush=True)
             rec["tried"].append({"connection": name, "tenant": src, "status": 503,
                                  "error": "it couldn't start here. Try again, and start a new task if it keeps failing."})
             continue
@@ -13202,15 +13775,17 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                 poll_fails += 1
                 held = False          # nothing held the request this time: pace the next one ourselves
                 if poll_fails >= 5:
-                    rec["tried"].append({"connection": name, "error": f"poll: {str(e)[:150]}"})
+                    rec["tried"].append({"connection": name,
+                                         "error": f"poll: {_error_words(e, *_turn_body_secrets(body, hdr_vals))}"})
                     break
                 continue
             held = bool(s.get("held"))
             if s.get("error_detail"):
                 # The runner's own account of the failure (#504): the base that ran, the tool that
                 # failed, and the exception it printed. The base and the tool name the failure in
-                # the response's error.detail.
-                rec["error_detail"] = s["error_detail"]
+                # the response's error.detail. Kept whole, through the same scrub as the reason (_error_words).
+                rec["error_detail"] = _scrub_leaves(s["error_detail"], *_turn_body_secrets(body, hdr_vals),
+                                                    str((conn or {}).get("api_key") or ""))
             new = s.get("events") or []
             n_total = s.get("n_total", fed_upto)
             # Fed and emitted the moment they arrive. Asked for from fed_upto, so nothing comes twice.
@@ -13274,9 +13849,14 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                          # event's message); its `result` is the answer so far, which a failed turn
                                          # may still carry. Reason first: a Gemini CLI turn that failed as a
                                          # substitution showed its finished answer as the error (2026-09-07).
-                                         # 2000, not 200: a CLI panic names its file after the first 200
-                                         # characters and 200 cut goose's tmp-dir panic at its path (2026-09-13).
-                                         "error": (s.get("error") or s.get("result") or "")[:2000]})
+                                         # Whole: a CLI panic names its file after its first lines, and a
+                                         # cut one lost the cause. So scrubbed whole: a provider's error can echo
+                                         # the request it was sent, a key among it. The connection's own key, every
+                                         # secret value the turn carries and this instance's own credentials come
+                                         # out of all of it before it is kept or shown (_error_words).
+                                         "error": _error_words(s.get("error") or s.get("result") or "",
+                                                               *_turn_body_secrets(body, hdr_vals),
+                                                               str((conn or {}).get("api_key") or ""))})
                 if terminal != "cancelled" and await _turn_cancelled(sid, org, translator.resp_id):
                     # A cancel the client was answered `cancelled` wins over the runner's own end: the
                     # latch is read every tenth interval, so a turn can finish before it is seen, and
@@ -13308,7 +13888,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             # so the rule is the refusal itself, not which store the key came from. Other failures
             # (a transient error, a timeout) still move on to the next connection.
             # The provider's words go without the key: some echo it in a refusal ("Incorrect API key provided: sk-…").
-            _last_err = _without_key(_last_err, str(conn.get("api_key") or ""))
+            _last_err = _error_words(_last_err, str(conn.get("api_key") or ""))
             _kind = str(_ref.get("kind") or "")     # the door's reading of the provider's answer, when it saw one
             rec["error_message"] = _refusal_message(conn, _last_err, _kind)
             rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
@@ -13400,7 +13980,9 @@ def _touch_apikey(sha: str) -> None:
         pass
 
 
-async def _apikey_resolve(tok: str) -> dict | None:
+async def _key_principal(tok: str) -> dict | None:
+    """The principal an API key stands for: its org, member and workspace, and the key's id (its sha256, the
+    record's name). Never the key itself, so what a caller reads from it is ids."""
     if not tok:
         return None
     sha = _hash_key(tok)
@@ -13409,7 +13991,7 @@ async def _apikey_resolve(tok: str) -> dict | None:
     # authoritative (revocation dual-writes it). A MISS (or store-down) falls back to the graph and
     # backfills, so pre-existing keys migrate on first use and the graph is never read for them again.
     if control_store.enabled():
-        doc = await control_store.apikey_get(sha)
+        doc = await control_store.key_doc_get(sha)
         if doc is not None:
             if doc.get("revoked"):
                 return None
@@ -13428,8 +14010,8 @@ async def _apikey_resolve(tok: str) -> dict | None:
             try:
                 # create_only: never overwrite an existing doc — a revoke tombstone may have landed
                 # in the race window between the graph read above and this write (review #1).
-                await control_store.apikey_put(sha, p["org"], p["member"], p["workspace"],
-                                               p["workspace_default"], create_only=True)
+                await control_store.key_doc_put(sha, p["org"], p["member"], p["workspace"],
+                                                p["workspace_default"], create_only=True)
             except Exception:  # noqa: BLE001 — backfill is best-effort; the graph read already succeeded
                 pass
         return p
@@ -13478,7 +14060,7 @@ async def _principal(request: Request) -> dict:
                 if ver["org"] != hdr["org"] or ver["member"] != hdr["member"]:
                     _identity_obs.bump("mismatch")
                     print(f"[identity] header/jwt mismatch hdr_org={hdr['org']} jwt_org={ver['org']} "
-                          f"hdr_member={hdr['member']} jwt_member={ver['member']} path={request.url.path}",
+                          f"hdr_member={hdr['member']} jwt_member={ver['member']} route={_route_label(request)}",
                           flush=True)
                 if HR_IDENTITY_MODE == "enforce":
                     if not ver["org"]:
@@ -13506,7 +14088,7 @@ async def _principal(request: Request) -> dict:
                 raise uhp_error(403, "forbidden", "This credential drives one harness: it starts that "
                                 "harness's runs, reads them, and publishes its package. Nothing else.")
             return {"org": c["org"], "member": f"calibrator:{c['sid']}", "calibration": c}
-        p = await _apikey_resolve(tok)
+        p = await _key_principal(tok)
         if p:
             return p
     raise HTTPException(401, "missing or invalid API key")
@@ -13885,6 +14467,11 @@ async def storage_usage() -> dict:
             by_org[tenant] = by_org.get(tenant, 0) + int(float(v.get("checkpoint_bytes") or 0))
         except (TypeError, ValueError):
             pass
+        try:
+            # the pictures an agent put in this session's media store (POST /v1/mcp/media/files)
+            by_org[tenant] = by_org.get(tenant, 0) + max(0, int(float(v.get("media_upload_bytes") or 0)))
+        except (TypeError, ValueError):
+            pass
     return {"by_org": by_org}
 
 
@@ -14245,8 +14832,8 @@ async def create_response(body: CreateResponseBody, request: Request):
     # replays, never 402s) and before any session resolve / reserve / lease / hydrate — a 402 here
     # allocates nothing. (The caller-pays-the-builder's-price / platform-fee / revenue-split is a
     # SEPARATE Stripe Connect flow — a different fund system, not this credit gate.)
-    billing_org = (str(hv.get("org") or "") if hv else "") or org
-    await _credit_gate(billing_org)
+    funding_org = (str(hv.get("org") or "") if hv else "") or org
+    await _credit_gate(funding_org)
     branch_info = await _branch_source(body.previous_response_id, org, harness_id, principal) if branching else None
     # Caller-selected model: the top-level OpenAI `model` field (what the console + API users send),
     # then request metadata. When omitted, fall back to the harness's saved default_model so every
@@ -14292,6 +14879,9 @@ async def create_response(body: CreateResponseBody, request: Request):
     _require_installed(backend)
     # Server-side model permission (CT-124): a model this backend cannot serve is refused here.
     model_req = await _resolve_model_policy(model_req, hv, backend, org)
+    if backend == realtime_plane.KIND and realtime_plane.is_live(model_req):
+        # GPT-Live's voice speaks and listens only: a typed message has nothing to answer it (a call is placed instead)
+        raise uhp_error(422, "model_unavailable", realtime_plane.LIVE_TYPED_REFUSED, "model")
     want_partial = _want_partial(backend, meta)
     # Codex streaming path: run the codex turn via the app-server protocol (the only codex mode that
     # streams assistant text). Flag-gated (env HARNESS_CODEX_APPSERVER or metadata.codex_appserver);
@@ -14396,9 +14986,8 @@ async def create_response(body: CreateResponseBody, request: Request):
             {"type": "input_text", "text": _t["user"]}, *_t.pop("files", [])]}])
         files_in = _t_files + files_in
     if history:
-        # the conversation so far, read by the agent on every base, all of it (the caps bound it)
-        prompt = _history_prompt(history, prompt, max_turns=_IMPORT_MAX_MESSAGES, clip=_IMPORT_MAX_CHARS,
-                                 max_bytes=_IMPORT_MAX_CHARS + 20 * _IMPORT_MAX_MESSAGES)
+        # the conversation so far, read by the agent on every base, all of it
+        prompt = _history_prompt(history, prompt)
     # uploads referenced by file_id (POST /v1/files) become inline bytes, this org's only
     await _resolve_uploads(files_in, org, principal)
     files_in = [{"filename": f["filename"], "content_b64": f["content_b64"]}
@@ -14472,15 +15061,29 @@ async def create_response(body: CreateResponseBody, request: Request):
                                 {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
             acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
             claimed = (body.previous_response_id, _prev or {})
-            secret_env = None
-            if acc["kind"] == "secret":
+            secret_env: str | dict | None = None
+            kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
+            if acc["kind"] == "secret" and acc.get("answer") is not None:
                 secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
                 extra_env[secret_env] = str(acc["answer"])
                 extra_secret.append(secret_env)
+                kept["answer"] = "[redacted]"
+            elif acc["kind"] == "form":
+                # a secret inside a form (#944) reaches the harness the same way, one variable per question
+                envs = {}
+                for a in acc.get("answers") or []:
+                    if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
+                        envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
+                        extra_env[envs[a["qid"]]] = str(a["value"])
+                        extra_secret.append(envs[a["qid"]])
+                if envs:
+                    secret_env = envs
+                    kept["answers"] = {k: ("[redacted]" if k in envs else v)
+                                       for k, v in (answer.get("answers") or {}).items()}
             line = _answer_prompt(acc, secret_env)
             prompt = f"{line}\n\n{prompt}" if prompt else line
             user_text = f"{line}\n\n{user_text}" if user_text else line
-            input_items = [{**answer, **({"answer": "[redacted]"} if secret_env else {})}, *input_items]
+            input_items = [kept, *input_items]
         elif isinstance(_pend, dict) and _pend.get("state") == "pending":
             await _input_request_settle(org, _chained, _prev, "voided")
             voided = [str(_pend.get("id") or "")]
@@ -14493,7 +15096,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # session is one harness), so every turn re-stamps the same value.
     _bt = _session_trace.get(sid)
     if _bt is not None:
-        _bt["billing_org"] = billing_org
+        _bt["billing_org"] = funding_org
     resp_id = _rid("resp")
     created_at = time.time()
     # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
@@ -14532,7 +15135,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                 history = await _branch_prepare(branch_info, sid, org, member, backend, harness_id,
                                                 harness_name, branch_info["workspace"], principal,
                                                 created_at, body.store)
-            _session_trace[sid]["billing_org"] = billing_org
+            _session_trace[sid]["billing_org"] = funding_org
         except BaseException:
             if idem_key and idem_sha_v is not None:
                 with contextlib.suppress(Exception):
@@ -14554,10 +15157,10 @@ async def create_response(body: CreateResponseBody, request: Request):
         # (_sweep_seen), so a later heartbeat-less write never ages this turn from an older one.
         await _vertex_upsert(sid, {"status": "running", "turn_status": "starting",
                                    "running_response_id": resp_id, "runner_turn_id": "",
-                                   "billing_org": billing_org, "heartbeat": str(time.time()),
+                                   "billing_org": funding_org, "heartbeat": str(time.time()),
                                    "turn_at": str(time.time()), "end_reason": ""})
     except Exception as e:  # noqa: BLE001 — this write is load-bearing for cross-replica cancel: log it
-        print(f"[cancel] accept-time running_response_id write failed sid={sid} resp={resp_id}: {str(e)[:120]}",
+        print(f"[cancel] accept-time running_response_id write failed sid={sid} resp={resp_id}: {_error_shape(e)}",
               flush=True)
     # From reserve through the point we ENTER execution, guard the idempotency reservation: if
     # anything raises before the turn starts running (so no response record will ever be
@@ -14688,7 +15291,8 @@ async def create_response(body: CreateResponseBody, request: Request):
             except Exception as e:  # noqa: BLE001
                 # Emit the terminal failure to the bus too (parity with streaming) so an open
                 # Workbench settles instead of showing the turn stuck 'running'.
-                for ev in tr.fail(str(e)[:300]):
+                print(f"[responses] a turn stopped resp={resp_id} on {_error_shape(e)}", flush=True)
+                for ev in tr.fail(_turn_stop_words(e)):
                     await bus_emit_bg(ev)
                 try:
                     await persist("failed")
@@ -14738,7 +15342,8 @@ async def create_response(body: CreateResponseBody, request: Request):
                     await _settle_drained(persist, tr, emit, end)   # HR-INF-019 drain (see run_bg)
                     raise
                 except Exception as e:  # noqa: BLE001
-                    for ev in tr.fail(str(e)[:300]):
+                    print(f"[responses] a turn stopped resp={resp_id} on {_error_shape(e)}", flush=True)
+                    for ev in tr.fail(_turn_stop_words(e)):
                         await emit(ev)
                     try:
                         await persist("failed")
@@ -14795,9 +15400,10 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await bus_emit(ev)
             obj = tr._response_obj(status)
     except Exception as e:  # noqa: BLE001
-        # The exception's text can name internal addresses. It goes to this log; the caller gets the fact.
-        print(f"[responses] a turn stopped on {type(e).__name__}: {str(e)[:300]}", flush=True)
-        tr.error = {"type": "server_error", "code": "unhandled_exception", "message": "The turn stopped on an internal error. Try again."}
+        # The exception's text can name internal addresses or echo what the turn sent; the log has its shape, the
+        # caller the fact.
+        print(f"[responses] a turn stopped on {_error_shape(e)}", flush=True)
+        tr.error = {"type": "server_error", "code": "unhandled_exception", "message": _TURN_INTERNAL_ERROR}
         obj = tr._response_obj("failed")
         status = "failed"
     await persist(status)
@@ -15596,8 +16202,10 @@ async def list_input_items(response_id: str, request: Request, limit: int = 20, 
     data = list(rec.get("_input") or [])
     if order == "desc":
         data.reverse()
+    more = len(data) > limit
     data = data[:limit]
-    return {"object": "list", "data": data, "first_id": None, "last_id": None, "has_more": False,
+    # has_more says when the caller's `limit` left items out: ask again with a larger limit
+    return {"object": "list", "data": data, "first_id": None, "last_id": None, "has_more": more,
             **({"imported": True} if rec.get("_imported") else {})}     # a turn the task was started with
 
 
@@ -16037,10 +16645,10 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
     """(_newest_captures, the tombstones: path -> when it was removed). `stamps`, when given, is
     filled with when each returned capture was written.
 
-    The captures are the window they always were (a first page of 200 metas). The tombstones are
-    kept under their own prefix and read IN FULL: inside that window a tombstone could fall out of
-    it at random, and the file it hid would come back. There are few of them (one per removed path,
-    and a removed directory drops those under it), so reading all of them is cheap."""
+    Every capture is read, by following the listing to its end (_blob_list_all): a first page of the
+    listing left any file past it out of the restore and the by-path read without a word. The
+    tombstones are kept under their own prefix and read IN FULL the same way: a tombstone left out
+    would let the file it hid come back."""
     out: dict[str, tuple[str, bool]] = {}
     newest: dict[str, float] = {}
     gate = asyncio.Semaphore(16)
@@ -16048,8 +16656,8 @@ async def _capture_state(sid: str, stamps: dict[str, float] | None = None
     async def _get(fid: str) -> bytes | None:
         async with gate:
             return await _blob_get(fid, kb=RESP_BLOB_KB)
-    listing = await _blob_list(f"containers/{sid}/", limit=200, kb=RESP_BLOB_KB)
-    metas = [i for i in (listing.get("items") or []) if str(i.get("file_id", "")).endswith(".meta")][:200]
+    metas = [i for i in await _blob_list_all(f"containers/{sid}/", kb=RESP_BLOB_KB)
+             if str(i.get("file_id", "")).endswith(".meta")]
     tomb_ids = [i["file_id"] for i in await _blob_list_all(_tomb_prefix(sid), kb=RESP_BLOB_KB)]
     bodies = await asyncio.gather(*(_get(it["file_id"]) for it in metas), *(_get(t) for t in tomb_ids))
     tombs: dict[str, float] = {}
@@ -16108,10 +16716,10 @@ async def _put_tombstone(sid: str, path: str,
     body = json.dumps({"filename": path, "removed_at": time.time()}).encode()
     try:
         if not await _blob_put(_tomb_key(sid, path), body, kb=RESP_BLOB_KB):
-            print(f"[workspace] tombstone rejected sid={sid} path={path}", flush=True)
+            print(f"[workspace] tombstone rejected sid={sid} path=({backing.ws_path_label(path)})", flush=True)
             return False
     except Exception as e:  # noqa: BLE001
-        print(f"[workspace] tombstone failed sid={sid} path={path}: {e}", flush=True)
+        print(f"[workspace] tombstone failed sid={sid} path=({backing.ws_path_label(path)}): {_error_shape(e)}", flush=True)
         return False
     caps, tombs = state or ({}, {})
     keys = [f"containers/{sid}/{backing.app_capture_id(path)}{x}" for x in ("", ".meta")]
@@ -16131,36 +16739,27 @@ async def _put_tombstone(sid: str, path: str,
 # a prompt in every form (argument, =form, piped stdin — each verified live, and the identical
 # argv without --id runs), so the CLI starts every turn fresh. The GATEWAY owns the conversation
 # (the response records), so the gateway hands it back: a follow-up turn's runner prompt carries
-# a bounded transcript of the session so far. The user-facing record stays the raw message — the
+# a transcript of the session so far. The user-facing record stays the raw message: the
 # transcript rides ONLY the runner prompt, never the trace card or the turn list.
+# The whole conversation, every turn and every word of it: the runner hands the prompt to the CLI by file or standard
+# input, so no command-line length bounds it.
 _NO_RESUME_BACKENDS = {"cline"}
-_HISTORY_MAX_TURNS = 12
-_HISTORY_CLIP = 4000          # per message; a pasted novel is context, not a transcript
-_HISTORY_MAX_BYTES = 16000    # whole block; beyond this the oldest turns fall off first
 
 
-def _history_prompt(turns: list[dict], new_prompt: str, *, max_turns: int = _HISTORY_MAX_TURNS,
-                    clip: int = _HISTORY_CLIP, max_bytes: int = _HISTORY_MAX_BYTES) -> str:
-    """The runner prompt for a follow-up on a backend that cannot resume, and for a new task that
-    brought its earlier turns (_input_history, which passes its own caps so that all of it is read).
-
-    Most recent turns win: the block is built newest-first against the byte budget, then emitted
-    oldest-first so the model reads it in order. Empty history returns the prompt unchanged."""
+def _history_prompt(turns: list[dict], new_prompt: str) -> str:
+    """The runner prompt for a follow-up on a backend that cannot resume, for a branch's first turn, for a new task
+    that brought its earlier turns (_input_history), and the conversation a voice call continues: every turn, whole,
+    oldest first. Empty history returns the prompt unchanged."""
     rows: list[str] = []
-    used = 0
-    for t in reversed(turns[-max_turns:]):
-        u = (t.get("user") or "").strip()[:clip]
-        a = (t.get("assistant") or "").strip()[:clip]
+    for t in turns:
+        u = (t.get("user") or "").strip()
+        a = (t.get("assistant") or "").strip()
         piece = (f"user: {u}\n" if u else "") + (f"assistant: {a}\n" if a else "")
-        if not piece:
-            continue
-        if used + len(piece) > max_bytes:
-            break
-        rows.append(piece)
-        used += len(piece)
+        if piece:
+            rows.append(piece)
     if not rows:
         return new_prompt
-    body = "".join(reversed(rows))
+    body = "".join(rows)
     return ("<conversation_so_far>\n"
             "This is the conversation in this session so far. Continue it; do not repeat it.\n"
             f"{body}"
@@ -16344,7 +16943,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
     """
     await _owned_session(request, sid)   # V1C02-004: session-scoped files, org-owned only
     _reap_spool_dir()   # sweep ZIP temps/orphaned tars whose BackgroundTask cleanup was skipped
-    want_ids = [f.strip() for f in files.split(",") if f.strip()][:200] if files else None
+    want_ids = [f.strip() for f in files.split(",") if f.strip()] if files else None      # every id asked for
     # The ZIP is SPOOLED TO DISK, never built in RAM (HR-INF-015): whole-workspace mode streams
     # each tar member from the disk-cached tarball straight into the zip entry (O(copy-buffer)
     # memory); the id-scoped modes write their capped per-file payloads. FileResponse streams it
@@ -16383,7 +16982,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                 if missing:
                     raise uhp_error(404, "file_not_found",
                                     f"{len(missing)} of {len(want_ids)} files are no longer available: "
-                                    + ", ".join(missing[:5]) + (", …" if len(missing) > 5 else ""))
+                                    + ", ".join(missing))
             elif changed:
                 blob = await _blob_get(f"sessions/{sid}/changed.json", kb=RESP_BLOB_KB)
                 try:
@@ -16395,7 +16994,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                 # handed over as if it held the whole turn's output.
                 gone: list[str] = []
                 asked = 0
-                for it in items[:200]:
+                for it in items:            # every file the turn changed
                     fid, path = it.get("file_id"), it.get("path")
                     # A name from before the rule is left out, not refused: no route serves it, so it isn't
                     # part of the turn's output, and refusing would take the whole zip with it.
@@ -16409,7 +17008,7 @@ async def session_files_archive(sid: str, request: Request, changed: bool = Fals
                     _add_bytes(path, got[0])
                 if gone:
                     raise uhp_error(404, "file_not_found", f"{len(gone)} of {asked} files are no longer available: "
-                                    + ", ".join(gone[:5]) + (", …" if len(gone) > 5 else ""))
+                                    + ", ".join(gone))
             else:
                 tf = await _workspace_tar(sid)
                 if tf is None:
@@ -16772,7 +17371,8 @@ async def _carry_captures(sid: str, src: str, dst: str, state=None) -> None:
             if got:
                 await backing.put_app_capture(BACKING.blob, RESP_BLOB_KB, sid, dst + name[len(src):], got[0])
         except Exception as e:  # noqa: BLE001 — the move is done; the source's tombstone must still land
-            print(f"[workspace] capture not carried sid={sid} {name} -> {dst}: {e}", flush=True)
+            print(f"[workspace] capture not carried sid={sid} from=({backing.ws_path_label(name)}) "
+                  f"to=({backing.ws_path_label(dst + name[len(src):])}): {_error_shape(e)}", flush=True)
 
 
 @app.get("/v1/containers/{container_id}/files/{file_id}/content")
@@ -16790,6 +17390,38 @@ async def container_file_content(container_id: str, file_id: str, request: Reque
 # UI can preview them inline. docx/xlsx render client-side; this covers pptx/ppt/odp (+ doc/xls).
 _PDF_CONVERTIBLE = {"pptx", "ppt", "pptm", "odp", "doc", "docx", "odt", "rtf", "xls", "xlsx", "xlsm", "ods"}
 _SOFFICE = shutil.which("soffice") or shutil.which("libreoffice")
+# The profile each conversion gets, so that a preview fetches nothing a document links to. A picture inside the document is
+# shown as ever. Measured on LibreOffice 25.2.3 (2026-12-17), with linked pictures in odt, docx, pptx, odp, ods and rtf:
+#   BlockUntrustedRefererLinks   "Block any links from documents not among the trusted locations": linked pictures are left out
+#   a proxy nothing listens on   for every web address, this machine's own included: no format reaches one
+# DisableActiveContent is not used: it takes every chart out of a preview.
+_SOFFICE_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
+</oor:items>
+"""
+
+
+_SOFFICE_SECONDS = 120
+
+
+def _run_group(argv: list[str], env: dict, seconds: float) -> None:
+    """Run a command that starts others, and stop all of them when its time is up. `soffice` is a launcher: the
+    timeout of subprocess.run kills it alone, and soffice.bin goes on."""
+    p = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    try:
+        p.wait(timeout=seconds)
+    except BaseException:
+        os.killpg(p.pid, signal.SIGKILL)        # not waited for yet, so the number is still this group's
+        p.wait()
+        raise
 
 
 def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
@@ -16800,10 +17432,16 @@ def _convert_to_pdf(data: bytes, ext: str) -> bytes | None:
         src = os.path.join(td, f"in.{ext}")
         with open(src, "wb") as f:
             f.write(data)
-        env = {**os.environ, "HOME": td}
+        env = {**media_plane.helper_env(), "HOME": td}      # it opens files other people made, as ffmpeg does
         try:
-            subprocess.run([_SOFFICE, "--headless", "--norestore", "--convert-to", "pdf",
-                            "--outdir", td, src], env=env, capture_output=True, timeout=120, check=False)
+            profile = os.path.join(td, "profile")
+            os.makedirs(os.path.join(profile, "user"))
+            with open(os.path.join(profile, "user", "registrymodifications.xcu"), "w", encoding="utf-8") as f:
+                f.write(_SOFFICE_PROFILE)
+            # named, not left to HOME: XDG_CONFIG_HOME would send it to another profile
+            _run_group([_SOFFICE, f"-env:UserInstallation={pathlib.Path(profile).as_uri()}",
+                        "--headless", "--norestore", "--convert-to", "pdf",
+                        "--outdir", td, src], env, _SOFFICE_SECONDS)
         except Exception:  # noqa: BLE001
             return None
         out = os.path.join(td, "in.pdf")
@@ -16898,8 +17536,8 @@ async def mint_key(org: str, body: KeyBody, request: Request) -> dict:
     # resolve misses -> reads the graph -> backfills; no 401 window.
     if control_store.enabled():
         try:
-            await control_store.apikey_put(h, org, body.member_id or "", body.workspace or "",
-                                           bool(body.workspace_default))
+            await control_store.key_doc_put(h, org, body.member_id or "", body.workspace or "",
+                                            bool(body.workspace_default))
         except Exception:  # noqa: BLE001 — graph is authoritative; resolve backfills on miss
             pass
     return {"id": h, "org": org, "name": body.name or "default", "created_at": int(time.time()),
@@ -16960,7 +17598,7 @@ async def revoke_key(org: str, kid: str, request: Request) -> dict:
     await _vg_upsert("HarnessApiKey", kid, {"revoked": "1"}, raise_on_fail=True)
     if control_store.enabled():
         try:
-            await control_store.apikey_revoke(kid)
+            await control_store.key_doc_revoke(kid)
         except Exception:  # noqa: BLE001 — graph is authoritative; the store tombstone is a fast-path
             pass
     # Then removed at once, with no undo (Richard's rule, 2026-10-08): the record goes, and with
@@ -17147,21 +17785,93 @@ class _CheckedNetwork(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-async def _sql_peer_check(addr: str) -> str | None:
-    """sql_plane.PEER_CHECK: on a shared deployment, a database connection that reached a private,
-    local or metadata address is closed before any query. A self-hosted box's own database is the
-    normal case there, as it is for the check made when the connection is saved."""
-    if _pool_is_local():
-        return None
+# Where a database connection may go. A database a person names is a socket this server opens on their say-so,
+# so the address it resolves to is checked when the connection is saved and again on the open socket:
+# - a link-local or cloud metadata address: never (no database lives there);
+# - this server's own machine (a loopback address, a local socket): only when the operator allows it,
+#   HR_DATABASE_LOCAL=allow;
+# - a private network: HR_DATABASE_PRIVATE_NETWORKS=allow|refuse, by default allowed on a self-hosted instance
+#   (a database on the owner's own network is the normal case there) and refused on a shared deployment.
+_DB_NEVER_NETS = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("fe80::/10"),
+                  ipaddress.ip_network("fd00:ec2::254/128"),       # AWS's metadata service, over IPv6
+                  ipaddress.ip_network("100.100.100.200/32"),      # Alibaba Cloud's
+                  ipaddress.ip_network("168.63.129.16/32"))        # Azure's platform address
+
+
+def _db_setting(name: str, default: bool) -> bool:
+    v = os.environ.get(name, "").strip().lower()
+    if v in ("allow", "allowed", "1", "true", "yes", "on"):
+        return True
+    if v in ("refuse", "refused", "0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _db_local_allowed() -> bool:
+    return _db_setting("HR_DATABASE_LOCAL", False)
+
+
+def _db_private_allowed() -> bool:
+    return _db_setting("HR_DATABASE_PRIVATE_NETWORKS", _pool_is_local())
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")      # the well-known prefix: the IPv4 address is the last 32 bits
+
+
+def _db_address_forms(ip) -> list:
+    """The address itself and every IPv4 address an IPv6 one carries (mapped, 6to4, Teredo, NAT64,
+    IPv4-compatible), so each spelling of a place is judged as that place."""
+    forms = [ip]
+    if ip.version == 6:
+        forms += [v4 for v4 in (ip.ipv4_mapped, ip.sixtofour, *(ip.teredo or ())) if v4 is not None]
+        if ip in _NAT64 or (int(ip) >> 32 == 0 and int(ip) > 1):
+            forms.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return forms
+
+
+def _db_address_refused(addr: str) -> str | None:
+    """Why a database connection may not use this address, or None. An empty address is a local socket (or one a
+    driver could not say), which is this machine's."""
+    local = None if _db_local_allowed() else "this server is not set to connect to a database on its own machine"
     if not addr:
-        return "the address it reached could not be read"
+        return local
     try:
-        return "it is on a private, local or metadata network" if _ip_internal(addr) else None
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return "the address it reached is not a network address"
+    forms = _db_address_forms(ip)
+    if any(f.is_link_local or any(f in net for net in _DB_NEVER_NETS if f.version == net.version) for f in forms):
+        return "it is a link-local or cloud metadata address"
+    if any(f.is_loopback or f.is_unspecified for f in forms):
+        return local
+    if any(_ip_internal(str(f)) for f in forms) and not _db_private_allowed():
+        return "it is on a private network, and this server is not set to connect to private databases"
+    return None
+
+
+async def _db_host_refused(host: str, port: int) -> str | None:
+    """Why a database host a person named may not be used, from every address its name resolves to; None when
+    it may. A name that does not resolve is refused where private databases are (a shared deployment), and on a
+    self-hosted instance left to the check on the open socket, as before."""
+    try:
+        infos = await _resolve(host, port)
+    except Exception:  # noqa: BLE001
+        return None if _db_private_allowed() else "the host could not be resolved"
+    for info in infos:
+        why = _db_address_refused(str(info[4][0]))
+        if why:
+            return why
+    return None
+
+
+async def _sql_peer_check(addr: str) -> str | None:
+    """sql_plane.PEER_CHECK: the address a database connection actually reached, checked as the host was when it
+    was saved (_db_address_refused), before any query is sent."""
+    return _db_address_refused(addr)
 
 
 sql_plane.PEER_CHECK = _sql_peer_check
+sql_plane.LOCAL_ALLOWED = _db_local_allowed
 
 _checked_clients: dict[bool | str, httpx.AsyncClient] = {}
 
@@ -17191,6 +17901,8 @@ def _checked_transport(always: bool, limits: httpx.Limits | None = None) -> http
 # On a shared deployment that was a way into the private network; GitHub, Vercel and Microsoft are
 # public and pass the same check.
 plugs_plane.checked_transport = lambda: _checked_transport(False)
+# And an error's words that a plug puts inside a result (not raised) are cleaned as every other error is.
+plugs_plane.error_words = _error_words
 # The memory vendors' clients likewise: a vendor's address is one a member typed, kept, and called on every read and
 # write after it, and what it answers is shown to the reader. Checked when saved (put_plug) and again at each connect here.
 # On a self-hosted instance the check refuses nothing (_CheckedNetwork with always=False), so there the client is left
@@ -17240,12 +17952,15 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
     init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                        "clientInfo": {"name": "harnessrouter", "version": "1"}}}
+    # Every error is said whole, without the server's token or what its address carries (_error_words): an error
+    # can quote the request it failed on.
+    secrets = (token, *_url_secrets(url))
     try:
         status, rh, text = await _mcp_probe_post(c, url, headers, init)
     except _McpProbeRefused as e:
-        return {"ok": False, "error": f"initialize: {e}"}
+        return {"ok": False, "error": f"initialize: {_error_words(e, *secrets)}"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"unreachable: {str(e)[:140]}"}
+        return {"ok": False, "error": f"unreachable: {_error_words(e, *secrets)}"}
     if status >= 400:
         return {"ok": False, "error": f"initialize returned HTTP {status}"}
     init_res = _parse_jsonrpc(text)
@@ -17258,13 +17973,13 @@ async def _mcp_list_tools(url: str, token: str) -> dict:
         await _mcp_probe_post(c, url, h2, {"jsonrpc": "2.0", "method": "notifications/initialized"})
         _, _, text2 = await _mcp_probe_post(c, url, h2, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
     except _McpProbeRefused as e:
-        return {"ok": False, "error": f"tools/list: {e}", "server": server}
+        return {"ok": False, "error": f"tools/list: {_error_words(e, *secrets)}", "server": server}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"tools/list failed: {str(e)[:140]}"}
+        return {"ok": False, "error": f"tools/list failed: {_error_words(e, *secrets)}"}
     tl = _parse_jsonrpc(text2)
     if tl.get("error"):
-        return {"ok": False, "error": str(tl["error"])[:160], "server": server}
-    tools = [{"name": t.get("name", ""), "description": (t.get("description") or "")[:200]}
+        return {"ok": False, "error": _error_words(tl["error"], *secrets), "server": server}
+    tools = [{"name": t.get("name", ""), "description": t.get("description") or ""}
              for t in ((tl.get("result") or {}).get("tools") or [])]
     return {"ok": True, "server": server, "tools": tools}
 
@@ -17480,9 +18195,20 @@ _DB_SCHEMES = {"postgres": ("postgres", "postgresql"), "mysql": ("mysql", "maria
 # Rows per table the agent sees when sampling is ON. Enough to tell an id from a status string
 # and a cents column from a dollars one; not enough to be an export of anyone's customer list.
 _DB_SAMPLE_ROWS = 5
-# The cap on an agent's own SELECT. Far below the app's, because an agent is checking that a
-# query works before it writes it into a panel — 5000 rows of that is tokens, not information.
-_DB_AGENT_MAX_ROWS = 200
+# An agent's own SELECT answers every row it returns: the agent bounds it with its own LIMIT. `offset` starts the answer
+# at a row; were an answer ever cut short (the database's answer `truncated`), it says so with `next_offset`, the row to
+# ask for next, never in silence.
+
+
+def _db_agent_page(out: dict, offset: int) -> dict:
+    """run_query's answer as the rows from `offset` on, with `next_offset` when the answer was cut short."""
+    rows = list(out.get("rows") or [])[offset:]
+    page = {**out, "rows": rows, "row_count": len(rows), "offset": offset}
+    if out.get("truncated"):
+        page["next_offset"] = offset + len(rows)
+        page["note"] = (f"More rows follow. Call query again with the same sql and offset {page['next_offset']}, or add a "
+                        "LIMIT or a WHERE to see fewer.")
+    return page
 
 
 def _db_engine(engine: str) -> str:
@@ -17806,16 +18532,28 @@ async def _mcp_migrate(org: str, hid: str, v: dict | None) -> dict | None:
     return {**v, "mcp_servers": json.dumps(servers), _DS_PROP_LEGACY: ""}
 
 
-def _sql_http(e: Exception) -> HTTPException:
+def _sql_http(e: Exception, dsn: str = "") -> HTTPException:
     """One rule for turning a SQL failure into a response.
 
     Refused means we stopped it before it reached the database — that is the caller's statement,
     so 400. Anything else means the database itself answered with a failure, upstream of us, so
-    502. Both carry the sentence the caller can act on ('column "revenu" does not exist').
-    """
+    502. Both carry the sentence the caller can act on ('column "revenu" does not exist'), through
+    _error_words with the connection's own credentials (`dsn`)."""
+    said = _error_words(e, *_dsn_secrets(dsn))
+    if isinstance(e, sql_plane.SqlConnectionRefused):
+        return uhp_error(422, "unsupported_connection_option", said, "connection_string")
     if isinstance(e, sql_plane.SqlRefused):
-        return uhp_error(400, "sql_refused", str(e), "sql")
-    return uhp_error(502, "sql_failed", str(e), "sql")
+        return uhp_error(400, "sql_refused", said, "sql")
+    return uhp_error(502, "sql_failed", said, "sql")
+
+
+def _sql_schema_words(schema: dict, dsn: str) -> dict:
+    """A schema whose tables' sample errors (a table that could not be read) went through _error_words with the
+    connection's own credentials: a driver's sentence can quote its connection string."""
+    for t in schema.get("tables") or []:
+        if isinstance(t, dict) and t.get("sample_error"):
+            t["sample_error"] = _error_words(t["sample_error"], *_dsn_secrets(dsn))
+    return schema
 
 
 class DatabaseTestBody(BaseModel):
@@ -17835,16 +18573,24 @@ async def _db_validate(engine: str, conn: str) -> tuple[str, str, str, str]:
         raise uhp_error(400, "invalid_connection_string",
                         "A connection string is required.", "connection_string")
     host, hostname, port, db = _db_parse_parts(eng, c)
-    # A connection string is a target this server opens a socket to on a caller's say-so, which is
-    # the same thing an MCP URL is — so it passes the same check, for the same reason, with the
-    # same exemption: self-hosted, the "internal" network is the operator's own machine and a
-    # database on localhost is the normal case rather than an attack.
-    if not _pool_is_local():
-        blocked = await _internal_target(hostname, port or (5432 if eng == "postgres" else 3306))
-        if blocked:
-            raise uhp_error(400, "unreachable_host",
-                            f"This server cannot connect to {hostname}: {blocked}.",
-                            "connection_string")
+    # What the string asks of the driver: only options known to act on the connection alone, and one host.
+    said = sql_plane.option_refused(eng, c)
+    if said:
+        raise uhp_error(422, "unsupported_connection_option", said, "connection_string")
+    if "," in hostname:
+        raise uhp_error(400, "invalid_connection_string", sql_plane.host_refused(c), "connection_string")
+    # A connection string is a target this server opens a socket to on a caller's say-so, so its host passes the
+    # database address rule (_db_address_refused): a local socket's path as this machine, a name for every address
+    # it resolves to.
+    if sql_plane.socket_path(c):
+        blocked = _db_address_refused("")
+        where = "a local socket"
+    else:
+        blocked = await _db_host_refused(hostname, port or (5432 if eng == "postgres" else 3306))
+        where = hostname
+    if blocked:
+        raise uhp_error(400, "unreachable_host", f"This server cannot connect to {where}: {blocked}.",
+                        "connection_string")
     return eng, c, host, db
 
 
@@ -17983,7 +18729,7 @@ async def _db_probe(engine: str, conn: str) -> dict:
         # follow the advice to use a read-only account and grant it nothing.
         schema = await sql_plane.introspect(engine, conn, sample_rows=0, timeout=15.0)
     except sql_plane.SqlError as e:
-        return {"ok": False, "engine": engine, "host": host, "database": db, "error": str(e)}
+        return {"ok": False, "engine": engine, "host": host, "database": db, "error": _error_words(e, *_dsn_secrets(conn))}
     return {"ok": True, "engine": engine, "host": host, "database": db,
             "tableCount": schema["table_count"],
             "tables": [f"{t['schema']}.{t['name']}" for t in schema["tables"][:12]]}
@@ -18074,12 +18820,12 @@ async def run_server_query(hid: str, sid: str, body: SqlQueryBody, request: Requ
     org = _caller["org"]
     v = await _harness_for_route(hid, _caller)
     _entry, rec = await _hosted_resolve("database", hid, org, _mcp_list(v), entry_id=sid)
-    want = int(body.max_rows or sql_plane.DEFAULT_MAX_ROWS)
-    max_rows = max(1, min(want, sql_plane.DEFAULT_MAX_ROWS))
+    # every row unless the caller asks for fewer
+    max_rows = max(1, int(body.max_rows)) if body.max_rows else None
     try:
         return await sql_plane.run_query(rec["engine"], rec["dsn"], body.sql or "", max_rows=max_rows)
     except sql_plane.SqlError as e:
-        raise _sql_http(e) from e
+        raise _sql_http(e, rec.get("dsn")) from e
 
 
 @app.get("/v1/harnesses/{hid}/servers/{sid}/schema", include_in_schema=False)
@@ -18091,10 +18837,10 @@ async def get_server_schema(hid: str, sid: str, request: Request) -> dict:
     v = await _harness_for_route(hid, _caller)
     _entry, rec = await _hosted_resolve("database", hid, org, _mcp_list(v), entry_id=sid)
     try:
-        return await sql_plane.introspect(rec["engine"], rec["dsn"],
-                                          sample_rows=int(rec.get("sample_rows") or 0))
+        return _sql_schema_words(await sql_plane.introspect(rec["engine"], rec["dsn"],
+                                                            sample_rows=int(rec.get("sample_rows") or 0)), rec["dsn"])
     except sql_plane.SqlError as e:
-        raise _sql_http(e) from e
+        raise _sql_http(e, rec.get("dsn")) from e
 
 
 # ── the agent's side: an MCP server this gateway hosts ────────────────────────────────────────
@@ -18114,11 +18860,14 @@ _DB_MCP_TOOLS = [
                      "it is the only way to learn what can be charted."),
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "query",
-     "description": (f"Run one read-only SELECT and see the rows (up to {_DB_AGENT_MAX_ROWS}). "
+     "description": ("Run one read-only SELECT and see every row it returns (add a LIMIT to see fewer; `offset` starts "
+                     "at a row). "
                      "Use it to check a query works before putting it in a dashboard panel. "
                      "Only SELECT is accepted; anything that would modify data is refused."),
      "inputSchema": {"type": "object", "required": ["sql"],
-                     "properties": {"sql": {"type": "string", "description": "One SELECT statement."}},
+                     "properties": {"sql": {"type": "string", "description": "One SELECT statement."},
+                                    "offset": {"type": "integer", "minimum": 0,
+                                               "description": "The row to start from (a previous answer's next_offset)."}},
                      "additionalProperties": False}},
 ]
 
@@ -18160,6 +18909,21 @@ def _jsonrpc_result(rid, result: dict) -> JSONResponse:
     return JSONResponse({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+# The most one call's body may be at an MCP door of ours (/v1/mcp/*): each reads its body whole into this process, so its
+# stated length is checked first and the body is read no further than one chunk past this (body_ceiling). A longer call is
+# refused 413 request_too_large, naming the most and the size sent, never cut. A tool's arguments ride whole up to it.
+_MCP_BODY_MAX = 32 * 1024 * 1024
+
+
+async def _mcp_body(request: Request) -> bytes:
+    """An MCP call's body, whole, when it is at most _MCP_BODY_MAX bytes; else 413 naming the most and the size sent."""
+    try:
+        return await body_ceiling.read_within(request, _MCP_BODY_MAX)
+    except body_ceiling.TooLarge as e:
+        raise uhp_error(413, "request_too_large", e.said("call"), None,
+                        {"max_bytes": e.most, "sent_bytes": e.sent}) from None
+
+
 def _jsonrpc_request(body: bytes) -> tuple[str, object, dict]:
     """The JSON-RPC body of a hosted MCP call as (method, id, params); 400 when it is not an object or its params is not one."""
     try:
@@ -18193,7 +18957,7 @@ async def database_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, _sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -18229,8 +18993,8 @@ async def database_mcp(request: Request):
     args = args if isinstance(args, dict) else {}
     try:
         if name == "schema":
-            out = await sql_plane.introspect(rec["engine"], rec["dsn"],
-                                             sample_rows=int(rec.get("sample_rows") or 0))
+            out = _sql_schema_words(await sql_plane.introspect(rec["engine"], rec["dsn"],
+                                                               sample_rows=int(rec.get("sample_rows") or 0)), rec["dsn"])
             # WHICH database this is, from the record that owns it. The kit's skill tells the agent
             # to copy this into the dashboard it writes, and the agent has no other way to know.
             out["connection"] = _connection_out(rec)
@@ -18242,13 +19006,19 @@ async def database_mcp(request: Request):
                                "check a specific figure.")
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
         if name == "query":
-            out = await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""),
-                                            max_rows=_DB_AGENT_MAX_ROWS)
+            try:
+                offset = max(0, int(args.get("offset") or 0))
+            except (TypeError, ValueError):
+                offset = 0
+            out = _db_agent_page(await sql_plane.run_query(rec["engine"], rec["dsn"], str(args.get("sql") or ""),
+                                                           max_rows=None), offset)
             return _jsonrpc_result(rid, _tool_text(json.dumps(out, ensure_ascii=False)))
     except sql_plane.SqlError as e:
         # The database's own sentence, back to the agent as a tool error so it can fix the query
-        # itself. This is the loop that makes the tool worth having.
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        # itself. This is the loop that makes the tool worth having. Through _error_words with the
+        # record's own credentials: a driver that echoes its connection string says its password,
+        # and sql_plane removes only a URL's userinfo (not a password= parameter, not the password alone).
+        return _jsonrpc_result(rid, _tool_text(_error_words(e, *_dsn_secrets(rec.get("dsn"))), True))
     except HTTPException as e:
         return _jsonrpc_result(rid, _tool_text(_uhp_message(e), True))
     return _jsonrpc_result(rid, _tool_text(f"No tool named {name!r} on this server.", True))
@@ -18831,7 +19601,15 @@ async def _media_chain(cap: str, params: dict, providers: dict,
                         raise media_plane.MediaRefused("no link to the starting picture can be made here")
                     params["image_url"] = await link()
             except media_plane.MediaError as e:
-                tally["attempts"].append({"model": model, "error": str(e)})
+                tally["attempts"].append({"model": model, "error": _media_error_words(e, providers.get(cand["provider"]))})
+                continue
+        if cand.get("input_image_encoding") == "file" and params.get("image") is not None and not params.get("image_small"):
+            # The starting picture inside the request, made small enough once per walk. One that cannot be: nothing is
+            # sent, as above.
+            try:
+                params["image_small"] = await media_plane.small_picture_of(str(params["image"]))
+            except (media_plane.MediaError, ValueError) as e:
+                tally["attempts"].append({"model": model, "error": _error_words(e) or "the starting picture could not be read"})
                 continue
         try:
             task_id, payload, doc = await _media_call(cand, providers[cand["provider"]], params,
@@ -18840,11 +19618,12 @@ async def _media_chain(cap: str, params: dict, providers: dict,
             stopped = e.stopped
             break
         except media_plane.MediaError as e:
+            said = _media_error_words(e, providers.get(cand["provider"]))
             if isinstance(e, media_plane.MediaEmpty):
-                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, str(e),
+                _media_billed(tally, model, media_plane.estimated_usd(cand, params) or 0.0, said,
                               str(cand.get("provider") or ""))
             else:
-                tally["attempts"].append({"model": model, "error": str(e)})
+                tally["attempts"].append({"model": model, "error": said})
             continue
         return cand, task_id, payload, doc, tally
     reasons = [f"{a['model']} — {a['error']}" for a in tally["attempts"]] + skipped
@@ -18984,15 +19763,25 @@ def _media_url(hid: str, eid: str, sid: str, med: str) -> str:
     return f"/v1/harnesses/{hid}/servers/{eid}/sessions/{sid}/media/{med}"
 
 
-async def _media_store(sid: str, kind: str, data: bytes, meta: dict) -> dict:
+async def _media_store(sid: str, kind: str, data: bytes | None, meta: dict, *, path: str | None = None) -> dict:
     """Verify these bytes really are that media, then keep our own copy.
 
     THE PROVIDER URL IS NEVER STORED. Every one of them is signed or short-lived — happyhorse's
     lasts a day — so a scene holding one is a scene that stops working tomorrow.
+
+    `path` instead of `data`: a file already on disk (an export's film), checked where it lies and stored from it
+    in chunks, never read whole. The check (ffprobe) runs off the event loop either way: it blocked every other
+    request while it ran.
     """
-    info = media_plane.verify(kind, data)
+    if path is not None:
+        info = await asyncio.to_thread(media_plane.verify_file, kind, path)
+    else:
+        info = await asyncio.to_thread(media_plane.verify, kind, data)
     med = "med_" + uuid.uuid4().hex[:16]
-    ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
+    if path is not None:
+        ok = await _blob_put_file(_media_blob(sid, med, info["ext"]), path, kb=BLOB_KB)
+    else:
+        ok = await _blob_put(_media_blob(sid, med, info["ext"]), data, kb=BLOB_KB)
     if not ok:
         raise media_plane.MediaError("the generated file could not be stored")
     rec = {"media_id": med, "kind": kind, "ext": info["ext"], "mime": info["mime"],
@@ -19042,6 +19831,9 @@ async def _provider_url_check(url: str) -> str | None:
     except Exception:  # noqa: BLE001
         return refused
     if u.scheme not in ("http", "https") or not u.hostname:
+        # Its kind and nothing else of it: refused in silence, an answer that carried no address could not be told
+        # from one whose address pointed inside.
+        print(f"[media] refused a provider file address of the kind {u.scheme[:12] or 'none'}", flush=True)
         return refused
     bad = await _internal_target(u.hostname, port or (443 if u.scheme == "https" else 80))
     if not bad:
@@ -19101,10 +19893,9 @@ class MediaFetchTransient(media_plane.MediaEmpty):
 
 
 def _media_fetch_why(e: BaseException) -> str:
-    """A fetch failure's reason for the log: its type and its words, with any address taken out
-    (a file address carries a signature, which is a credential like any other)."""
-    words = re.sub(r"\S*://\S+", "<address>", str(e))[:200]
-    return f"{type(e).__name__}: {words}" if words else type(e).__name__
+    """A fetch failure's reason for the log: its shape (_error_shape), never its words, which can quote the file's
+    address, and a file address carries a signature, which is a credential like any other."""
+    return _error_shape(e)
 
 
 async def _media_fetch_once(url: str) -> bytes:
@@ -19216,13 +20007,15 @@ async def _media_scene_touch(sid: str, mutate) -> tuple[int, object]:
 
 
 # ── running a job ─────────────────────────────────────────────────────────────────────────────
-async def _media_job_land(job: dict, data: bytes, transcript: str = "") -> dict:
+async def _media_job_land(job: dict, data: bytes | None = None, transcript: str = "", *, path: str | None = None) -> dict:
     """A finished render becomes our own file, and the element that was holding its place becomes
-    the clip. Verification first: a body that is not media is a failure, not a success."""
+    the clip. Verification first: a body that is not media is a failure, not a success. `path`: the file is on disk (an
+    export's film) and is stored from there, never read whole (_media_store)."""
     kind = _MEDIA_KIND.get(str(job.get("capability") or ""), "image")
     rec = await _media_store(str(job["session"]), kind, data,
                              {"model": job.get("model") or "", "capability": job.get("capability"),
-                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""})
+                              "job_id": job["id"], "prompt": (job.get("params") or {}).get("prompt") or ""},
+                             **({"path": path} if path is not None else {}))
     job.update({"status": "succeeded", "media_id": rec["media_id"], "bytes": rec["bytes"],
                 "width": rec["width"], "height": rec["height"], "seconds": rec["seconds"],
                 "error": ""})
@@ -19417,7 +20210,7 @@ async def _media_job_advance(job: dict, budget: _MediaBudget) -> dict:
             # returns by; if anything in here raised instead, nobody did — and every caller of
             # this function (the sweeper, check_jobs, the browser's jobs route) swallows the
             # exception. Whatever raised, the backoff still applies and JOB_MAX_S still ends it.
-            print(f"[media] poll of {fresh.get('id')} raised {type(e).__name__}: {e}", flush=True)
+            print(f"[media] poll of {fresh.get('id')} raised {_error_shape(e)}", flush=True)
             return await _media_job_stalled(fresh)
 
 
@@ -19459,7 +20252,8 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
     job["progress"] = progress
     if status == "succeeded" and payload is not None:
         try:
-            data = await _media_fetch(payload.url)
+            # A small clip can come inside the answer (Vercel's `base64` entry), with no address at all.
+            data = payload.data if payload.data else await _media_fetch(payload.url)
             return await _media_job_land(job, data)
         except MediaFetchTransient:
             # DONE AND PAID FOR, NOT YET IN HAND. The job stays open and the next poll asks the
@@ -19468,7 +20262,7 @@ async def _media_job_poll(job: dict, budget: _MediaBudget) -> dict:
             job["last_poll"] = "fetch_failed"
             return await _media_job_stalled(job, back_off=True)
         except media_plane.MediaError as e:
-            status, err = "failed", str(e)
+            status, err = "failed", _media_error_words(e, prov, str(getattr(payload, "url", "") or ""))
 
     if status == "failed":
         if refused:
@@ -19617,7 +20411,13 @@ def _media_unlisted_video_model(cap: str, model: str) -> str:
 
 def _media_params_stored(params: dict) -> dict:
     """What of a job's parameters is written down: everything except the image bytes."""
-    return {k: v for k, v in params.items() if k not in ("image", "image_mime", "image_url")}
+    return {k: v for k, v in params.items()
+            if k not in ("image", "image_mime", "images", "image_mimes", "image_url", "image_small")}
+
+
+# Several input images travel in one request body, base64. The limit on all of them together.
+_MEDIA_INPUT_IMAGES_MAX_B64 = int(os.environ.get("HR_MEDIA_INPUT_IMAGES_MAX_BYTES",
+                                                 str(40 * 1024 * 1024)))
 
 
 async def _media_land_payload(job: dict, payload) -> bool:
@@ -19634,7 +20434,7 @@ async def _media_land_payload(job: dict, payload) -> bool:
         await _media_job_land(job, data, getattr(payload, "transcript", ""))
         return True
     except media_plane.MediaError as e:
-        job["error"] = str(e)
+        job["error"] = _media_error_words(e, url=str(getattr(payload, "url", "") or ""))
         return False
 
 
@@ -19766,9 +20566,19 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
             params["image"], params["image_mime"] = await _media_read_image(
                 str(job["session"]), str(params["from_media"]))
         except media_plane.MediaError as e:
-            job.setdefault("attempts", []).append({"model": "", "error": str(e)})
+            job.setdefault("attempts", []).append({"model": "", "error": _error_words(e)})
             job["attempts_json"] = json.dumps(job["attempts"])
             return False
+    if params.get("from_medias") and not params.get("images"):
+        # The same for several input images: every one read back, or the chain does not advance.
+        try:
+            read = [(await _media_resolve_input_image(str(job["session"]), str(m)))[1:]
+                    for m in params["from_medias"]]
+        except media_plane.MediaError as e:
+            job.setdefault("attempts", []).append({"model": "", "error": _error_words(e)})
+            job["attempts_json"] = json.dumps(job["attempts"])
+            return False
+        params["images"], params["image_mimes"] = [r[0] for r in read], [r[1] for r in read]
     cand, _skipped = media_plane.resolve(str(job["capability"]), params, set(providers),
                                          _media_quarantine, exclude=tried)
     if not cand:
@@ -19787,10 +20597,11 @@ async def _media_job_resubmit(job: dict, budget: _MediaBudget) -> bool:
         # place round 2 found doing this bookkeeping by hand, and a hand-written copy of a rule is
         # a copy that gets a different subset of it right: a second render that answered 200 with
         # nothing was neither banked nor stood down here, so the next request bought it again.
+        said = _media_error_words(e, providers.get(cand["provider"]))
         if isinstance(e, media_plane.MediaEmpty):
-            _media_billed(job, model, usd, str(e), str(cand.get("provider") or ""))
+            _media_billed(job, model, usd, said, str(cand.get("provider") or ""))
         else:
-            job.setdefault("attempts", []).append({"model": model, "error": str(e)})
+            job.setdefault("attempts", []).append({"model": model, "error": said})
             job["attempts_json"] = json.dumps(job["attempts"])
         return False
     job.update({"model": model, "provider": str(cand.get("provider") or ""), "usd": usd})
@@ -19964,14 +20775,15 @@ _MEDIA_MCP_TOOLS = [
     {"name": "list_capabilities",
      "description": ("What can actually be made right now, which model each capability resolves "
                      "to, its limits and roughly what a unit costs. Video capabilities also list "
-                     "the models you can request explicitly. Pass seconds and aspect to check "
+                     "the models you can request explicitly. Pass seconds, aspect and audio to check "
                      "video choices for your shot (seconds defaults to 6). CALL THIS FIRST, before planning "
                      "anything expensive — it is free and it is the only way to know that a model "
                      "is broken today. A capability with no model returns a plain refusal: "
                      "believe it."),
      "inputSchema": {"type": "object", "properties": {
                          "seconds": {"type": "number", "minimum": 1, "maximum": 15},
-                         "aspect": {"enum": ["16:9", "9:16", "1:1"]}},
+                         "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean"}},
                      "additionalProperties": False}},
 
     {"name": "generate_video",
@@ -20003,6 +20815,15 @@ _MEDIA_MCP_TOOLS = [
                                                         "can do this and the tool says which one "
                                                         "it used.")},
                          "aspect": {"enum": ["16:9", "9:16", "1:1"]},
+                         "audio": {"type": "boolean",
+                                   "description": ("true for a clip with a sound track the model "
+                                                   "makes with the picture, false for a silent one. "
+                                                   "Omit it and each model does what it does by "
+                                                   "itself: some are silent, some have sound "
+                                                   "(list_capabilities says which, under "
+                                                   "limits.sound). Sound can cost more. Only a "
+                                                   "model measured for sound is used when this is "
+                                                   "given.")},
                          "allow_watermark": {"type": "boolean", "default": False},
                          "shot": {"type": "string", "maxLength": 60,
                                   "description": ("A label, e.g. 'Shot 3'. Groups the clip with "
@@ -20028,6 +20849,13 @@ _MEDIA_MCP_TOOLS = [
                                                         "Use this to keep a character consistent "
                                                         "across shots rather than re-generating "
                                                         "them.")},
+                         "from_images": {"type": "array", "items": {"type": "string"},
+                                         "description": (f"Up to {media_plane.MAX_INPUT_IMAGES} media ids "
+                                                         "or job ids to compose one still from, "
+                                                         "such as a character and a place. Every "
+                                                         "one is sent, or the call is refused and "
+                                                         "says why. Use this or from_image, not "
+                                                         "both.")},
                          "shot": {"type": "string", "maxLength": 60}}}},
 
     {"name": "generate_speech",
@@ -20392,13 +21220,12 @@ async def _media_resolve_input_image(sid: str, ref: str) -> tuple[str, str, str]
     # were an image is what happened before — a video sent to an image input, paid for, refused.
     meta = await _media_meta(sid, med) or {}
     if str(meta.get("mime") or "").startswith("video/") or str(meta.get("ext") or "") == "mp4":
-        data = await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "mp4")), kb=BLOB_KB)
-        if not data:
-            raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
         tmp = tempfile.mkdtemp(prefix="hr-frame-")
         try:
+            # the clip streams to disk a chunk at a time, never whole in this process's memory
             path = os.path.join(tmp, f"clip.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, med, str(meta.get("ext") or "mp4")), path, kb=BLOB_KB):
+                raise media_plane.MediaError(f"The clip behind {med} is no longer readable.")
             frame = await media_plane.to_thread(media_plane.grab_frame, path)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -20430,8 +21257,12 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             probe = {"seconds": float(args.get("seconds", 6))} if video else {}
             if video and args.get("aspect"):
                 probe["aspect"] = str(args["aspect"])
+            if video and isinstance(args.get("audio"), bool):
+                probe["audio"] = args["audio"]
             if cap_name.startswith("image_to"):
                 probe["image"] = "probe"
+                if not PUBLIC_BASE_URL.startswith("https://"):
+                    probe["no_link"] = True         # a model that fetches its picture from a link cannot have one here
             cand, skipped = media_plane.resolve(cap_name, probe, set(providers),
                                                 _media_quarantine)
             row = {"name": cap_name, "available": bool(cand),
@@ -20439,7 +21270,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                    "limits": media_plane.limits_of(cand) if cand else {}}
             if video:
                 row["models"] = _media_video_models(cap_name, probe, providers)
-                row["checked_parameters"] = {k: v for k, v in probe.items() if k != "image"}
+                row["checked_parameters"] = {k: v for k, v in probe.items() if k not in ("image", "no_link")}
             elif cap_name in ("text_to_image", "image_to_image"):
                 # THE IMAGE MODELS AS generate_image's `model` CAN NAME THEM, each checked by the same resolver at the
                 # tool's own default size, the one a call that names none is sent
@@ -20457,7 +21288,16 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             if skipped:
                 row["skipped"] = [{"reason": s} for s in skipped[:6]]
             out.append(row)
-        return _media_json_text({"capabilities": out})
+        doc: dict = {"capabilities": out}
+        if sid:
+            # WHAT THIS SESSION MAY STILL SPEND, beside what things cost. An agent that plans a whole
+            # film before it renders one clip can only refuse to start what it cannot finish if it
+            # is told the limit; until now the limit was first heard of as the refusal that hit it.
+            # `spent_usd` is the same measured sum the limit itself is held against, so it is a
+            # floor: a render whose model reports no price adds nothing to it.
+            doc["session"] = {"budget_usd": media_plane.SESSION_BUDGET_USD,
+                              "spent_usd": await _media_spend(sid)}
+        return _media_json_text(doc)
 
     # ---- generation ----
     if name in ("generate_video", "generate_image", "generate_speech", "generate_music"):
@@ -20481,6 +21321,10 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # of the same params, so the second candidate is filtered by the same rule as the
                 # first and cannot quietly hand back a landscape clip.
                 params["aspect"] = str(args["aspect"])
+            if isinstance(args.get("audio"), bool):
+                # Carried in `params` like the aspect, so a chain that advances holds the next
+                # candidate to the same answer: a film asked to be silent stays silent.
+                params["audio"] = args["audio"]
             cap = "text_to_video"
         elif name == "generate_image":
             size = str(args.get("size") or _MEDIA_IMAGE_DEFAULT_SIZE)
@@ -20511,11 +21355,41 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
                 # name and `can_serve` correctly said so.
                 params["voice"] = str(args["voice"])
             cap = "text_to_speech"
+        if name == "generate_image" and args.get("from_images") is not None:
+            # SEVERAL INPUT IMAGES, EVERY ONE OUT OF THIS SESSION'S STORE. A list of one is the
+            # single-image request and takes that path unchanged, so it is the same bytes on the
+            # wire as from_image has always sent.
+            refs = [str(r) for r in args["from_images"]]
+            if args.get("from_image"):
+                return _tool_text("Name the input images as from_image or as from_images, not "
+                                  "both. Nothing was generated.", True)
+            if not refs or len(refs) > media_plane.MAX_INPUT_IMAGES:
+                return _tool_text(
+                    f"from_images takes 1 to {media_plane.MAX_INPUT_IMAGES} ids and {len(refs)} "
+                    f"were sent. Nothing was generated.", True)
+            if len(refs) == 1:
+                args = {**{k: v for k, v in args.items() if k != "from_images"},
+                        "from_image": refs[0]}
+            else:
+                meds, b64s, mimes, size = [], [], [], 0
+                for ref in refs:
+                    try:
+                        med, b64, mime = await _media_resolve_input_image(sid, ref)
+                    except media_plane.MediaError as e:
+                        return _tool_text(f"{_error_words(e)} Nothing was generated.", True)
+                    size += len(b64)
+                    if size > _MEDIA_INPUT_IMAGES_MAX_B64:
+                        return _tool_text(
+                            "Those input images are too large to send together. Nothing was "
+                            "generated. Use fewer, or smaller ones.", True)
+                    meds.append(med), b64s.append(b64), mimes.append(mime)
+                params.update({"images": b64s, "image_mimes": mimes, "from_medias": meds})
+                cap = "image_to_image"
         if args.get("from_image"):
             try:
                 med, b64, mime = await _media_resolve_input_image(sid, str(args["from_image"]))
             except media_plane.MediaError as e:
-                return _tool_text(str(e), True)
+                return _tool_text(_error_words(e), True)
             params.update({"image": b64, "image_mime": mime, "from_media": med})
             cap = "image_to_video" if name == "generate_video" else "image_to_image"
         only = ""
@@ -20534,7 +21408,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
         except _MediaNoModel as e:
             return _tool_text(e.text, True)
         except media_plane.MediaError as e:
-            return _tool_text(str(e), True)
+            return _tool_text(_error_words(e), True)
         cand = _media_candidate(cap, str(job["model"]), str(job.get("provider") or "")) or {}
         out = {"job_id": job["id"], "capability": cap, "model": job["model"],
                "status": job["status"]}
@@ -20575,6 +21449,14 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
               and "aspect" in media_plane.declared_params(cand)):
             notes.append(f"{cand['model']} keeps the starting picture's own shape"
                          + (f", at {cand['tier']}." if cand.get("tier") else "."))
+        if name == "generate_video" and isinstance(params.get("audio"), bool):
+            # What the clip will have, and whether the model was told or gives it by itself.
+            out["audio"] = params["audio"]
+            told = media_plane.sound_told(cand, params)
+            notes.append(f"{cand['model']} "
+                         + (f"was asked for a clip {'with' if told else 'without'} sound."
+                            if told is not None else
+                            f"makes a clip {'with' if params['audio'] else 'without'} sound by itself."))
         if name == "generate_image":
             # ONLY WHAT THE PROVIDER WAS ACTUALLY TOLD. This used to echo the requested size on
             # every call, including the rank-1 gemini models whose params are ["prompt"] and which
@@ -20590,6 +21472,8 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             else:
                 notes.append("This model cannot be told a frame size, so the one you asked for "
                              "was not sent. check_jobs reports the size that actually landed.")
+        if params.get("images"):
+            out["input_images"] = len(params["images"])      # every one of them was sent
         if job.get("usd"):
             out["estimated_usd"] = round(float(job["usd"]), 4)
         if job.get("attempts"):
@@ -21038,7 +21922,7 @@ async def _media_tool_call(name: str, args: dict, hid: str, sid: str, org: str,
             job = await _media_export_start(hid, sid, org, entry_id,
                                             str(args.get("filename") or ""))
         except media_plane.MediaError as e:
-            return _tool_text(str(e), True)
+            return _tool_text(_error_words(e), True)
         return _media_json_text({"job_id": job["id"], "capability": "export",
                                  "shots": int(job.get("shots") or 0),
                                  "total_seconds": float(job.get("planned_seconds") or 0.0),
@@ -21158,15 +22042,15 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
     sid = str(job["session"])
     tmp = tempfile.mkdtemp(prefix="hr-media-")
     try:
+        # EVERY INPUT STREAMS FROM THE STORE TO DISK, a chunk at a time, and the film is stored from its file: each shot used
+        # to be read whole into this process's memory to be written out, and the film read whole to be kept.
         shots = []
         for i, s in enumerate(plan):
             meta = await _media_meta(sid, s["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             path = os.path.join(tmp, f"shot{i}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, s["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Shot {i + 1} is no longer readable.")
             shots.append({"path": path, "in_s": s["in_s"], "out_s": s["out_s"],
                           "still": s["still"]})
             job["progress"] = f"{i + 1}/{len(plan)} shots"
@@ -21174,12 +22058,10 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
         tracks = []
         for j, a in enumerate(audio_plan):
             meta = await _media_meta(sid, a["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"track{j}.{meta.get('ext') or 'wav'}")
-            pathlib.Path(path).write_bytes(data)
+            if not await _blob_to_file(_media_blob(sid, a["media_id"], str(meta.get("ext") or "wav")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Sound {j + 1} is no longer readable.")
             tracks.append({"path": path, "start_s": a["start_s"], "gain_db": a["gain_db"]})
         layers = []
         for j, o in enumerate(overlay_plan):
@@ -21187,24 +22069,21 @@ async def _media_export_run(job: dict, plan: list[dict], audio_plan: list[dict],
                 layers.append(dict(o))           # words: drawn by the assembler, nothing to fetch
                 continue
             meta = await _media_meta(sid, o["media_id"]) or {}
-            data = await _blob_get(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")),
-                                   kb=BLOB_KB)
-            if not data:
-                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
             path = os.path.join(tmp, f"layer{j}.{meta.get('ext') or 'mp4'}")
-            pathlib.Path(path).write_bytes(data)
-            layers.append({**o, "path": path,
-                           "has_audio": bool(media_plane.probe_file(path).get("has_audio"))})
+            if not await _blob_to_file(_media_blob(sid, o["media_id"], str(meta.get("ext") or "mp4")), path,
+                                       kb=BLOB_KB):
+                raise media_plane.ExportRefused(f"Layer {j + 1} is no longer readable.")
+            probed = await asyncio.to_thread(media_plane.probe_file, path)        # ffprobe, off the event loop
+            layers.append({**o, "path": path, "has_audio": bool(probed.get("has_audio"))})
         out_path = os.path.join(tmp, "film.mp4")
         info = await media_plane.to_thread(media_plane.assemble, shots, tracks, fps=fps,
                                            resolution=resolution, out_path=out_path,
                                            overlays=layers)
-        data = pathlib.Path(out_path).read_bytes()
-        await _media_job_land(job, data)
+        await _media_job_land(job, path=out_path)
         print(f"[media] {sid}: exported {len(shots)} shots"
               f"{f' + {len(layers)} layers' if layers else ''}, {info['seconds']}s", flush=True)
     except Exception as e:  # noqa: BLE001
-        job.update({"status": "failed", "error": str(e)})
+        job.update({"status": "failed", "error": _error_words(e)})
         await _media_job_save(job)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -21231,7 +22110,7 @@ async def media_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -21270,18 +22149,175 @@ async def media_mcp(request: Request):
         out = await _media_tool_call(name, args, hid, sid, org,
                                      str(entry.get("id") or "mcp.media"))
     except media_plane.MediaError as e:
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        return _jsonrpc_result(rid, _tool_text(_error_words(e), True))
     except HTTPException as e:
         return _jsonrpc_result(rid, _tool_text(_uhp_message(e), True))
     except Exception as e:  # noqa: BLE001 — the promise, made structural: see this route's note
         # Named for the operator, not for the agent: what raised is ours to fix and not something
         # a model can act on, and a stack trace is not a sentence.
-        print(f"[media] {name}: {type(e).__name__}: {e}", flush=True)
+        print(f"[media] {name}: {_error_shape(e)}", flush=True)
         return _jsonrpc_result(rid, _tool_text(
             f"{name} did not finish — something went wrong on this side, not in the way you "
             f"called it. Try it once more; if it fails the same way, tell the person rather than "
             f"working around it.", True))
     return _jsonrpc_result(rid, out)
+
+
+# ── the agent's own files ─────────────────────────────────────────────────────────────────────
+# The tools above answer with ids. An agent that edits what it made (a base that cuts its own film
+# out of the clips, composes one still out of several) needs the bytes those ids name, and a way to
+# name a picture it already has as the input to a render. Two routes beside the MCP endpoint, on
+# the SAME credential and nothing else: an organization member's key is not accepted here, and the
+# session, the harness and the organization are all read out of the credential. Neither route has
+# a session in its address, so there is no id an agent could change to reach another session's
+# files; a media id that is not in this session's store is a 404 whoever it belongs to.
+_MEDIA_ID_RE = re.compile(r"med_[0-9a-f]{16}")
+_MEDIA_AGENT_UPLOAD_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+_MEDIA_AGENT_UPLOAD_MAX = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
+_MEDIA_AGENT_UPLOAD_MAX_PIXELS = int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_MAX_PIXELS", str(8192 * 8192)))
+_MEDIA_AGENT_UPLOADS_PER_SESSION = int(os.environ.get("HR_MEDIA_AGENT_UPLOADS_PER_SESSION", "100"))
+_MEDIA_AGENT_PER_MINUTE = {"fetch": int(os.environ.get("HR_MEDIA_AGENT_FETCH_PER_MIN", "240")),
+                           "upload": int(os.environ.get("HR_MEDIA_AGENT_UPLOAD_PER_MIN", "30"))}
+_media_agent_hits: dict[tuple[str, str], collections.deque] = {}
+_media_upload_locks: dict[str, asyncio.Lock] = {}
+
+
+def _media_agent_wait(sid: str, what: str, now: float | None = None) -> int:
+    """0 when this session may make one more `what` request this minute, else the seconds to wait.
+
+    Counted per session and per route, in this process. A request that is refused is not counted,
+    so a caller that keeps asking is not kept out for longer than the minute it filled.
+    """
+    now = time.time() if now is None else now
+    hits = _media_agent_hits.setdefault((sid, what), collections.deque())
+    while hits and hits[0] <= now - 60:
+        hits.popleft()
+    if len(hits) >= _MEDIA_AGENT_PER_MINUTE[what]:
+        return max(1, int(hits[0] + 60 - now) + 1)
+    hits.append(now)
+    if len(_media_agent_hits) > 8000:           # bounded; a window with nothing in it is free to drop
+        for k in [k for k, v in list(_media_agent_hits.items()) if not v or v[-1] <= now - 60][:4000]:
+            _media_agent_hits.pop(k, None)
+    return 0
+
+
+def _media_upload_lock(sid: str) -> asyncio.Lock:
+    lk = _media_upload_locks.get(sid)
+    if lk is None:
+        lk = _media_upload_locks[sid] = asyncio.Lock()
+    if len(_media_upload_locks) > 4000:
+        for k in [k for k, v in list(_media_upload_locks.items()) if not v.locked()][:2000]:
+            _media_upload_locks.pop(k, None)
+    return lk
+
+
+async def _media_agent(request: Request, what: str) -> tuple[str, str, str, dict]:
+    """(harness, session, organization, session vertex) for a request to the agent's file routes.
+
+    Everything is read from the credential and then checked against what is stored, in the order
+    the MCP endpoint checks it: the credential, the agent (a token outlives the agent it was
+    minted for), the media tools still connected to it and switched on, and then the session,
+    which must exist, belong to that agent and to its organization. A credential minted for no
+    session has no files.
+    """
+    claims = _verify_hosted_cred(_broker_token(request))
+    if not claims:
+        raise uhp_error(401, "invalid_credential", "invalid or expired turn credential")
+    hid, sid, key = claims
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    v = await _harness_vertex(hid)
+    if not v or str(v.get("deleted")) in ("1", "true", "True"):
+        raise none
+    org = str(v.get("org") or "")
+    try:
+        await _hosted_resolve(_MEDIA_SERVER, hid, org, _mcp_list(v), key=key, check_enabled=True)
+    except HTTPException:
+        raise none from None
+    sv = await _vertex_get(sid) if sid else None
+    if (not sv or str(sv.get("status") or "") == "deleted" or str(sv.get("harness_id") or "") != hid
+            or str(sv.get("tenant") or "") != org):
+        raise none
+    wait = _media_agent_wait(sid, what)
+    if wait:
+        slow = uhp_error(429, "rate_limited",
+                         f"Too many requests for this session. Try again in {wait} s.")
+        slow.headers = {"retry-after": str(wait)}
+        raise slow
+    return hid, sid, org, sv
+
+
+@app.get("/v1/mcp/media/files/{med}", include_in_schema=False)
+async def media_agent_file(med: str, request: Request) -> Response:
+    """The bytes behind one media id of the credential's own session."""
+    _hid, sid, _org, _sv = await _media_agent(request, "fetch")
+    none = uhp_error(404, "media_not_found", "No media with that id in this session.", "med")
+    if not _MEDIA_ID_RE.fullmatch(med):
+        raise none
+    meta = await _media_meta(sid, med)
+    data = (await _blob_get(_media_blob(sid, med, str(meta.get("ext") or "bin")), kb=BLOB_KB)
+            if meta else None)
+    if data is None:
+        raise none
+    return Response(content=data, media_type=str(meta.get("mime") or "application/octet-stream"),
+                    headers={"cache-control": "private, no-store", "x-content-type-options": "nosniff",
+                             "x-media-kind": str(meta.get("kind") or "")})
+
+
+@app.post("/v1/mcp/media/files", include_in_schema=False)
+async def media_agent_upload(request: Request) -> dict:
+    """Keep one picture the agent already has as media of the credential's own session, so a
+    render can name it as an input. The body is the file.
+
+    A PICTURE AND NOTHING ELSE: a clip or a sound is made here and never brought here, and every
+    kind this accepted would be one more parser reading bytes an agent chose. What it is comes
+    from the bytes, never from a header, and where this deployment can measure a picture (ffmpeg
+    is installed) one with no readable size, or a frame larger than a render would ever take, is
+    refused. One file has a size limit and a session has a limit on how many, both held BEFORE the
+    store is written; the size is read as it arrives, so a body larger than it says is refused at
+    the limit and not after it has all been taken in. What is kept counts toward the
+    organization's storage.
+    """
+    _hid, sid, _org, _sv = await _media_agent(request, "upload")
+    limit = min(_MEDIA_AGENT_UPLOAD_MAX, _MCP_BODY_MAX)      # an MCP door's body is never past _MCP_BODY_MAX
+    too_large = uhp_error(413, "file_too_large", f"A picture may be at most {limit} bytes.", None,
+                          {"max_bytes": limit})
+    try:
+        data = await body_ceiling.read_within(request, limit)
+    except body_ceiling.TooLarge:
+        raise too_large from None
+    if not data:
+        raise uhp_error(400, "empty_upload", "There were no bytes in that upload.")
+    mime, _ext = media_plane.sniff(data)
+    if mime not in _MEDIA_AGENT_UPLOAD_TYPES:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.")
+    try:
+        seen = await media_plane.to_thread(media_plane.verify, "image", data)
+    except media_plane.MediaError:
+        raise uhp_error(415, "not_a_picture", "Only a PNG, JPEG or WebP picture can be kept here.") from None
+    w, h = int(seen.get("width") or 0), int(seen.get("height") or 0)
+    if media_plane.have_ffmpeg() and (w <= 0 or h <= 0 or w * h > _MEDIA_AGENT_UPLOAD_MAX_PIXELS):
+        raise uhp_error(415, "not_a_picture",
+                        "That picture could not be measured, or its frame is larger than this keeps.")
+    async with _media_upload_lock(sid):
+        # Read again under the lock: two uploads at once must not both read the count below the limit.
+        sv = await _vertex_get(sid) or {}
+        count = int(float(sv.get("media_upload_count") or 0))
+        if count >= _MEDIA_AGENT_UPLOADS_PER_SESSION:
+            raise uhp_error(409, "upload_limit_reached",
+                            f"This session already holds {count} uploaded pictures, which is the "
+                            f"limit. Nothing was kept.", None,
+                            {"max_files": _MEDIA_AGENT_UPLOADS_PER_SESSION})
+        try:
+            rec = await _media_store(sid, "image", data, {
+                "model": "", "capability": "upload", "job_id": "", "prompt": ""})
+        except media_plane.MediaError as e:
+            raise uhp_error(400, "upload_refused", _error_words(e)) from e
+        await _vg_upsert("HarnessSession", sid, {
+            "media_upload_count": str(count + 1),
+            "media_upload_bytes": str(int(float(sv.get("media_upload_bytes") or 0)) + int(rec["bytes"]))},
+            raise_on_fail=True)
+    return {"media_id": rec["media_id"], "kind": rec["kind"], "mime": rec["mime"],
+            "bytes": rec["bytes"], "width": rec["width"], "height": rec["height"]}
 
 
 # ── the app's data plane ──────────────────────────────────────────────────────────────────────
@@ -21477,7 +22513,7 @@ async def post_media_export(hid: str, eid: str, sid: str, request: Request) -> d
     try:
         job = await _media_export_start(hid, sid, org, str(entry.get("id") or eid), "")
     except media_plane.MediaError as e:
-        raise uhp_error(400, "export_refused", str(e)) from e
+        raise uhp_error(400, "export_refused", _error_words(e)) from e
     except backing.BlobUnavailable as e:
         # the export plans from the canvas: one that could not be read is said, as the scene routes say it
         raise uhp_error(503, "server_error", _MEDIA_SCENE_UNREADABLE) from e
@@ -21512,12 +22548,12 @@ async def post_media_import(hid: str, eid: str, sid: str, request: Request) -> d
     if not kind:
         raise uhp_error(415, "not_media",
                         "That file is not a picture, a clip or a sound this can read.")
-    label = (request.headers.get("x-media-label") or "")[:200]
+    label = request.headers.get("x-media-label") or ""          # the person's own words for it, whole
     try:
         rec = await _media_store(sid, kind, data, {
             "model": "", "capability": "import", "job_id": "", "prompt": label})
     except media_plane.MediaError as e:
-        raise uhp_error(400, "import_refused", str(e)) from e
+        raise uhp_error(400, "import_refused", _error_words(e)) from e
 
     # ON THE CANVAS, IN THE SAME CALL. Media that is only in the store is invisible: the agent's
     # one view of a video is describe_canvas, and it said so itself when a reference was imported
@@ -21935,6 +22971,11 @@ def _plug_vid(org: str, workspace: str, plug_type: str, rec: dict | None = None)
     return str((rec or {}).get("id") or "") or f"plug.{_plug_safe(org)}.{_plug_safe(workspace)}.{_plug_safe(plug_type)}"
 
 
+# How many domain names a browser plug's allow or deny list holds: the list is kept on the plug's record, whole, and a
+# longer one is refused naming both numbers (a parent domain covers its subdomains).
+_PLUG_DOMAINS_MAX = 100
+
+
 def _plug_domains_ok(names, param: str) -> list[str]:
     if names is None:
         return []
@@ -21948,7 +22989,11 @@ def _plug_domains_ok(names, param: str) -> list[str]:
         if not re.fullmatch(r"[a-z0-9.-]{1,253}", n) or ".." in n:
             raise uhp_error(400, "invalid_input", f"{n!r} is not a domain name.", param)
         out.append(n)
-    return list(dict.fromkeys(out))[:100]
+    out = list(dict.fromkeys(out))
+    if len(out) > _PLUG_DOMAINS_MAX:      # said, with both numbers: a list is never cut to fit
+        raise uhp_error(400, "invalid_input", f"{param} holds at most {_PLUG_DOMAINS_MAX} domain names; this one has "
+                        f"{len(out)}. Name a parent domain to cover its subdomains.", param)
+    return out
 
 
 def _plug_record_out(row: dict) -> dict:
@@ -22185,7 +23230,9 @@ async def _memory_round_trip(engine: str, key: str, base: str, org: str) -> str:
                     "then connect it again.")
         return ""
     except Exception as e:  # noqa: BLE001 - whatever stopped the round trip is the reason
-        said = " ".join(str(getattr(e, "message", "") or e or type(e).__name__).split())[:200]
+        # whole, without the engine's key or what its address carries (_error_words)
+        said = _error_words(" ".join(str(getattr(e, "message", "") or e or type(e).__name__).split()), key,
+                            *_url_secrets(base))
         if _MODEL_TROUBLE.search(said):
             return (f"{label} answers, but it can't read with a model: it has no working model key. Run "
                     f"{memory_choice.START_COMMAND} again, or give {label} a model key, then connect it.")
@@ -22362,7 +23409,7 @@ async def _m365_connect(org: str, config: dict, refs: dict, given: dict) -> tupl
                 if orgs:
                     config["directory"] = str(orgs[0].get("displayName") or "")
     except plugs_plane.PlugToolError as e:
-        raise uhp_error(400, "invalid_credential", str(e), "secrets")
+        raise uhp_error(400, "invalid_credential", _error_words(e, *_key_secrets(secret)), "secrets")
     if config["mode"] == "application":
         return "connected", "", config
     return ("connected" if accounts else "needs_auth"), ("" if accounts else _M365_SIGNIN_ATTENTION), config
@@ -22742,20 +23789,23 @@ async def _plug_trace_handle(sid: str) -> dict | None:
 
 async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: str, tool: str, risk: str,
                             started: float, outcome: str, error: str = "", *, unit: str = "call",
-                            usd: float = 0.0, detail: dict | None = None) -> None:
+                            usd: float = 0.0, detail: dict | None = None, secrets: tuple = ()) -> None:
     """Every call, written down: an audit row, an event in the session's trace, and the meter.
     Best effort in every part, because a failed record must not turn a served call into an error.
 
     `unit` and `usd` are the row's money: a call is a `call` (or a `screenshot`) at nothing; a
     browser session's own row carries `browser.usd` and the vendor's dollars, and that row is the
     one the meter posts under that unit. `detail` is the row's figures (a session's minutes,
-    reason and source), kept as JSON text."""
+    reason and source), kept as JSON text. The error and the detail are kept whole, without the plug's credentials
+    (`secrets`) or any other (_error_words): a vendor's error can quote the request it refused."""
+    error = _error_words(error, *secrets) if error else ""
+    detail = _scrub_leaves(detail, *secrets) if detail else detail
     now = time.time()
     ms = int((now - started) * 1000)
     props = {"harness": hid, "session": sid, "org": org, "workspace": workspace, "plug": plug, "tool": tool,
              "risk": risk, "started": str(int(started * 1000)), "finished": str(int(now * 1000)), "ms": str(ms),
-             "outcome": outcome, "error": (error or "")[:300], "unit": unit, "usd": repr(round(float(usd), 6)),
-             "detail": json.dumps(detail or {}, separators=(",", ":"))[:600], "created_at": str(int(now * 1000))}
+             "outcome": outcome, "error": error, "unit": unit, "usd": repr(round(float(usd), 6)),
+             "detail": json.dumps(detail or {}, separators=(",", ":")), "created_at": str(int(now * 1000))}
     with contextlib.suppress(Exception):
         await _vg_upsert(_PLUG_CALL_LABEL, _rid("pcall"), props)
     tr = _session_trace.get(sid)
@@ -22765,7 +23815,7 @@ async def _plug_call_record(hid: str, sid: str, org: str, workspace: str, plug: 
         with contextlib.suppress(Exception):
             await _trace_flush(tr, {"events": [{"type": "plug", "plug": plug, "tool": tool, "risk": risk,
                                                  "outcome": outcome, "ms": ms, "unit": unit, "usd": round(float(usd), 6),
-                                                 **({"error": error[:300]} if error else {}),
+                                                 **({"error": error} if error else {}),
                                                  **({"detail": detail} if detail else {}), "_ts": now}]})
     if unit == browser_plane.UNIT:
         if usd > 0:
@@ -22808,7 +23858,7 @@ async def plugs_mcp(request: Request):
         # a voice call's credential is good while its call is: a harness, or whoever holds what it was handed,
         # runs no plug tool after the hang-up (a text turn's session is not read here)
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
 
     if method == "initialize":
         return _jsonrpc_result(rid, {
@@ -22872,8 +23922,8 @@ async def plugs_mcp(request: Request):
     # The audit row names the resource the call addressed (a site, a person, a path, a folder, a
     # repository, the searches and page addresses sent to a web plug), so access is accounted for
     # by resource and not only by tool.
-    resource = {k: str(args[k])[:200] for k in ("site", "user", "path", "folder", "repo", "query", "id",
-                                                "queries", "urls")
+    resource = {k: str(args[k]) for k in ("site", "user", "path", "folder", "repo", "query", "id",
+                                          "queries", "urls")
                 if isinstance(args, dict) and args.get(k) not in (None, "")} or None
     if plug == plugs_plane.MICROSOFT365:
         # A delegated identity is the person this session runs for: the plane reads their own
@@ -22885,14 +23935,16 @@ async def plugs_mcp(request: Request):
         # gateway names these ids: a record's own settings never stand in for them.
         ids = {f for f, _ in plugs_plane.TELEM_IDS}
         config = {**{k: v for k, v in config.items() if k not in ids}, **await _telem_ids(sid)}
+    keys = tuple(str(v) for v in fields.values() if v)       # every field is the plug's credential
     try:
         text = await plugs_plane.call(plug, tool, args if isinstance(args, dict) else {}, fields, config)
     except plugs_plane.PlugToolError as e:
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e), detail=resource)
-        return _jsonrpc_result(rid, _tool_text(str(e), True))
+        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e),
+                                detail=resource, secrets=keys)
+        return _jsonrpc_result(rid, _tool_text(_error_words(e, *keys), True))
     except Exception as e:  # noqa: BLE001
         await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                f"{type(e).__name__}: {e}", detail=resource)
+                                f"{type(e).__name__}: {e}", detail=resource, secrets=keys)
         return _jsonrpc_result(rid, _tool_text(f"The call failed ({type(e).__name__}). Try again.", True))
     await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "ok", detail=resource)
     return _jsonrpc_result(rid, _tool_text(text))
@@ -23007,7 +24059,8 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
     try:
         rec = await browser_plane.registry.get(sid)
     except Exception as e:  # noqa: BLE001
-        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", f"registry: {type(e).__name__}: {e}")
+        await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
+                                f"registry: {type(e).__name__}: {e}", secrets=_browser_secrets())
         return _jsonrpc_result(rid, _tool_text("The browser service could not be reached. Try again.", True))
     s = None
     if rec is None:
@@ -23023,7 +24076,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
                     return await refused(e.code, str(e))
                 except Exception as e:  # noqa: BLE001
                     await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                            f"open: {type(e).__name__}: {e}")
+                                            f"open: {type(e).__name__}: {e}", secrets=_browser_secrets())
                     return _jsonrpc_result(rid, _tool_text(f"The browser could not be started ({type(e).__name__}). Try again.", True))
                 if s.opened:
                     await _plug_call_record(hid, sid, org, workspace, plug, "open", "session", started, "ok",
@@ -23035,7 +24088,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
             s = await browser_plane.attach(rec)             # this process's attachment to the recorded browser
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"attach: {type(e).__name__}: {e}")
+                                    f"attach: {type(e).__name__}: {e}", secrets=_browser_secrets(rec))
             return _jsonrpc_result(rid, _tool_text(f"The browser could not be reached ({type(e).__name__}). Try again.", True))
     if (s.allow, s.deny) != (allow, deny):
         s.allow, s.deny, s.host_cache = list(allow), list(deny), {}      # the workspace changed its lists
@@ -23075,11 +24128,13 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
             return _jsonrpc_result(rid, _tool_text(
                 f"The call took longer than {browser_plane.CALL_CAP_S:.0f} seconds and was stopped.", True))
         except browser_plane.BrowserToolError as e:
-            await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e))
-            return _jsonrpc_result(rid, _tool_text(str(e), True))
+            sec = _browser_secrets(s, tool, args)
+            await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error", str(e),
+                                    secrets=sec)
+            return _jsonrpc_result(rid, _tool_text(_error_words(e, *sec), True))
         except Exception as e:  # noqa: BLE001
             await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "error",
-                                    f"{type(e).__name__}: {e}")
+                                    f"{type(e).__name__}: {e}", secrets=_browser_secrets(s, tool, args))
             return _jsonrpc_result(rid, _tool_text(f"The call failed ({type(e).__name__}). Try again.", True))
     viewport = await browser_plane.viewport_of(s)            # the screen's shape, for the card's frame and cursor
     await browser_plane.registry.bump(sid, last_call=time.time(), last_tool=tool, viewport=viewport)
@@ -23088,7 +24143,7 @@ async def _browser_plug_call(rid, hid: str, sid: str, org: str, workspace: str, 
         png, caption = out[1], out[2]
         stored = None
         with contextlib.suppress(Exception):
-            stored = await _media_store(sid, "image", png, {"source": "browser", "caption": caption[:160]})
+            stored = await _media_store(sid, "image", png, {"source": "browser", "caption": caption})
         await _plug_call_record(hid, sid, org, workspace, plug, tool, spec["risk"], started, "ok", unit="screenshot",
                                 detail={"bytes": len(png), **({"media_id": stored["media_id"]} if stored else {})})
         note = caption + (f"\nKept with the task's files as {_media_url(hid, _PLUGS_ENTRY['id'], sid, stored['media_id'])}"
@@ -23107,7 +24162,7 @@ async def _browser_close(sid: str, reason: str) -> None:
     try:
         rec = await browser_plane.registry.get(sid)
     except Exception as e:  # noqa: BLE001
-        print(f"[browser] {sid}: record not read at {reason}: {type(e).__name__}: {e}", flush=True)
+        print(f"[browser] {sid}: record not read at {reason}: {_error_shape(e)}", flush=True)
         return
     if rec is None or not await browser_plane.registry.delete(sid):
         # Stopped by another process (or never opened): that one writes the row; ours is only an
@@ -23122,13 +24177,13 @@ async def _browser_close(sid: str, reason: str) -> None:
         mins = browser_plane.minutes(rec)
         fig = {"minutes": mins, "usd": round(mins * browser_plane.PRICES["browser.minute"], 6),
                "usd_source": "table", "calls": int(rec.get("calls") or 0), "screenshots": int(rec.get("screenshots") or 0),
-               "blocked": [], "stop_error": f"{type(e).__name__}: {str(e)[:120]}"}
+               "blocked": [], "stop_error": f"{type(e).__name__}: {_error_words(e, *_browser_secrets(rec))[:120]}"}
     print(f"[browser] {sid}: stopped ({reason}) after {fig['minutes']} min, ${fig['usd']:.6f} ({fig['usd_source']})", flush=True)
     reserved = float(rec.get("reserved") or 0.0)
     released = round(max(0.0, reserved - float(fig["usd"])), 6)
     await _plug_call_record(str(rec["hid"]), sid, str(rec["org"]), str(rec["workspace"]), plugs_plane.BROWSER, "session", "session",
                             float(rec.get("created") or time.time()), "ok", "",
-                            unit=browser_plane.UNIT, usd=float(fig["usd"]),
+                            unit=browser_plane.UNIT, usd=float(fig["usd"]), secrets=_browser_secrets(rec),
                             detail={"reason": reason, "vendor": browser_plane.VENDOR, "vendor_session": str(rec.get("vendor_id") or ""),
                                     "reserved_usd": reserved, "released_usd": released, **fig})
 
@@ -24111,6 +25166,53 @@ _BASE_CATALOG: dict[str, dict] = {
         # off, the shell can still write a file.
         "tool_enforcement": "hard",
     },
+    "vimax": {
+        "label": "ViMax", "backend": "vimax", "status": "ready",
+        # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
+        # and workflow parts (runner/vimax_driver.py Instructions): this base reads no instruction file
+        # from the workspace.
+        "system_prompt": ("You make short films from an idea or a script. Ask what you need to "
+                          "know before you plan, keep the person's own words for the story, and say "
+                          "plainly what each step produced."),
+        # ViMax's own tool names (agent_runtime/tools.py and its three pipeline tools), the ids a
+        # disable carries. Its shell tool and its novel-planning tool are not listed: both are withheld
+        # on every turn (the novel tool's embedding model and reranker have no route here). The two
+        # vimax_ tools each run a whole pipeline; with one off, the model is not offered that step.
+        # run_command is the driver's, and the Realtime base's (runner/realtime_shell.py through
+        # runner/vimax_skills.py): one command in the task's sandbox, off the network, with no
+        # credential, offered only where the turn has such a sandbox. ViMax's own run_shell has none
+        # of those bounds, which is why it stays withheld.
+        "tools": [("vimax_narrative_planning", "Plan a Story"),
+                  ("vimax_render_video", "Render"), ("read_file", "File Read"), ("read_json", "Read JSON"),
+                  # write_file is the driver's (runner/vimax_tools.py): ViMax itself writes JSON only
+                  ("write_json", "Write JSON"), ("write_file", "File Write"),
+                  ("list_files", "List Files"), ("glob_files", "Glob"),
+                  ("search_text", "Search"), ("view_image", "View Image"), ("memory_read", "Memory Read"),
+                  ("memory_write", "Memory Write"), ("todo_read", "Todo Read"), ("todo_write", "Todo Write"),
+                  ("sleep", "Wait"), ("run_command", "Shell")],
+        # Skills are taken as the Realtime base takes them, for a model that is handed no skill folder:
+        # their names and descriptions ride in the instructions and `load_skill` returns one's
+        # instructions (runner/realtime_skills.py). A skill that carries scripts runs them with
+        # run_command; where a turn has none, the driver does not offer it and names it on the turn
+        # (system/skills_unavailable).
+        # "hard": a tool that is off is taken out of ViMax's registry before the turn, so it is left out
+        # of the tool list the model is sent and a call to it by name is answered "Unknown tool" and
+        # runs nothing (pinned by runner/tests/test_vimax_driver.py).
+        "tool_enforcement": "hard",
+        # A turn can end on a question for the person: `ask_user` is added to ViMax's registry by the
+        # driver (runner/vimax_tools.py ask_spec), since the stdio server the claude base is given
+        # cannot be started here.
+        "input_requests": True,
+        # An environment is taken, for run_command: a layer is files and packages for a shell, and
+        # this base's shell is run_command. The runner applies the layer to the driver's environment,
+        # which a command inherits (runner/environments.py apply_env), and the instructions carry the
+        # environment's section. The layer adds no network and no credential.
+        # Its stills and clips are made by the media server this gateway hosts (runner/vimax_media.py),
+        # and without it a render is refused. So a harness made on this base has the media server
+        # attached when it is made (_base_media_attach): nowhere else attaches it to a harness that
+        # was not launched from a kit or built by New setup with the media plugin chosen.
+        "media": True,
+    },
     "opensquilla": {
         "label": "OpenSquilla", "backend": "opensquilla", "status": "ready",
         "system_prompt": ("You are OpenSquilla, an autonomous agent. You work on a real git "
@@ -24290,8 +25392,7 @@ _BASE_CATALOG: dict[str, dict] = {
                   ("edit", "Edit"), ("skill", "Skill"), ("todo", "Todo"),
                   ("run_typescript", "Run TypeScript"),
                   ("search_tool_functions", "Tool Lookup"),
-                  ("unified_harness_scratchpad", "Scratchpad"),
-                  ("wait", "Wait")],
+                  ("unified_harness_scratchpad", "Scratchpad")],
         # "hard", measured at the door, and the MECHANISM is worth stating because it is not the
         # usual one: a disabled tool is still DECLARED to the model, and the call is refused
         # (`tool_denied`, nothing written) rather than the tool being withheld. The effect is
@@ -24355,18 +25456,16 @@ _BASE_CATALOG: dict[str, dict] = {
                           "a working result."),
         # The tools fx 0.0.20 offers a turn under the runner's config, CAPTURED from the request a
         # recording stand-in received rather than asked of the agent (a model's account of its own
-        # tools is a hypothesis; the request is a fact): eleven function declarations, and the
-        # runner withholds none of them. Pinned equal to ALL_FX_TOOLS by its tests.
+        # tools is a hypothesis; the request is a fact): eleven function declarations. Pinned equal
+        # to ALL_FX_TOOLS by its tests.
         # Three tools fx documents are deliberately absent, each for a measured reason: web_search
         # is not declared on a custom connection at all (it is the gateway provider's own search),
         # and install_skill and vision are reachable only THROUGH toolbox — which is why toolbox is
         # offered here as a switch of its own: it is the one door to skills, MCP servers and those
         # deferred tools, so switching it off switches all of them off.
-        # ask_user_question is OFFERED rather than withheld, which is the opposite of the choice
-        # made for jiuwenswarm's ask_user and Z Code's AskUserQuestion, and for a measured reason:
-        # fx refuses it by itself on a noninteractive run and the turn carries on, while
-        # withholding anything here costs fx's permission reviewer one extra provider request per
-        # shell call on every turn (runner/server.py _fx_permission).
+        # ask_user_question is withheld by the runner on every turn, as every base's own question
+        # tool is (runner/server.py _FX_NEVER); its switch stays, as kimi's, opencode's and
+        # cline's do.
         "tools": [("read_file", "Read"), ("write_file", "Write"), ("edit_file", "Edit"),
                   ("glob_files", "Glob"), ("grep_files", "Grep"), ("shell", "Shell"),
                   ("web_fetch", "Web Fetch"), ("toolbox", "Toolbox"),
@@ -24377,9 +25476,9 @@ _BASE_CATALOG: dict[str, dict] = {
         # `{"shell": "deny"}` rule is IGNORED (the tool was declared and the command ran), and in
         # `auto` mode the same rule removed shell from the declared tool list entirely, while a
         # deny on a tool fx still declares refused the call at the gate
-        # (`reason: "policy_denied"`, nothing run). So the runner sends `--full-access` only on a
-        # turn with nothing switched off, and a turn that withholds anything runs in `auto` with
-        # the rules — which is what lets this say "hard" honestly.
+        # (`reason: "policy_denied"`, nothing run). The runner withholds fx's own question tool on
+        # every turn, so every turn runs in `auto` with the rules and never `--full-access`, which
+        # is what lets this say "hard" honestly.
         "tool_enforcement": "hard",
     },
 }
@@ -24434,9 +25533,9 @@ async def _require_offered_model(org: str, base: str, model: str | None, previou
     # a retired model is saved as given and runs on its successor (_RETIRED_MODELS), so it is
     # checked as the successor: a client still sending gemini-4-argon is not refused
     m = _successor(m)
-    if await _model_authorized_async(m, backend, org):
+    if await _model_authorized_async(m, backend, org) and not _live_unserved(m, backend):
         return
-    offered = list(_MODEL_CATALOG.get(backend, {}).get("models", []))
+    offered = [x for x in _MODEL_CATALOG.get(backend, {}).get("models", []) if not _live_unserved(x, backend)]
     raise uhp_error(422, "model_not_available",
                     f"Model '{m}' is not offered on the {base} base. Use one of: {', '.join(offered[:12])}"
                     f"{', …' if len(offered) > 12 else ''} (GET /v1/bases lists every base's models).",
@@ -24527,6 +25626,27 @@ class HarnessBody(BaseModel):
     # (GET /v1/models lists them). A call may name another of its own model's; a call on a model that does not have
     # this one speaks in that model's default (realtime_plane.voice_of). Empty: the model's default.
     voice: str | None = _either("voice")
+    # Whether the harness's tasks may stop and ask the person (Tasks §3.2, Harnesses §2, #944). False makes it
+    # autonomous: no question tool, its base's own withheld, told to decide for itself; its tasks never end on a
+    # question. Left out of a write: the stored value stays (absent everywhere reads as true), so a caller that
+    # never heard of it cannot turn asking back on for a harness someone made autonomous.
+    ask_user: bool | None = _either("ask_user")
+    # The model a harness on the realtime base thinks with when its call's voice hands its reasoning over (GPT-Live):
+    # one of the brain models GET /v1/models lists under the voice model (`brains`). Left out of a write: the stored one
+    # stays; null or "" removes it. Any other base: 422.
+    brain_model: str | None = _either("brain_model")
+    # What a harness on the realtime base has its model do when the conversation fills the model's window (the voice
+    # service's own setting): exactly "end_call" or "drop_oldest". null removes it (then nothing is sent, and the voice
+    # service's default, end_call, holds). Kept when a write leaves it out; any other value, or any other base: 422.
+    when_context_is_full: typing.Any = _either("when_context_is_full")
+    # The sizes that context is read by (realtime_plane.CONTEXT_SIZES), each a whole number: the window in tokens (0 or
+    # null is none), the reserve and the target as percents of it (1 to 99, the target at most 100 minus the reserve,
+    # each read as the voice service's default, 20 and 60, when the setup gives none). null removes one. Kept when a
+    # write leaves it out; any other value, or any value on any other base: 422 naming the field. Read as written,
+    # never coerced. Sent on a call's set-up and on a typed turn, each only when the setup gives it.
+    context_window_tokens: typing.Any = _either("context_window_tokens")
+    context_reserve_percent: typing.Any = _either("context_reserve_percent")
+    context_target_percent: typing.Any = _either("context_target_percent")
     additional_headers: list | None = _either("additional_headers")  # header NAMES callers may pass per request
     env: dict | None = None                 # variables every turn's shell and tools start with: name -> literal,
                                             # $headers.X-Name (a declared request header) or vault:ref
@@ -24664,6 +25784,16 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "reasoningEffort": _reasoning_level(v.get("reasoning_effort")),
             # the voice its calls speak in, for a harness whose model speaks; "" for the model's default
             "voice": str(v.get("voice") or ""),
+            # whether its tasks may stop and ask the person; false: autonomous (#944). Absent reads as true
+            "askUser": _harness_asks(v),
+            # the model a GPT-Live call of it thinks with (realtime base); null for none
+            "brainModel": realtime_plane.brain_of(v) or None,
+            # what its model does when the conversation fills the model's window, and the sizes that is read by
+            # (whenContextIsFull, contextWindowTokens, ...), on the realtime base only; null for each it does not give
+            **({"whenContextIsFull": realtime_plane.context_full_of(v) or None,
+                **{shown: realtime_plane.context_sizes_of(v).get(field)
+                   for field, (shown, _least, _most) in realtime_plane.CONTEXT_SIZES.items()}}
+               if _backend_of_harness(v) == realtime_plane.KIND else {}),
             "calibrates": str(v.get("calibrates") or ""),
             "environment": str(v.get("environment") or ""),
             "member": v.get("member") or "", "workspace": v.get("workspace") or "", "createdAt": created,
@@ -24718,6 +25848,11 @@ async def _vg_list_by_org_strict(label: str, org: str) -> list[dict]:
     return rows
 
 
+def _harness_asks(hv: dict | None) -> bool:
+    """Whether a harness's tasks may stop and ask the person (HarnessBody.ask_user): true unless it was set false."""
+    return str((hv or {}).get("ask_user") or "true").strip().lower() != "false"
+
+
 def _harness_source_prop(body: HarnessBody) -> dict:
     """The provenance a create stores (HarnessBody.source), or nothing. Only the create routes write
     it: _harness_props leaves it out, so an update, a coalescing write of the props it is given,
@@ -24746,7 +25881,8 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 # seconds to days old.
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
-                      "max_step", "timeout_seconds", "reasoning_effort", "voice")
+                      "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user", "brain_model",
+                      "when_context_is_full", *realtime_plane.CONTEXT_SIZES)
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -24778,7 +25914,9 @@ def _harness_if_match(request: Request, v: dict) -> None:
     raise uhp_error(412, "precondition_failed", _HARNESS_CHANGED, "If-Match")
 
 
-def _harness_props(body: HarnessBody) -> dict:
+def _harness_props(body: HarnessBody, previous: dict | None = None) -> dict:
+    """The record a harness write stores. `previous`: the record an update replaces, which the write's context reserve
+    and target are checked together with (_harness_context_sizes_prop); None for a create."""
     _harness_header_names_refuse(body)   # every write builds its record here: never one naming a header it can't pass
     base = _require_supported_base(body.base)   # refuse at create, not at the first task
     return {"name": body.name, "base": base, "base_label": body.base_label or base,
@@ -24795,7 +25933,86 @@ def _harness_props(body: HarnessBody) -> dict:
             "max_step": str(body.max_step) if body.max_step else "",
             "timeout_seconds": str(body.timeout_seconds) if body.timeout_seconds else "",
             "reasoning_effort": _reasoning_level(body.reasoning_effort, "reasoning_effort"),
-            "voice": _harness_voice(body.voice, base, body.default_model)}
+            "voice": _harness_voice(body.voice, base, body.default_model),
+            # written only when the body says (HarnessBody.ask_user): a write that leaves it out keeps it
+            **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {}),
+            **_harness_brain_prop(body, base),
+            **_harness_context_full_prop(body, base),
+            **_harness_context_sizes_prop(body, base, previous)}
+
+
+def _harness_context_check(body: HarnessBody, previous: dict | None = None) -> None:
+    """A write's context settings, refused (422 naming the field) before anything of the write is done, as a brain model
+    is: the same rules its record is then built by (_harness_props)."""
+    _harness_context_full_prop(body, body.base)
+    _harness_context_sizes_prop(body, body.base, previous)
+
+
+def _harness_context_full_prop(body: HarnessBody, base: str) -> dict:
+    """The setup's when_context_is_full as a write stores it: "end_call" or "drop_oldest", "" for null (none, so nothing
+    is sent), {} when the write leaves it out (kept). Any other value, or a value on a base other than realtime: 422."""
+    if "when_context_is_full" not in body.model_fields_set:
+        return {}
+    asked = realtime_plane.context_full_valid(body.when_context_is_full)
+    if asked is None:
+        return {"when_context_is_full": ""}
+    if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+        raise uhp_error(422, "invalid_input", realtime_plane.CONTEXT_FULL_NOT_HERE, "when_context_is_full")
+    return {"when_context_is_full": asked}
+
+
+def _harness_context_sizes_prop(body: HarnessBody, base: str, previous: dict | None = None) -> dict:
+    """The setup's context sizes as a write stores them (realtime_plane.CONTEXT_SIZES): each the write names, its whole
+    number as text, "" for null (and for a window of 0): none, nothing sent; each it leaves out is kept. A value out of its
+    range, not a whole number, or on a base other than realtime (null there is none, and refused nothing) is 422 naming the
+    field. A write that names the reserve or the target has the pair checked as the setup would then hold it: what the write
+    names, else what `previous` (the record it updates) keeps, else the voice service's default."""
+    out: dict = {}
+    for field in realtime_plane.CONTEXT_SIZES:
+        if field not in body.model_fields_set:
+            continue
+        asked = realtime_plane.context_size_valid(getattr(body, field), field)
+        if not asked:
+            out[field] = ""
+            continue
+        if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+            raise uhp_error(422, "invalid_input", realtime_plane.CONTEXT_SIZES_NOT_HERE.format(field=field), field)
+        out[field] = str(asked)
+    pair = (realtime_plane.CONTEXT_RESERVE, realtime_plane.CONTEXT_TARGET)
+    named = [f for f in pair if f in out]
+    if named:
+        kept = realtime_plane.context_sizes_of(previous)
+        held = {f: (int(out[f]) if out[f] else None) if f in out else kept.get(f) for f in pair}
+        realtime_plane.context_pair_valid(held[pair[0]], held[pair[1]], named[-1])
+    return out
+
+
+def _harness_brain_prop(body: HarnessBody, base: str) -> dict:
+    """The brain model a harness write stores: {"brain_model": "<model>"} for one it names, "" when it sends null or ""
+    (none again), {} when it leaves the field out (kept, as ask_user is). On a base other than realtime a model is
+    refused 422. Only its shape and base are read here: whether this instance offers it is _brain_model_check's, which
+    every route that writes one asks first."""
+    if "brain_model" not in body.model_fields_set:
+        return {}
+    asked = str(body.brain_model or "").strip()
+    if not asked:
+        return {"brain_model": ""}
+    if len(asked) > 200:
+        raise uhp_error(422, "invalid_input", realtime_plane.BRAIN_SAID, "brain_model")
+    if _backend_of_harness({"base": base}) != realtime_plane.KIND:
+        raise uhp_error(422, "invalid_input", realtime_plane.BRAIN_NOT_HERE, "brain_model")
+    return {"brain_model": asked}
+
+
+async def _brain_model_check(body: HarnessBody, base: str, previous: str = "") -> None:
+    """A brain model a harness write names is one a GPT-Live call can think with here (_realtime_brains), else 422
+    model_unavailable naming brain_model, and nothing is written. One the write leaves as it was is not checked again
+    (as _require_offered_model leaves a default model), so an unrelated edit still saves."""
+    asked = str(_harness_brain_prop(body, base).get("brain_model") or "")    # the shape and the base first
+    if not asked or asked == str(previous or "").strip():
+        return
+    if asked not in await _realtime_brains():
+        raise uhp_error(422, "model_unavailable", realtime_plane.brain_unavailable(asked), "brain_model")
 
 
 def _harness_voice(voice: str | None, base: str, default_model: str | None) -> str:
@@ -24818,7 +26035,9 @@ def _harness_voice(voice: str | None, base: str, default_model: str | None) -> s
 
 
 _WS_WRITE_MAX = 4 * 1024 * 1024   # an app writing its own state, not an upload path
-_SKILL_INLINE_MAX = 48_000   # keep the vertex `skills` prop safely under the 64k value cap
+# A skill bundle past this goes whole to a blob and the record keeps its handle: nothing is refused or cut either way. It
+# keeps a setup with many skills small on its record.
+_SKILL_INLINE_MAX = 48_000
 
 
 def _mcp_servers_prepare(incoming: list | None) -> list[dict]:
@@ -25372,6 +26591,7 @@ def _memory_redact(text: str) -> str:
 
 
 memory_plane.REDACT = _memory_redact
+memory_plane.ERROR_WORDS = _error_words
 
 # A harness reaches its memories through one more server this gateway hosts, like its plugs: the
 # entry's record names the memories and how the agent was attached to each; the agent acts as the
@@ -25649,7 +26869,7 @@ async def _memory_agent_words(org: str, hid: str, v: dict, hint: str = "") -> di
     except Exception:  # noqa: BLE001 - its plugins are one more hint, never a reason to fail
         pass
     skills = [str((s or {}).get("name") or "") for s in _json_list(v.get("skills")) if isinstance(s, dict)]
-    return {"name": str(v.get("name") or ""), "instructions": str(v.get("system_prompt") or ""), "hint": str(hint or "")[:1000],
+    return {"name": str(v.get("name") or ""), "instructions": str(v.get("system_prompt") or ""), "hint": str(hint or ""),
             "tools": [t for t in tools if t], "skills": [s for s in skills if s]}
 
 
@@ -25721,7 +26941,7 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
     async def none(reason: str) -> None:
         await _memory_detach(org, hid, current)
         await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": reason, "memory_scope": "", "memory_default": "",
-                                          **({"memory_hint": str(hint)[:1000]} if hint else {})})
+                                          **({"memory_hint": str(hint)} if hint else {})})
 
     if kind == "none":
         return await none(_MEMORY_OFF)
@@ -25751,8 +26971,8 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
             # named after the agent, made by the person who made it: they manage it like any memory of theirs. It
             # says which agent it was made for, so it goes with that agent, when the retention sweep removes the agent
             # for good and nothing else uses it (_memories_gone_with).
-            m = await memory_plane.create(org, member, ws, who, name=str(v.get("name") or "Agent")[:120],
-                                          description=f"What {str(v.get('name') or 'this agent')[:80]} remembers from its work.",
+            m = await memory_plane.create(org, member, ws, who, name=str(v.get("name") or "Agent"),
+                                          description=f"What {str(v.get('name') or 'this agent')} remembers from its work.",
                                           provider=choice.engine, extra={"provisioned_for": hid})
             made = m
     mid = str(m["id"])
@@ -25766,7 +26986,7 @@ async def _memory_provision(org: str, p: dict, hid: str, ask: tuple[str, str], h
         info = {"id": mid, "name": str(m.get("name") or ""), "engine": str(m.get("provider") or ""), "scope": choice.scope,
                 "provisioned": str(m.get("provisioned_for") or "") == hid}
         await _vg_upsert("Harness", hid, {"memory_info": json.dumps(info, separators=(",", ":")), "memory_reason": reason,
-                                          "memory_scope": choice.scope, **({"memory_hint": str(hint)[:1000]} if hint else {})})
+                                          "memory_scope": choice.scope, **({"memory_hint": str(hint)} if hint else {})})
     except Exception:
         if made is not None:
             # nothing made here is left behind for nobody: the agent's grant, the memory, and its place as the default
@@ -25800,9 +27020,9 @@ async def _memory_provision_new(org: str, p: dict, hid: str, ask: tuple[str, str
     except Exception as e:  # noqa: BLE001
         why = (e.detail.get("message") if isinstance(getattr(e, "detail", None), dict) else
                getattr(e, "message", "") or str(getattr(e, "detail", "") or "")) or type(e).__name__
-        print(f"[memories] {hid}: no memory was given: {type(e).__name__}: {why}"[:300], flush=True)
-        said = why if why == _MEMORY_NO_PERSON else f"The memory couldn't be made just now: {memory_plane.clean_text(str(why))}"
-        await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": " ".join(said.split())[:300]})
+        print(f"[memories] {hid}: no memory was given: {_error_shape(e, text=why)}", flush=True)
+        said = why if why == _MEMORY_NO_PERSON else f"The memory couldn't be made just now: {_error_words(why)}"
+        await _vg_upsert("Harness", hid, {"memory_info": "", "memory_reason": " ".join(said.split())})
 
 
 async def _harness_memory_live(org: str, v: dict) -> dict:
@@ -25906,7 +27126,7 @@ async def memories_mcp(request: Request):
     if not claims:
         raise HTTPException(401, "invalid or expired turn credential")
     hid, sid, key = claims
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "memories", "version": "1"}})
@@ -25947,9 +27167,7 @@ async def memories_mcp(request: Request):
     if tool in ("memory_revise", "memory_forget") and not is_error:
         _memory_corrected.add(sid)
     if seam.kept:
-        # what the agent kept in this turn, for the turn's record (_memories_note)
-        kept = _kept_records(_json_list(((await _vertex_get(sid)) or {}).get("memory_kept"))) + _kept_records(seam.kept)
-        await _vertex_upsert(sid, {"memory_kept": json.dumps(kept[-200:], separators=(",", ":"))})
+        await _memories_kept_add(sid, seam.kept)        # what the agent kept in this turn, for the turn's record
     return _jsonrpc_result(rid, _tool_text(text, is_error))
 
 
@@ -26093,7 +27311,7 @@ async def _memories_person_begin(org: str, hid: str, hv: dict | None, sid: str, 
     settings = await _memories_settings(hid, org, hv)
     if not (person or settings):
         return
-    props = {"memory_person": "", "memory_off": "", "memory_kept": ""}
+    props = {"memory_person": "", "memory_off": "", "memory_kept": "", "memory_kept_more": ""}
     skipped = str(person.get("skipped") or "")
     if person.get("user"):
         default = str((settings or {}).get("default_memory_id") or "")
@@ -26150,7 +27368,7 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
     # whether the task was sent to be kept (the note then always settles: what came, nothing, or why it failed)
     sent, failed = False, ""
     # what the agent kept with its tools in this turn, read now: the next turn starts afresh (_memories_person_begin)
-    kept = await _memories_kept(sid)
+    kept, kept_more = await _memories_kept(sid)
     try:
         if ((await _memories_settings(hid, org, hv)) or {}).get("observe", True) is False:
             return
@@ -26167,7 +27385,7 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
             # the turn says it is being kept the moment the task is sent, not when the engine answers: Graphiti and
             # ReMe draw from it with a model before they answer (5.5 s and 7.2 s measured), and until then a reader of
             # the turn saw no note at all, so nothing told it to wait. Settled below, whatever happens.
-            await _memories_note(org, sid, resp_id, kept, [], pending=True, at=mid)
+            await _memories_note(org, sid, resp_id, kept, [], pending=True, at=mid, kept_more=kept_more)
             out = await memory_plane.observe(prov, mid, [{
                 # what the person said under their own name (_task_speaker), so an engine that writes "who: what" draws
                 # them, and never a "user" beside the name they give
@@ -26185,15 +27403,28 @@ async def _memories_observe(org: str, hid: str, sid: str, hv: dict | None, rec: 
         job = out.get("job") if isinstance(out.get("job"), dict) and out["job"].get("id") else None
         print(f"[memories] {sid}: the turn was observed into {mid}", flush=True)
     except Exception as e:  # noqa: BLE001
-        print(f"[memories] observe after a turn of {sid} was not taken: {type(e).__name__}: {e}"[:300], flush=True)
+        print(f"[memories] observe after a turn of {sid} was not taken: {_error_shape(e)}", flush=True)
         failed = _memory_save_failed(getattr(e, "message", "") or (str(e) if isinstance(e, memory_plane.MemoryError) else ""))
     finally:
         await _memories_note(org, sid, resp_id, kept, made, pending=bool(job), failed=failed if sent else "",
-                             settle=sent, at=mid)
+                             settle=sent, at=mid, kept_more=kept_more)
     if job and resp_id and prov is not None and len(_NOTE_JOBS) < _NOTE_JOBS_MAX:
-        t = asyncio.create_task(_memories_note_job(org, sid, resp_id, prov, mid, str(job["id"]), kept))
+        t = asyncio.create_task(_memories_note_job(org, sid, resp_id, prov, mid, str(job["id"]), kept, kept_more))
         _NOTE_JOBS.add(t)
         t.add_done_callback(_NOTE_JOBS.discard)
+
+
+# The records a turn kept with the memory tools, listed by id on the session (memory_kept) for the turn's note: the
+# latest this many. A turn that keeps more is counted whole (memory_kept_more), and its note says how many it does not
+# list (_memories_note `not_listed`): the list lives in one field, and a field that long is cut by the store.
+_KEPT_LISTED = 200
+
+
+def _int_or_zero(v) -> int:
+    try:
+        return max(0, int(str(v or "0")))
+    except ValueError:
+        return 0
 
 
 def _kept_records(xs) -> list[dict]:
@@ -26224,20 +27455,32 @@ def _memory_save_failed(said: str) -> str:
     wasn't kept" read twice there. Redacted as the memory's last_error is; never empty, since a failed save always
     has a note that says so."""
     said = " ".join(memory_plane.clean_text(str(said or "")).split()).rstrip(". ")
-    return (said or _MEMORY_SAVE_NO_REASON)[:300]
+    return said or _MEMORY_SAVE_NO_REASON
 
 
-async def _memories_kept(sid: str) -> list[dict]:
-    """What the agent kept with its tools in this session's current turn (memories_mcp writes it)."""
+async def _memories_kept_add(sid: str, new) -> None:
+    """What the agent kept with its tools, added to the session's list for the turn's note (_memories_note): the latest
+    _KEPT_LISTED records by id, and how many more it kept than are listed (memory_kept_more), so every one is counted."""
+    sv = (await _vertex_get(sid)) or {}
+    kept = _kept_records(_json_list(sv.get("memory_kept"))) + _kept_records(new)
+    more = _int_or_zero(sv.get("memory_kept_more")) + max(0, len(kept) - _KEPT_LISTED)
+    await _vertex_upsert(sid, {"memory_kept": json.dumps(kept[-_KEPT_LISTED:], separators=(",", ":")),
+                               "memory_kept_more": str(more) if more else ""})
+
+
+async def _memories_kept(sid: str) -> tuple[list[dict], int]:
+    """What the agent kept with its tools in this session's current turn (memories_mcp writes it): the records it lists,
+    and how many more it kept than are listed (_KEPT_LISTED)."""
     try:
-        return _kept_records(_json_list(((await _vertex_get(sid)) or {}).get("memory_kept"))) if sid else []
+        sv = ((await _vertex_get(sid)) or {}) if sid else {}
+        return _kept_records(_json_list(sv.get("memory_kept"))), _int_or_zero(sv.get("memory_kept_more"))
     except Exception as e:  # noqa: BLE001 - the turn's note says less, and never fails the turn
         print(f"[memories] {sid}: what the turn kept was not read: {type(e).__name__}", flush=True)
-        return []
+        return [], 0
 
 
 async def _memories_note(org: str, sid: str, resp_id: str, kept: list[dict], made: list[dict], pending: bool = False,
-                         failed: str = "", settle: bool = False, at: str = "") -> None:
+                         failed: str = "", settle: bool = False, at: str = "", kept_more: int = 0) -> None:
     """The turn's record says what memory kept in it: what the agent kept with its tools and what the finished task
     left, {"remembered": n, "records": [{"id", "memory_id"}], "pending": bool}, `pending` while the engine is still
     drawing from it. A task that was sent to be kept (`settle`) always gets its note, so it never stays pending: what
@@ -26252,9 +27495,12 @@ async def _memories_note(org: str, sid: str, resp_id: str, kept: list[dict], mad
             if k not in seen:
                 seen.add(k)
                 records.append(r)
-        if not resp_id or not (records or pending or failed or settle):
+        if not resp_id or not (records or kept_more or pending or failed or settle):
             return
-        note = {"remembered": len(records), "records": records, "pending": bool(pending) and not failed}
+        # `remembered` counts every record kept; `not_listed`, when there is one, how many of them `records` does not
+        # name (a turn that kept more with its tools than the session lists, _KEPT_LISTED)
+        note = {"remembered": len(records) + kept_more, "records": records, "pending": bool(pending) and not failed,
+                **({"not_listed": kept_more} if kept_more else {})}
         if failed:
             note.update(failed=True, reason=failed)
         await _turn_memory_note(resp_id, note)
@@ -26274,7 +27520,8 @@ _NOTE_JOBS_MAX = 128
 _NOTE_JOB_MAX_S = float(os.environ.get("HR_MEMORY_NOTE_JOB_MAX_S", "900"))
 
 
-async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, job_id: str, kept: list[dict]) -> None:
+async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, job_id: str, kept: list[dict],
+                             kept_more: int = 0) -> None:
     """A turn whose engine answered a job: its note written again once the job settles, with what the engine drew, and
     no longer pending: `remembered: 0` when it drew nothing, `failed` and why when the job failed, and settled also
     when the engine forgets the job or it outlasts the wait. A replica that stops first leaves the note pending; what
@@ -26301,12 +27548,13 @@ async def _memories_note_job(org: str, sid: str, resp_id: str, prov, mid: str, j
             await memory_plane.mark(org, mid, why)
             failed = _memory_save_failed(why)
             break
-    await _memories_note(org, sid, resp_id, kept, made, failed=failed, settle=True, at=mid)
+    await _memories_note(org, sid, resp_id, kept, made, failed=failed, settle=True, at=mid, kept_more=kept_more)
 
 
 async def _memories_note_kept(org: str, sid: str, resp_id: str) -> None:
     """A turn that kept nothing after it (it didn't complete, or nothing is observed): what the agent kept with its tools."""
-    await _memories_note(org, sid, resp_id, await _memories_kept(sid), [])
+    kept, kept_more = await _memories_kept(sid)
+    await _memories_note(org, sid, resp_id, kept, [], kept_more=kept_more)
 
 
 # ── Environments (UHP 2026-09-28, Environments chapter) ───────────────────────────────────────
@@ -26901,10 +28149,8 @@ _PLUGIN_MANIFEST_FIELDS = {"$schema", "name", "version", "description", "author"
                            "repository", "license", "keywords", "extensions", "requires"}
 _PLUGIN_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PLUGIN_BLOB_RE = re.compile(r"^plg_[0-9a-f]{32}$")
-# The derived object rides on the harness record beside the blob handle; the record has a hard
-# per-property cap on the graph backing, so the manifest and component metadata are bounded here
-# rather than truncated there.
-_PLUGIN_DERIVED_MAX = 24_000
+# The derived object rides on the harness record beside the blob handle, whole: nothing of ours bounds it. A record the
+# store cannot keep is its own too_long, said to the person who saved it (_store_too_long).
 
 
 def _plugin_blob_key(org: str, blob: str) -> str:
@@ -27314,7 +28560,7 @@ async def _plugins_prepare(body: HarnessBody, org: str, previous: list[dict] | N
 
     Everything is checked before anything is stored, so a refused write leaves no orphan package
     behind and the harness unchanged (the caller writes nothing until this returns). Files always
-    go to the blob store under this org: a package is bigger than the vertex prop cap by
+    go to the blob store under this org: a package can be larger than one record holds by
     construction, and one storage path is one fewer to get wrong. What the vertex carries is the
     derived object and the blob handle, which is exactly what a client reads back and PUTs again.
     `previous` is what the harness held before an update; packages the new list no longer refers to
@@ -27367,8 +28613,6 @@ async def _plugins_prepare(body: HarnessBody, org: str, previous: list[dict] | N
         entry = {"name": name, "enabled": enabled, "manifest": derived["manifest"],
                  "mcpServers": derived["mcpServers"], "skills": derived["skills"],
                  "skipped": derived["skipped"]}
-        if len(json.dumps(entry)) > _PLUGIN_DERIVED_MAX:
-            raise _plugin_invalid(name, "plugin.json", "the manifest and component metadata exceed 24 KB")
         staged.append((entry, None if blob else encoded, blob))
     out = [e for e, _, _ in staged]
     _plugin_collisions(out, body.mcp_servers, body.skills, reserved_mcp)
@@ -27491,6 +28735,8 @@ async def create_harness(org: str, body: HarnessBody, request: Request) -> dict:
     # a key held to a workspace stamps its own, whatever header it sends; any other caller names it
     workspace = _key_scope(p) or request.headers.get("x-harness-workspace", "")
     await _require_offered_model(org, body.base, body.default_model)
+    await _brain_model_check(body, body.base)
+    _harness_context_check(body)
     memory_ws = _plug_workspace(request, p)
     memory_ask = _memory_ask(body.memory)
     await _memory_ask_check(org, memory_ws, memory_ask, {**p, "member": member})
@@ -27604,6 +28850,8 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
                         "base", {"base": cur.get("base")})
     body.base = str(cur.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(cur.get("default_model") or ""))
+    await _brain_model_check(body, body.base, str(cur.get("brain_model") or ""))
+    _harness_context_check(body, cur)
     # coalesce-upsert: created_at/org are untouched (only the provided props are set)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, cur, p=_caller, ws=cur.get("workspace"),
@@ -27611,7 +28859,7 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
     body.skills = await _skills_prepare(body.skills)
     await _environment_check_ref(org, body.environment, _caller)
     body.plugins = await _plugins_prepare(body, org, previous=_plugins_of(cur))
-    await _vg_upsert("Harness", hid, {**_harness_props(body), "updated_at": str(int(time.time() * 1000))})
+    await _vg_upsert("Harness", hid, {**_harness_props(body, cur), "updated_at": str(int(time.time() * 1000))})
     # AFTER the write: _harness_props can still refuse this save (an unsupported base), and a
     # refused save that had already scrubbed a record would disconnect a database nobody removed.
     await _hosted_scrub_removed(org, hid, _mcp_list(cur), body.mcp_servers)
@@ -27943,6 +29191,36 @@ async def create_harness_public(body: HarnessBody, request: Request) -> dict:
                                     ws=_plug_workspace(request, p) if p.get("org") else "")
 
 
+async def _base_media_attach(org: str, hid: str) -> bool:
+    """A harness on a base whose own work is made by the media server gets the media server, when it
+    is made. True when it was attached here.
+
+    The base says so in the catalog (`media`). ViMax is the one today: its pictures and clips are tool
+    calls its driver makes on this gateway's media server, and a ViMax harness without it can plan a
+    film and render none of it. The entry is the one a kit's launch and New setup write
+    (_hosted_media_attach, the same id), so a harness that already has it is left as it is, a
+    person can still switch it off, and it holds no secret.
+
+    WHEN IT IS MADE, AND NOT AFTER. An entry a person later takes out of the harness stays out: this
+    does not run on an update. And a failure here never fails the create: an instance with no
+    address an agent could reach it on (nothing in HARNESS_PUBLIC_BASE_URL, and not local) makes
+    the harness without the media server, and a render then says that none is connected.
+    """
+    v = await _vertex_get(hid)
+    base = str((v or {}).get("base") or "")
+    if not (_BASE_CATALOG.get(base) or {}).get("media"):
+        return False
+    if any(str(e.get("id") or "") == _SETUP_MEDIA_DECL["id"] for e in _mcp_list(v)):
+        return False
+    try:
+        await _hosted_media_attach(org, hid, v, dict(_SETUP_MEDIA_DECL))
+    except Exception as e:  # noqa: BLE001 — the harness is made either way; see above
+        code = (e.detail.get("code") if isinstance(getattr(e, "detail", None), dict) else "") or type(e).__name__
+        print(f"[media] {hid}: media tools not attached to a new {base} harness ({code})", flush=True)
+        return False
+    return True
+
+
 async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
                              idem_key: str = "", ws: str = "") -> dict:
     """The public create, for the caller `p`: every check it makes, then the record. `hid` is the id
@@ -27955,6 +29233,8 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
     if not org:
         raise uhp_error(401, "invalid_credential", "Missing or invalid API key.")
     await _require_offered_model(org, body.base, body.default_model)
+    await _brain_model_check(body, body.base)
+    _harness_context_check(body)
     # what the agent remembers: "auto" when the request says nothing, an engine or a memory checked before anything is made
     memory_ws = ws or _memory_ws_of(p)
     memory_ask = _memory_ask(body.memory)
@@ -27986,6 +29266,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
             await control_store.idem_release(org, idem_sha, hid)
         raise
     await _plugs_ensure_required(org, hid)
+    await _base_media_attach(org, hid)
     await _memory_provision_new(org, p, hid, memory_ask, body.memory_hint or "", memory_ws)
     return _harness_out(await _vertex_get(hid) or {"id": hid, **props}, await memory_plane.grant_counts(org))
 
@@ -28005,8 +29286,9 @@ class SetupBuildBody(BaseModel):
 
 # A base Auto never picks although it takes skills: qoder runs on its own remote runtime, which mounts
 # no environment and reads none of this instance's keys; realtime is a speech model with one shell
-# command at a time and no file tools, where Auto builds an agent that edits files.
-_SETUP_NOT_AUTO = frozenset({"qoder", "realtime"})
+# command at a time and no file tools, where Auto builds an agent that edits files; vimax makes films
+# and has no shell and no file editor, for the same reason.
+_SETUP_NOT_AUTO = frozenset({"qoder", "realtime", "vimax"})
 _SETUP_MEDIA_DECL = {"name": "media", "id": "mcp.media"}
 
 
@@ -28060,7 +29342,7 @@ async def _setup_builtin_skills(org: str) -> dict:
             continue                  # a skill a harness would have to switch on is not offered here
         if n == _IMAGE_SKILL and not image_ok:
             continue
-        skills[n] = {"name": str(m.get("title") or n), "about": str(m.get("description") or "")[:240]}
+        skills[n] = {"name": str(m.get("title") or n), "about": str(m.get("description") or "")}
     return skills
 
 
@@ -28144,10 +29426,11 @@ async def _setup_build_wires(org: str) -> list[dict]:
 
 
 def _setup_build_plugin(t: str) -> dict:
-    """A connected plugin as the builder reads it: its tools, each with what it does."""
+    """A connected plugin as the builder reads it: every tool, each with what it does, whole. `about` names the first
+    twelve and says how many more the list holds."""
     label = plugs_plane.TYPES.get(t, t)
     tools = [{"name": str(x.get("name") or ""), "risk": str(x.get("risk") or ""),
-              "description": str(x.get("description") or "")[:200]} for x in plugs_plane.tools_of(t)][:40]
+              "description": str(x.get("description") or "")} for x in plugs_plane.tools_of(t)]
     names = [x["name"] for x in tools]
     about = ("Tools: " + ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")) if names else label
     return {"name": label, "about": about, "tools": tools}
@@ -28158,16 +29441,11 @@ def _setup_skill_md(files) -> str:
     return str((md or {}).get("content") or "")
 
 
-def _setup_build_skill_md(files) -> str:
-    return _setup_skill_md(files)[:1500]
-
-
 def _setup_skill_about(sk: dict) -> str:
-    """A skill's description, from its SKILL.md's frontmatter when it is inline ('' when it is not).
-    The whole SKILL.md, not the builder's 1,500-character excerpt, so a long frontmatter still ends."""
+    """A skill's description, whole, from its SKILL.md's frontmatter when it is inline ('' when it is not)."""
     files = sk.get("files") if isinstance(sk.get("files"), list) else None
     md = _setup_skill_md(files) if files else str(sk.get("content") or "")
-    return " ".join(str(_plugin_frontmatter(md).get("description") or "").split())[:240]
+    return " ".join(str(_plugin_frontmatter(md).get("description") or "").split())
 
 
 def _setup_build_mcp_id(url: str) -> str:
@@ -28226,7 +29504,7 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
                 if iid in servers:
                     continue
                 host = urllib.parse.urlparse(url).hostname or ""
-                servers[iid] = {"name": str(e.get("name") or host or url)[:60],
+                servers[iid] = {"name": str(e.get("name") or host or url),
                                 "about": f"Served at {host}." if host else ""}
                 ctx["mcp"][iid] = e
                 ctx.setdefault("mcp_ws", {})[iid] = r.get("workspace")
@@ -28247,8 +29525,8 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
             if not str(r.get("active_version") or "").isdigit():
                 continue                             # nothing built yet: a task could not read it
             e = _environment_out(r)
-            pk = [str(x.get("name") or x.get("spec") or "") if isinstance(x, dict) else str(x) for x in e.get("packages") or []][:12]
-            out[str(e["id"])] = {"name": str(e["name"] or e["slug"]), "about": str(e.get("description") or "")[:240],
+            pk = [str(x.get("name") or x.get("spec") or "") if isinstance(x, dict) else str(x) for x in e.get("packages") or []]
+            out[str(e["id"])] = {"name": str(e["name"] or e["slug"]), "about": str(e.get("description") or ""),
                                  "packages": [x for x in pk if x]}
         return out
 
@@ -28270,8 +29548,10 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
     plugins, connect = plugs_r if not isinstance(plugs_r, BaseException) else ({}, {})
     if media_r is True:
         plugins[setup_compose.MEDIA_ID] = dict(setup_compose.MEDIA)
-    skills = {} if isinstance(builtin_r, BaseException) else {
-        k: {**v, "instructions": _setup_build_skill_md((builtin.get(k) or {}).get("files"))} for k, v in builtin_r.items()}
+    # a built-in skill as its name and its whole description; its SKILL.md is read whole on demand (read_items,
+    # _setup_build_skill_text), as a workspace skill's is
+    skills = {} if isinstance(builtin_r, BaseException) else dict(builtin_r)
+    ctx["builtin"] = {k: (builtin.get(k) or {}).get("files") for k in skills}
     ws_skills, servers = setups_r if not isinstance(setups_r, BaseException) else ({}, {})
     return {"bases": cat["bases"], "default_base": cat["default_base"], "skills": {**skills, **ws_skills},
             "plugins": plugins, "apps": {}, "mcp": servers,
@@ -28280,9 +29560,13 @@ async def _setup_build_inventory(p: dict, bases, ctx: dict) -> dict:
 
 
 async def _setup_build_skill_text(ctx: dict, item_id: str) -> str:
-    """A workspace skill's own instructions (its SKILL.md), for the builder that asked to read it."""
+    """A skill's own instructions, its whole SKILL.md, for the builder that asked to read it: a workspace skill's
+    (its files, a bundle set aside in the blob store read back) or a built-in one the inventory offered."""
     sk = (ctx.get("skills") or {}).get(item_id)
-    return _setup_build_skill_md(await _skill_bundle_files(sk)) if sk else ""
+    if sk:
+        return _setup_skill_md(await _skill_bundle_files(sk))
+    builtin = ctx.get("builtin") or {}
+    return _setup_skill_md(builtin[item_id]) if item_id in builtin else ""
 
 
 async def _setup_build_exists(org: str, hid: str) -> bool:
@@ -28401,8 +29685,8 @@ def _setup_build_hint(cfg: dict) -> str:
     builder model's own words for it otherwise. The builder writes the agent's name and instructions afresh each
     time, and "Personal relationship notes" chose a shared Graphiti memory where "Personal relationship updates", for
     the same request, chose one kept apart per person (2026-11-10)."""
-    goal = str(cfg.get("goal") or "")[:1000]
-    return goal if memory_choice.named_clearly(goal) else str(cfg.get("memoryHint") or "")[:1000]
+    goal = str(cfg.get("goal") or "")
+    return goal if memory_choice.named_clearly(goal) else str(cfg.get("memoryHint") or "")
 
 
 async def _setup_build_memory(p: dict, cfg: dict) -> dict:
@@ -28462,8 +29746,6 @@ async def setup_build_start(body: SetupBuildBody, request: Request) -> dict:
         raise HTTPException(400, "A build needs a key of its own: 8 to 80 letters, digits, underscores or hyphens.") from None
     except setup_builder.JobEmpty:
         raise HTTPException(400, "Say what it should do first.") from None
-    except setup_builder.JobTooLong:
-        raise HTTPException(413, f"Keep it under {setup_builder.JOB_MAX:,} characters.") from None
     except setup_builder.NotOffered as e:
         raise HTTPException(400, "That agent harness isn’t offered here." if e.what == "base"
                             else "That model doesn’t run on this agent harness here.") from None
@@ -28989,7 +30271,7 @@ async def _cloud_me(base_url: str, api_key: str) -> dict:
         r = await _checked_http().get(f"{base_url}/v1/me", headers={"authorization": f"Bearer {api_key}"},
                                       timeout=httpx.Timeout(20.0, connect=8.0))
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(502, f"could not reach {base_url}: {str(e)[:120]}")
+        raise HTTPException(502, _error_words(f"could not reach {base_url}: {e}", api_key, *_url_secrets(base_url)))
     if r.status_code == 401:
         raise _CloudKeyRefused()
     if r.status_code != 200:
@@ -29119,7 +30401,8 @@ async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: 
             r = await _checked_http().post(f"{target['base_url']}/v1/harnesses", json=body, headers=create_hdr,
                                            timeout=wait)
     except Exception as e:  # noqa: BLE001
-        return {"id": hid, "ok": False, "action": action, "error": f"could not reach cloud: {str(e)[:120]}"}
+        return {"id": hid, "ok": False, "action": action,
+                "error": f"could not reach cloud: {_error_words(e, target['api_key'], *_url_secrets(target['base_url']))}"}
     try:
         j = r.json()
     except Exception:  # noqa: BLE001
@@ -29139,21 +30422,24 @@ async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: 
         # asks to sign in again with the reason, instead of failing the same way or pairing in silence
         return {"id": hid, "ok": False, "action": action, "refused": True,
                 "error": "HarnessRouter Cloud refused the key this instance keeps for that workspace. Sign in again to reconnect it."}
-    return {"id": hid, "ok": False, "action": action, "error": _cloud_refusal(r.status_code, j, r.text)}
+    return {"id": hid, "ok": False, "action": action,
+            "error": _cloud_refusal(r.status_code, j, r.text, target["api_key"], *_url_secrets(target["base_url"]))}
 
 
-def _cloud_refusal(status: int, j: dict, text: str) -> str:
+def _cloud_refusal(status: int, j: dict, text: str, *secrets) -> str:
     """Cloud's refusal of a deploy in its own words, naming what it refused. Its errors carry the
     field they are about (`param`: base, default_model, plugins, or the field a body failed on) and a
     sentence; a 422 on base or default_model means Cloud does not offer that harness or that model to
-    the workspace, which no retry changes."""
+    the workspace, which no retry changes. Its words are whole, without the destination's key (`secrets`) or any
+    other credential (_error_words)."""
     err = (j.get("error") or {}) if isinstance(j.get("error"), dict) else {}
     msg = str(err.get("message") or (j.get("detail") if isinstance(j.get("detail"), str) else "") or "").strip() \
-        if j else str(text or "")[:160]
+        if j else str(text or "").strip()
+    msg = _error_words(msg, *secrets)
     param = str(err.get("param") or "").strip()
     what = {"base": "the agent harness", "default_model": "the model"}.get(param, param)
     lead = f"HarnessRouter Cloud did not take {what}" if (status == 422 and what) else f"cloud answered {status}"
-    return f"{lead}: {msg}"[:300] if msg else lead[:300]
+    return f"{lead}: {msg}" if msg else lead
 
 
 def _cloud_status(hid: str, records: dict, fp: str | None, target: dict) -> dict:
@@ -29519,7 +30805,9 @@ async def list_bases(request: Request) -> dict:
             # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
                         "reasoning": list(reasoning.levels_for(m["id"])),
-                        **({"voices": m["voices"]} if m.get("voices") else {})}
+                        **({"voices": m["voices"]} if m.get("voices") else {}),
+                        # a GPT-Live model's: the brain models a harness on it may think with
+                        **({"brains": m["brains"]} if "brains" in m else {})}
                        for m in view["models"]],
             # each tool's own word: a base's `hard_tools` are withheld even where the rest are only asked
             "tools": [{"name": n, "label": lbl, "enforcement": _tool_enforcement(b, n)}
@@ -29540,7 +30828,7 @@ async def list_bases(request: Request) -> dict:
             "takesEnvironments": bool(b.get("environments", True)),
             # True for a base the runner serves `ask_user` to: a task on it can end by asking the
             # person a question (Tasks §3.2). Another base asks in prose and the turn completes.
-            "takesInputRequests": bool(b.get("input_requests", False)),
+            "takesInputRequests": b.get("backend") in _INPUT_REQUEST_BASES,
         })
     # The limits a turn gets when neither the request nor the harness sets one, so the console can
     # show the number that will apply rather than a placeholder of its own.
@@ -29548,7 +30836,8 @@ async def list_bases(request: Request) -> dict:
             "runtimeDefaults": {"maxStep": DEFAULT_MAX_STEP, "timeoutSeconds": DEFAULT_TIMEOUT_S},
             # what every base here takes, from the protocol's own list (GET /v1/uhp), so the two agree
             "capabilities": {"input_history": bool(UHP_CAPABILITIES.get("input_history")),
-                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests"))},
+                             "input_requests": bool(UHP_CAPABILITIES.get("input_requests")),
+                             "input_request_forms": bool(UHP_CAPABILITIES.get("input_request_forms"))},
             # whether a harness here takes voice calls, and how a device carries one (realtime_plane
             # Service.offered): null while they are off. Not a protocol capability (the call routes are not
             # in the published protocol), so it is not under `capabilities`, which repeats GET /v1/uhp's
@@ -29679,12 +30968,14 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
                         "base", {"base": v.get("base")})
     body.base = str(v.get("base") or body.base)
     await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
+    await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
+    _harness_context_check(body, v)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
     body.skills = await _skills_prepare(body.skills)
     await _environment_check_ref(org, body.environment, _p)
     body.plugins = await _plugins_prepare(body, org, previous=_plugins_of(v))
-    await _vg_upsert("Harness", hid, {**_harness_props(body), "updated_at": str(int(time.time() * 1000))})
+    await _vg_upsert("Harness", hid, {**_harness_props(body, v), "updated_at": str(int(time.time() * 1000))})
     # AFTER the write: see update_harness.
     await _hosted_scrub_removed(org, hid, _mcp_list(v), body.mcp_servers)
     await _plugs_ensure_required(org, hid)
@@ -29919,6 +31210,621 @@ def _realtime_upstream_of(sid: str) -> tuple[str, str]:
     return _realtime_origin() + "/v1/realtime/upstream", _mint_realtime_upstream(sid)
 
 
+# ── a GPT-Live call's two connections (realtime_plane's GPT-LIVE) ─────────────────────────────────────────────────────────
+# Each is good for that one call, until its deadline, and dead at its hang-up: every use is read against the call's open
+# record, and every refusal is one and the same 401. Each is minted under a prefix and a signed domain of its own, so
+# neither verifies as any other credential of this gateway, nor one as the other. Neither is logged (a call's id, never
+# the token) and neither is kept on a record: they ride in the voice service's create body (the brain's) and its upstream
+# answer (the voice's), to the voice service alone.
+#   THE BRAIN'S (hrb_): call | task | organization | connection | model | expiry. It opens the model door
+#     (/v1/llm/..., _brain_door) for POST responses only, on that one connection (the brain connection, an Azure OpenAI
+#     connection of this instance's), and a request naming any other model is refused.
+#   THE VOICE'S (hrlv_): call | connection nonce | expiry. It opens this gateway's relay of the call (realtime_live)
+#     once: its nonce is claimed when the socket opens, and a second socket on it is refused.
+_BRAIN_PREFIX = "hrb_"
+_BRAIN_DOMAIN = b"realtime-brain|"
+_LIVE_PREFIX = "hrlv_"
+_LIVE_DOMAIN = b"realtime-live|"
+_LIVE_PATH = "/v1/realtime/live"
+_CALL_CRED_REFUSED = "invalid or expired credential"       # every refusal of either, in these same words
+
+
+def _call_cred_sig(domain: bytes, body: str) -> str:
+    return hmac.new(_signing_key(), domain + body.encode(), hashlib.sha256).hexdigest()
+
+
+def _call_cred(prefix: str, domain: bytes, parts: list[str]) -> str:
+    """prefix + body.hmac over `parts` joined by "|"; none may be empty or hold a "|" (then nothing is minted)."""
+    if any(not p or "|" in p for p in parts):
+        raise realtime_plane.ProviderError(503, realtime_plane.LIVE_NOT_SET_UP)
+    body = "|".join(parts)
+    return f"{prefix}{base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')}.{_call_cred_sig(domain, body)}"
+
+
+def _call_cred_parts(tok: str, prefix: str, domain: bytes, what: str, n: int) -> list[str] | None:
+    """The parts of a valid unexpired credential of this kind (its first part `what`, `n` parts in all, the second a
+    call's id, the last its expiry), else None."""
+    if not tok or not tok.startswith(prefix):
+        return None
+    try:
+        b64, sig = tok[len(prefix):].rsplit(".", 1)
+        body = base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)).decode()
+        parts = body.split("|")
+        exp = int(parts[-1])
+    except Exception:  # noqa: BLE001 — a malformed credential is simply invalid
+        return None
+    if (len(parts) != n or parts[0] != what or not hmac.compare_digest(sig, _call_cred_sig(domain, body))
+            or exp < time.time() or not realtime_plane._SID_RE.match(parts[1])):
+        return None
+    return parts
+
+
+def _mint_brain_cred(call: str, session: str, org: str, conn: str, model: str, until: float) -> str:
+    return _call_cred(_BRAIN_PREFIX, _BRAIN_DOMAIN, ["brain", call, session, org, conn, model, str(int(math.ceil(until)))])
+
+
+def _verify_brain_cred(tok: str) -> dict | None:
+    """{call, session, org, conn, model} of a valid unexpired brain credential, else None."""
+    p = _call_cred_parts(tok, _BRAIN_PREFIX, _BRAIN_DOMAIN, "brain", 7)
+    return dict(zip(("call", "session", "org", "conn", "model"), p[1:6])) if p else None
+
+
+def _mint_live_token(call: str, until: float) -> str:
+    return _call_cred(_LIVE_PREFIX, _LIVE_DOMAIN, ["live", call, os.urandom(12).hex(), str(int(math.ceil(until)))])
+
+
+def _verify_live_token(tok: str) -> dict | None:
+    """{call, nonce} of a valid unexpired relay token, else None."""
+    p = _call_cred_parts(tok, _LIVE_PREFIX, _LIVE_DOMAIN, "live", 4)
+    return dict(zip(("call", "nonce"), p[1:3])) if p else None
+
+
+def _loopback_url(url: str) -> bool:
+    """Whether `url` names this machine: localhost, or a loopback address (127.0.0.0/8, ::1)."""
+    try:
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _realtime_live_origin() -> str:
+    """The address the voice service opens a GPT-Live connection of a call at, without its scheme's "://" part decided:
+    ("ws", this gateway's own loopback address) when the voice service is the one beside it on this machine (the
+    image's own, reached at a loopback HR_REALTIME_HARNESS_URL, which reaches this gateway at HARNESS_GATEWAY_URL on
+    loopback too: Realtime Harness 0.4.4 takes ws:// for a loopback host); ("wss", this gateway's https address) for a
+    voice service anywhere else, which takes nothing but TLS. ("", "") when neither is there."""
+    harness = str(getattr(REALTIME.provider, "base", "") or realtime_plane.HARNESS_URL)
+    local = os.environ.get("HARNESS_GATEWAY_URL", "").strip().rstrip("/")
+    if _loopback_url(harness) and local.startswith("http://") and _loopback_url(local):
+        return "ws://" + local[len("http://"):]
+    origin = _realtime_origin()
+    if not origin.startswith("https://"):
+        origin = next((o for o in _own_origins() if o.startswith("https://")), "")
+    return "wss://" + origin[len("https://"):] if origin else ""
+
+
+def _realtime_live_of(call: str, until: float) -> tuple[str, str]:
+    """Where the voice service opens one GPT-Live connection of `call`, and the token for that one connection: this
+    gateway's relay (_realtime_live_origin: over loopback for the voice service beside it, else over TLS at its https
+    address). An instance with neither gives no GPT-Live connection (503). The relay itself takes a connection on
+    whichever address it comes in at."""
+    origin = _realtime_live_origin()
+    if not origin:
+        raise realtime_plane.ProviderError(503, realtime_plane.LIVE_NOT_SET_UP)
+    return origin + _LIVE_PATH, _mint_live_token(call, until)
+
+
+def _realtime_open_record(rec: dict | None) -> bool:
+    """Whether a call's record says it is open: being placed or live, not yet metered, and within its deadline."""
+    return (bool(rec) and str(rec.get("kind") or "") == realtime_plane.KIND and str(rec.get("rt_open") or "") == "1"
+            and str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+            and realtime_plane.clock() < realtime_plane._f(rec.get("rt_deadline")))
+
+
+async def _realtime_brain_integration() -> dict | None:
+    """The Azure OpenAI connection the brains run on (realtime_plane.BRAIN_INTEGRATION, else the voice's own), as a call
+    is minted on one (pick_integration: enabled, with a credential, on an Azure endpoint). None: no brain here."""
+    return realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.BRAIN_INTEGRATION)
+
+
+async def _realtime_brains() -> list[str]:
+    """The brain models a GPT-Live call can think with here: those BRAIN_DEPLOYMENTS names, on the brain connection.
+    [] when there is none."""
+    if not realtime_plane.BRAIN_DEPLOYMENTS or not await _realtime_brain_integration():
+        return []
+    return list(realtime_plane.BRAIN_DEPLOYMENTS)
+
+
+async def _realtime_live_ready() -> bool:
+    """Whether a call can be placed on GPT-Live here: its deployment named, its voice's Azure connection, a brain."""
+    return (realtime_plane.live_on()
+            and realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.LIVE_INTEGRATION) is not None
+            and bool(await _realtime_brains()))
+
+
+async def _realtime_brain(rec: dict, hv: dict) -> tuple[dict, dict]:
+    """Ports.brain: a GPT-Live call's brain. (What its record keeps of it: the connection its credential is held to; the
+    create body's `brain`: this gateway's model door as an OpenAI-compatible base, the credential for this call alone,
+    the model, the Responses API, and the setup's reasoning effort when it names one the brain takes.)"""
+    model = realtime_plane.brain_of(hv)
+    if not model:
+        raise realtime_plane.ProviderError(422, realtime_plane.BRAIN_NEEDED)
+    if model not in await _realtime_brains():
+        raise realtime_plane.ProviderError(422, realtime_plane.brain_unavailable(model))
+    integ = await _realtime_brain_integration() or {}
+    conn = f"integration:{str(integ.get('name') or '')}"
+    tok = _mint_brain_cred(str(rec.get("id") or ""), str(rec.get("session_id") or ""), str(rec.get("tenant") or ""),
+                           conn, model, realtime_plane._f(rec.get("rt_deadline")))
+    # base_url + "/responses" is the door's /v1/llm/responses, which _brain_door sends on to the connection's responses
+    brain = {"base_url": _realtime_origin() + "/v1/llm", "api_key": tok, "model": model, "api": realtime_plane.BRAIN_API}
+    effort = realtime_plane.brain_effort(hv.get("reasoning_effort"))
+    if effort:
+        brain["reasoning_effort"] = effort
+    return {"rt_brain_conn": conn}, brain
+
+
+def _brain_refused(why: str, call: str = "") -> HTTPException:
+    """The one refusal of a GPT-Live call's brain credential, whatever the reason: the same 401 and words for each, so the
+    holder learns nothing of which check it failed. The reason is the log's alone (the call's id, never the credential)."""
+    print(f"[brain] refused: {why} call={call or '-'}", flush=True)
+    return HTTPException(401, _CALL_CRED_REFUSED)
+
+
+def _brain_call_ok(rec: dict, c: dict) -> bool:
+    """Whether a call's record still is what its brain credential was minted for: open, relayed, on GPT-Live, of that
+    task and organization, with that brain model and connection."""
+    return (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
+            and realtime_plane.is_live(str(rec.get("model") or ""))
+            and str(rec.get("session_id") or "") == c["session"] and str(rec.get("tenant") or "") == c["org"]
+            and str(rec.get("rt_brain_model") or "") == c["model"] and str(rec.get("rt_brain_conn") or "") == c["conn"])
+
+
+class _BrainUsage:
+    """Reads the usage of one of a GPT-Live brain's answers (the Responses API) as it streams past, without holding the
+    answer: a stream's closing event (response.completed, .incomplete or .failed) carries it; a JSON body is kept whole up
+    to a bound and read at its end. In a typed turn's terms (the runner's _usage_fields): input_tokens FRESH input, the
+    cached part (input_tokens_details.cached_tokens, which the Responses API counts inside input_tokens) its own
+    cache_read_tokens, so no cached token is billed twice."""
+    LINE_MAX = 1 << 20          # a usage-bearing line is small; a longer one is content, skipped
+    BODY_MAX = 8 << 20
+    _CLOSING = ("response.completed", "response.incomplete", "response.failed")
+
+    def __init__(self, content_type: str):
+        self.sse = "text/event-stream" in (content_type or "").lower()
+        self.buf = b""
+        self.skipping = False
+        self.body = bytearray()
+        self.over = False
+        self.usage: dict[str, int] | None = None
+        self.answered = False      # an item of the answer was done: reading on for its usage generates nothing more
+
+    def feed(self, chunk: bytes) -> None:
+        if not self.sse:
+            if len(self.body) + len(chunk) <= self.BODY_MAX:
+                self.body += chunk
+            else:
+                self.over, self.body = True, bytearray()
+            return
+        self.buf += chunk
+        while True:
+            nl = self.buf.find(b"\n")
+            if nl < 0:
+                if len(self.buf) > self.LINE_MAX:
+                    self.skipping, self.buf = True, b""
+                return
+            line, self.buf = self.buf[:nl], self.buf[nl + 1:]
+            if self.skipping:
+                self.skipping = False
+                continue
+            self._line(line.rstrip(b"\r"))
+
+    def _line(self, line: bytes) -> None:
+        if not line.startswith(b"data:") or (b'"usage"' not in line and b"output_item.done" not in line):
+            return
+        try:
+            doc = json.loads(line[5:].strip())
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(doc, dict):
+            return
+        t = str(doc.get("type") or "")
+        if t == "response.output_item.done":
+            self.answered = True
+        elif t in self._CLOSING and isinstance(doc.get("response"), dict):
+            self._take(doc["response"].get("usage"))
+
+    def _take(self, u) -> None:
+        if not isinstance(u, dict):
+            return
+        def count(n) -> int:
+            return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+        details = u.get("input_tokens_details")
+        cached = count(details.get("cached_tokens")) if isinstance(details, dict) else 0
+        self.usage = {"input_tokens": max(count(u.get("input_tokens")) - cached, 0),
+                      "output_tokens": count(u.get("output_tokens")), "cache_read_tokens": cached}
+
+    def done(self) -> dict[str, int] | None:
+        """The answer's usage, or None where none was read (an answer cut before its closing event, a body past its
+        bound)."""
+        if self.usage is None and not self.sse and self.body and not self.over:
+            try:
+                doc = json.loads(bytes(self.body))
+            except (ValueError, UnicodeDecodeError):
+                doc = None
+            if isinstance(doc, dict):
+                self._take(doc.get("usage"))
+        return self.usage
+
+
+_BRAIN_TAIL_S = 10.0           # how long the door reads on, past the voice service hanging up, for an answer's usage
+_brain_tails: set = set()      # strong references: a task the loop only holds weakly can vanish mid-read
+
+
+def _brain_meter(rec: dict, c: dict, tap: "_BrainUsage") -> None:
+    """Bill one of a GPT-Live brain's answers, as a typed turn's tokens are: llm.<the call's brain model>.<kind>, by the
+    thousand, on the brain model's own rows, to the organization the call bills and its task. The model is the
+    credential's (the call's record), never the one an answer names. The log has the call and the counts alone."""
+    try:
+        usage = tap.done()
+        call = c["call"]
+        if usage is None:
+            print(f"[brain] answered call={call} usage=unread", flush=True)
+            return
+        org = str(rec.get("billing_org") or rec.get("tenant") or "")
+        for key, kind in realtime_plane.BRAIN_COUNTED:
+            if usage.get(key):
+                _report_usage(org, f"llm.{c['model']}.{kind}", usage[key] / 1000.0,
+                              workspace=str(rec.get("workspace") or ""), task_id=str(rec.get("session_id") or call),
+                              harness_id=str(rec.get("harness_id") or ""), title="Voice call",
+                              harness_name=str(rec.get("harness_name") or ""))
+        print(f"[brain] answered call={call} " + " ".join(f"{k}={usage.get(k, 0)}" for k, _ in
+                                                         realtime_plane.BRAIN_COUNTED), flush=True)
+    except Exception as e:  # noqa: BLE001 — metering never breaks the door, and never hides
+        _billing_drops.bump("errors")
+        print(f"[brain] metering failed: {type(e).__name__}", flush=True)
+
+
+async def _brain_usage_tail(it, up, tap: "_BrainUsage", meter) -> None:
+    """The voice service hung up after an item of the brain's answer was done and before its usage came (a cut-in that
+    landed at the end of an answer): read on, for at most _BRAIN_TAIL_S and only until the usage arrives, then bill.
+    The answer is done, so reading on generates nothing more."""
+    async def read_on() -> None:
+        while tap.usage is None:
+            tap.feed(await it.__anext__())
+    try:
+        await asyncio.wait_for(read_on(), _BRAIN_TAIL_S)
+    except (StopAsyncIteration, asyncio.TimeoutError, httpx.HTTPError, asyncio.CancelledError):
+        pass
+    except Exception as e:  # noqa: BLE001
+        print(f"[brain] usage tail read failed: {type(e).__name__}", flush=True)
+    finally:
+        meter()
+        try:
+            await up.aclose()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _brain_door(request: Request, path: str, tok: str) -> Response:
+    """The model door for a GPT-Live call's brain. Its credential (hrb_) opens POST responses only, on the one connection
+    and for the one model it names, never a list, another route or a model the request swaps in, never a tool the
+    provider runs itself, and only while the call it was minted for is open, read on every use; anything else is one
+    401. The deployment of the model goes upstream in its place, on the connection's own credential. Each answer is
+    billed here as it ends (_BrainUsage, _brain_meter), never from the voice service's record at the call's end, so an
+    unreadable record leaves nothing of the brain unbilled."""
+    c = _verify_brain_cred(tok)
+    if not c:
+        raise _brain_refused("not a valid brain credential")
+    call = c["call"]
+    suffix = path[3:] if path.startswith("v1/") else path
+    if request.method != "POST" or suffix.strip("/").lower() != "responses":
+        raise _brain_refused(f"{request.method} is not its one route", call)
+    try:
+        rec = await _vertex_get(call) or {}
+    except Exception as e:  # noqa: BLE001 — unread is not over, nor open: the brain asks again
+        print(f"[brain] call {call} unread ({type(e).__name__}): refused, the call is retried", flush=True)
+        raise uhp_error(503, "server_error", "This call could not be read just now. Try again in a moment.") from None
+    if not _brain_call_ok(rec, c):
+        raise _brain_refused("the call is over, or the credential is not its own", call)
+    raw = await request.body()
+    try:
+        doc = json.loads(raw) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        doc = None
+    if not isinstance(doc, dict) or str(doc.get("model") or "") != c["model"]:
+        raise _brain_refused("the request names another model", call)
+    tools = doc.get("tools")
+    if tools is not None and (not isinstance(tools, list)
+                              or any(not isinstance(t, dict) or t.get("type") != "function" for t in tools)):
+        # the call's tools are functions the voice service runs; a provider's own tools (a search, a remote server) run
+        # on this instance's account outside the call's tools
+        raise _brain_refused("a tool that is not a function", call)
+    integ = await _realtime_brain_integration()
+    if not integ or f"integration:{str(integ.get('name') or '')}" != c["conn"]:
+        raise _brain_refused("not the brain connection", call)
+    conn = await _broker_resolve(c["conn"], None)
+    provider = str((conn or {}).get("provider") or "").lower()
+    if not conn or provider not in ("azure", "azure-foundry"):
+        raise _brain_refused("its connection is unavailable", call)
+    deployment = realtime_plane.BRAIN_DEPLOYMENTS.get(c["model"], "")
+    base = _provider_base_url(provider, str(conn.get("base_url") or ""))
+    url = _conn_request_url(conn, base, "responses") if base else None
+    if not deployment or not url:
+        raise _brain_refused("the model is not served here", call)
+    headers = await _with_credential(_relay_out_headers(request.headers), conn)
+    _with_conn_headers(headers, conn)
+    body = json.dumps({**doc, "model": deployment}).encode()
+    rc = _relay_client()
+    up = await _broker_send(rc, rc.build_request("POST", url, headers=headers, content=body), False, call)
+    tap = _BrainUsage(up.headers.get("content-type", "")) if up.status_code < 400 else None
+
+    async def pump():
+        it = up.aiter_raw()
+        whole = tailing = False
+        try:
+            async for chunk in it:
+                if tap is not None:
+                    tap.feed(chunk)
+                yield chunk
+            whole = True
+        finally:
+            # first, and with no await before it: a hang-up cancels this, and a cancelled scope re-raises at every await
+            if tap is not None and not whole and tap.sse and tap.usage is None and tap.answered:
+                tailing = True
+                tail = asyncio.get_running_loop().create_task(
+                    _brain_usage_tail(it, up, tap, lambda: _brain_meter(rec, c, tap)))
+                _brain_tails.add(tail)
+                tail.add_done_callback(_brain_tails.discard)
+            elif tap is not None:
+                _brain_meter(rec, c, tap)
+            if not tailing:
+                await up.aclose()
+    out = {k: val for k, val in up.headers.items() if k.lower() not in ("content-length", "transfer-encoding", "connection")}
+    return StreamingResponse(pump(), status_code=up.status_code, headers=out, media_type=up.headers.get("content-type"))
+
+
+# ── a GPT-Live call's voice, relayed here ─────────────────────────────────────────────────────────────────────────────
+# Azure mints no credential narrower than the account's own sign-in for the Live API (measured 2026-12-19:
+# /openai/v1/live/client_secrets 404; the realtime client-secret mint refuses a GPT-Live deployment, 400), and that
+# sign-in, a key or an Entra token, opens every deployment of the account for as long as it lives. So it never leaves
+# this process: the voice service opens a socket HERE with a token for that one connection of that one call
+# (_mint_live_token, from its upstream ask), and this gateway opens the provider's (AzureRealtime.live_socket) and passes
+# the frames both ways as they are. The socket is the call's and no longer: refused unless the call's record is open,
+# read again every _LIVE_WATCH_S, and closed at its deadline or the moment its record says it ended. EVERY frame from the
+# voice service is read before it goes on (_live_frame_refusal), so the session's target stays this gateway's, and
+# nothing of a frame or the token is logged: counts, on the line that says it closed.
+_LIVE_WATCH_S = 2.0              # how often an open relay reads its call's record: a hang-up closes it within this
+_LIVE_OPEN_S = 15.0              # the longest the provider's socket may take to open
+_LIVE_FIRST_S = 15.0             # the longest the voice service's first frame (session.start) may take
+_LIVE_REFUSED = 4401             # a refusal once the socket is open (before it, every refusal is the one 401)
+_LIVE_ENDED = 1000               # the call ended, or reached its deadline: both sides closed
+_LIVE_FIXED = "This connection's session is set by the server."   # the close reason of a frame refused
+_LIVE_TOO_MANY = "This call has as many connections open as it may. Close one, then connect again."
+
+
+async def _live_connect(url: str, headers: dict):
+    """The provider's socket for one connection (websockets' client, as the voice service opens it): no size limit on a
+    frame, which carries audio."""
+    from websockets.asyncio.client import connect as websocket_connect
+    return await websocket_connect(url, additional_headers=dict(headers), max_size=None, open_timeout=_LIVE_OPEN_S)
+
+
+async def _live_let_go(place: str) -> None:
+    """A call's open-connection place given back when its socket closes (or never opened). Never raises: it lapses."""
+    if place:
+        with contextlib.suppress(BaseException):
+            await _realtime_unlock(place)
+
+
+def _live_unique(pairs: list) -> dict:
+    """A JSON object with each key once: a frame that names a key twice is ambiguous (a provider may read either copy)."""
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("a key named twice")
+    return dict(pairs)
+
+
+def _live_frame_refusal(data, first: bool = False) -> str:
+    """Why a frame from the voice service may not go on to the provider, "" when it goes on as it came (it is read, never
+    changed). The session's target is this gateway's alone: its address and sign-in are the instance's connection
+    (AzureRealtime.live_socket), and nothing a frame says may move it:
+      - the first must be session.start, naming this instance's deployment (LIVE_DEPLOYMENT) as its session.model;
+      - a model a frame names anywhere it can (top level, or in its session) is that deployment;
+      - a session's delegation is the client's or none: a delegation to the provider's own backend (responses,
+        decisions) would run a model of its choosing on this instance's account, past the model door;
+      - a frame that names a key twice is refused as ambiguous.
+    A frame that is not a JSON object (audio sent as bytes, say) names nothing and goes on; on the first, it is refused."""
+    raw = data
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = bytes(raw).decode("utf-8")
+        except UnicodeDecodeError:
+            return "its first frame is not session.start" if first else ""
+    try:
+        doc = json.loads(raw, object_pairs_hook=_live_unique)
+    except ValueError as e:
+        if "twice" in str(e):
+            return "a frame names a key twice"
+        return "its first frame is not session.start" if first else ""
+    except RecursionError:
+        return "a frame nests too deep"
+    if not isinstance(doc, dict):
+        return "its first frame is not session.start" if first else ""
+    deployment = realtime_plane.LIVE_DEPLOYMENT
+    kind, sess = str(doc.get("type") or ""), doc.get("session")
+    if first and kind != "session.start":
+        return "its first frame is not session.start"
+    if not deployment:
+        return "this instance names no GPT-Live deployment"
+    if "model" in doc and doc["model"] != deployment:
+        return "a frame names another model"
+    if kind == "session.start" and not (isinstance(sess, dict) and sess.get("model") == deployment):
+        return "a session.start names another deployment, or none"
+    if isinstance(sess, dict):
+        if "model" in sess and sess["model"] != deployment:
+            return "a session frame names another deployment"
+        delegation = sess.get("delegation")
+        if delegation is not None and not (isinstance(delegation, dict) and delegation.get("type") == "client"):
+            return "a session asks for a delegation other than the client's"
+    return ""
+
+
+@app.websocket(_LIVE_PATH)
+async def realtime_live(ws: WebSocket) -> None:
+    """One GPT-Live connection of a relayed call: the voice service's socket, passed through to the provider's."""
+    auth = ws.headers.get("authorization") or ""
+    tok = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+    async def deny(status: int, why: str, call: str = "") -> None:
+        print(f"[live] refused: {why} call={call or '-'}", flush=True)
+        words = (_CALL_CRED_REFUSED if status == 401 else _LIVE_TOO_MANY if status == 429
+                 else "The call could not be connected just now.")
+        code = "invalid_credential" if status == 401 else "rate_limited" if status == 429 else "server_error"
+        try:
+            await ws.send_denial_response(JSONResponse({"error": {"code": code, "message": words}}, status_code=status))
+        except RuntimeError:                       # a server without denial responses: refused at the handshake
+            await ws.close(code=_LIVE_REFUSED)
+
+    c = _verify_live_token(tok)
+    if not c:
+        return await deny(401, "not a valid relay token")
+    call = c["call"]
+    try:
+        rec = await _vertex_get(call) or {}
+    except Exception as e:  # noqa: BLE001
+        return await deny(503, f"the call could not be read ({type(e).__name__})", call)
+    if not (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
+            and realtime_plane.is_live(str(rec.get("model") or ""))):
+        return await deny(401, "the call is over, or not a GPT-Live call", call)
+    # at most realtime_plane.LIVE_OPEN_MAX of the call's connections open at once: a place held while the socket is open,
+    # let go when it closes, and lapsing with the call's time should this process stop
+    hold_s = int(max(realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock(), 0)) + 120
+    place = ""
+    try:
+        for i in range(realtime_plane.LIVE_OPEN_MAX):
+            if await _realtime_lock(f"realtime-live-open::{call}::{i}", hold_s):
+                place = f"realtime-live-open::{call}::{i}"
+                break
+    except Exception as e:  # noqa: BLE001 — a place that cannot be counted is not given
+        return await deny(503, f"its open connections could not be counted ({type(e).__name__})", call)
+    if not place:
+        return await deny(429, f"{realtime_plane.LIVE_OPEN_MAX} of the call's connections are open", call)
+    try:
+        first = await _realtime_lock(f"realtime-live::{c['nonce']}", _REALTIME_UPSTREAM_TTL_S)
+    except Exception as e:  # noqa: BLE001 — a use that cannot be counted is not given
+        await _live_let_go(place)
+        return await deny(503, f"its token's use could not be counted ({type(e).__name__})", call)
+    if not first:
+        await _live_let_go(place)
+        return await deny(401, "its token already opened a connection", call)
+    try:
+        url, headers = await _REALTIME_AZURE.live_socket()
+        up = await _live_connect(url, headers)
+    except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote the request
+        await _live_let_go(place)
+        return await deny(502, f"the provider's socket did not open ({type(e).__name__})", call)
+    await ws.accept()
+    n = {"to_provider": 0, "to_voice": 0, "bytes_to_provider": 0, "bytes_to_voice": 0}
+    refused: dict = {}
+    print(f"[live] opened call={call}", flush=True)
+
+    async def to_provider(msg: dict, first: bool = False) -> str:
+        """The frame on to the provider as it came, or why not (then nothing of it is sent)."""
+        data = msg.get("text") if msg.get("text") is not None else msg.get("bytes")
+        if data is None:
+            return ""
+        why = _live_frame_refusal(data, first)
+        if why:
+            return why
+        await up.send(data)
+        n["to_provider"] += 1
+        n["bytes_to_provider"] += len(data)
+        return ""
+
+    async def from_voice() -> str:
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return "the voice service closed"
+            why = await to_provider(msg)
+            if why:
+                refused["why"] = why
+                return why
+
+    async def from_provider() -> str:
+        async for data in up:
+            if isinstance(data, str):
+                await ws.send_text(data)
+            else:
+                await ws.send_bytes(data)
+            n["to_voice"] += 1
+            n["bytes_to_voice"] += len(data)
+        return "the provider closed"
+
+    async def watch() -> str:
+        deadline = realtime_plane._f(rec.get("rt_deadline"))
+        while True:
+            left = deadline - realtime_plane.clock()
+            if left <= 0:
+                return "the call's limit"
+            await asyncio.sleep(min(_LIVE_WATCH_S, left))
+            try:
+                now = await _vertex_get(call)
+            except Exception:  # noqa: BLE001 — unread is not ended: read again, and the deadline holds
+                continue
+            if not _realtime_open_record(now):
+                return "the call ended"
+            deadline = realtime_plane._f((now or {}).get("rt_deadline"))
+
+    reason, code = "", _LIVE_ENDED
+    tasks: list[asyncio.Task] = []
+    try:
+        msg = await asyncio.wait_for(ws.receive(), _LIVE_FIRST_S)
+        if msg.get("type") == "websocket.disconnect":
+            reason = "the voice service closed"
+        else:
+            why = await to_provider(msg, first=True)
+            if why:
+                reason, code = why, _LIVE_REFUSED
+            else:
+                tasks = [asyncio.ensure_future(t) for t in (from_voice(), from_provider(), watch())]
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                first_done = next(iter(done))
+                reason = (first_done.result() if not first_done.exception()
+                          else f"a socket failed ({type(first_done.exception()).__name__})")
+                if refused:
+                    code = _LIVE_REFUSED
+    except asyncio.TimeoutError:
+        reason, code = "no first frame", _LIVE_REFUSED
+    except Exception as e:  # noqa: BLE001 — either socket gone: both are closed below
+        reason = f"a socket failed ({type(e).__name__})"
+    finally:
+        # said first, with no await before it: a handler cancelled here (its server going down) still says it closed
+        for t in tasks:
+            t.cancel()
+        print(f"[live] closed call={call} reason={reason or 'ended'} frames_to_provider={n['to_provider']} "
+              f"frames_to_voice={n['to_voice']} bytes_to_provider={n['bytes_to_provider']} "
+              f"bytes_to_voice={n['bytes_to_voice']}", flush=True)
+        with contextlib.suppress(BaseException):
+            await up.close()
+        with contextlib.suppress(BaseException):
+            # a close cut short (this handler cancelled, its server going down) still lets go of the provider's socket
+            # at once, rather than leaving it open until the provider times it out; after a close it is already shut
+            up.transport.abort()
+        with contextlib.suppress(BaseException):
+            # a refusal says, in the close, that the session is this gateway's to set; never which check it failed
+            await ws.close(code=code, reason=_LIVE_FIXED if code == _LIVE_REFUSED else "")
+        with contextlib.suppress(BaseException):
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await _live_let_go(place)
+
+
 def _realtime_disabled(v: dict | None) -> list[str]:
     """The tools a setup disables, as a typed turn reads them (_harness_plugins' last list): read off its record, so a
     call knows them even when its servers could not be read."""
@@ -30060,7 +31966,7 @@ async def call_skills_mcp(request: Request):
         rec = None
     if not rec or str(rec.get("harness_id") or "") != hid:
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "skills", "version": "1"}})
@@ -30107,7 +32013,7 @@ async def _runner_shell(session_id: str) -> tuple[bool, str]:
         doc = None
     if not isinstance(doc, dict):
         return False, call_shell.UNREACHABLE
-    on, why = bool(doc.get("available")), str(doc.get("reason") or "")[:300]
+    on, why = bool(doc.get("available")), str(doc.get("reason") or "")
     _RUNNER_SHELL.update(at=time.monotonic(), on=on, why=why or ("" if on else call_shell.NO_SANDBOX))
     return on, _RUNNER_SHELL["why"]
 
@@ -30204,7 +32110,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
                 await _hydrate(session_id, restored)
             if restored.get("hydrate_failed_with_checkpoint") or not restored.get("hydrated"):
                 print(f"[realtime] a call's command did not run sid={call}: the workspace was not restored "
-                      f"({_hydrate_reason(restored)})", flush=True)
+                      f"({restored.get('hydrate_code') or 'unknown'})", flush=True)
                 return call_shell.RESTORE_FAILED, True
             st["ready"] = True
         # the setup's literal variables only: a value from a secret reference never reaches a command, which has no
@@ -30236,7 +32142,7 @@ async def _call_shell_run(hid: str, call: str, arguments) -> tuple[str, bool]:
             doc = {}
         if r.status_code != 200 or not isinstance(doc, dict):
             detail = str((doc or {}).get("detail") or "") if isinstance(doc, dict) else ""
-            return f"The command was not run: {detail[:300] or f'HTTP {r.status_code}'}.", True
+            return f"The command was not run: {detail or f'HTTP {r.status_code}'}.", True
         return str(doc.get("text") or ""), False
 
 
@@ -30258,7 +32164,7 @@ async def call_shell_mcp(request: Request):
     if (not rec or str(rec.get("harness_id") or "") != hid or str(rec.get("rt_shell") or "") != "1"
             or str(rec.get("rt_relayed") or "") != "1"):
         raise HTTPException(401, "invalid or expired turn credential")
-    method, rid, params = _jsonrpc_request(await request.body())
+    method, rid, params = _jsonrpc_request(await _mcp_body(request))
     if method == "initialize":
         return _jsonrpc_result(rid, {"protocolVersion": str(params.get("protocolVersion") or "2024-11-05"),
                                      "capabilities": {"tools": {}}, "serverInfo": {"name": "shell", "version": "1"}})
@@ -30317,16 +32223,15 @@ async def _realtime_call_open(sid: str) -> bool:
 
 # What a relayed call's turn keeps of each item the harness recorded. A turn is what was SAID and which tools
 # were called, so it is read in the session's conversation as a text turn is; audio is never kept.
-_REALTIME_TURNS_MAX = 400               # turns of one call (a 30 minute call has far fewer)
-_REALTIME_TEXT_MAX = 20000              # characters of one thing said, one tool's arguments or one tool's answer
+# Every turn of a call, and each thing said, each tool's arguments and each tool's answer whole.
 _REALTIME_TURN_STATUS = {"completed": "completed", "incomplete": "incomplete", "failed": "failed"}
 
 
 def _realtime_said(content, kinds: tuple[str, ...]) -> str:
     if isinstance(content, str):
-        return content[:_REALTIME_TEXT_MAX]
+        return content
     return "".join(str(c.get("text") or "") for c in content or []
-                   if isinstance(c, dict) and c.get("type") in kinds)[:_REALTIME_TEXT_MAX]
+                   if isinstance(c, dict) and c.get("type") in kinds)
 
 
 SERVED_MODEL_NOT_REPORTED = realtime_plane.SERVED_MODEL_NOT_REPORTED
@@ -30410,7 +32315,7 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
     """(input, output) of one turn as this gateway's response records hold them: the person's words as input
     text, the model's as output text, each tool call and its answer. Anything else an item carries is dropped."""
     said = "".join(_realtime_said(i.get("content"), ("input_text", "text")) for i in turn.get("input") or []
-                   if isinstance(i, dict) and i.get("type", "message") == "message")[:_REALTIME_TEXT_MAX]
+                   if isinstance(i, dict) and i.get("type", "message") == "message")
     inp = [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": said}]}] if said else []
     out: list[dict] = []
     for n, i in enumerate(turn.get("output") or []):
@@ -30425,11 +32330,11 @@ def _realtime_turn_items(turn: dict, rid: str) -> tuple[list[dict], list[dict]]:
         elif kind == "function_call":
             args = i.get("arguments")
             out.append({"type": "function_call", "call_id": str(i.get("call_id") or "")[:200], "name": str(i.get("name") or "")[:200],
-                        "arguments": (args if isinstance(args, str) else json.dumps(args, default=str))[:_REALTIME_TEXT_MAX]})
+                        "arguments": args if isinstance(args, str) else json.dumps(args, default=str)})
         elif kind == "function_call_output":
             # the tool's own answer, as the call's stream shows it (realtime_plane.answer_of)
             out.append({"type": "function_call_output", "call_id": str(i.get("call_id") or "")[:200],
-                        "output": realtime_plane.answer_of(i.get("output"))[:_REALTIME_TEXT_MAX]})
+                        "output": realtime_plane.answer_of(i.get("output"))})
     return inp, out
 
 
@@ -30506,7 +32411,7 @@ async def _realtime_turn_end(call: str, rec: dict, session_id: str, rid: str, ou
     _too_large_saved(produced, kept)
     if not kept.get("checkpointed"):
         print(f"[realtime] a call's turn was not checkpointed sid={call} session={session_id} "
-              f"({str(kept.get('checkpoint_error') or 'skipped')[:120]})", flush=True)
+              f"({_error_shape(text=kept['checkpoint_error']) if kept.get('checkpoint_error') else 'skipped'})", flush=True)
     return produced, point
 
 
@@ -30555,7 +32460,7 @@ async def _realtime_turns_kept(sid: str, rec: dict, responses: list[dict]) -> No
     session_id = str(rec.get("session_id") or sid)
     org, member, model = str(rec.get("tenant") or ""), str(rec.get("member_id") or ""), str(rec.get("model") or "")
     at, prev = float(rec.get("created_at") or time.time()), (str(rec.get("rt_prev") or "") or None)
-    turns = [t for t in (responses or [])[:_REALTIME_TURNS_MAX] if isinstance(t, dict)]
+    turns = [t for t in (responses or []) if isinstance(t, dict)]
     notice = str(rec.get("rt_notice") or "")
     if notice:
         # the call's note (the skills it left out, and why) opens its thread, as the call's stream opens with it
@@ -30652,7 +32557,8 @@ if realtime_plane.PROVIDER not in ("azure", "harness"):
 REALTIME = realtime_plane.Service(
     _REALTIME_AZURE if realtime_plane.PROVIDER == "azure" else
     realtime_plane.HarnessRealtime(_REALTIME_AZURE, key=lambda: os.environ.get("HR_REALTIME_HARNESS_KEY", ""),
-                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI),
+                                   upstream=lambda sid: _realtime_upstream_of(sid), gemini=_REALTIME_GEMINI,
+                                   live=lambda call, until: _realtime_live_of(call, until)),
     realtime_plane.Ports(
         plugs=lambda *a: _realtime_plugs(*a), put=lambda *a: _realtime_put(*a), get=lambda *a: _vertex_get(*a),
         card=lambda *a: _realtime_card(*a), prefix=lambda org, sid, created: f"{org}/{_inv_ts(created)}_{sid}",
@@ -30661,7 +32567,8 @@ REALTIME = realtime_plane.Service(
         live=lambda: BACKING.graph.find("HarnessSession", {"kind": realtime_plane.KIND, "rt_open": "1"}),
         servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
         spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
-        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a)))
+        shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a),
+        brain=lambda *a: _realtime_brain(*a)))
 _REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
 
 
@@ -30709,7 +32616,7 @@ async def _realtime_context(sid: str) -> tuple[str, str | None]:
     """What was said in a session before a call that continues it, as the block a follow-up on a base that cannot
     resume reads (_history_prompt), and its last response: the call's first turn follows it."""
     data = await _session_turns_data(sid, strict=True)
-    block = _history_prompt(data.get("turns") or [], "", max_bytes=realtime_plane.CONTEXT_MAX)
+    block = _history_prompt(data.get("turns") or [], "")   # whole: a call its model can't take is refused (instructions_fit)
     return block.strip(), (str(data.get("last_response_id") or "") or None)
 
 
@@ -30723,7 +32630,7 @@ async def _realtime_call_model(asked: str | None, org: str) -> str:
     if not m:
         return ""
     kind = realtime_plane.KIND
-    offered = m in realtime_plane.PRICES and any(
+    offered = realtime_plane.placeable(m) and any(
         x.get("id") == m and x.get("available")
         for x in (await _harness_models_view({}, kind, await _servable_models(org, kind))).get("models") or [])
     if not offered:
@@ -30771,6 +32678,14 @@ async def realtime_session_create(harness_id: str, request: Request,
     body = body.model_copy(update={"model": await _realtime_call_model(body.model, org) or None})
     body = body.model_copy(update={"voice": realtime_plane.voice_of(
         body.voice, realtime_plane.call_model(hv, body.model), str(hv.get("voice") or ""))})
+    if realtime_plane.is_live(realtime_plane.call_model(hv, body.model)):
+        # a GPT-Live call thinks with the setup's brain model, one this instance offers, or is not placed: refused here
+        # with no task made and no lock taken
+        brain = realtime_plane.brain_of(hv)
+        if not brain:
+            raise uhp_error(422, "brain_model_required", realtime_plane.BRAIN_NEEDED, "brain_model")
+        if brain not in await _realtime_brains():
+            raise uhp_error(422, "model_unavailable", realtime_plane.brain_unavailable(brain), "brain_model")
     # the caller's languages, checked as the voice is: a call refused for one makes no task and takes no lock
     body = body.model_copy(update={"languages": realtime_plane.call_languages(body.languages) or None})
     asked = str(body.session_id or "").strip()

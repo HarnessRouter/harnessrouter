@@ -64,6 +64,7 @@ Returns one harness object, or `404` with `code: "harness_not_found"`.
 | `maxStep` | integer \| null | no | Default step budget |
 | `timeoutSeconds` | integer \| null | no | Default wall-clock budget |
 | `voice` | string | no | The voice its [calls](tasks.md#8-voice-calls) speak in, for a harness whose model speaks: one of that model's `voices` ([§3](#3-models)). Empty: the model's default |
+| `askUser` | boolean | no | Whether its tasks may stop and ask the person ([Tasks §3.2](tasks.md#32-asking-the-person)). `false`: autonomous, its agent never waits for the person ([Tasks §3.2.2](tasks.md#322-a-harness-that-never-asks)). Absent: `true`. Written as `ask_user` or `askUser`; an update that leaves it out keeps it. Requires `input_request_forms` |
 | `createdAt` | integer | yes | Unix milliseconds |
 
 The memories a harness's agent reaches are not a field of this object. The agent is a member and
@@ -173,7 +174,7 @@ that serves this route returns this shape (`BaseCatalog` in the [schema](schema.
     }
   ],
   "runtimeDefaults": { "maxStep": 400, "timeoutSeconds": 7200 },
-  "capabilities": { "input_history": true, "input_requests": true }
+  "capabilities": { "input_history": true, "input_requests": true, "input_request_forms": true }
 }
 ```
 

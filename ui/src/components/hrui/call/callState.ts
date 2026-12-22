@@ -4,8 +4,9 @@
 // the call's own events and the page's, pure, so every event's effect is tested (callState.test.ts).
 //
 // What was said is not here: the call's turns are the task's conversation, drawn as a text task's are
-// (lib/conversation callFeed, from the session's live events). This is only the call itself.
-import { BRANCH_REFUSED } from '@/lib/conversation';
+// (lib/conversation callFeed, from the session's live events). This is only the call itself, and the question the
+// call has put on the caller's screen (UEP #944), while it stands.
+import { BRANCH_REFUSED, type InputQuestion, type InputRequest } from '@/lib/conversation';
 
 export type Phase = 'idle' | 'mic' | 'placing' | 'connecting' | 'live' | 'reconnecting' | 'ended' | 'failed';
 
@@ -33,6 +34,22 @@ export interface CallState {
   error: string | null;
   /** whether calling again can help */
   retry: boolean;
+  /** what the person can do about a failure besides calling again: 'brain', choose the setup's brain model in its
+   *  Settings (a GPT-Live voice model has none). Absent for every other failure. */
+  fix?: 'brain';
+  /** the question the call has put on the caller's screen, while it stands (none between calls) */
+  ask: CallAsk | null;
+}
+
+/** A question during a call (realtime.input_request): the same item a task's question is, drawn by the same card. */
+export interface CallAsk {
+  request: InputRequest;
+  /** open: waiting for the caller; sending: their answer is on its way; answered: the call took it */
+  state: 'open' | 'sending' | 'answered';
+  /** the answer in words, as the card summed it up when the caller tapped it ('' when it was not tapped here) */
+  shown: string;
+  /** the call's words for an answer that did not fit, and the field it named: the question still stands */
+  refused: { message: string; param: string } | null;
 }
 
 export type ServerEvent = { type: string } & Record<string, unknown>;
@@ -48,13 +65,47 @@ export type CallAction =
   | { type: 'local.hungup'; at: number }
   | { type: 'local.lost'; at: number }
   | { type: 'local.closed'; at: number }
-  | { type: 'local.failed'; error: string; retry: boolean; at: number }
+  | { type: 'local.failed'; error: string; retry: boolean; fix?: 'brain'; at: number }
+  /** the caller tapped an answer to the question `id`, and it went out on the call */
+  | { type: 'local.asked'; id: string; shown: string }
+  /** the answered question `id` has been shown long enough: it closes */
+  | { type: 'local.ask_closed'; id: string }
   | { type: 'event'; event: ServerEvent; at: number };
 
 export function initialCall(): CallState {
   return { phase: 'idle', muted: false, sid: null, liveAt: null, endedAt: null, maxMinutes: null, model: null, ending: null,
-    fault: false, error: null, retry: false };
+    fault: false, error: null, retry: false, ask: null };
 }
+
+const optionsOf = (v: unknown) => (Array.isArray(v)
+  ? v.filter((o) => o && typeof o === 'object' && typeof (o as { label?: unknown }).label === 'string').map((o) => {
+    const { id, label, description } = o as { id?: unknown; label: string; description?: unknown };
+    // an option the call names by its label alone is answered by its label
+    return { id: typeof id === 'string' && id ? id : label, label, ...(typeof description === 'string' ? { description } : {}) };
+  })
+  : undefined);
+
+/** One question of the item as the card reads it: options with an id each, and the caller's own words allowed only
+ *  where the item says `allow_other: true`. */
+function questionOf<Q extends InputQuestion>(q: Q): Q {
+  const options = optionsOf(q.options);
+  return { ...q, prompt: typeof q.prompt === 'string' ? q.prompt : '', allow_other: q.allow_other === true,
+    ...(options ? { options } : {}) };
+}
+
+/** The question a realtime.input_request carries, or null when its item is not one (no id, no kind). */
+export function callAskOf(item: unknown): InputRequest | null {
+  if (!item || typeof item !== 'object') return null;
+  const r = item as InputRequest;
+  if (typeof r.id !== 'string' || !r.id || typeof r.kind !== 'string') return null;
+  const questions = Array.isArray(r.questions)
+    ? r.questions.filter((q) => q && typeof q === 'object').map((q, i) => questionOf({ ...q, id: typeof q.id === 'string' && q.id ? q.id : `q${i + 1}` }))
+    : undefined;
+  return { ...questionOf(r), ...(questions ? { questions } : {}) };
+}
+
+/** The question `id` names, when it is the one on the screen. */
+const askIs = (s: CallState, id: unknown) => !!s.ask && typeof id === 'string' && s.ask.request.id === id;
 
 /** A call is on from the microphone's question until it ends or fails. */
 export const inCall = (s: Pick<CallState, 'phase'>) =>
@@ -71,7 +122,8 @@ function heard(s: CallState, at: number): CallState {
 
 function ended(s: CallState, ending: Ending, at: number): CallState {
   if (over(s)) return s;
-  return { ...s, phase: 'ended', ending, endedAt: at, retry: ending !== 'you' };
+  // a question still on the screen goes with the call
+  return { ...s, phase: 'ended', ending, endedAt: at, retry: ending !== 'you', ask: null };
 }
 
 /** The call's reason for an end, as an Ending. A hang-up the caller did not make was made on the other side. */
@@ -98,6 +150,22 @@ function fromEvent(s: CallState, e: ServerEvent, at: number): CallState {
       return ended(s, endingOf(str(e.reason)), at);
     case 'error':
       return { ...s, fault: true };
+    // a question on the caller's screen: one at a time, a new one in the place of any before it
+    case 'realtime.input_request': {
+      const request = over(s) ? null : callAskOf(e.item);
+      return request ? { ...s, ask: { request, state: 'open', shown: '', refused: null } } : s;
+    }
+    // asked in its place, answered aloud, or let go: it goes away
+    case 'realtime.input_request.closed':
+      return askIs(s, e.input_request_id) ? { ...s, ask: null } : s;
+    // the answer was taken: shown as answered, until it closes (local.ask_closed)
+    case 'realtime.input_response.done':
+      return askIs(s, e.input_request_id) ? { ...s, ask: { ...s.ask!, state: 'answered', refused: null } } : s;
+    // the answer did not fit, and the question still stands: the call's words, on the card
+    case 'realtime.input_response.refused':
+      return askIs(s, e.input_request_id)
+        ? { ...s, ask: { ...s.ask!, state: 'open', refused: { message: str(e.message), param: str(e.param) } } }
+        : s;
     default:
       return s;
   }
@@ -123,7 +191,11 @@ export function callReducer(s: CallState, a: CallAction): CallState {
     }
     case 'local.failed':
       if (over(s)) return s;
-      return { ...s, phase: 'failed', error: a.error, retry: a.retry, endedAt: a.at };
+      return { ...s, phase: 'failed', error: a.error, retry: a.retry, endedAt: a.at, ask: null, ...(a.fix ? { fix: a.fix } : {}) };
+    case 'local.asked':
+      return askIs(s, a.id) && s.ask!.state === 'open' ? { ...s, ask: { ...s.ask!, state: 'sending', shown: a.shown, refused: null } } : s;
+    case 'local.ask_closed':
+      return askIs(s, a.id) && s.ask!.state === 'answered' ? { ...s, ask: null } : s;
     case 'event': return fromEvent(s, a.event, a.at);
     default: return s;
   }
@@ -171,9 +243,22 @@ export const AUDIO_FAILED = 'Your browser could not start the call’s audio.';
 export const NO_CONNECT = 'The call could not connect. Try again.';
 export const NO_LIVE = 'The call did not connect. Try again.';
 
-/** Placing the call was refused: what to say, and whether calling again can help. */
-export function placeError(status: number, code: string): { error: string; retry: boolean } {
+export const NEEDS_BRAIN = 'This voice model needs a brain model to think with. Choose one in Settings, then call again.';
+// words that name how the service is built: a refusal carrying one is not shown as it is (settingsModel plain)
+const INTERNAL = /\b(blob|vault|graph|gremlin|cosmos|tenant|azure|postgres|spanner|vertex|gateway|runner|relay|sandbox|container)\b/i;
+
+/** Placing the call was refused: what to say, whether calling again can help, and what else can (`fix`). `message` is
+ *  the service's own words, said where they are the clearest: a voice model with no brain model, which only Settings
+ *  can give it. */
+export function placeError(status: number, code: string, message = ''): { error: string; retry: boolean; fix?: 'brain' } {
   if (status === 409 && code === 'realtime_base_only') return { error: 'Only a harness set up for voice takes calls.', retry: false };
+  // a GPT-Live voice model only speaks and listens: with no brain model to think with, its call is refused until one is
+  // chosen in the setup's Settings (the bar links there); another model in the picker beside it may be called now
+  if (status === 422 && code === 'brain_model_required') {
+    const m = message.trim();
+    const said = m && m.length <= 240 && !INTERNAL.test(m) ? (/[.!?]$/.test(m) ? m : `${m}.`) : NEEDS_BRAIN;
+    return { error: said, retry: true, fix: 'brain' };
+  }
   // the model chosen for the call is not one this instance can call on now: another model in the picker beside it may be
   if (status === 422 && code === 'model_unavailable') {
     return { error: 'This model can’t take calls right now. Choose another model, then try again.', retry: true };

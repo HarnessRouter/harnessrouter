@@ -692,16 +692,17 @@ async def test_a_removed_directory_compacts_what_it_hides(captures):
 
 
 @pytest.mark.asyncio
-async def test_every_tombstone_is_read_beside_the_capture_window(captures):
-    """The captures stay a first page of 200 metas; the tombstones live apart and are read in full,
-    so none can fall out of a window and let the file it hid come back."""
+async def test_every_capture_and_every_tombstone_is_read(captures):
+    """Every capture is read, past any first page of the listing, and the tombstones, which live
+    apart, are read in full: no file falls out of a window, and none a tombstone hid comes back."""
     for i in range(250):
         captures(f"cfile_{i:04d}", f"f{i}.md", b"x", 100.0)
     for i in range(30):
         await A._put_tombstone("s", f"gone{i}.md")
     await A._put_tombstone("s", "f0.md")
     caps, tombs = await A._capture_state("s")
-    assert len(tombs) == 31 and "f0.md" not in caps and len(caps) == 199
+    assert len(tombs) == 31 and "f0.md" not in caps and len(caps) == 249
+    assert {f"f{i}.md" for i in range(1, 250)} == set(caps)
 
 
 @pytest.mark.asyncio

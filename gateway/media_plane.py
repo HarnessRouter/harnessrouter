@@ -22,6 +22,7 @@ SEVEN ENDPOINT SHAPES, all measured against the live accounts on 2026-08-15:
 
   video-generation   POST /video/generations -> task id; GET /video/generations/{id} to poll
   image-generation   POST /images/generations -> b64_json OR url (both occur)
+  image-edits        POST /images/edits, JSON with the picture as a data: URL in `images` -> b64_json
   openai             POST /chat/completions -> choices[0].message.images[0].image_url.url
   gemini             POST /v1beta/models/{id}:generateContent -> inlineData parts
   audio-chat         POST /chat/completions with modalities -> message.audio.data (+ transcript)
@@ -62,6 +63,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import concurrent.futures
 import contextlib
 import functools
 import json
@@ -70,12 +72,24 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 import uuid
 
+try:
+    import resource         # Unix only: the address-space cap every ffmpeg runs under (bounded ffmpeg, below)
+except ImportError:  # pragma: no cover
+    resource = None
+
 # ── errors ────────────────────────────────────────────────────────────────────────
+def _error_shape(e: BaseException) -> str:
+    """What a log line says of an error: its type and the length of its words, never the words, which can echo a
+    request, an address or a key (app.py's _error_shape, without its status and code)."""
+    return f"type={type(e).__name__} len={len(str(e))}"
+
+
 class MediaError(Exception):
     """A failure with a sentence the agent can act on."""
 
@@ -128,11 +142,14 @@ SESSION_BUDGET_USD = float(os.environ.get("HR_MEDIA_SESSION_BUDGET_USD", "25"))
 # A candidate that declares none of its own is held to this — so "only whitelisted params are
 # forwarded" is true for every entry in the file, including one added later without a `params`.
 _SHAPE_TUNABLES = {
-    "video-generation": ("prompt", "duration", "image", "mode", "size"),
-    "vercel-video": ("prompt", "duration", "image", "size", "aspect"),
+    "video-generation": ("prompt", "duration", "image", "mode", "size", "audio"),
+    "vercel-video": ("prompt", "duration", "image", "size", "aspect", "audio"),
     "vercel-speech": ("prompt", "voice"),
     "vercel-music": ("prompt", "duration"),
     "image-generation": ("prompt", "n", "size", "image"),
+    # Vercel's OpenAI-compatible edit (GPT Image 2): JSON, the starting picture as a data: URL in `images`. Its own
+    # shape because it is its own endpoint; the response is the generation's.
+    "image-edits": ("prompt", "size", "image"),
     "openai": ("prompt", "image", "aspect"),
     "gemini": ("prompt", "image"),
     "audio-chat": ("messages", "modalities", "audio", "stream"),
@@ -142,6 +159,105 @@ _SHAPE_TUNABLES = {
     "elevenlabs-music": ("prompt", "duration"),
     "elevenlabs-speech": ("prompt", "voice"),
 }
+
+# A starting picture sent inside the request: Vercel keeps a video's start request, and 300 KiB is the most it may be,
+# base64, prompt and its own 8 KiB allowance included. 200 KB of picture is 267 KB of base64.
+PICTURE_BYTES_MAX = 200_000
+_PICTURE_PIXELS_MAX = 40_000_000
+_PICTURE_WEBP_PIXELS_MAX = 12_000_000        # its decoder holds six copies: 983 MB for 40 megapixels, measured
+_PICTURE_SIDE_MAX = 2048             # more than any of these clips has; a larger picture is brought to it before anything else
+_PICTURE_QUALITIES = (95, 90, 80, 70, 60)
+# One picture is made ready at a time: a decoded one is four bytes a pixel, whatever its file weighed. Its own thread, so
+# the pictures that wait hold no thread the rest of the gateway uses.
+_ONE_PICTURE = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="picture")
+
+
+async def small_picture_of(picture: str) -> dict:
+    """small_picture() of a base64 picture, off the event loop and after the ones asked for before it."""
+    return await asyncio.get_running_loop().run_in_executor(
+        _ONE_PICTURE, lambda: small_picture(base64.b64decode(picture)))
+
+
+def _upright(im):
+    """`im` the way a person sees it: turned as its orientation mark says (a phone stores a portrait photo lying on its
+    side, with that mark). A mark that cannot be read turns nothing."""
+    from PIL import ImageOps
+    try:
+        return ImageOps.exif_transpose(im)
+    except Exception:  # noqa: BLE001 - metadata that does not parse is not a reason to refuse the picture
+        return im
+
+
+def _in_srgb(im):
+    """`im` with its colours as every viewer takes them when a file names no profile (sRGB). An iPhone's photo is in
+    Display P3: the same numbers without its profile are duller colours. A profile that cannot be read changes nothing."""
+    import io
+
+    from PIL import Image, ImageCms
+    icc = im.info.get("icc_profile")
+    if not icc:
+        return im
+    try:
+        rgb = ImageCms.profileToProfile(im.convert("RGB"), ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                        ImageCms.createProfile("sRGB"))
+    except Exception:  # noqa: BLE001 - a broken profile, or one of another kind of colour (CMYK, grey)
+        return im
+    return Image.merge("RGBA", (*rgb.split(), im.getchannel("A"))) if im.mode == "RGBA" else rgb
+
+
+def small_picture(data: bytes, limit: int = PICTURE_BYTES_MAX) -> dict:
+    """{data (base64), mime, width, height}: a JPEG of the picture as a person sees it, within `limit`: at a lower
+    quality first, and at fewer pixels only when no quality fits. It is always drawn again, so what a file carries beside
+    its pixels (where a photo was taken, with what, a comment) never goes to the provider. Raises MediaRefused for what
+    is not one still picture: nothing is sent then, so nothing is bought."""
+    import io
+    import warnings
+
+    from PIL import Image
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=["PNG", "JPEG", "WEBP"]) as opened:
+                w, h = opened.size
+                # an MPO is a phone's JPEG with a second picture behind it (a depth or brightness map): the first is the photo
+                if opened.format != "MPO" and getattr(opened, "is_animated", False):
+                    raise MediaRefused("the starting picture must be one still picture, not an animation")
+                most = _PICTURE_WEBP_PIXELS_MAX if opened.format == "WEBP" else _PICTURE_PIXELS_MAX
+                if w * h > most:
+                    raise MediaRefused(f"the starting picture has {w}x{h} pixels, and at most {most // 1_000_000} "
+                                       f"megapixels are read from a {opened.format} file")
+                # Smaller before anything copies it: a JPEG is decoded at a fraction of its size (draft), and anything
+                # else over twice the side first loses pixels, which takes no second copy. Then it is drawn smoothly.
+                part = min(1.0, _PICTURE_SIDE_MAX / max(w, h))
+                opened.draft(None, (max(1, int(w * part)), max(1, int(h * part))))
+                opened.thumbnail((2 * _PICTURE_SIDE_MAX, 2 * _PICTURE_SIDE_MAX), Image.NEAREST)
+                clear = opened.mode in ("RGBA", "LA", "PA") or "transparency" in opened.info
+                if opened.mode.startswith("I"):         # 16-bit grey: its top 8 bits, where a plain convert is all white
+                    still, clear = opened.convert("I").point(lambda v: v * (1 / 256)).convert("L").convert("RGB"), False
+                else:
+                    still = opened.convert("RGBA" if clear else "RGB")
+        still.thumbnail((_PICTURE_SIDE_MAX, _PICTURE_SIDE_MAX), Image.LANCZOS)
+        still = _in_srgb(_upright(still))
+        if clear:                                       # JPEG has no transparency: on white
+            white = Image.new("RGB", still.size, (255, 255, 255))
+            white.paste(still, mask=still.getchannel("A"))
+            still = white
+        still.info = {}                                 # what is saved is the pixels and nothing the file said of them
+        while True:
+            for quality in _PICTURE_QUALITIES:
+                out = io.BytesIO()
+                still.save(out, format="JPEG", quality=quality, optimize=True)
+                if out.tell() <= limit:
+                    return {"data": base64.b64encode(out.getvalue()).decode(), "mime": "image/jpeg",
+                            "width": still.width, "height": still.height}
+            if min(still.size) <= 300:                  # the least Kling takes; nothing here asks for a smaller one
+                raise MediaRefused("the starting picture could not be made small enough to send")
+            still = still.resize((max(1, int(still.width * 0.7071)), max(1, int(still.height * 0.7071))), Image.LANCZOS)
+    except MediaRefused:
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever a decoder says of bytes that are no picture, it is a refusal
+        raise MediaRefused("the starting picture could not be read") from e
+
 
 # The shapes whose 200 IS THE MEDIA. Every other shape answers with a document that says where the
 # media is or carries it base64'd inside; these answer with the file. See `response_doc`.
@@ -166,7 +282,7 @@ def catalog() -> dict:
     try:
         doc = json.loads(pathlib.Path(_CATALOG_PATH).read_text())
     except Exception as e:  # noqa: BLE001
-        print(f"[media] catalog at {_CATALOG_PATH} is unreadable ({e}) — no capability is "
+        print(f"[media] catalog at {_CATALOG_PATH} is unreadable ({_error_shape(e)}); no capability is "
               f"available until it is fixed", flush=True)
         return {"providers": {}, "capabilities": {}}
     caps = doc.get("capabilities") or {}
@@ -273,12 +389,60 @@ def auth_headers(prov: dict) -> dict:
     return {header: f"{prefix}{prov.get('api_key') or ''}"}
 
 
+# Several input images on one request. The limit on the tool, whatever a candidate says it takes.
+MAX_INPUT_IMAGES = 6
+# The shapes whose builder below has a place for more than one image. A catalogue entry on any
+# other shape that claimed several would have all but the first dropped on the way out.
+_MULTI_IMAGE_SHAPES = ("gemini", "openai")
+
+
+def input_images_max(cand: dict) -> int:
+    """How many input images this candidate is sent in one request: 0 when it takes none, 1 unless
+    its entry says more AND its shape can carry them, never above the tool's own limit."""
+    if not cand.get("accepts_input_image"):
+        return 0
+    if str(cand.get("shape") or "") not in _MULTI_IMAGE_SHAPES:
+        return 1
+    try:
+        declared = int(cand.get("max_input_images") or 1)
+    except (TypeError, ValueError):
+        declared = 1
+    return max(1, min(declared, MAX_INPUT_IMAGES))
+
+
 def declared_params(cand: dict) -> set[str]:
     """The tunables this candidate accepts. Its own list when it names one, the shape's otherwise —
     never "everything the caller sent"."""
     own = [str(p) for p in (cand.get("params") or [])]
     tunables = set(_SHAPE_TUNABLES.get(str(cand.get("shape") or ""), ()))
     return ({p for p in own if p in tunables} or tunables) if own else tunables
+
+
+def sound_default(cand: dict) -> bool | None:
+    """Whether a clip of this candidate has a sound track when the request says nothing about sound,
+    or None where that was never measured. The providers differ: asked the same way, Kling's clip is
+    silent and Seedance's has sound (measured 2026-12-06). An entry says so with `sound.default`, and
+    an entry that does has also had the other state asked for and delivered."""
+    s = cand.get("sound")
+    d = s.get("default") if isinstance(s, dict) else None
+    return d if isinstance(d, bool) else None
+
+
+def sound_fixed(cand: dict) -> bool:
+    """Whether this candidate's clip always has what it has by itself: asked for the other state, it was given the same
+    (MiniMax H3 told generateAudio false still came back with a sound track, measured 2026-12-17)."""
+    return sound_default(cand) is not None and cand["sound"].get("fixed") is True
+
+
+def sound_told(cand: dict, params: dict | None) -> bool | None:
+    """What the provider must be TOLD about sound for this request: True or False where the caller
+    asked for the state this candidate does not give by itself, else None. A request for the state it
+    already gives is the request it was measured with, and carries no word about sound."""
+    asked = (params or {}).get("audio")
+    default = sound_default(cand)
+    if not isinstance(asked, bool) or default is None or asked == default or sound_fixed(cand):
+        return None
+    return asked
 
 
 def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
@@ -292,6 +456,16 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     if not cand.get("quota_measured"):
         return None
     secs = (params or {}).get("seconds")
+    # what the starting picture costs beside the seconds (Grok: a cent)
+    per_image = float(cand.get("usd_per_image") or 0) if (params or {}).get("image") is not None else 0.0
+    if sound_told(cand, params) is not None:
+        # A clip in the state this candidate does not give by itself has a price of its own (Kling
+        # with sound is 1.5 times Kling without), or none where that state was delivered and its
+        # charge could not be read. It is never the other state's figure.
+        other = cand["sound"].get("other_usd_per_second")
+        ok = (isinstance(other, (int, float)) and not isinstance(other, bool)
+              and isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0)
+        return round(float(other) * float(secs) + per_image, 6) if ok else None
     by_len = cand.get("usd_by_duration")
     if isinstance(by_len, dict):
         hit = by_len.get(_fmt_s(float(secs))) if isinstance(secs, (int, float)) and not isinstance(secs, bool) else None
@@ -299,7 +473,14 @@ def estimated_usd(cand: dict, params: dict | None = None) -> float | None:
     per_s = cand.get("usd_per_second")
     if isinstance(per_s, (int, float)):
         ok = isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0
-        return round(float(per_s) * float(secs), 6) if ok else None
+        return round(float(per_s) * float(secs) + per_image, 6) if ok else None
+    by_size = cand.get("usd_by_size")
+    if isinstance(by_size, dict) and params is not None:
+        # A picture measured per size costs the figure for the size it will be ASKED for (size_for, the one place that is
+        # decided). Any other ask is `usd`, which is the dearest of them.
+        hit = by_size.get(size_for(cand, params))
+        if isinstance(hit, (int, float)):
+            return float(hit)
     usd = cand.get("usd")
     return float(usd) if isinstance(usd, (int, float)) else None
 
@@ -370,7 +551,7 @@ def limits_of(cand: dict) -> dict:
     out: dict = {}
     for k in ("durations_s", "duration_min_s", "duration_max_s", "durations_rejected_s",
               "duration_ignored", "duration_observed_s", "resolution", "tier", "min_pixels",
-              "sizes_verified", "format", "latency_s", "output_mime"):
+              "sizes_verified", "sizes", "format", "latency_s", "output_mime"):
         if cand.get(k) is not None:
             out[k] = cand[k]
     if cand.get("voices"):
@@ -385,6 +566,9 @@ def limits_of(cand: dict) -> dict:
         out["accepts_input_image"] = bool(cand["accepts_input_image"])
     if cand.get("watermark"):
         out["watermark"] = True
+    if sound_default(cand) is not None and (sound_fixed(cand) or "audio" in declared_params(cand)):
+        # Only where it was measured: what a clip has when nothing is said, and whether `audio` is obeyed.
+        out["sound"] = {"default": sound_default(cand), "can_be_set": not sound_fixed(cand)}
     served = aspects_of(cand)
     if served:
         # Derived, never declared: the shapes fall out of the frame and the floor this entry
@@ -462,9 +646,27 @@ def can_serve(cand: dict, params: dict) -> str:
             return f"{model} cannot render {_fmt_s(secs)} s (its longest is {_fmt_s(hi)} s)"
 
     if params.get("image") is not None and not cand.get("accepts_input_image"):
-        # MiniMax and happyhorse IGNORE an input image and bill for a text-only clip. Skipping
-        # them here is what stops image_to_video quietly becoming text_to_video.
+        # happyhorse (and MiniMax Hailuo 2.3 before it) IGNORES an input image and bills for a text-only clip.
+        # Skipping them here is what stops image_to_video quietly becoming text_to_video.
         return f"{model} ignores an input image and would bill for a text-only render"
+
+    if params.get("image") is not None and params.get("no_link") and cand.get("input_image_encoding") == "url":
+        # Said by a deployment with no public https address (app: list_capabilities), so that a model which fetches its
+        # starting picture is not listed as one this deployment can use.
+        return (f"{model} fetches its starting picture from a link, and this deployment has no public https address "
+                f"to give it one")
+
+    images = params.get("images")
+    if images is not None:
+        # SEVERAL INPUT IMAGES ARE ALL SENT OR THE CANDIDATE IS SKIPPED. A candidate that takes
+        # fewer would render from the first ones and drop the rest: a picture still comes back,
+        # without the character the dropped image was there to carry, and it bills the same.
+        if not cand.get("accepts_input_image"):
+            return f"{model} ignores an input image and would bill for a text-only render"
+        most = input_images_max(cand)
+        if len(images) > most:
+            return (f"{model} takes {most} input image{'' if most == 1 else 's'} and "
+                    f"{len(images)} were sent")
 
     size = params.get("size")
     if size and cand.get("min_pixels"):
@@ -472,6 +674,13 @@ def can_serve(cand: dict, params: dict) -> str:
         if w and h and w * h < int(cand["min_pixels"]):
             return (f"{model} rejects anything under "
                     f"{int(cand['min_pixels']):,} px and {size} is smaller")
+
+    exact = sizes_of(cand)
+    if size and exact and str(size) not in exact:
+        # THE SIZES IT WAS MEASURED AT, AND NO OTHER (GPT Image 2): each is priced by its own measured render, and
+        # the provider refuses a size off its grid (1080x1920: "must both be divisible by 16"). Skipped before any call,
+        # so a refused size is never a failed render that stands the model down.
+        return f"{model} makes {', '.join(exact)} only, and {size} is none of them"
 
     aspect = params.get("aspect")
     if aspect and not aspect_size(cand, str(aspect)) and not told_aspect(cand, str(aspect)):
@@ -486,6 +695,18 @@ def can_serve(cand: dict, params: dict) -> str:
 
     if cand.get("watermark") and not params.get("allow_watermark"):
         return f"{model} watermarks its output"
+
+    audio = params.get("audio")
+    if isinstance(audio, bool) and sound_fixed(cand):
+        if audio != sound_default(cand):
+            return (f"{model} always makes a sound track and cannot be asked for a silent clip" if sound_default(cand)
+                    else f"{model} always makes a silent clip and cannot be asked for sound")
+    elif isinstance(audio, bool) and (sound_default(cand) is None or "audio" not in declared_params(cand)):
+        # A CALLER THAT SAID WHICH IT WANTS GETS THAT OR A REFUSAL. What an unmeasured model returns
+        # is not known either way: a silent clip for a film that was to have sound, or a sound track
+        # (and, on some models, its price) on one that was to have none.
+        return (f"{model} was never measured for sound, so it cannot be asked for a clip "
+                f"{'with' if audio else 'without'} it")
 
     voice = params.get("voice")
     if voice and cand.get("voices") and voice not in cand["voices"]:
@@ -618,6 +839,21 @@ def aspect_fixed(cand: dict) -> str:
     return aspect_label(*parse_size(str(cand.get("resolution") or "")))
 
 
+def sizes_of(cand: dict) -> list[str]:
+    """Every size this candidate takes, when its entry lists them all (`sizes`); [] when it does not, and then the
+    size checks are the floor and the verified sizes, as before."""
+    v = cand.get("sizes")
+    return [str(x) for x in v] if isinstance(v, list) else []
+
+
+def nearest_aspect(cand: dict, width, height) -> str | None:
+    """The one of this candidate's own shapes a picture of these dimensions is nearest to, by ratio."""
+    if not width or not height:
+        return None
+    shapes = [a for a in cand.get("aspects") or [] if a in _ASPECTS]
+    return min(shapes, key=lambda a: abs(math.log((width / height) / (_ASPECTS[a][0] / _ASPECTS[a][1]))), default=None)
+
+
 def aspect_size(cand: dict, aspect: str) -> str:
     """The size to ASK this candidate for so the frame comes back `aspect` — "" when it cannot be
     told a size at all, or when nothing in its entry says what size to ask for.
@@ -635,6 +871,10 @@ def aspect_size(cand: dict, aspect: str) -> str:
     ratio = _ASPECTS.get(aspect)
     if not ratio or "size" not in declared_params(cand):
         return ""
+    exact = sizes_of(cand)
+    if exact:
+        # an entry that lists every size it takes is asked for one of them or for nothing: no frame is derived for it
+        return next((s for s in exact if aspect_label(*parse_size(s)) == aspect), "")
     rw, rh = ratio
     target = int(cand.get("min_pixels") or 0)
     for s in cand.get("sizes_verified") or []:
@@ -773,6 +1013,17 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         tun[name] = value
         return value
 
+    def several() -> list[tuple[str, str]]:
+        """(base64, mime) for each of several input images, in the order they were named. Only on
+        a candidate that declares `image`, and recorded as a count: megabytes are not a tunable."""
+        images = params.get("images")
+        if not images or "image" not in allow:
+            return []
+        mimes = list(params.get("image_mimes") or [])
+        tun["images"] = len(images)
+        return [(img, str(mimes[i]) if i < len(mimes) and mimes[i] else "")
+                for i, img in enumerate(images)]
+
     # The caller's own size, or the one that expresses the aspect it asked for — per candidate,
     # because the walk may end on a different model than it started at and each one is asked in
     # its own numbers. `None` where this candidate takes no size, so `take` drops it.
@@ -794,6 +1045,11 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         mode = take("mode", params.get("mode"))
         if mode is not None:
             body["mode"] = mode
+        sound = take("audio", sound_told(cand, params))
+        if sound is not None:
+            # In `metadata`, as the relay's own documentation writes it. Measured 2026-12-06 on
+            # kling-v3 from a first frame: "on" brought a clip with a sound track.
+            body["metadata"] = {"sound": "on" if sound else "off"}
         size = take("size", asked_size)
         if size is not None:
             body["size"] = (size.replace("x", "*") if cand.get("size_format") == "W*H"
@@ -847,7 +1103,8 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             asked = take("size", asked_size)          # only when the entry declares `size`
             if asked is not None:
                 tier = _VERCEL_RES.get(asked, tier)
-            if tier:
+            if tier and cand.get("tier_told") is not False:
+                # `tier_told: false`: it renders at this tier told nothing, and that is the request that was measured.
                 body["resolution"] = tier
             img = take("image", params.get("image"))
             if img is not None:
@@ -863,6 +1120,13 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
                     body["image"] = {"type": "url", "url": url,
                                      **({"mediaType": str(params["image_mime"])}
                                         if params.get("image_mime") else {})}
+                elif cand.get("input_image_encoding") == "file":
+                    # The picture ITSELF, small enough for the start request (small_picture, made by the caller), in the
+                    # form Vercel's own SDK sends it. No link is needed, so this works with no public address.
+                    small = params.get("image_small")
+                    if not isinstance(small, dict) or not small.get("data"):
+                        raise MediaRefused(f"{model} needs a starting picture small enough to send, and none was made")
+                    body["image"] = {"type": "file", "mediaType": str(small["mime"]), "data": str(small["data"])}
                 else:
                     body["image"] = img
             # The frame's SHAPE, as the provider's own aspectRatio, only for an entry that declares
@@ -870,11 +1134,31 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             # whatever was asked: "adaptive", which is what a first frame means. Seedance refuses
             # any other ratio for a first frame ("the output ratio follows the first-frame image"):
             # three renders asked 9:16 from a picture all failed upstream.
-            asp = "adaptive" if img is not None else params.get("aspect")
+            # Two more ways to say it. `image_aspect: "picture"` (Kling, Grok): it keeps the picture's shape told
+            # nothing, so nothing is said. `"nearest"` (Veo, which has no "adaptive"): the one of its own shapes that was
+            # asked for, or else the one the picture is nearest to.
+            if img is None:
+                asp = params.get("aspect")
+            elif cand.get("image_aspect") == "nearest":
+                small = params.get("image_small") or {}
+                asp = params.get("aspect") or nearest_aspect(cand, small.get("width"), small.get("height"))
+            elif cand.get("image_aspect") == "picture":
+                asp = None
+            else:
+                asp = "adaptive"
             if asp is not None and (asp == "adaptive" or asp in (cand.get("aspects") or [])):
                 asp = take("aspect", asp)
                 if asp is not None:
                     body["aspectRatio"] = asp
+            if isinstance(cand.get("provider_options"), dict):
+                # STRUCTURAL, not a tunable: what the entry was measured with (Veo: crop the picture to the clip's shape,
+                # where its own default pads it with black bars).
+                body["providerOptions"] = cand["provider_options"]
+            sound = take("audio", sound_told(cand, params))
+            if sound is not None:
+                # At the top of the body, beside the prompt. Measured 2026-12-06 on seedance-2.5 from
+                # text: told nothing its clip has a sound track, told false it has none.
+                body["generateAudio"] = sound
             # `/start`, NOT the plain endpoint. The plain one renders inside the request and a
             # seedance render is ~116 s, which is longer than a tool call will wait: the first run
             # through the kit reached this model and then timed out at the transport with no job
@@ -902,6 +1186,10 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
 
     if shape == "image-generation":
         body = {"model": model}
+        if cand.get("quality"):
+            # STRUCTURAL, not a tunable: the quality the entry's prices were measured at (GPT Image 2: medium). Left to
+            # the model, "auto" chose low for one render and costs move about fourfold between low and high.
+            body["quality"] = str(cand["quality"])
         prompt = take("prompt", params.get("prompt"))
         if prompt is not None:
             body["prompt"] = prompt
@@ -916,6 +1204,23 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
             body["image"] = img
         return Submit("POST", f"{base}/images/generations", body, tun, timeout=_timeout_for(cand))
 
+    if shape == "image-edits":
+        # Vercel's OpenAI-compatible edit, JSON: the starting picture as a data: URL in `images` (Vercel's docs list
+        # openai/gpt-image-2 for it). Quality as on the generation: the entry's own, which its prices were measured at.
+        img = take("image", params.get("image"))
+        if img is None:
+            raise MediaRefused(f"{model} edits a picture and was given none to start from")
+        body = {"model": model, "images": [{"image_url": _data_uri(img, params.get("image_mime"))}]}
+        if cand.get("quality"):
+            body["quality"] = str(cand["quality"])
+        prompt = take("prompt", params.get("prompt"))
+        if prompt is not None:
+            body["prompt"] = prompt
+        size = take("size", asked_size)
+        if size is not None:
+            body["size"] = size
+        return Submit("POST", f"{base}/images/edits", body, tun, timeout=_timeout_for(cand))
+
     if shape == "openai":
         content: list = []
         prompt = take("prompt", params.get("prompt"))
@@ -925,6 +1230,8 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             content.append({"type": "image_url",
                             "image_url": {"url": _data_uri(img, params.get("image_mime"))}})
+        for more, mime in several():
+            content.append({"type": "image_url", "image_url": {"url": _data_uri(more, mime)}})
         body = {"model": model, "messages": [{"role": "user", "content": content}]}
         asp = take("aspect", image_aspect(cand, params) or None)
         if asp is not None:
@@ -941,7 +1248,9 @@ def build_submit(cand: dict, base_url: str, params: dict) -> Submit:
         if img is not None:
             parts.append({"inlineData": {"mimeType": params.get("image_mime") or "image/png",
                                          "data": img}})
-        body = {"contents": [{"parts": parts}]}
+        for more, mime in several():
+            parts.append({"inlineData": {"mimeType": mime or "image/png", "data": more}})
+        body ={"contents": [{"parts": parts}]}
         # THE FULL ID, `google/` prefix and all: the bare name answers 503. Measured.
         # `/v1beta` hangs off the API ROOT, not off `/v1` — the other four shapes are `/v1`
         # relative, this one is not. Measured 2026-08-15 with a model id that does not exist, so
@@ -1160,7 +1469,7 @@ def _read_submit(cand: dict, status: int, doc) -> tuple[str, Payload | None]:
                              "the provider accepted the request but returned no task id")
         return tid, None
 
-    if shape == "image-generation":
+    if shape in ("image-generation", "image-edits"):
         items = doc.get("data")
         first = items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else {}
         if first.get("b64_json"):
@@ -1376,19 +1685,59 @@ def remember_secret(value: str) -> None:
         _SECRETS.add(s)
 
 
+# Vendor keys, one family a row: its prefixes, the characters that follow, and the shortest run of them that is
+# one, or the exact length when the vendor fixes one ((16, 16)). All on one anchor: no key character ([A-Za-z0-9_-])
+# stands just before the prefix or just after the run, so a run inside a longer token is not a key, and a word that
+# merely starts the same way ("hf_hub", "npm_config", "xai-sdk") is too short to be one.
+_KEY_CHAR = "A-Za-z0-9_-"
+_VENDOR_KEYS = (
+    (("hf_",), "A-Za-z0-9", (30, None)),                                       # Hugging Face
+    (("xai-",), "A-Za-z0-9_", (40, None)),                                     # xAI
+    (("gsk_",), "A-Za-z0-9", (40, None)),                                      # Groq
+    (("r8_",), "A-Za-z0-9_-", (30, None)),                                     # Replicate
+    (("nvapi-",), "A-Za-z0-9_-", (40, None)),                                  # NVIDIA
+    (("ghp_", "gho_", "ghs_", "ghu_", "ghr_"), "A-Za-z0-9", (30, None)),       # GitHub
+    (("github_pat_",), "A-Za-z0-9_", (40, None)),                              # GitHub, fine-grained
+    (("xoxb-", "xoxp-", "xoxa-", "xoxr-"), "A-Za-z0-9-", (20, None)),          # Slack
+    (("AKIA", "ASIA"), "A-Z0-9", (16, 16)),                                    # AWS
+    (("AIza",), "A-Za-z0-9_-", (35, 35)),                                      # Google API
+    (("sk-ant-",), "A-Za-z0-9_-", (40, None)),                                 # Anthropic
+    (("sk-proj-",), "A-Za-z0-9_-", (40, None)),                                # OpenAI project
+    (("glpat-",), "A-Za-z0-9_-", (20, None)),                                  # GitLab
+    (("sk_live_", "rk_live_", "pk_live_", "sk_test_", "rk_test_", "pk_test_"), "A-Za-z0-9", (20, None)),  # Stripe
+    (("npm_",), "A-Za-z0-9", (36, None)),                                      # npm
+    (("pplx-",), "A-Za-z0-9", (40, None)),                                     # Perplexity
+    (("xoxe.xoxp-", "xoxe-", "xoxo-", "xoxs-", "xapp-"), "A-Za-z0-9-", (20, None)),  # Slack: refresh, legacy, app
+)
+_VENDOR_KEY_FORMS = (r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",)          # SendGrid: the shape is the rule
+
+
+def _vendor_key_shape() -> re.Pattern:
+    rows = [("(?:" + "|".join(re.escape(p) for p in prefixes) + ")"
+             + f"[{chars}]{{{low},{'' if high is None else high}}}") for prefixes, chars, (low, high) in _VENDOR_KEYS]
+    return re.compile(f"(?<![{_KEY_CHAR}])(?:" + "|".join([*rows, *_VENDOR_KEY_FORMS]) + f")(?![{_KEY_CHAR}])")
+
+
+_VENDOR_KEY_SHAPE = _vendor_key_shape()
+
 _SECRET_SHAPES = (
     # A token with a recognisable prefix and a separator: sk-…, sk_live_…, ghp_…, xoxb-….
     # The 8-character tail is what keeps "api-version", "key-value" and "secret-manager" intact.
-    (re.compile(r"(?i)\b(?:sk|pk|rk|ak|api|apikey|key|token|tok|secret|ghp|gho|ghs|xox[abprs])"
+    (re.compile(r"(?i)\b(?:sk|pk|rk|ak|api|apikey|key|token|tok|secret|gh[pousr]|xox[abeprs])"
                 r"[-_][A-Za-z0-9][A-Za-z0-9\-_.]{7,}"), _REDACTED),
     (re.compile(r"(?i)\bAIza[0-9A-Za-z\-_]{20,}"), _REDACTED),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), _REDACTED),
+    (re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _REDACTED),
+    # Vendor keys the rules above do not know, or know only in part (the table above).
+    (_VENDOR_KEY_SHAPE, _REDACTED),
     # A bearer the provider quoted back at us, in a sentence or in a curl line.
     (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9\-._~+/=]{12,}"), r"\1" + _REDACTED),
     # Credentials in a URL: the userinfo, and the query parameters that carry a signature.
     (re.compile(r"(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"), _REDACTED),
-    (re.compile(r"(?i)([?&](?:api[-_]?key|key|token|access[-_]?token|sig|signature|password|"
-                r"secret)=)[^&\s\"']+"), r"\1" + _REDACTED),
+    # A signed link's own: S3's and Cloud Storage's signature, credential and session token, and a SAS's sig (its se, sv
+    # and sp say when and what, and stay).
+    (re.compile(r"(?i)([?&](?:api[-_]?key|key|token|access[-_]?token|sig|signature|password|secret|"
+                r"x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=)"
+                r"[^&\s\"']+"), r"\1" + _REDACTED),
     # Not a credential, but it names the account being billed.
     (re.compile(r"(?i)\borg[-_][A-Za-z0-9]{6,}"), _REDACTED),
 )
@@ -1403,12 +1752,13 @@ def scrub(text: str) -> str:
 
     WHAT THIS GUARANTEES, AND WHERE IT STOPS. The exact half is a guarantee: a credential THIS
     DEPLOYMENT sends is removed from anywhere in a provider document, error field or not. The
-    shape half is a net, not a guarantee — `hf_`, `xai-`, `gsk_`, `r8_`, `nvapi-`, a bare hex
-    string and a JWT are not in the list, so a THIRD PARTY's token quoted in a field nobody treats
-    as an error (a progress string, a transcript) can survive. The list is deliberately not grown
-    to cover every vendor's prefix: a provider's task id is made of the same characters, and this
-    same function cleans the task id we poll with — a redaction that eats one is a render nobody
-    can ever collect. Widening it means proving that first. See the test that pins both halves.
+    shape half is a net, not a guarantee: a bare hex string, a JWT and a vendor prefix not in the
+    list are not caught, so a THIRD PARTY's token of that kind quoted in a field nobody treats as
+    an error (a progress string, a transcript) can survive. A shape is added only with its vendor's
+    prefix, a run long enough to be a key, and no key character at either end (_VENDOR_KEYS),
+    because a provider's task id is made of the same characters,
+    and this same function cleans the task id we poll with: a redaction that eats one is a render
+    nobody can ever collect. The tests pin both halves, and the task-id forms the list leaves alone.
     """
     out = str(text or "")
     for secret in _SECRETS:
@@ -1479,7 +1829,7 @@ def provider_said(doc) -> str:
             # sentence that says what to do instead ("must be >= 3000") never reached the agent.
             if isinstance(v, list):
                 said = []
-                for item in v[:3]:
+                for item in v:                 # every failure the provider named
                     if isinstance(item, str) and item.strip():
                         said.append(item.strip())
                     elif isinstance(item, dict):
@@ -1595,21 +1945,45 @@ def verify(kind: str, data: bytes) -> dict:
     """
     if not data:
         raise MediaEmpty("the provider returned an empty file")
-    if len(data) > MAX_BYTES:
-        raise MediaEmpty(f"the provider returned {len(data)} bytes, over the {MAX_BYTES} cap")
-    mime, ext = sniff(data)
+    return _verified(kind, data[:_SNIFF_HEAD], len(data), lambda ext: probe(data, ext))
+
+
+def verify_file(kind: str, path: str) -> dict:
+    """verify(), for a file already on disk: the head is read to sniff it and ffprobe reads it where it lies, so
+    the file is never held whole in this process nor written out a second time to be checked. A blocking call: run it
+    off the event loop."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(_SNIFF_HEAD)
+    except OSError:
+        size, head = 0, b""
+    if not size:
+        raise MediaEmpty("the provider returned an empty file")
+    return _verified(kind, head, size, lambda _ext: probe_file(path))
+
+
+_SNIFF_HEAD = 64          # sniff() reads at most the first 16 bytes; more is harmless
+
+
+def _verified(kind: str, head: bytes, size: int, measure) -> dict:
+    """The one body of verify and verify_file: `head` is the file's first bytes, `size` its length, `measure(ext)` its
+    ffprobe reading."""
+    if size > MAX_BYTES:
+        raise MediaEmpty(f"the provider returned {size} bytes, over the {MAX_BYTES} cap")
+    mime, ext = sniff(head)
     want = _KIND_FAMILY.get(kind, kind)
     if not mime:
-        raise MediaEmpty(f"the provider returned {len(data)} bytes this cannot identify as a "
+        raise MediaEmpty(f"the provider returned {size} bytes this cannot identify as a "
                          f"{want}")
     if not mime.startswith(want + "/"):
         raise MediaEmpty(f"the provider returned {mime} where a {want} was expected")
-    out = {"mime": mime, "ext": ext, "bytes": len(data), "width": 0, "height": 0, "seconds": 0.0}
+    out = {"mime": mime, "ext": ext, "bytes": size, "width": 0, "height": 0, "seconds": 0.0}
     if want in ("video", "audio", "image"):
         # A PICTURE HAS A SIZE AND IT IS MEASURABLE, so it is measured — an imported reference
         # used to report 0x0, which is a number nobody can act on standing in for one anybody
         # could have read off the file.
-        probed = probe(data, ext)
+        probed = measure(ext)
         if want != "image" and not probed.get("seconds"):
             # A file whose duration cannot be read cannot be cut, timed or summed. Refusing is the
             # honest answer; a zero-length shot in a timeline is not.
@@ -1632,8 +2006,198 @@ def have_ffmpeg() -> bool:
     return bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
+# ── every ffmpeg and ffprobe, bounded ─────────────────────────────────────────────────────────────────────────────────
+# An export's one ffmpeg decodes every shot at once and re-encodes the film, and it chooses its thread count from the
+# MACHINE's CPUs (not the container's quota): a decoder per shot, each with as many frame threads, each holding its own
+# frames. In a container of 2 CPUs and 4 GiB on a large machine that took the gateway from about 300 MB to 3.2 GB within
+# a minute, and the container was killed for it. So every ffmpeg and ffprobe this process starts goes through _run, which:
+#   - holds ffmpeg's threads to the container's CPU quota (ffmpeg_threads: cgroup cpu.max, FFMPEG_THREADS_DEFAULT when
+#     none is stated; HR_MEDIA_FFMPEG_THREADS sets another number): -threads before every input (its decoder), before the
+#     output (the encoder), and -filter_threads / -filter_complex_threads for the filters;
+#   - sets MALLOC_ARENA_MAX=2, so glibc keeps two malloc arenas and not one for every thread;
+#   - caps the child's address space (RLIMIT_AS, set between fork and exec) when HR_MEDIA_FFMPEG_MAX_BYTES is set. An
+#     ffmpeg that passes it fails its own allocation and exits, and the gateway lives; an export stopped there is refused
+#     with FILM_TOO_LARGE. Off unless set: an address-space cap also counts reservations ffmpeg never touches, and one
+#     that is too low refuses ordinary films. A six-shot 1080p cut with a sound bed peaked at 882 MB resident with two
+#     threads (ffmpeg 7.0), so 2147483648 leaves room. Every ffmpeg logs the largest resident size so far (below);
+#   - opens every input with -protocol_whitelist file,pipe and the demuxer of its sniffed type (confined, below).
+def ffmpeg_max_bytes() -> int:
+    """HR_MEDIA_FFMPEG_MAX_BYTES, or 0 (no limit) when it is unset, empty (what `${NAME:-}` gives in a compose file) or not
+    a whole number of bytes; the last is said once, in the log."""
+    raw = os.environ.get("HR_MEDIA_FFMPEG_MAX_BYTES", "").strip()
+    if not raw:
+        return 0
+    if raw.isascii() and raw.isdigit():
+        return int(raw)
+    print("[media] HR_MEDIA_FFMPEG_MAX_BYTES is not a whole number of bytes (2147483648 is 2 GiB): ffmpeg runs with no "
+          "memory limit", flush=True)
+    return 0
+
+
+FFMPEG_MAX_BYTES = ffmpeg_max_bytes()
+FFMPEG_THREADS_DEFAULT = 2
+FILM_TOO_LARGE = "This film is too large to assemble in one go; use fewer or shorter shots."
+_CGROUP_CPU_MAX = "/sys/fs/cgroup/cpu.max"                                               # cgroup v2: "<quota> <period>"
+_CGROUP_V1_CPU = ("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+# what an ffmpeg that ran out of memory leaves in its last lines (an allocation refused, or a thread that could not start)
+_OOM_WORDS = ("cannot allocate memory", "out of memory", "enomem", "bad_alloc", "failed to allocate",
+              "malloc of size", "error allocating", "resource temporarily unavailable")
+_OOM_SIGNALS = {int(getattr(signal, n)) for n in ("SIGKILL", "SIGSEGV", "SIGABRT", "SIGBUS") if hasattr(signal, n)}
+
+
+def cpu_quota(cpu_max: str | None = None, v1: tuple[str, str] | None = None) -> int:
+    """The CPUs this container may use, from its cgroup's quota, rounded up; FFMPEG_THREADS_DEFAULT when none is stated
+    (no cgroup file, or an unlimited one)."""
+    cpu_max, v1 = cpu_max or _CGROUP_CPU_MAX, v1 or _CGROUP_V1_CPU
+    try:
+        quota, period = pathlib.Path(cpu_max).read_text().split()[:2]
+        if quota != "max" and int(period) > 0 and int(quota) > 0:
+            return max(1, math.ceil(int(quota) / int(period)))
+        return FFMPEG_THREADS_DEFAULT
+    except (OSError, ValueError):
+        pass
+    try:
+        quota, period = (int(pathlib.Path(p).read_text().strip()) for p in v1)
+        if quota > 0 and period > 0:
+            return max(1, math.ceil(quota / period))
+    except (OSError, ValueError):
+        pass
+    return FFMPEG_THREADS_DEFAULT
+
+
+@functools.lru_cache(maxsize=1)
+def ffmpeg_threads() -> int:
+    """The threads one ffmpeg stage may use: HR_MEDIA_FFMPEG_THREADS when set, else the container's CPU quota, never more
+    than the machine has. Read once."""
+    raw = os.environ.get("HR_MEDIA_FFMPEG_THREADS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return max(1, min(cpu_quota(), os.cpu_count() or FFMPEG_THREADS_DEFAULT))
+
+
+def bounded(cmd: list[str]) -> list[str]:
+    """An ffmpeg command with its threads held to ffmpeg_threads(): the filters' (global, first), every input's decoder
+    (-threads before each -i) and the encoder's (-threads before the output, the last argument). Anything else (ffprobe
+    decodes nothing) is returned as it is."""
+    if not cmd or os.path.basename(cmd[0]) != "ffmpeg":
+        return list(cmd)
+    n = str(ffmpeg_threads())
+    out = [cmd[0], "-filter_threads", n, "-filter_complex_threads", n]
+    last = len(cmd) - 1
+    for i, arg in enumerate(cmd[1:], 1):
+        if arg == "-i" or (i == last and last > 1):
+            out += ["-threads", n]
+        out.append(arg)
+    return out
+
+
+# ── what an ffmpeg or ffprobe input may open ──────────────────────────────────────────────────────────
+# ffmpeg chooses a demuxer by probing an input's bytes, and a demuxer opens whatever the file names: an HLS playlist
+# (#EXTM3U ...) kept as a clip fetches every segment address it lists, addresses inside this network included; the concat, image2 and mov (dref) demuxers open other paths. So every input _run hands ffmpeg or ffprobe
+# is opened with -protocol_whitelist file,pipe (nothing a file names can reach the network) and, where its type is known,
+# -f naming the demuxer of the type sniff() read from its bytes, so no probe picks a playlist's demuxer at all. Every
+# caller names the file it hands over by that type (shot0.mp4 for an mp4, as _media_store kept it); a file of a type not
+# known (.bin) gets the whitelist alone. Each demuxer is the one ffmpeg's own probe picks for that type today (a png is
+# png_pipe and a jpeg image2, which both loop a still), so a film is cut exactly as before.
+INPUT_PROTOCOLS = "file,pipe"
+DEMUXERS = {"mp4": "mov", "mov": "mov", "webm": "matroska", "mp3": "mp3", "wav": "wav", "ogg": "ogg",
+            "png": "png_pipe", "jpg": "image2", "jpeg": "image2", "gif": "gif", "webp": "webp_pipe"}
+
+
+def demuxer(path: str) -> str:
+    """The ffmpeg demuxer for a file named by its sniffed type (its extension, as sniff() gives it), or "" when the name
+    says no type this knows."""
+    return DEMUXERS.get(os.path.splitext(str(path))[1].lstrip(".").lower(), "")
+
+
+def _input_opts(given: list[str], path: str) -> list[str]:
+    """The options that confine one input: the protocol whitelist (last, so it is the one that holds), and -f for a
+    known type unless the caller named a format for this input itself."""
+    fmt = demuxer(path)
+    return ["-protocol_whitelist", INPUT_PROTOCOLS] + (["-f", fmt] if fmt and "-f" not in given else [])
+
+
+def confined(cmd: list[str]) -> list[str]:
+    """An ffmpeg or ffprobe command with every input confined (_input_opts): ffmpeg's each -i, among that input's own
+    options; ffprobe's one input (after -i, or its last argument). Anything else is returned as it is."""
+    name = os.path.basename(cmd[0]) if cmd else ""
+    if name == "ffprobe" and len(cmd) > 1:
+        at = cmd.index("-i") if "-i" in cmd[:-1] else len(cmd) - 1
+        path = cmd[at + 1] if cmd[at] == "-i" else cmd[at]
+        return list(cmd[:at]) + _input_opts(list(cmd[1:at]), path) + list(cmd[at:])
+    if name != "ffmpeg":
+        return list(cmd)
+    out, start, i = [cmd[0]], 1, 1
+    while i < len(cmd):
+        if cmd[i] == "-i" and i + 1 < len(cmd):
+            given = list(cmd[start:i])           # this input's own options: everything since the input before it
+            out += given + _input_opts(given, cmd[i + 1]) + ["-i", cmd[i + 1]]
+            i = start = i + 2
+            continue
+        i += 1
+    return out + list(cmd[start:])
+
+
+def _address_cap(limit: int):
+    """The preexec_fn that caps a child's address space at `limit` bytes. Everything is worked out here, in the parent:
+    the child runs it between fork and exec, so it makes the one call and nothing else. A platform that will not lower
+    the limit (macOS refuses RLIMIT_AS) runs the child uncapped rather than not at all."""
+    hard = limit
+    _soft, cur_hard = resource.getrlimit(resource.RLIMIT_AS)
+    if cur_hard != resource.RLIM_INFINITY:
+        hard = min(hard, cur_hard)
+
+    def cap() -> None:
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
+        except (ValueError, OSError):
+            pass
+    return cap
+
+
+def out_of_memory(p: subprocess.CompletedProcess) -> bool:
+    """Did this ffmpeg end because it ran out of memory: killed by a signal an allocation failure ends in, or its last
+    lines say an allocation (or a thread) was refused."""
+    if p.returncode == 0:
+        return False
+    if p.returncode < 0 and -p.returncode in _OOM_SIGNALS:
+        return True
+    tail = (p.stderr or b"")[-4096:].decode("utf-8", "replace").lower()
+    return any(w in tail for w in _OOM_WORDS)
+
+
+# What a helper program (ffmpeg, ffprobe, the document converter) is given of this process's environment: where to find themselves, their libraries and the fonts
+# a title is drawn with, and where to write. Nothing else: they read files other people made, and the gateway's own
+# environment holds its keys.
+_HELPER_ENV = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+               "DYLD_FALLBACK_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+               "XDG_DATA_HOME", "XDG_DATA_DIRS")
+
+
+def helper_env() -> dict:
+    return {k: os.environ[k] for k in _HELPER_ENV if k in os.environ}
+
+
+def ffmpeg_env() -> dict:
+    return {**helper_env(), "MALLOC_ARENA_MAX": "2"}
+
+
 def _run(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+    """THE one way this process starts ffmpeg or ffprobe: every input confined (confined), threads held, address space
+    capped when a cap is set (see above), and none of the gateway's settings or keys in its environment."""
+    kw: dict = {}
+    if resource is not None and FFMPEG_MAX_BYTES > 0:
+        kw["preexec_fn"] = _address_cap(FFMPEG_MAX_BYTES)
+    p = subprocess.run(bounded(confined(cmd)), capture_output=True, timeout=timeout, check=False,
+                       env=ffmpeg_env(), **kw)
+    if resource is not None and cmd and cmd[0] == "ffmpeg":
+        try:   # the largest any child of this process has been, so far (Linux: KiB): what the cap will be set from
+            peak_mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+            print(f"[media] ffmpeg rc={p.returncode} children_peak_mb={peak_mb} cap={'off' if FFMPEG_MAX_BYTES <= 0 else FFMPEG_MAX_BYTES}",
+                  flush=True)
+        except Exception:  # noqa: BLE001 - a log line never fails the call
+            pass
+    return p
 
 
 def grab_frame(path: str, seconds: float | None = None) -> bytes:
@@ -1655,6 +2219,10 @@ def grab_frame(path: str, seconds: float | None = None) -> bytes:
     out = path + ".frame.jpg"
     p = _run(["ffmpeg", "-nostdin", "-y", "-ss", f"{max(0.0, seconds):.3f}", "-i", path,
               "-frames:v", "1", "-q:v", "2", out], timeout=120)
+    if p.returncode != 0 and out_of_memory(p):
+        print(f"[media] a frame read stopped at ffmpeg's memory cap ({FFMPEG_MAX_BYTES} bytes, rc={p.returncode})",
+              flush=True)
+        raise ExportRefused("That clip is too large to read a frame from here; use a shorter clip.")
     if p.returncode != 0 or not os.path.exists(out) or not os.path.getsize(out):
         raise ExportRefused("That clip's frame could not be read.")
     try:
@@ -1707,6 +2275,10 @@ def probe(data: bytes, ext: str = "bin") -> dict:
 
 class ExportRefused(MediaError):
     """The film cannot be assembled, and the sentence says what would fix it."""
+
+
+class FilmTooLarge(ExportRefused):
+    """The cut's ffmpeg ran out of the memory it may use (FFMPEG_MAX_BYTES): FILM_TOO_LARGE, and nothing was made."""
 
 
 # Where an overlay sits when it is not filling the frame, as a fraction of the frame, and the
@@ -1978,9 +2550,14 @@ def assemble(shots: list[dict], audio: list[dict], *, fps: int, resolution: str,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_path])
     p = _run(cmd, timeout=float(os.environ.get("HR_MEDIA_EXPORT_TIMEOUT_S", "1800")))
+    if p.returncode != 0 and out_of_memory(p):
+        # the cap held: this ffmpeg stopped, the gateway did not (bounded ffmpeg, above). Numbers only in the log.
+        print(f"[media] an export stopped at ffmpeg's memory cap ({FFMPEG_MAX_BYTES} bytes, rc={p.returncode}, "
+              f"{len(shots)} shots, {len(overlays or [])} layers, {len(audio or [])} sounds, {W}x{H})", flush=True)
+        raise FilmTooLarge(FILM_TOO_LARGE)
     if p.returncode != 0 or not os.path.exists(out_path) or not os.path.getsize(out_path):
-        tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-3:]
-        raise ExportRefused("The assembly failed: " + (" ".join(tail) or "ffmpeg produced nothing"))
+        said = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()      # all of it, not its last lines
+        raise ExportRefused("The assembly failed: " + (" ".join(said) or "ffmpeg produced nothing"))
 
     got = probe_file(out_path)
     actual = float(got.get("seconds") or 0.0)

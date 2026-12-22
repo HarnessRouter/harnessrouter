@@ -59,6 +59,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       skills: ${{ steps.refs.outputs.skills }}
       kits: ${{ steps.refs.outputs.kits }}
+      packages: ${{ steps.refs.outputs.packages }}
     steps:
       - name: Work out the version
         id: v
@@ -75,6 +76,26 @@ jobs:
           esac
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "Publishing $V"
+
+      # A published version is never built again. The Release is created last, after the manifest is
+      # read back, so a version that has one is finished. A dispatch that reused 0.46.0-rc.19 after
+      # its Release was out pushed another build under the same image tag, while the git tag and the
+      # Release still named the first commit (the Release step only says "already exists").
+      # Any answer but "not found" stops the run too: a read that failed is not a version that is free.
+      - name: Refuse a version that is already published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          if out=$(gh api "repos/$REPO/releases/tags/v$V" 2>&1); then
+            echo "::error::v$V is already published; dispatch the next version"; exit 1
+          fi
+          case "$out" in
+            *"HTTP 404"*) echo "v$V is not published yet" ;;
+            *) echo "::error::could not read whether v$V is published"; exit 1 ;;
+          esac
 
       # The skills and the kits are pulled from their own repositories at build time, and a release
       # must never ship the catalogue some earlier build happened to fetch. Resolving both heads to
@@ -102,6 +123,8 @@ jobs:
           }
           resolve skills      skills
           resolve starter-kit kits
+          # The system packages are the day's, on both architectures (Dockerfile, PACKAGES_AS_OF).
+          echo "packages=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
   # ── one runner per architecture ────────────────────────────────────────────────────────────
   build:
@@ -153,6 +176,7 @@ jobs:
             HR_SKILLS_REF=${{ needs.plan.outputs.skills }}
             HR_KITS_REF=${{ needs.plan.outputs.kits }}
             HR_VERSION=${{ needs.plan.outputs.version }}
+            PACKAGES_AS_OF=${{ needs.plan.outputs.packages }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
@@ -187,6 +211,7 @@ jobs:
             HR_SKILLS_REF=${{ needs.plan.outputs.skills }}
             HR_KITS_REF=${{ needs.plan.outputs.kits }}
             HR_VERSION=${{ needs.plan.outputs.version }}
+            PACKAGES_AS_OF=${{ needs.plan.outputs.packages }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}

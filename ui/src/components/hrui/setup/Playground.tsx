@@ -42,13 +42,18 @@
 // model, an open task on its last call's voice; a model chosen that does not have the voice puts the call back on that
 // model's default, as Settings does. Nothing is offered before the server's catalog lists the model's voices.
 //
+// A voice model that only speaks and listens (GPT-Live) thinks and runs its tools with the setup's brain model, chosen
+// in Settings (Richard 12-18), never per call: the menu says under each such model which brain it thinks with, in a
+// quiet line, or that none is chosen, with the way to Settings. A call refused for want of one says the service's
+// words in the bar's error place, with the same way there.
+//
 // The page's bar and its Agent stack name the open task's model, text or voice alike: its latest turn's, or the call's
 // on now, as its replies' lines name them (onModel), and the setup's own until the task has run one.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
-import { isVoiceBase, modelAvailability, modelVoices, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { isVoiceBase, modelAvailability, modelBrains, modelTakesBrain, modelVoices, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
@@ -62,7 +67,7 @@ import { recordedFile, replaySpeed, type RecordedRun } from '../start/replay';
 import { forkFiles, forkInput, forkOffered, importedFirst, inputHistory, noteFork } from '../start/fork';
 import { AgentConversation, AgentComposer } from 'reifyui/agent-chat';
 import { AgentTurns, harnessMark } from './AgentTurns';
-import { InputRequestCard } from './InputRequestCard';
+import { InputRequestCard, requestExpired } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
 import { doneLabel } from './fmt';
@@ -74,17 +79,15 @@ import { useAgentMemory } from '../memories/AgentMemory';
 import { useMemoryEvents } from '../memories/editor/useMemoryEvents';
 import { branchableTurns, branchMsgs, importedTurnCount, sessionBranching, type BranchDraft } from './branch';
 import { BRANCH_ICON, BranchMark } from './BranchMark';
+import { turnModelOf } from './turnModel';
 import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
 import { inCall } from '../call/callState';
 import { useVoiceCalls } from '../call/voiceCall';
+import { setupHref } from '../ext/shared';
 const MAX_FILE = 25 * 1024 * 1024;
 
-/** The model a turn ran on, as its record says: the one it asked for where the record names it (a call's turns
- *  always do), else the one it was served on, without its provider ("openai/gpt-6.1-sol"). */
-function turnModelOf(t: unknown): string {
-  const x = t as { _model?: string; model?: string | null; realtime?: boolean; served_model?: string | null };
-  return String(x._model || (x.realtime && x.model) || (x.served_model ? x.served_model.split('/').pop() : '') || '');
-}
+/** Where a setup's brain model is chosen: its Settings, on the Agent harness layer (the model, its voice and brain). */
+const brainHref = (id: string) => `${setupHref(id)}&layer=harness`;
 
 /** The voice a task's last call spoke in, as its turns' records say (each spoken exchange names it); '' for none. */
 function voiceOfTurns(turns: unknown[]): string {
@@ -517,8 +520,11 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   const asking = !recorded && !conv.busy && last?.role === 'assistant' && last.status === 'incomplete' ? last.inputRequest : undefined;
   const answerCard = asking ? (
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
-      onAnswer={(answer, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, answer }] }); }} />
+      onAnswer={(reply, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
   ) : null;
+  // while a question waits, the box under it says it takes a reply of the person's own (which passes the question over);
+  // an expired one is not waiting, and its note already says to write a message
+  const replyPh = asking && !requestExpired(asking) ? 'Or reply directly…' : '';
   // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
   // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
   const composer = (ph: string) => (away ? (
@@ -527,7 +533,8 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     </div>
   ) : voice && callShowing(call.s) ? (
     <CallBar v={call} off={callsOn === false} picker={pgOpts()} hint={`Call ${r.h.name}`}
-      model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown} />
+      model={callModel() || defaultModel || oobDefaultModel(oob)} voice={voiceShown}
+      brainFix={<Link className="link-q inl" href={brainHref(r.h.id)} data-testid="call-brain-fix">Open Settings</Link>} />
   ) : voice && !(recorded && !offerFork) ? (
     // between calls a voice setup's task takes typed words too, as a typed turn the Realtime base answers in text,
     // with Start call beside send (Richard 12-02: "the input box should also support text input")
@@ -535,7 +542,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
       : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
       {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
       running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
-      placeholder={callsOn === false ? ph : `Type a message, or call ${r.h.name}`} runningPlaceholder="Working on it. Write your next message here."
+      placeholder={replyPh || (callsOn === false ? ph : `Type a message, or call ${r.h.name}`)} runningPlaceholder="Working on it. Write your next message here."
       ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
       right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
       labels={{ send: 'Send' }} /></>
@@ -546,7 +553,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
   ) : (
     <>{answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
       running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
-      placeholder={ph} runningPlaceholder="Working on it. Write your next message here."
+      placeholder={replyPh || ph} runningPlaceholder="Working on it. Write your next message here."
       ariaLabel={ph.replace(/…$/, '')} inputId="input" inputRef={ta}
       attachments={att ? [{ name: att.name, src: att.dataUri }] : []} onRemoveAttachment={() => setAtt(null)}
       onAttachFiles={(fl) => void pick(fl[0])} accept={ACCEPT} left={pgOpts()}
@@ -862,6 +869,19 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     setPop(null); setQ(''); pkRef.current?.focus();
   };
   const chooseVoice = (id: string) => { setCallVoice(id); setPop(null); setQ(''); pkRef.current?.focus(); };
+  // The brain model a call on a model thinks with, as its menu row says it: the setup's own (a call never names one),
+  // for a voice model that takes one (the catalog lists its brains); null for a model that thinks for itself. `fix`:
+  // the setup has none this model offers while it offers some, so the row leads to Settings, where one is chosen.
+  const brainLine = (m: string): { say: ReactNode; fix: boolean; warn: boolean } | null => {
+    const on = callOn(m);
+    if (!modelTakesBrain(oob?.backend, on)) return null;
+    const offered = modelBrains(oob?.backend, on);
+    if (!offered.length) return { say: 'No brain model is set up on this instance.', fix: false, warn: true };
+    const mine = r.h.brainModel || '';
+    const b = mine ? offered.find((x) => x.id === mine) : undefined;
+    if (b) return { say: <>Thinks with <span className={b.label === b.id ? 'mono' : undefined}>{b.label}</span></>, fix: false, warn: false };
+    return { say: mine ? 'Its brain model isn’t offered with this model.' : 'No brain model chosen.', fix: true, warn: true };
+  };
   const forWhat = voice ? `${voices.length ? 'Model and voice' : 'Model'} for ${started ? 'your next call' : 'this call'}`
     : started ? 'Model for your next message' : 'Model for this test';
   // the composer's bar holds the model, as in Claude Code (pgOpts in the bar)
@@ -907,14 +927,26 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
           {/* a call's model, then the voices of the model it is on (Richard 12-01): one menu, the voice cascading from the model */}
           <div role="group" aria-label="Model">
             {voices.length ? <span className="dd-gh" aria-hidden="true">Model</span> : null}
-            {shown.length ? shown.map((m) => {
+            {shown.length ? shown.map((m, i) => {
               const no = codexBlocked(oob?.backend, seen, m);
+              const name = <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>;
+              // a GPT-Live model's brain: a quiet line under its name; with none chosen, a line beside the option that
+              // says so with the way to Settings (a link cannot sit in the option)
+              const br = voice ? brainLine(m) : null;
+              const brId = br ? `pgBrain${i}` : undefined;
               return (
-                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
-                  <span className="chk">{m === model ? CHECK : null}</span><b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
+                <Fragment key={m}>
+                <button type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                  aria-describedby={brId} title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                  <span className="chk">{m === model ? CHECK : null}</span>
+                  {br && !br.fix ? <span className="grow">{name}<small id={brId} className={br.warn ? 'warn' : undefined} data-testid="pick-brain">{br.say}</small></span> : name}
                   {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
+                {br?.fix ? (
+                  <p className="pg-brain warn" id={brId} data-testid="pick-brain">{br.say}{' '}
+                    <Link className="link-q inl" href={brainHref(r.h.id)} onClick={() => setPop(null)}>Open Settings</Link></p>
+                ) : null}
+                </Fragment>
               );
             }) : voices.length && shownVoices.length ? null
               : <div className="dd-empty">{models.filter(Boolean).length ? 'No model matches.' : `No model of ${r.baseName} can run right now.`}</div>}

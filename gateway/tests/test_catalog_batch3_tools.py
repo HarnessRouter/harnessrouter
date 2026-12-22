@@ -92,9 +92,9 @@ def test_an_empty_notice_renders_nothing():
     assert A._blocks_from_canonical({"type": "system", "subtype": "notice", "text": "   "}) == []
 
 
-def test_a_notice_is_bounded():
+def test_a_notice_is_whole():
     out = A._blocks_from_canonical({"type": "system", "subtype": "notice", "text": "x" * 5000})
-    assert len(out[0][1]) < 600
+    assert out[0][1] == "\n\n_Note: " + "x" * 5000 + "_\n"
 
 
 def test_a_subtype_nobody_renders_still_produces_nothing():

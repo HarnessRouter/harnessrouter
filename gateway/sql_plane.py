@@ -29,11 +29,12 @@ import re
 # A query that has not returned by now is not going to make a dashboard feel alive, and it is
 # holding a connection while it fails to.
 DEFAULT_TIMEOUT_S = 30.0
-# Rows beyond this are of no use to a chart and considerable use to an out-of-memory error. The
-# caller is TOLD when this truncates rather than silently receiving a partial answer.
-DEFAULT_MAX_ROWS = 5000
+# Every row a query answers, by default. A caller may still pass max_rows for fewer, and is then TOLD when that
+# truncates rather than silently receiving a partial answer.
+DEFAULT_MAX_ROWS = None
 
 ENGINES = ("postgres", "mysql")
+_PAGE_ROWS = 1000           # rows read from the driver at a time when there is no cap: all of them, in pages
 
 
 class SqlError(Exception):
@@ -61,8 +62,127 @@ def _refuse_local_files() -> None:
 _refuse_local_files()
 
 
+def _refuse_plain_text_when_tls_asked() -> None:
+    """aiomysql given a TLS context encrypts only when the server offers TLS, and otherwise signs in over plain text
+    with the TLS flag still set in its reply. Replaced at the step before the sign-in, so every connection gets it:
+    where the connection string asks for TLS (REQUIRED and stricter, _mysql_tls_context), a server that does not
+    offer it is refused and nothing is sent; where it only prefers TLS, the flag is cleared and the sign-in goes on
+    as it would without TLS."""
+    try:
+        from aiomysql.connection import Connection
+        from pymysql.constants import CLIENT
+    except ModuleNotFoundError:                                        # pragma: no cover
+        return
+    sign_in = Connection._request_authentication
+
+    async def checked(self):
+        if self._ssl_context is not None and not self.server_capabilities & CLIENT.SSL:
+            if getattr(self._ssl_context, "tls_required", True):
+                self.close()
+                raise SqlError("This database does not offer an encrypted connection, and the connection string "
+                               "asks for one.")
+            self.client_flag &= ~CLIENT.SSL
+        return await sign_in(self)
+    Connection._request_authentication = checked
+
+
+_refuse_plain_text_when_tls_asked()
+
+
 class SqlRefused(SqlError):
     """The statement was refused before it reached the database."""
+
+
+class SqlConnectionRefused(SqlError):
+    """The connection string asks for something this service does not do: nothing was opened."""
+
+
+# ── what a connection string may say ──────────────────────────────────────────────
+# The options a connection string may carry, per driver: the ones known to act on the connection alone. Any other
+# is refused by name before anything is opened, because an option can name a file on this server for the driver to
+# read (a certificate, a key, a password file, a service file, an option file) or send the connection to another
+# host than the one that was checked. asyncpg reads every option it knows from the string and sends the rest to the
+# server as settings. The MySQL path reads only its TLS options (_mysql_tls_mode) and hands its driver none of the
+# others; these are the ones a pasted string commonly carries, passed over as before.
+_PG_OPTIONS = frozenset({"sslmode", "sslnegotiation", "ssl_min_protocol_version", "ssl_max_protocol_version",
+                         "target_session_attrs", "application_name", "options", "user", "password"})
+_MYSQL_OPTIONS = frozenset({"charset", "connect_timeout", "ssl", "ssl-mode", "ssl_mode", "sslmode", "sslaccept"})
+# Names a refusal may say back: the drivers' documented ones. Any other name is something the person typed, said
+# back as "one of its options" so a value pasted in the wrong place is not repeated.
+_NAMED_OPTIONS = _PG_OPTIONS | _MYSQL_OPTIONS | frozenset({
+    "host", "hostaddr", "port", "dbname", "database", "passfile", "require_auth", "channel_binding", "connect_timeout",
+    "client_encoding", "fallback_application_name", "keepalives", "keepalives_idle", "keepalives_interval",
+    "keepalives_count", "tcp_user_timeout", "replication", "gssencmode", "requiressl", "sslcompression", "sslcert",
+    "sslkey", "sslkeylogfile", "sslpassword", "sslcertmode", "sslrootcert", "sslcrl", "sslcrldir", "sslsni",
+    "requirepeer", "krbsrvname", "gsslib", "gssdelegation", "service", "servicefile", "load_balance_hosts",
+    "ssl_ca", "ssl_cert", "ssl_key", "ssl_capath", "ssl_cipher", "ssl-ca", "ssl-cert", "ssl-key", "sslca",
+    "read_default_file", "read_default_group", "init_command", "plugin_dir", "local_infile", "unix_socket",
+    "auth_plugin", "server_public_key", "program_name"})
+
+# Set by the gateway: whether a database on this server's own machine may be used (a loopback address, a local
+# socket). Unset, it may not.
+LOCAL_ALLOWED = None
+
+
+def _local_allowed() -> bool:
+    return bool(LOCAL_ALLOWED and LOCAL_ALLOWED())
+
+
+def option_refused(engine: str, dsn: str) -> str:
+    """Why a connection string's options may not be used, in words a person can act on; "" when they may. A
+    PostgreSQL `host` option naming a local socket's directory passes only where a database on this machine is
+    allowed."""
+    from urllib.parse import parse_qsl, urlsplit
+    allowed = _PG_OPTIONS if engine == "postgres" else _MYSQL_OPTIONS
+    for name, value in parse_qsl(urlsplit(str(dsn or "")).query, keep_blank_values=True):
+        if name in allowed:
+            if engine != "postgres" and name in _MYSQL_TLS_OPTIONS and _mysql_tls_mode(name, value) is None:
+                return (f"This connection option's value isn't supported: {name}. Use ssl-mode=DISABLED, PREFERRED, "
+                        "REQUIRED, VERIFY_CA or VERIFY_IDENTITY.")
+            continue
+        if engine == "postgres" and name == "host" and value.startswith("/") and _local_allowed():
+            continue
+        if name in _NAMED_OPTIONS:
+            return f"This connection option isn't supported: {name}. Remove it from the connection string."
+        return "One of this connection string's options isn't supported. Remove it from the connection string."
+    return ""
+
+
+def host_refused(dsn: str) -> str:
+    """Why a connection string's host may not be used; "" when it may. One network name or address: not a list
+    of hosts, and not a local socket's path unless a database on this machine is allowed."""
+    from urllib.parse import urlsplit
+    if "," in (urlsplit(str(dsn or "")).hostname or ""):
+        return "The connection string must name one host."
+    if socket_path(dsn) and not _local_allowed():
+        return "This server is not set to connect to a database on its own machine."
+    return ""
+
+
+def _connection_check(engine: str, dsn: str) -> None:
+    try:
+        why = option_refused(engine, dsn) or host_refused(dsn)
+    except ValueError:                                 # an address that does not parse (an unclosed bracket)
+        why = "That does not parse as a connection string."
+    if why:
+        raise SqlConnectionRefused(why)
+
+
+def _dsn_password(dsn: str) -> str:
+    """The password a PostgreSQL connection string carries, "" for none. Handed to the driver explicitly, so a
+    string without one is sent without one: never a password the driver would otherwise find on this server (a
+    password file, the environment) for whatever host the string names."""
+    from urllib.parse import parse_qsl, unquote, urlsplit
+    u = urlsplit(str(dsn or ""))
+    if u.password:                                     # as the driver reads it: the address's first, then the option
+        return unquote(u.password)
+    return next((v for k, v in parse_qsl(u.query, keep_blank_values=True) if k == "password"), "")
+
+
+def socket_path(dsn: str) -> bool:
+    """Does the string's host name a local socket (a path, as the drivers read it)?"""
+    from urllib.parse import unquote, urlsplit
+    return unquote(urlsplit(str(dsn or "")).hostname or "").startswith("/")
 
 
 # ── the read-only gate ────────────────────────────────────────────────────────────
@@ -161,13 +281,15 @@ _LIMIT_TAIL = re.compile(rf"(?:\b{_ROW_CLAUSE}\s*)+$", re.I)
 _LIMITS = re.compile(r"\b(?:limit|fetch)\b", re.I)   # an OFFSET alone limits nothing
 
 
-def with_limit(sql: str, max_rows: int, engine: str = "") -> tuple[str, bool]:
+def with_limit(sql: str, max_rows: int | None, engine: str = "") -> tuple[str, bool]:
     """The statement with a row cap, and whether one was added.
 
     Wrapping in a subquery would be the robust way and it breaks ORDER BY semantics in enough
     engines to be worse. A trailing LIMIT is appended only when the statement does not already end
-    in one; a query with its own smaller LIMIT keeps it.
+    in one; a query with its own smaller LIMIT keeps it. No cap (max_rows None): the statement as it is.
     """
+    if max_rows is None:
+        return sql, False
     bare = _strip(sql, engine).strip().rstrip(";").strip()
     tail = _LIMIT_TAIL.search(bare)
     if tail and _LIMITS.search(tail.group(0)):
@@ -177,9 +299,9 @@ def with_limit(sql: str, max_rows: int, engine: str = "") -> tuple[str, bool]:
 
 # ── engines ───────────────────────────────────────────────────────────────────────
 
-def _rows_out(columns: list[str], records: list, max_rows: int) -> dict:
-    truncated = len(records) > max_rows
-    rows = [[_jsonable(v) for v in rec] for rec in records[:max_rows]]
+def _rows_out(columns: list[str], records: list, max_rows: int | None) -> dict:
+    truncated = max_rows is not None and len(records) > max_rows
+    rows = [[_jsonable(v) for v in rec] for rec in (records if max_rows is None else records[:max_rows])]
     return {"columns": columns, "rows": rows, "row_count": len(rows), "truncated": truncated}
 
 
@@ -235,14 +357,14 @@ async def _vet_peer(conn) -> None:
         raise SqlError(f"This server cannot use that database: {why}.")
 
 
-async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
+async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int | None) -> dict:
     try:
         import asyncpg
     except ModuleNotFoundError as e:                                   # pragma: no cover
         raise SqlError("PostgreSQL support is not installed in this build.") from e
     conn = None
     try:
-        conn = await asyncio.wait_for(asyncpg.connect(dsn), timeout=timeout)
+        conn = await asyncio.wait_for(asyncpg.connect(dsn, password=_dsn_password(dsn)), timeout=timeout)
         await _vet_peer(conn)
         # A read-only transaction: the gate above is a parser, this is the database's own opinion.
         # Belt and braces, and this one cannot be fooled by clever text.
@@ -257,7 +379,14 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
             # is bound to this read-only transaction and is destroyed when the block exits.)
             async def first_rows():
                 cur = await conn.cursor(sql)          # prepares and binds: under the timeout too
-                return await cur.fetch(max_rows + 1)
+                if max_rows is not None:
+                    return await cur.fetch(max_rows + 1)
+                got = []                              # every row, a page at a time
+                while True:
+                    page = await cur.fetch(_PAGE_ROWS)
+                    got += page
+                    if len(page) < _PAGE_ROWS:
+                        return got
             recs = await asyncio.wait_for(first_rows(), timeout=timeout)
         cols = list(recs[0].keys()) if recs else []
         return _rows_out(cols, [tuple(r.values()) for r in recs], max_rows)
@@ -272,7 +401,7 @@ async def _pg_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
             await conn.close()
 
 
-async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dict:
+async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int | None) -> dict:
     try:
         import aiomysql
     except ModuleNotFoundError as e:                                   # pragma: no cover
@@ -298,7 +427,14 @@ async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dic
 
         async def first_rows():
             await cur.execute(sql)
-            return await cur.fetchmany(max_rows + 1)   # rows stream now: under the timeout too
+            if max_rows is not None:
+                return await cur.fetchmany(max_rows + 1)   # rows stream now: under the timeout too
+            got = []                                   # every row, a page at a time
+            while True:
+                page = list(await cur.fetchmany(_PAGE_ROWS))
+                got += page
+                if len(page) < _PAGE_ROWS:
+                    return got
         recs = await asyncio.wait_for(first_rows(), timeout=timeout)
         cols = [d[0] for d in (cur.description or [])]
         return _rows_out(cols, list(recs), max_rows)
@@ -307,10 +443,103 @@ async def _mysql_query(dsn: str, sql: str, timeout: float, max_rows: int) -> dic
     except SqlError:
         raise
     except Exception as e:
+        why = _certificate_refused(e)
+        if why:
+            raise SqlError(f"This database's certificate could not be checked: {why}.") from e
         raise SqlError(_clean_db_error(e)) from e
     finally:
         if conn is not None:
             conn.close()
+
+
+# ── a MySQL connection's encryption ───────────────────────────────────────────────
+# The modes MySQL's own client takes, weakest first, as ssl-mode (also spelled ssl_mode or sslmode, and with
+# PostgreSQL's names for the same modes); ssl=true|false and ssl={"rejectUnauthorized": ...} as hosted MySQL services
+# hand them out; sslaccept=strict|accept_invalid_certs. Where a string says more than one, the strictest wins, and a
+# string that says none is DISABLED, as before. No option names a file: a certificate authority of the operator's
+# own is MYSQL_SSL_CA on this server, never a path from the string.
+_MYSQL_TLS_MODES = ("DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY")
+_MYSQL_TLS_OPTIONS = frozenset({"ssl-mode", "ssl_mode", "sslmode", "ssl", "sslaccept"})
+_MYSQL_TLS_SPELLINGS = {"DISABLE": "DISABLED", "PREFER": "PREFERRED", "REQUIRE": "REQUIRED",
+                        "VERIFY_FULL": "VERIFY_IDENTITY"}
+
+
+def _mysql_tls_mode(name: str, value: str) -> str | None:
+    """The mode one TLS option asks for; None for a value this does not read."""
+    v = value.strip()
+    if name in ("ssl-mode", "ssl_mode", "sslmode"):
+        mode = v.upper().replace("-", "_")
+        mode = _MYSQL_TLS_SPELLINGS.get(mode, mode)
+        return mode if mode in _MYSQL_TLS_MODES else None
+    if name == "sslaccept":
+        return {"strict": "VERIFY_IDENTITY", "accept_invalid_certs": "REQUIRED"}.get(v.lower())
+    if name == "ssl":
+        if v.lower() in ("true", "1", "yes", "on"):
+            return "REQUIRED"
+        if v.lower() in ("false", "0", "no", "off"):
+            return "DISABLED"
+        import json
+        try:
+            said = json.loads(v)
+        except ValueError:
+            return None
+        if isinstance(said, dict) and set(said) <= {"rejectUnauthorized"} \
+                and isinstance(said.get("rejectUnauthorized", True), bool):
+            return "VERIFY_IDENTITY" if said.get("rejectUnauthorized", True) else "REQUIRED"
+    return None
+
+
+def mysql_tls_mode(dsn: str) -> str:
+    """The strictest TLS mode a MySQL connection string asks for; DISABLED when it asks for none."""
+    from urllib.parse import parse_qsl, urlsplit
+    mode = "DISABLED"
+    for name, value in parse_qsl(urlsplit(str(dsn or "")).query, keep_blank_values=True):
+        if name in _MYSQL_TLS_OPTIONS:
+            asked = _mysql_tls_mode(name, value)
+            if asked is None:
+                raise SqlConnectionRefused(f"This connection option's value isn't supported: {name}.")
+            if _MYSQL_TLS_MODES.index(asked) > _MYSQL_TLS_MODES.index(mode):
+                mode = asked
+    return mode
+
+
+def _certificate_refused(e: BaseException | None) -> str:
+    """The TLS library's reason, when a connection failed because the server's certificate was not accepted (the
+    driver reports only that it could not connect); "" otherwise."""
+    import ssl
+    for _ in range(8):
+        if e is None:
+            break
+        if isinstance(e, ssl.SSLCertVerificationError):
+            return str(e.verify_message or "it was not accepted").rstrip(".")
+        e = e.__cause__ or e.__context__
+    return ""
+
+
+def _mysql_tls_context(mode: str):
+    """aiomysql's `ssl` for a mode: None for DISABLED; an encrypting context that checks nothing for PREFERRED and
+    REQUIRED; for VERIFY_CA one that checks the server's certificate against this system's authorities (or the
+    operator's MYSQL_SSL_CA), and for VERIFY_IDENTITY its name as well, the host name the string gives (aiomysql
+    passes it as the server name while the socket is the one it opened, which _vet_peer checks). `tls_required`
+    is read by _refuse_plain_text_when_tls_asked."""
+    import os
+    import ssl
+    if mode == "DISABLED":
+        return None
+    if mode in ("PREFERRED", "REQUIRED"):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ca = os.environ.get("MYSQL_SSL_CA", "").strip()
+        try:
+            ctx = ssl.create_default_context(cafile=ca or None)
+        except (OSError, ssl.SSLError) as e:
+            raise SqlError("The certificate authority this server is set to use (MYSQL_SSL_CA) could not be "
+                           "read.") from e
+        ctx.check_hostname = mode == "VERIFY_IDENTITY"
+    ctx.tls_required = mode != "PREFERRED"
+    return ctx
 
 
 def _parse_mysql_dsn(dsn: str) -> dict:
@@ -325,6 +554,10 @@ def _parse_mysql_dsn(dsn: str) -> dict:
         "user": unquote(u.username or ""), "password": unquote(u.password or ""),
         "db": (u.path or "/").lstrip("/") or None,
         "autocommit": True,
+        # Said, not left to the driver's default: the client never offers to send a local file (the reply a server
+        # asks for one with is refused as well, _refuse_local_files).
+        "local_infile": False,
+        "ssl": _mysql_tls_context(mysql_tls_mode(dsn)),
     }
 
 
@@ -337,18 +570,19 @@ def _clean_db_error(e: Exception) -> str:
     Drivers put the DSN in connection errors, and this message is shown to a person and handed to
     an agent — both places a password must not appear."""
     msg = str(e).strip() or e.__class__.__name__
-    return _CRED.sub("://***@", msg)[:600]
+    return _CRED.sub("://***@", msg)
 
 
 async def run_query(engine: str, dsn: str, sql: str, *, timeout: float = DEFAULT_TIMEOUT_S,
-                    max_rows: int = DEFAULT_MAX_ROWS) -> dict:
+                    max_rows: int | None = DEFAULT_MAX_ROWS) -> dict:
     """Check, cap, execute. The only way a statement reaches a customer database from here."""
     if engine not in ENGINES:
         raise SqlRefused(f"Unsupported database: {engine}. This build supports {', '.join(ENGINES)}.")
+    _connection_check(engine, dsn)
     checked = check_readonly(sql, engine)
-    # One row past the cap is asked for, so _rows_out can see that there was more and say
-    # `truncated`; with LIMIT max_rows the database never returns the row that would tell it.
-    capped, added = with_limit(checked, max_rows + 1, engine)
+    # One row past the cap, when there is one, is asked for, so _rows_out can see that there was more
+    # and say `truncated`; with LIMIT max_rows the database never returns the row that would tell it.
+    capped, added = with_limit(checked, None if max_rows is None else max_rows + 1, engine)
     out = await (_pg_query if engine == "postgres" else _mysql_query)(dsn, capped, timeout, max_rows)
     out["limit_applied"] = added and max_rows or None
     return out
@@ -377,15 +611,16 @@ ORDER BY c.table_schema, c.table_name, c.ordinal_position
 
 
 async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
-                     max_tables: int = 200, timeout: float = DEFAULT_TIMEOUT_S) -> dict:
-    """The shape of the database, and optionally a few real rows per table.
+                     max_tables: int | None = None, timeout: float = DEFAULT_TIMEOUT_S) -> dict:
+    """The shape of the database, and optionally a few real rows per table: every table and every column, unless the
+    caller asks for at most `max_tables` tables (then `truncated` says some were left out).
 
     `sample_rows` is 0 unless the person turned sampling on when they launched the kit. Column
     names are one thing; the values in them are the customer's data, and sending them to a model
     provider is a decision only the person who owns them can make.
     """
     sql = _PG_SCHEMA if engine == "postgres" else _MYSQL_SCHEMA
-    raw = await run_query(engine, dsn, sql, timeout=timeout, max_rows=20000)
+    raw = await run_query(engine, dsn, sql, timeout=timeout, max_rows=None)       # every column of every table
 
     tables: dict[tuple[str, str], dict] = {}
     for schema, table, column, dtype, nullable in raw["rows"]:
@@ -394,9 +629,8 @@ async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
         t["columns"].append({"name": column, "type": dtype, "nullable": nullable == "YES"})
 
     out = list(tables.values())[:max_tables]
-    # Either cut loses schema. The table cap drops whole tables off the end; the row cap inside
-    # run_query cuts the column list itself, and because the query orders by ordinal_position the
-    # cut lands INSIDE a table — a real table with a short column list. Both must say so.
+    # A table cap the caller asked for drops whole tables off the end, and says so; so does a row cap that cut the column
+    # list itself (none is set here: the query orders by ordinal_position, so a cut would land INSIDE a table).
     truncated_tables = len(tables) > len(out) or bool(raw["truncated"])
 
     if sample_rows > 0:
@@ -409,7 +643,7 @@ async def introspect(engine: str, dsn: str, *, sample_rows: int = 0,
             except SqlError as e:
                 # One unreadable table must not cost the whole schema — a view over a missing
                 # foreign server is common and says nothing about the other 40 tables.
-                t["sample_error"] = str(e)[:160]
+                t["sample_error"] = str(e)
 
     return {"engine": engine, "tables": out, "table_count": len(tables),
             "truncated": truncated_tables, "sampled": sample_rows > 0}

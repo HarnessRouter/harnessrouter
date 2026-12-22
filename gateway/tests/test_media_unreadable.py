@@ -112,3 +112,11 @@ def test_a_young_job_with_nothing_to_check_it_waits_a_minute_and_ends_once_past_
     out = _poll(out)
     assert out["status"] == "failed", "past the age it was put off again, and would be for good"
     assert plane["failed"] == ["el_1"] and out["error"].startswith(CONNECTION_GONE + " — the render failed.")
+
+
+def test_every_failure_a_provider_names_reaches_the_agent():
+    """A validation error's list is said in full, not its first three."""
+    import media_plane
+    detail = [{"loc": ["body", f"field_{i}"], "msg": f"must be >= {i}"} for i in range(6)]
+    said = media_plane.provider_message({"detail": detail}, 422)
+    assert all(f"body.field_{i}: must be >= {i}" in said for i in range(6))

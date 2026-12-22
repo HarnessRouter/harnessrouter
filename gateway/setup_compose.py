@@ -28,14 +28,12 @@ from typing import NamedTuple
 
 AUTO = "auto"
 TOOL = "configure_harness"
-# The longest job a build reads (the hosted request check's own cap, which the builder shares).
-JOB_MAX = 2000
-
+# The job a build reads has no length of ours, and what the builder writes (the instructions, the example task) is kept
+# whole. NAME_MAX bounds the generated name, not words anyone wrote.
 NAME_MAX = 40
 NAME_WORDS = 4
 INSTR_MIN = 40
-INSTR_MAX = 4000
-EXAMPLE_MAX = 500
+INSTR_MAX = EXAMPLE_MAX = None
 MAX_SKILLS = 4
 MAX_PLUGINS = 4
 MAX_NEEDS = 3
@@ -50,10 +48,6 @@ _NAME_FILLER = frozenset({"agent", "agents", "bot", "bots", "assistant", "assist
 
 
 class JobEmpty(ValueError):
-    pass
-
-
-class JobTooLong(ValueError):
     pass
 
 
@@ -274,16 +268,16 @@ def default_base(cat: dict, among: list[str]) -> str:
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
-def _line(v, cap: int) -> str:
+def _line(v, cap: int | None = None) -> str:
     return " ".join(_CTRL.sub(" ", str(v or "")).split())[:cap].strip()
 
 
-def _block(v, cap: int) -> str:
-    """Multi-line text kept as written, control characters out, at most `cap` characters, cut at the
-    last sentence or line end before the cap when there is one."""
+def _block(v, cap: int | None = None) -> str:
+    """Multi-line text kept as written, control characters out; with a `cap`, at most that many characters, cut at
+    the last sentence or line end before it when there is one. Content is never given a cap (INSTR_MAX is None)."""
     s = _CTRL.sub(" ", str(v or "")).replace("\r\n", "\n").replace("\r", "\n")
     s = re.sub(r"\n{3,}", "\n\n", "\n".join(x.rstrip() for x in s.split("\n"))).strip()
-    if len(s) <= cap:
+    if cap is None or len(s) <= cap:
         return s
     cut = s[:cap]
     at = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("\n"))

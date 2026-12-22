@@ -39,9 +39,10 @@ os.environ.update({
     # A base URL, so the MCP server is offered to a turn the way it would be in production — and
     # so it is an address this gateway recognises as its own.
     "HARNESS_PUBLIC_BASE_URL": "https://gateway.example",
-    # Self-hosted: the runner is beside the gateway, and a database on localhost is the normal
-    # case rather than an attack. The hosted rule is exercised on its own below.
+    # Self-hosted: the runner is beside the gateway, and the databases these tests reach are on this
+    # machine, which the operator allows (HR_DATABASE_LOCAL). The hosted rule is exercised on its own below.
     "HR_POOL_AUTH": "none",
+    "HR_DATABASE_LOCAL": "allow",
 })
 
 import app  # noqa: E402
@@ -434,9 +435,10 @@ def test_the_wrong_kind_of_connection_string_is_caught_before_the_driver_is(api,
 
 
 def test_a_hosted_instance_refuses_to_be_pointed_at_an_internal_address(api, kit, monkeypatch):
-    """Self-hosted, a database on localhost is the operator's own and allowed. Hosted, a customer
-    naming an internal host is the same abuse an MCP URL would be, and gets the same answer."""
+    """Self-hosted, a database on this machine is used where the operator allows it. Hosted, a
+    customer naming an internal host gets the answer an MCP URL would."""
     monkeypatch.setattr(app, "_pool_is_local", lambda: False)
+    monkeypatch.delenv("HR_DATABASE_LOCAL", raising=False)
     r = _launch(api, kit, "postgres", PG_DSN)
     assert r.status_code == 400 and r.json()["error"]["code"] == "unreachable_host"
     # And the button that tests a connection refuses it too, rather than passing what the save
@@ -534,6 +536,7 @@ def test_hosted_database_refuses_internal_ipv6_by_full_host(
     api, kit, monkeypatch, engine, dsn, want_host, want_port
 ):
     monkeypatch.setattr(app, "_pool_is_local", lambda: False)
+    monkeypatch.delenv("HR_DATABASE_LOCAL", raising=False)       # a shared deployment allows none of this machine's
     seen_targets = _stub_ipv6_resolve(monkeypatch, want_host)
 
     for resp in (
@@ -543,7 +546,8 @@ def test_hosted_database_refuses_internal_ipv6_by_full_host(
         assert resp.status_code == 400
         err = resp.json()["error"]
         assert err["code"] == "unreachable_host"
-        assert want_host in err["message"] and "internal" in err["message"]
+        assert want_host in err["message"] and any(
+            why in err["message"] for why in ("its own machine", "link-local or cloud metadata", "a private network"))
         assert PASSWORD not in err["message"]
     assert seen_targets == [(want_host, want_port), (want_host, want_port)]
 
@@ -643,9 +647,11 @@ def test_the_row_cap_is_applied_and_declared(api, connected):
 
 
 @needs_pg
-def test_a_caller_cannot_ask_for_more_than_the_engine_allows(api, connected):
+def test_a_callers_own_row_cap_is_kept_and_without_one_every_row_comes_back(api, connected):
     r = _query(api, connected, "SELECT * FROM orders", max_rows=10_000_000)
-    assert r.json()["limit_applied"] == sql_plane.DEFAULT_MAX_ROWS
+    assert r.json()["limit_applied"] == 10_000_000
+    whole = _query(api, connected, "SELECT * FROM orders").json()
+    assert whole["limit_applied"] is None and whole["truncated"] is False
 
 
 @needs_pg

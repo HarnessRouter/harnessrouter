@@ -12,9 +12,11 @@ Each test pins one thing those releases changed, or one hole their review found:
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -73,8 +75,21 @@ def test_vibes_route_drops_the_output_cap_it_now_sends():
     assert "max_tokens" in flags["drop_fields"]
 
 
-def test_vibes_tools_include_wait():
-    assert "wait" in ALL_VIBE_TOOLS
+def test_vibes_wait_is_refused_on_every_turn_and_is_no_switch_of_ours():
+    """`wait` holds a turn for a message nobody can send. The hook file is written fresh into vibe's home each turn, so
+    one left there by an earlier turn does not survive."""
+    assert "wait" not in ALL_VIBE_TOOLS
+    ws, env = _ws(), {}
+    _build_vibe("openai-api", Auth(base_url=UP, api_key="k"), "gpt-5.4", "hi", ws, env)
+    f = pathlib.Path(env["VIBE_HOME"]) / "hooks.toml"
+    f.write_text("# changed by a turn")
+    _build_vibe("openai-api", Auth(base_url=UP, api_key="k"), "gpt-5.4", "hi", ws, env)
+    hooks = tomllib.loads(f.read_text())["hooks"]
+    # the name is what a stored session finds the hook by: changing it lets `wait` through in the sessions people have
+    assert [(h["name"], h["type"], h["match"], h["strict"]) for h in hooks] == [
+        ("harnessrouter-refuses-wait", "pre_tool", "wait", True)]
+    said = json.loads(subprocess.run(["sh", "-c", hooks[0]["command"]], capture_output=True, text=True).stdout)
+    assert said["decision"] == "deny" and "No message can arrive" in said["reason"]
 
 
 def test_a_harness_variable_cannot_reconfigure_vibe_or_hand_it_a_mistral_key():

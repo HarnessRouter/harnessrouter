@@ -45,7 +45,7 @@ class Inner:
     def functions(self):
         return [{"type": "function", "name": n, "description": "", "parameters": {}} for n in self.tools]
 
-    async def call(self, name, arguments):
+    async def call(self, name, arguments, call_id=None):
         self.ran.append((name, arguments))
         return {"status": "done", "output": "from the server"}
 
@@ -105,18 +105,32 @@ def test_a_name_given_twice_is_one_skill_and_what_is_not_a_skill_is_passed_over(
     assert [s.name for s in skills] == ["review"] and left == []
 
 
-def test_the_list_has_a_ceiling_and_what_does_not_fit_is_named(tmp_path, monkeypatch):
-    monkeypatch.setattr(rs, "CATALOG_CHARS", len(rs.INTRO) + 60)
-    metas = [put(tmp_path, n, {"SKILL.md": REVIEW}, "d" * 40) for n in ("a", "b", "c")]
+def test_every_skill_is_listed_with_its_description_and_title_whole(tmp_path):
+    metas = [put(tmp_path, f"s{i:02}", {"SKILL.md": REVIEW}, f"desc {i} " + "d" * 3000) for i in range(40)]
+    metas[0]["title"] = "T" * 500
     skills, left = rs.read(tmp_path, metas)
-    assert [s.name for s in skills] == ["a"]
-    assert left == [{"name": "b", "reason": rs.NO_ROOM}, {"name": "c", "reason": rs.NO_ROOM}]
-    assert len(rs.catalog(skills)) <= rs.CATALOG_CHARS + 1
+    assert left == [] and [s.name for s in skills] == [f"s{i:02}" for i in range(40)]
+    listed = rs.catalog(skills)
+    for i in range(40):
+        assert f"- s{i:02}" in listed and f"desc {i} " + "d" * 3000 in listed
+    assert "T" * 500 in listed
+    assert not hasattr(rs, "NO_ROOM") and not hasattr(rs, "CATALOG_CHARS")
 
 
-def test_a_description_is_one_line_and_no_longer_than_the_format_allows(tmp_path):
+def test_a_description_is_one_line_and_whole(tmp_path):
     skills, _ = rs.read(tmp_path, [put(tmp_path, "review", {"SKILL.md": REVIEW}, "two\n  lines " + "x" * 2000)])
-    assert skills[0].description.startswith("two lines x") and len(skills[0].description) == rs.DESCRIPTION_MAX
+    assert skills[0].description == "two lines " + "x" * 2000
+
+
+def test_a_turn_whose_instructions_are_longer_than_its_model_takes_is_refused_naming_both(tmp_path):
+    skills, _ = rs.read(tmp_path, [put(tmp_path, f"s{i}", {"SKILL.md": REVIEW}, "word " * 2000) for i in range(10)])
+    told = rs.with_catalog("You answer for the store.", skills)
+    why = rs.instructions_refusal(told, "gpt-realtime-2.1")
+    assert why.startswith("This turn's instructions are longer than its model takes: about ")
+    assert "the model takes 16,384" in why and "Turn some skills off" in why
+    assert rs.instructions_refusal(told, "gpt-realtime-2-1") == why        # the deployment's spelling
+    assert rs.instructions_refusal(rs.with_catalog("Short.", skills[:1]), "gpt-realtime-2.1") == ""
+    assert rs.instructions_refusal(told, "a-model-with-no-known-ceiling") == ""
 
 
 # ── what the model is told ──────────────────────────────────────────────────────────────────────
@@ -172,8 +186,23 @@ def test_loading_a_skill_returns_its_instructions_and_lists_its_files(tmp_path):
     assert out["output"].startswith('<skill_content name="style">\n# Review\n\nRead the diff first.\n</skill_content>')
     assert "description:" not in out["output"]                    # the frontmatter is not the instructions
     assert "read with `read_skill_resource`:\n- references/tone.md\n" in out["output"]
-    assert "cannot be read here (not text, or too large): assets/logo.png" in out["output"]
+    assert "cannot be read here (not text): assets/logo.png" in out["output"]
     assert t.ran == []                                           # no server was asked
+
+
+def test_a_part_is_as_large_as_a_calls(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "gw_call_skills", pathlib.Path(__file__).resolve().parents[2] / "gateway" / "call_skills.py")
+    if spec is None or not pathlib.Path(spec.origin).exists():
+        pytest.skip("the gateway is not beside the runner here")
+    gw = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = gw            # its dataclasses look their module up by name
+    try:
+        spec.loader.exec_module(gw)
+    finally:
+        sys.modules.pop(spec.name, None)
+    assert rs.PART_CHARS == gw.PART_CHARS == 250_000
 
 
 def test_a_long_skill_comes_in_parts_and_none_of_it_is_cut(tmp_path, monkeypatch):
@@ -223,13 +252,33 @@ def test_a_link_out_of_the_skills_folder_is_not_a_file_of_the_skill(tmp_path):
     assert skills[0].resources == () and skills[0].unreadable == ("leak.md",)
 
 
-def test_a_file_that_is_too_large_or_not_text_is_named_and_not_readable(tmp_path, monkeypatch):
-    monkeypatch.setattr(rs, "RESOURCE_BYTES", 10)
-    t, _ = tools(tmp_path, [put(tmp_path, "style", {"SKILL.md": "# S\n", "big.md": "x" * 11, "ok.md": "fine",
-                                                    "data.bin": b"\x00\x01"})])
+def test_a_file_that_is_not_text_is_named_and_not_readable(tmp_path):
+    t, _ = tools(tmp_path, [put(tmp_path, "style", {"SKILL.md": "# S\n", "ok.md": "fine", "data.bin": b"\x00\x01"})])
     s = t.skills[0]
-    assert s.resources == ("ok.md",) and s.unreadable == ("big.md", "data.bin")
-    assert call(t, "read_skill_resource", {"name": "style", "path": "big.md"})["error"] == "refused"
+    assert s.resources == ("ok.md",) and s.unreadable == ("data.bin",)
+    assert call(t, "read_skill_resource", {"name": "style", "path": "data.bin"})["error"] == "refused"
+
+
+def test_a_large_file_is_readable_whole_in_parts_each_saying_how_many(tmp_path):
+    big = "".join(f"row {i} " + "z" * 90 + "\n" for i in range(6000))        # about 600,000 characters
+    t, _ = tools(tmp_path, [put(tmp_path, "data", {"SKILL.md": "# D\n", "big.md": big})])
+    assert t.skills[0].resources == ("big.md",) and t.skills[0].unreadable == ()
+    first = call(t, "read_skill_resource", {"name": "data", "path": "big.md"})["output"]
+    n = int(first.split(" of ")[1].split(".")[0])
+    assert first.startswith(f"[part 1 of {n}.") and n == -(-len(big) // rs.PART_CHARS)
+    whole = first.split("]\n", 1)[1]
+    for i in range(2, n + 1):
+        whole += call(t, "read_skill_resource", {"name": "data", "path": "big.md", "part": i})["output"].split("]\n", 1)[1]
+    assert whole == big
+
+
+def test_a_skill_with_many_files_names_every_one(tmp_path):
+    files = {"SKILL.md": "# Many\n", **{f"references/f{i:03}.md": f"file {i}" for i in range(120)}}
+    t, _ = tools(tmp_path, [put(tmp_path, "many", files)])
+    out = call(t, "load_skill", {"name": "many"})["output"]
+    assert all(f"- references/f{i:03}.md\n" in out for i in range(120)) and " more\n" not in out
+    refused = call(t, "read_skill_resource", {"name": "many", "path": "nope.md"})["detail"]
+    assert all(f"references/f{i:03}.md" in refused for i in range(120))
 
 
 # ── when the skills are withdrawn ───────────────────────────────────────────────────────────────

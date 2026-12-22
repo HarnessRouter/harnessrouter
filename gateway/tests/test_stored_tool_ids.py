@@ -137,7 +137,8 @@ def test_nothing_an_old_list_asked_off_leaves_the_turn(client):
     meant: a turn is asked off at least what it was asked off before, on every base."""
     for base, old in (("codex", ["read_file", "write_file", "git", "shell (runs commands)"]),
                       ("opensquilla", ["exec", "grep (Search)", "list_dir"]),
-                      ("nanobot", ["exec", "grep"]), ("claude-code", ["Task", "Bash"])):
+                      ("nanobot", ["exec", "grep"]), ("vibe", ["wait", "bash"]),
+                      ("claude-code", ["Task", "Bash"])):
         hid = _old_harness(client, base, old)
         turn = _turn_tools_off(hid)
         renames = app._STORED_TOOL_IDS.get(app._backend_of_harness({"base": base})) or {}

@@ -62,7 +62,9 @@ def test_what_an_answer_is_checked_against_is_kept_with_the_record():
     tr.set_input_request({**QUESTION, "expires_at": 1_900_000_000})
     p = tr.pending_input()
     assert p == {"id": tr.input_request["id"], "kind": "choice", "prompt": "Which language?",
-                 "option_ids": ["en", "zh"], "expires_at": 1_900_000_000, "state": "pending"}
+                 "option_ids": ["en", "zh"], "expires_at": 1_900_000_000, "state": "pending",
+                 # the whole question, what an answer to a form or a richer question is checked against (#944)
+                 "spec": {"kind": "choice", "prompt": "Which language?", "options": QUESTION["options"]}}
     assert tr._response_obj("incomplete")["output"] == []     # not on the response until complete()
     assert _tr().pending_input() is None
 
@@ -139,7 +141,9 @@ def test_an_answer_is_accepted_once_and_the_question_is_claimed(blobs):
     pend = _pend()
     prev = _prev(pend)
     acc = _accept(prev, {"type": "input_response", "input_request_id": pend["id"], "answer": "zh"})
-    assert acc == {"id": pend["id"], "kind": "choice", "prompt": "Which language?", "answer": "zh"}
+    assert {k: acc[k] for k in ("id", "kind", "prompt", "answer")} == {
+        "id": pend["id"], "kind": "choice", "prompt": "Which language?", "answer": "zh"}
+    assert [a["shown"] for a in acc["answers"]] == ["zh"]     # an old record knows ids only, not labels
     assert prev["_pending_input"]["state"] == "answered"
     assert blobs["responses/resp_q.json"]["_pending_input"]["state"] == "answered"
     # the same answer again: the record says answered, so it is refused
@@ -293,7 +297,8 @@ def test_a_question_and_its_answer_over_the_api(api, monkeypatch):
     second = r.json()
     assert second["status"] == "completed" and second["previous_response_id"] == first["id"]
     assert second["metadata"]["session_id"] == first["metadata"]["session_id"]
-    assert fake.calls[1]["prompt"] == 'Answer to your question "Which language?": "zh"'
+    # the option the person picked, by its id and the label they read (#944)
+    assert fake.calls[1]["prompt"] == 'Answer to your question "Which language?": "zh" ("Chinese")'
     assert fake.calls[1]["user_text"] == fake.calls[1]["prompt"]
     assert fake.calls[1]["extra_env"] == {} and fake.calls[1]["extra_secret"] == []
     assert fake.calls[1]["sid"] == fake.calls[0]["sid"]           # the same session, as any continuation
@@ -379,8 +384,12 @@ def test_the_capability_is_declared_and_the_bases_that_have_it_are_named():
     assert gw.UHP_CAPABILITIES["input_requests"] is True
     assert gw._BASE_CATALOG["claude-code"]["input_requests"] is True
     assert gw._BASE_CATALOG["realtime"]["input_requests"] is True
-    assert gw._INPUT_REQUEST_BASES == {"claude", "realtime"}
-    # the catalog (GET /v1/bases) and the turn body (what the runner is told) name the same bases
+    assert gw._BASE_CATALOG["vimax"]["input_requests"] is True
+    # every base asks but the three that cannot take the runner's server (#944); each base is one or the other
+    backends = {b["backend"] for b in gw._BASE_CATALOG.values()}
+    assert gw._INPUT_REQUEST_BASES | gw._CANNOT_ASK == backends
+    assert not gw._INPUT_REQUEST_BASES & gw._CANNOT_ASK
+    assert gw._CANNOT_ASK == {"qoder", "systemone", "jiuwenswarm"}
+    # a catalog entry that says input_requests is one the runner serves
     asking = {k for k, b in gw._BASE_CATALOG.items() if b.get("input_requests")}
-    assert {gw._BASE_CATALOG[k]["backend"] for k in asking} == gw._INPUT_REQUEST_BASES
-    assert asking == {"claude-code", "realtime"}
+    assert {gw._BASE_CATALOG[k]["backend"] for k in asking} <= gw._INPUT_REQUEST_BASES

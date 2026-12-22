@@ -45,7 +45,7 @@ HarnessRouter implements the [Unified Harness Protocol (UHP)](#the-unified-harne
 
 Eight harness × model configurations on the same task. Each metric compares its best and worst results. The lowest-cost and fastest configurations vary by task. [Methodology](https://harnessrouter.ai/benchmarks)
 
-**35 harness bases today:** Codex, Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Aider, OpenHands, CheetahClaws, Grok Build, Agent Zero, System One, Qoder Cloud Agent, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Mistral Vibe, Docker Agent, fast-agent, Deep Agents Code, Roder, Realtime Harness, Z Code, JiuwenSwarm and fx. The [support matrix](docs/support-matrix.md) shows which run on which provider.
+**36 harness bases today:** Codex, Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Aider, OpenHands, CheetahClaws, Grok Build, Agent Zero, System One, Qoder Cloud Agent, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Mistral Vibe, Docker Agent, fast-agent, Deep Agents Code, Roder, Realtime Harness, Z Code, JiuwenSwarm, fx and ViMax. The [support matrix](docs/support-matrix.md) shows which run on which provider.
 
 > [!TIP]
 > **Get started:** [Run locally](#quickstart) · [Integrate into your product](#use-the-api-directly) · [Starter kits](#starter-kits) · [Use managed Cloud](https://harnessrouter.ai)
@@ -164,7 +164,7 @@ Open **Start**, say what your agent should do for your users, and press **Contin
 
 ### Change a setup (optional)
 
-Open the setup in **Studio** and choose **Settings** to change its model, instructions, skills, plugins, tools, environment and limits. Add plugins, skills, MCP servers and environments for the whole workspace under **Add-ons**. The agent harness is fixed once a setup is saved: make a new setup to use another.
+Open the setup in **Studio** and choose **Settings** to change its model, instructions, skills, plugins, tools, environment and limits. When an agent needs an answer from you, it asks on a card in the conversation, and you can tap an answer or reply in your own words. Switch **Allow asking user questions** off under **Environment & limits**, and the agent works on its own and never waits for you. Add plugins, skills, MCP servers and environments for the whole workspace under **Add-ons**. The agent harness is fixed once a setup is saved: make a new setup to use another.
 
 <details>
 <summary>See New setup</summary>

@@ -9,8 +9,8 @@ jest.mock('@/lib/harness', () => ({ gwHeaders: () => ({ 'content-type': 'applica
 
 import { BRANCH_REFUSED } from '@/lib/conversation';
 import type { CallAudio } from './callAudio';
-import type { CallAction, ServerEvent } from './callState';
-import { LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
+import { callReducer, initialCall, type CallAction, type ServerEvent } from './callState';
+import { ANSWERED_MS, CALLER_LANGUAGES_MAX, LIVE_WAIT_MS, VoiceCall, callerLanguages, connectAddress, placeCall, readCallEvents, voiceCallsOffered, type CallDeps, type Placed } from './voiceCall';
 
 class FakeSocket {
   static all: FakeSocket[] = [];
@@ -450,6 +450,105 @@ test('a call placed after the task was left is ended at once', async () => {
   expect(FakeSocket.all).toHaveLength(0);
 });
 
+// ── a question on the caller's screen (UEP #944) ──
+
+const ITEM = { id: 'inreq_1', kind: 'choice', prompt: 'Which day?', options: [{ id: 'mon', label: 'Monday' }, { id: 'tue', label: 'Tuesday' }] };
+const FORM_ITEM = { id: 'inreq_f', kind: 'form', prompt: 'Two things', questions: [
+  { id: 'q1', kind: 'confirm', prompt: 'Start now?' }, { id: 'q2', kind: 'free_text', prompt: 'Which day?' }] };
+async function liveCall() {
+  const w = world();
+  await w.call.start();
+  const ws = FakeSocket.all[0];
+  ws.open();
+  ws.text({ type: 'realtime.session.resume_token', token: 'r1' });
+  ws.text({ type: 'realtime.session.live' });
+  const sent = () => ws.sent.filter((d): d is string => typeof d === 'string').map((d) => JSON.parse(d));
+  return { ...w, ws, sent, state: () => w.actions.reduce(callReducer, callReducer(initialCall(), { type: 'local.start' })) };
+}
+
+test('each of the call’s four question events reaches the bar, and the question stands, is refused, is answered and is closed', async () => {
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  expect(w.types().at(-1)).toBe('realtime.input_request');
+  expect(w.state().ask).toMatchObject({ request: { id: 'inreq_1', prompt: 'Which day?' }, state: 'open' });
+  w.ws.text({ type: 'realtime.input_response.refused', input_request_id: 'inreq_1', code: 'input_response_invalid', param: 'answer', message: 'Pick one of the days.' });
+  expect(w.types().at(-1)).toBe('realtime.input_response.refused');
+  expect(w.state().ask?.refused).toEqual({ message: 'Pick one of the days.', param: 'answer' });
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' });
+  expect(w.types().at(-1)).toBe('realtime.input_response.done');
+  expect(w.state().ask?.state).toBe('answered');
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_2' } });
+  w.ws.text({ type: 'realtime.input_request.closed', input_request_id: 'inreq_2', reason: 'replaced' });
+  expect(w.types().at(-1)).toBe('realtime.input_request.closed');
+  expect(w.state().ask).toBeNull();
+  // none of it is a turn of the conversation's, and the call is still on
+  expect(w.turns).toEqual([]);
+  expect(w.ended).toEqual([]);
+});
+
+test('the caller’s answer goes out on the call as realtime.input_response: a single answer, a form’s answers, and Skip as null', async () => {
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  expect(w.call.answer('inreq_1', { answer: 'tue' }, 'Tuesday')).toBe(true);
+  w.ws.text({ type: 'realtime.input_request', item: FORM_ITEM });
+  expect(w.call.answer('inreq_f', { answers: { q1: 'yes', q2: null } }, 'Start now?: Yes\nWhich day?: Skipped')).toBe(true);
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_3' } });
+  expect(w.call.answer('inreq_3', { answer: null }, 'Skipped')).toBe(true);
+  expect(w.sent()).toEqual([
+    { type: 'realtime.input_response', input_request_id: 'inreq_1', answer: 'tue' },
+    { type: 'realtime.input_response', input_request_id: 'inreq_f', answers: { q1: 'yes', q2: null } },
+    { type: 'realtime.input_response', input_request_id: 'inreq_3', answer: null },
+  ]);
+  // each tap is on its way, in words for the card
+  expect(w.actions.filter((a) => a.type === 'local.asked')).toEqual([
+    { type: 'local.asked', id: 'inreq_1', shown: 'Tuesday' },
+    { type: 'local.asked', id: 'inreq_f', shown: 'Start now?: Yes\nWhich day?: Skipped' },
+    { type: 'local.asked', id: 'inreq_3', shown: 'Skipped' },
+  ]);
+  expect(w.state().ask?.state).toBe('sending');
+});
+
+test('an answer is sent only on a live connection: not while it is being brought back, nor once the call is over', async () => {
+  jest.useFakeTimers();
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  w.ws.drop(1006);
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);
+  jest.advanceTimersByTime(1000);
+  const back = FakeSocket.all.at(-1)!;
+  back.open();
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);     // its new resume token not in yet
+  expect(back.sent).toEqual([]);
+  back.text({ type: 'realtime.session.resume_token', token: 'r2' });
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(true);
+  w.call.hangUp();
+  expect(w.call.answer('inreq_1', { answer: 'mon' }, 'Monday')).toBe(false);
+  expect(w.call.answer('', { answer: 'mon' }, 'Monday')).toBe(false);
+});
+
+test('an answered question closes a moment after the call took it; the call’s end takes it at once, and no close follows', async () => {
+  jest.useFakeTimers();
+  const w = await liveCall();
+  w.ws.text({ type: 'realtime.input_request', item: ITEM });
+  w.call.answer('inreq_1', { answer: 'tue' }, 'Tuesday');
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_1', answers: { answer: 'tue' }, told: 'Tuesday' });
+  expect(w.state().ask).toMatchObject({ state: 'answered', shown: 'Tuesday' });
+  jest.advanceTimersByTime(ANSWERED_MS - 1);
+  expect(w.state().ask).not.toBeNull();
+  jest.advanceTimersByTime(1);
+  expect(w.actions.at(-1)).toEqual({ type: 'local.ask_closed', id: 'inreq_1' });
+  expect(w.state().ask).toBeNull();
+
+  // a question still standing when the call ends goes with it
+  w.ws.text({ type: 'realtime.input_request', item: { ...ITEM, id: 'inreq_2' } });
+  w.ws.text({ type: 'realtime.input_response.done', input_request_id: 'inreq_2', answers: {}, told: '' });
+  w.ws.text({ type: 'realtime.session.ended', reason: 'hangup' });
+  expect(w.state().ask).toBeNull();
+  const n = w.actions.length;
+  jest.advanceTimersByTime(ANSWERED_MS);
+  expect(w.actions).toHaveLength(n);
+});
+
 // ── the service ──
 
 const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body }) as unknown as Response;
@@ -531,9 +630,9 @@ test('a call names the caller’s languages as the browser lists them, a hint fo
   langs = [langsAre(['en-US', ' en ', 'en-US', 'es-MX', 'fr', 'de'])];
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await placeCall('h', 'sess_9', 'gemini-3.8-live');
-  // trimmed, each once, the first four, after the time zone
+  // trimmed, each once, every one of them, after the time zone
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({
-    body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris","languages":["en-US","en","es-MX","fr"]}' }));
+    body: '{"session_id":"sess_9","model":"gemini-3.8-live","time_zone":"Europe/Paris","languages":["en-US","en","es-MX","fr","de"]}' }));
   // a browser that lists no languages: its one language
   langs.forEach((l) => l.mockRestore());
   langs = [langsAre([], 'pt-BR')];
@@ -547,6 +646,14 @@ test('a call names the caller’s languages as the browser lists them, a hint fo
   harnessFetch.mockResolvedValueOnce(answer(201, { session_id: 'sess_9', connect: CONNECT }));
   await placeCall('h');
   expect(harnessFetch).toHaveBeenLastCalledWith('/api/harness/v1/harnesses/h/realtime/sessions', expect.objectContaining({ body: '{"time_zone":"Europe/Paris"}' }));
+});
+
+test('a browser that lists more languages than a call takes names the first 32, so the call is never refused for it', () => {
+  langs.forEach((l) => l.mockRestore());
+  const many = Array.from({ length: 40 }, (_, i) => `en-${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}`);
+  langs = [langsAre(many)];
+  expect(callerLanguages()).toEqual(many.slice(0, CALLER_LANGUAGES_MAX));
+  expect(CALLER_LANGUAGES_MAX).toBe(32);
 });
 
 test('a language the service would not take is left out, so a call is never refused for how a browser writes one', () => {
@@ -645,4 +752,13 @@ test('a branch’s first call is placed with the reply it branches from, and a c
     expect.objectContaining({ body: '{"session_id":"sess_9","time_zone":"Europe/Paris"}' }));
   harnessFetch.mockResolvedValueOnce(answer(409, { error: { code: 'branch_unavailable', message: 'x' } }));
   await expect(placeCall('h', null, null, null, 'resp_gone')).resolves.toEqual({ ok: false, error: BRANCH_REFUSED, retry: false });
+});
+
+test('a call on a voice model with no brain model is refused in the service’s words, with Settings as the way on; a call never names a brain', async () => {
+  const message = 'Choose a brain model in this agent’s settings before calling on gpt-live-1.2.';
+  harnessFetch.mockResolvedValueOnce(answer(422, { error: { code: 'brain_model_required', param: 'brain_model', message } }));
+  await expect(placeCall('h', 'sess_9', 'gpt-live-1.2')).resolves.toEqual({ ok: false, error: message, retry: true, fix: 'brain' });
+  const sent = JSON.parse(String((harnessFetch.mock.calls[harnessFetch.mock.calls.length - 1][1] as RequestInit).body));
+  expect(sent).toEqual({ session_id: 'sess_9', model: 'gpt-live-1.2', time_zone: 'Europe/Paris' });
+  expect(JSON.stringify(sent)).not.toMatch(/brain/);
 });

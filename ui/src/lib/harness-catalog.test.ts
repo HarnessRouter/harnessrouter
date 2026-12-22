@@ -158,3 +158,73 @@ test('a setup’s voice is sent when it has one, and left out when the model’s
   await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', voice: '' } as never);
   expect(JSON.parse(String((hf.mock.calls[1][1] as RequestInit).body))).not.toHaveProperty('voice');
 });
+
+// A voice model that only speaks and listens (GPT-Live) thinks with a brain model, which its setup names (Richard
+// 12-18: the voice model, then its brain model). The catalog lists `brains` on each such model, empty where none is set
+// up on this instance; every other model has none, and nothing is offered before the server lists them.
+const BRAIN_CATALOG = { backends: { realtime: { default: 'gpt-realtime-2.1', models: [
+  { id: 'gpt-realtime-2.1', voices: [{ id: 'marin', label: 'Marin', default: true }] },
+  { id: 'gpt-live-1.2', voices: [{ id: 'marin', label: 'Marin', default: true }],
+    brains: [{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5' }, { label: 'no id' }, 'x'] },
+  { id: 'gpt-live-1.1', brains: [] },
+] }, hermes: MODELS.backends.hermes } };
+
+test('a GPT-Live model’s brains are the server’s, by model, an empty list kept, and none before the catalog lands', async () => {
+  const h = fresh();
+  expect(h.modelTakesBrain('realtime', 'gpt-live-1.2')).toBe(false);
+  expect(h.modelBrains('realtime', 'gpt-live-1.2')).toEqual([]);
+  hf.mockResolvedValueOnce(json(BRAIN_CATALOG));
+  await h.fetchModelCatalog();
+  expect(h.modelTakesBrain('realtime', 'gpt-live-1.2')).toBe(true);
+  // well formed or left out; a brain named by its id alone is labelled with it
+  expect(h.modelBrains('realtime', 'gpt-live-1.2')).toEqual([{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', label: 'claude-sonnet-5.5' }]);
+  // none set up here: it still takes one, and offers none
+  expect(h.modelTakesBrain('realtime', 'gpt-live-1.1')).toBe(true);
+  expect(h.modelBrains('realtime', 'gpt-live-1.1')).toEqual([]);
+  // a model that thinks for itself, and one that does not speak, take none
+  expect(h.modelTakesBrain('realtime', 'gpt-realtime-2.1')).toBe(false);
+  expect(h.modelTakesBrain('hermes', 'gpt-5.4')).toBe(false);
+  expect(h.modelBrains('hermes', 'gpt-5.4')).toEqual([]);
+  // the voices beside them are read as before
+  expect(h.modelVoices('realtime', 'gpt-live-1.2').map((v) => v.id)).toEqual(['marin']);
+});
+
+test('a new setup’s brain is the first offered, on the Realtime base and a model that takes one, else none', async () => {
+  const h = fresh();
+  hf.mockResolvedValueOnce(json(BRAIN_CATALOG));
+  await expect(h.firstBrainFor('realtime', 'gpt-live-1.2')).resolves.toBe('gpt-6.1-sol');
+  expect(hf).toHaveBeenCalledTimes(1);                                     // the catalog, read once
+  await expect(h.firstBrainFor('realtime', 'gpt-live-1.1')).resolves.toBe('');      // none set up here
+  await expect(h.firstBrainFor('realtime', 'gpt-realtime-2.1')).resolves.toBe('');
+  await expect(h.firstBrainFor('realtime', '')).resolves.toBe('');                  // the base's default thinks for itself
+  await expect(h.firstBrainFor('hermes', 'gpt-live-1.2')).resolves.toBe('');
+});
+
+test('a setup’s brain model is sent when it has one; cleared (null) on the Realtime base; never sent by a record without it', async () => {
+  const h = fresh();
+  hf.mockResolvedValue(json({ id: 'chrn_v' }));
+  const body = (i: number) => JSON.parse(String((hf.mock.calls[i][1] as RequestInit).body));
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', brainModel: 'gpt-6.1-sol' } as never);
+  expect(body(0).brain_model).toBe('gpt-6.1-sol');
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', brainModel: null } as never);
+  expect(body(1)).toHaveProperty('brain_model', null);
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', brainModel: '' } as never);
+  expect(body(2)).toHaveProperty('brain_model', null);
+  // a record from a service before the field, and a setup on a base that has no brain, send none
+  await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime' } as never);
+  expect(body(3)).not.toHaveProperty('brain_model');
+  await h.saveCustom({ id: 'chrn_h', name: 'Helper', base: 'hermes', brainModel: null } as never);
+  expect(body(4)).not.toHaveProperty('brain_model');
+  await h.createCustom({ name: 'Front desk', base: 'realtime', defaultModel: 'gpt-live-1.2', brainModel: 'gpt-6.1-sol' });
+  expect(body(5)).toMatchObject({ default_model: 'gpt-live-1.2', brain_model: 'gpt-6.1-sol' });
+});
+
+test('a refused write carries the field it names, so a form can say it there', async () => {
+  const h = fresh();
+  hf.mockResolvedValueOnce(json({ error: { type: 'invalid_request_error', code: 'model_unavailable', param: 'brain_model',
+    message: 'gpt-9 is not a brain model on this instance.' }, detail: 'gpt-9 is not a brain model on this instance.' }, 422));
+  const e = await h.saveCustom({ id: 'chrn_v', name: 'Front desk', base: 'realtime', brainModel: 'gpt-9' } as never).catch((x) => x);
+  expect(e.message).toBe('gpt-9 is not a brain model on this instance.');
+  expect(h.refusedParam(e)).toBe('brain_model');
+  expect(h.refusedParam(new Error('x'))).toBe('');
+});

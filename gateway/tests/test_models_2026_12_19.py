@@ -72,7 +72,9 @@ def test_only_tokenrouter_holds_them_and_its_note_says_why():
 
 
 def test_gemini_helium_is_offered_where_gemini_4_hydrogen_is():
-    assert _bases(HELIUM) == _bases(HYDROGEN) and len(_bases(HELIUM)) == 29
+    # ViMax offers only what its own column measured (only-reliable, 2026-10-12): it has hydrogen, and helium waits for a
+    # ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")
+    assert _bases(HELIUM) == _bases(HYDROGEN) - {"vimax"} and len(_bases(HELIUM)) == 29
     for b in _bases(HELIUM):
         assert gw._MODEL_CATALOG[b]["models"].count(HELIUM) == 1, b
 

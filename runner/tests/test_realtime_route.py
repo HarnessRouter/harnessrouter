@@ -5,8 +5,9 @@ What these pin:
   the turn's relay route forwards the client-secret mint to the provider with the connection's
       key, and the client only ever held the placeholder
   the mint is the relay's own: the turn's model and a 120-second secret, whatever the caller's body
-      said, with none of the caller's headers or query; and once: a second mint on the same route
-      is refused and never reaches the provider
+      said, with none of the caller's headers or query; and twice at most (the turn's first
+      connection and its one retry): a third mint on the same route is refused 401 and never reaches
+      the provider
   the same placeholder opens nothing else on that key: another path, another method and a DELETE
       are refused by the relay before the key is put on anything, and never reach the provider
   the route is a pass-through: the mint's answer names the model that was ASKED for, and it is not
@@ -156,13 +157,25 @@ def test_the_mint_is_the_relays_own_for_the_turns_model_and_none_of_the_callers(
         rs._HERMES_RELAY["routes"].pop(tok, None)
 
 
-def test_a_route_mints_once_and_a_second_mint_never_reaches_the_provider(provider):
+def test_a_route_mints_twice_and_a_third_mint_is_refused_401_and_never_reaches_the_provider(provider):
+    """A typed turn's first connection and its one retry on a new connection (the Realtime Harness's rule, 0.4.10) each
+    take a secret of their own; the placeholder is good for exactly those two, never a list, and a third is refused."""
     base, tok = rs._realtime_relay_route(provider.base, KEY, MODEL)
     try:
         assert call(base, tok, "POST", rb.MINT_PATH, {})[0] == 200
-        status, doc = call(base, tok, "POST", rb.MINT_PATH, {})
-        assert status == 403 and "already minted" in doc["error"]
-        assert len(provider.calls) == 1
+        assert call(base, tok, "POST", rb.MINT_PATH, {})[0] == 200
+        assert len(provider.calls) == 2
+        for _ in range(2):
+            status, doc = call(base, tok, "POST", rb.MINT_PATH, {})
+            assert status == 401 and doc["error"]["code"] == "invalid_credential"
+            assert doc["error"]["message"] == "This turn's credential has already been used as often as it may be."
+        assert len(provider.calls) == 2 and rs.REALTIME_TURN_MINTS == 2
+        # another turn's route is its own: its two are not spent by this one's
+        base2, tok2 = rs._realtime_relay_route(provider.base, KEY, MODEL)
+        try:
+            assert call(base2, tok2, "POST", rb.MINT_PATH, {})[0] == 200 and len(provider.calls) == 3
+        finally:
+            rs._HERMES_RELAY["routes"].pop(tok2, None)
     finally:
         rs._HERMES_RELAY["routes"].pop(tok, None)
 
@@ -366,7 +379,38 @@ def test_a_turn_that_takes_a_question_tells_the_driver_so(tmp_path):
     branch = src.split('backend == "realtime"')[1].split("elif backend")[0]
     assert "input_requests=bool(req.input_requests)" in branch
     assert '"asks": bool(req.input_requests) and backend in _ASKING_BASES' in src
-    assert rs._ASKING_BASES == {"claude", "realtime"}
+    # every base but those that cannot be served a question (#944); vimax: runner/tests/test_vimax_route.py
+    assert {"claude", "realtime", "vimax"} <= rs._ASKING_BASES
+    assert rs._ASKING_BASES == set(rs.BACKENDS) - set(rs._CANNOT_ASK)
+
+
+def test_the_setups_context_settings_reach_the_drivers_job_and_nothing_else_does(tmp_path):
+    """The gateway's word on the setup's context (TurnReq.realtime_context: when_context_is_full and the sizes, as a call
+    is placed with them) reaches the driver's job; a turn that names none has none, and a value the harness would refuse
+    is left off, so it never fails a turn."""
+    auth = rs.Auth(api_key=KEY, base_url="https://res.openai.azure.com/openai/v1")
+    ctx = {"when_context_is_full": "drop_oldest", "context_window_tokens": 32000, "context_reserve_percent": 25,
+           "context_target_percent": 50}
+    odd = {"when_context_is_full": "End_Call", "context_window_tokens": True, "context_reserve_percent": 0,
+           "context_target_percent": 100, "max_call_minutes": 99}
+    toks = []
+    try:
+        for given, expect in ((None, None), ({}, None), (ctx, ctx), ({"when_context_is_full": "end_call"},
+                                                                       {"when_context_is_full": "end_call"}), (odd, None)):
+            env: dict = {}
+            rb.build("azure-foundry", auth, MODEL, "hi", str(tmp_path), env,
+                     relay=rs._realtime_relay_route, driver_cmd=rs._driver_cmd, context=given)
+            job = json.loads(env["HR_DRIVER_JOB"])
+            toks.append(job["api_key"])
+            assert job.get("context") == expect, given
+    finally:
+        for tok in toks:
+            rs._HERMES_RELAY["routes"].pop(tok, None)
+    assert rs.TurnReq(prompt="x", realtime_context=ctx).realtime_context == ctx
+    assert rs.TurnReq(prompt="x").realtime_context is None
+    import inspect
+    branch = inspect.getsource(rs._start_turn).split('backend == "realtime"')[1].split("elif backend")[0]
+    assert "context=req.realtime_context" in branch
 
 
 def test_the_runner_ends_a_realtime_turn_at_the_answer_to_ask_user(tmp_path, monkeypatch):

@@ -1,0 +1,6 @@
+{"type":"turn_start","session_id":"xcFyjxPPGi3P","model":"stub-model","provider":"harnessrouter"}
+{"type":"tool_start","call_id":"call0","name":"toolbox","target":"harnessrouter's tools"}
+{"type":"tool_end","call_id":"call0","name":"toolbox","status":"completed"}
+{"type":"tool_start","call_id":"call1","name":"mcp_harnessrouter_ask_user","target":""}
+{"type":"tool_end","call_id":"call1","name":"mcp_harnessrouter_ask_user","status":"completed"}
+{"type":"result","output":"done","final_output":"done","exit_code":0,"model":"stub-model","resolved_provider":null,"session_id":"xcFyjxPPGi3P","steps":2,"tool_calls":[{"name":"toolbox","status":"success"},{"name":"mcp_harnessrouter_ask_user","status":"success"}],"usage":{"input_tokens":30,"output_tokens":3},"notices":[]}

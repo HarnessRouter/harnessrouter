@@ -4,7 +4,7 @@
 // (`memory.provisioned: true`). Every line here is read from the service at the moment it is said; a service that
 // doesn't say (before 0.40, or a memory a person gave the setup) gets nothing said and nothing done.
 import { getCustom, type SetupDeleted } from '@/lib/harness';
-import { getMemory, updateMemory, type Memory } from '@/lib/memories';
+import { countText, getMemory, updateMemory, type Memory } from '@/lib/memories';
 import { listBelow } from '../memories/tree/api';
 
 /** The memory a setup's record names, with whether the service made it for the setup (`provisioned`). */
@@ -19,8 +19,9 @@ export function ownMemoryOf(raw: unknown): OwnMemoryRef | null {
 
 // ── delete ────────────────────────────────────────────────────────────────────────────────────
 /** A setup's own memory as its delete is about to touch it: what it holds (its records and those of the people below
- *  it; null where any count could not be said) and the other setups that use it. */
-export interface MemoryOnDelete { name: string; engine: string; count: number | null; others: string[] }
+ *  it; null where any count could not be said; `atLeast` where any of them holds that many or more) and the other
+ *  setups that use it. */
+export interface MemoryOnDelete { name: string; engine: string; count: number | null; atLeast?: true; others: string[] }
 
 /** Read when the delete dialog opens: null where the setup's memory wasn't made for it (or nothing says). */
 export async function memoryOnDelete(hid: string): Promise<MemoryOnDelete | null> {
@@ -30,6 +31,7 @@ export async function memoryOnDelete(hid: string): Promise<MemoryOnDelete | null
   try { m = await getMemory(own.id); } catch { return { name: own.name, engine: own.engine, count: null, others: [] }; }
   const others = (m.used_by || []).filter((u) => u.harness_id !== hid).map((u) => u.name).filter(Boolean);
   let count: number | null = m.records?.count ?? null;
+  let atLeast = !!m.records?.at_least;
   if (count !== null && m.children?.count) {
     try {
       const below = await listBelow(m.id);
@@ -38,22 +40,26 @@ export async function memoryOnDelete(hid: string): Promise<MemoryOnDelete | null
         const n = k.records?.count;
         if (typeof n !== 'number') { count = null; break; }
         count += n;
+        atLeast = atLeast || !!k.records?.at_least;
       }
     } catch { count = null; }
   }
-  return { name: m.name || own.name, engine: m.engine || m.provider || own.engine, count, others };
+  return { name: m.name || own.name, engine: m.engine || m.provider || own.engine, count, ...(count !== null && atLeast ? { atLeast: true as const } : {}), others };
 }
 
 const names = (l: string[]) => (l.length <= 2 ? l.join(' and ') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
 /** What one thing in a memory is called: Mem0 keeps facts; anything else, records. */
-const thing = (engine: string, n: number) => `${n.toLocaleString('en-US')} ${engine === 'mem0' ? (n === 1 ? 'fact' : 'facts') : n === 1 ? 'record' : 'records'}`;
+const thing = (engine: string, n: number, atLeast?: boolean) => {
+  const one = n === 1 && !atLeast;
+  return `${countText(n, atLeast)} ${engine === 'mem0' ? (one ? 'fact' : 'facts') : one ? 'record' : 'records'}`;
+};
 
 /** The delete dialog's line about the setup's memory. The service keeps it with the setup for the 30 days the setup
  *  can be restored, and deletes it, with each person's memory below it, when it removes the setup for good. */
 export function memoryOnDeleteLine(x: MemoryOnDelete | null): string {
   if (!x) return '';
   if (x.others.length) return `Its memory, ${x.name}, stays: ${names(x.others)} ${x.others.length === 1 ? 'uses' : 'use'} it too.`;
-  return `Its memory, and each person's memory, are kept for 30 days with it, then deleted${x.count !== null ? ` (${thing(x.engine, x.count)} in all)` : ''}.`;
+  return `Its memory, and each person's memory, are kept for 30 days with it, then deleted${x.count !== null ? ` (${thing(x.engine, x.count, x.atLeast)} in all)` : ''}.`;
 }
 
 /** What the service says, word for word, of a memory it keeps with a deleted setup (gateway _MEMORY_KEPT_30_DAYS). */

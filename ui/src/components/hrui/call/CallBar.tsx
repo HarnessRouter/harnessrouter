@@ -14,7 +14,15 @@
 //                  model the call is on, as words (no picker during a call), then Mute (neutral, pressed while muted)
 //                  and Hang up (red), round as a phone has them.
 //   failed         the top line says what went wrong, in words; the picker stays, so another model can be chosen,
-//                  with Dismiss and, where calling again can help, Try again as the green button.
+//                  with Dismiss and, where calling again can help, Try again as the green button. A voice model with
+//                  no brain model to think with (GPT-Live) is refused in the service's words, and the line has the
+//                  way to the setup's Settings, where its brain model is chosen (brainFix).
+//
+// A question the call puts on the caller's screen (UEP #944) is the task conversation's own question card
+// (setup/InputRequestCard), right above the bar as it is above a text task's box: one tap answers it, on the call, and
+// the bar under it stays as it is (Mute, the typed words and Hang up never wait on it; an answer said aloud does as
+// well). An answer that did not fit says why on the card; one the call took shows as answered a moment, then the card
+// goes, as it does when the model asks something else in its place and when the call ends.
 //
 // What is said fills the conversation above as it is said (lib/conversation callFeed), drawn as a text task is.
 // Hanging up brings the picker back, on the model just used, and the conversation stays: a new task's first call makes
@@ -25,6 +33,8 @@
 // the composer's two places (a new task's, then the conversation's foot once something is said) and moving between
 // them must not end the call. Leaving the task ends it, as leaving the page does.
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import type { InputReply } from '@/lib/conversation';
+import { InputRequestCard } from '../setup/InputRequestCard';
 import { callReducer, clock, endWords, inCall, initialCall, stateWords, type CallState, type ServerEvent } from './callState';
 import { VoiceCall, type CallDeps } from './voiceCall';
 import './call.css';
@@ -58,6 +68,8 @@ export interface VoiceCallView {
   level: () => number;
   /** words typed during the live call, sent on it; false when there is no live call to take them */
   typeText: (text: string) => boolean;
+  /** the caller's answer to the question `id` on their screen, sent on the live call; false when none takes it */
+  answer: (id: string, reply: InputReply, shown: string) => boolean;
 }
 
 /** One task's calls, one at a time. `sid`, `model` and `voice` are read as a call starts (the open task's, or null for
@@ -111,7 +123,21 @@ export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlace
     dismiss: useCallback(() => dispatch({ type: 'local.reset' }), []),
     level: useCallback(() => call.current?.level() ?? 0, []),
     typeText: useCallback((text: string) => call.current?.typeText(text) ?? false, []),
+    answer: useCallback((id: string, reply: InputReply, shown: string) => call.current?.answer(id, reply, shown) ?? false, []),
   };
+}
+
+/** The question the call has put on the caller's screen, as the task conversation's card: answered with a tap, on the
+ *  call, while the call is live (held while it reconnects, and while an answer is on its way). */
+function CallQuestion({ v }: { v: VoiceCallView }) {
+  const { ask, phase } = v.s;
+  if (!ask || !inCall(v.s)) return null;
+  const id = ask.request.id;
+  return (
+    <InputRequestCard key={id} request={ask.request} disabled={phase !== 'live' || ask.state !== 'open'}
+      refused={ask.refused} answered={ask.state === 'answered' ? ask.shown : undefined}
+      onAnswer={(reply, shown) => { v.answer(id, reply, shown); }} />
+  );
 }
 
 /** The clock, ticking each second while `on`. */
@@ -174,7 +200,7 @@ export function StartCallButton({ v, disabled }: { v: VoiceCallView; disabled?: 
   );
 }
 
-export function CallBar({ v, off, picker, model, voice, hint }: {
+export function CallBar({ v, off, picker, model, voice, hint, brainFix }: {
   v: VoiceCallView;
   /** this instance takes no calls: said in the bar's place */
   off?: boolean;
@@ -186,6 +212,8 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
   voice?: string;
   /** the top line between calls, where a text task's box has its placeholder: what the bar does ("Call Front desk") */
   hint?: string;
+  /** the way to where the setup's brain model is chosen (its Settings), said after a call refused for want of one */
+  brainFix?: ReactNode;
 }) {
   const { s } = v;
   const on = inCall(s);
@@ -240,7 +268,10 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
       </>
     );
   } else if (failed) {
-    top = <span className="call-err" role="alert" data-testid="call-error">{s.phase === 'failed' ? s.error : endWords(s)}</span>;
+    top = (
+      <span className="call-err" role="alert" data-testid="call-error">{s.phase === 'failed' ? s.error : endWords(s)}
+        {s.phase === 'failed' && s.fix === 'brain' && brainFix ? <>{' '}{brainFix}</> : null}</span>
+    );
     left = picker;
     right = (
       <>
@@ -263,6 +294,7 @@ export function CallBar({ v, off, picker, model, voice, hint }: {
   return (
     <>
       {note ? <div className="uac-notice" role="status" data-testid="call-why">{note}</div> : null}
+      <CallQuestion v={v} />
       <div className={`uac-composer call-bar${failed ? ' is-error' : ''}`} role="group" aria-label="Call" data-testid="call-bar" data-phase={s.phase}>
         <div className="call-top">{top}</div>
         <div className="uac-composer-row call-row">{left}<span className="uac-composer-sp" />{right}</div>

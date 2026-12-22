@@ -1,7 +1,7 @@
 """The 2026-12-17 catalog update: mistral-5-flash and mistral-5-nano, which Mistral released that day in public preview,
 read from Mistral's own announcement, model and pricing pages and from the aggregators' own lists (OpenRouter's
 /api/v1/models, Vercel's /v1/models, TokenRouter's public /api/pricing, LLMTR's /v1/models). They are offered wherever
-mistral-large-4 is, just before it. OpenRouter lists them under mistralai/, Vercel under mistral/; TokenRouter's and
+mistral-large-4 is, just before it, but on ViMax, which waits for a run of its own. OpenRouter lists them under mistralai/, Vercel under mistral/; TokenRouter's and
 LLMTR's lists carry neither. No default changed. The models read that day and not added are in the catalog's note."""
 from __future__ import annotations
 
@@ -25,6 +25,9 @@ PROVIDERS = ("anthropic", "bedrock", "openai", "azure-foundry", "openrouter", "t
              "google", "typesafe", "qoder")
 BASES = 28
 NOT_ON = {"codex", "claude", "gemini", "qoder", "realtime", "roder", "systemone"}
+# ViMax offers only what its own columns measured (only-reliable, 2026-10-12): it has mistral-large-4, and these two wait
+# for a ViMax run (docs/support-matrix-notes.md, "0.46.0: ViMax qualification")
+UNMEASURED = {"vimax"}
 WIRE_BASES = ("hermes", "pi", "opencode", "kimi")
 
 # The list prices as Mistral's own pricing page gave them, per 1M tokens. There is no price table in this tree
@@ -75,8 +78,8 @@ def test_only_tokenrouter_holds_them_and_its_note_says_why():
 def test_they_are_offered_where_mistral_large_4_is_just_before_it():
     assert set(gw._MODEL_CATALOG) - _bases(SIB) == NOT_ON
     for m in NEW:
-        assert _bases(m) == _bases(SIB) and len(_bases(m)) == BASES, m
-    for b in _bases(SIB):
+        assert _bases(m) == _bases(SIB) - UNMEASURED and len(_bases(m)) == BASES, m
+    for b in _bases(SIB) - UNMEASURED:
         ms = gw._MODEL_CATALOG[b]["models"]
         i = ms.index(SIB)
         assert tuple(ms[i - 2:i]) == NEW and all(ms.count(m) == 1 for m in NEW), b
@@ -98,7 +101,7 @@ def test_they_lead_the_mistral_family_in_the_order():
 
 def test_the_console_lists_them_where_it_lists_the_sibling():
     ts = HARNESS_TS.read_text()
-    assert ts.count(f"'{NEW[0]}', '{NEW[1]}', '{SIB}'") == ts.count(f"'{SIB}'") == BASES
+    assert ts.count(f"'{NEW[0]}', '{NEW[1]}', '{SIB}'") == ts.count(f"'{SIB}'") - len(UNMEASURED) == BASES
     assert all(ts.count(f"'{m}'") == BASES for m in NEW)
 
 

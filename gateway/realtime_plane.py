@@ -42,6 +42,14 @@ server, hangs up when told, and knows what each turn said and used. So a relayed
 billed by its tokens and leaves a transcript. The provider key still never leaves this process: the harness
 asks for a short-lived credential per connection, with a token good for its one call.
 
+GPT-LIVE (LIVE_MODEL): a relayed call whose voice hands its reasoning to the setup's brain model. Two connections, both
+this gateway's to give and both good for that one call: the voice's, a socket on this gateway's own relay
+(app.realtime_live, a token per connection: Azure mints nothing narrower than the account's own sign-in for the Live
+API), and the brain's, this gateway's model door with a credential for the call's one model (app._brain_door). Its
+voice is billed by the voice service's count of its seconds (the clock when that count falls behind), at its end; its
+brain's tokens at the model door, each answer as it ends, as a typed turn's are, on the brain model's own rows. Its
+max_cost_usd holds its voice, as every call's clock does.
+
 A CALL IS A TASK OF A REALTIME SETUP. The gateway's routes place a call only on a setup whose base is
 `realtime`, and only through a provider that relays it (the harness): a call is a session of that setup like
 a typed task, listed at once, whose conversation streams while it happens and is kept turn by turn as each
@@ -65,6 +73,7 @@ import datetime
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -146,11 +155,20 @@ VOICES = OPENAI_VOICES               # the instance's own model's (MODEL is an O
 # The voice of a call that names none, on a setup that names none its model has: where it is one of the model's voices
 # (default_voice). The voice an instance sets here that a model does not have leaves that model on its own default.
 DEFAULT_VOICE = os.environ.get("HR_REALTIME_VOICE", OPENAI_DEFAULT_VOICE).strip() or OPENAI_DEFAULT_VOICE
-MAX_TOOLS = 128                 # the provider's ceiling on a session's tools
-MAX_CLIENT_TOOLS = 8             # page tools a call may carry beside the harness's
-CLIENT_PARAMS_MAX = 8000         # characters of one page tool's parameters, as JSON
-DESC_MAX = 1024                  # characters of a tool's description handed to a speech model
-OUTPUT_MAX = 16000               # characters of a tool's answer handed back for the model to speak from
+MAX_TOOLS = 128                 # the provider's ceiling on a session's tools: a call over it is refused (tools_fit)
+# A tool's description, its parameters, its answer, a call's page tools and the conversation a call continues have no
+# length or count of ours. What the provider cannot take is refused before the call starts, naming its limit and the
+# size asked (tools_fit, instructions_fit), never cut.
+TOOLS_TOO_MANY = ("This call would carry {n} tools, and the voice model takes at most {most} in one session. Turn some of "
+                  "the agent's tools off, or send fewer client_tools.")
+# What a model takes of a session's instructions at most, in tokens: over it the provider drops the set-up whole and the
+# model runs with none of it and no tools. The conversation a call continues goes there whole (instructions), so a call
+# whose instructions are over it is refused (instructions_fit), naming both. A model not named here has no such check of
+# ours: the voice service and its provider say what they refuse.
+INSTRUCTIONS_TOKENS = {MODEL: 16_384}
+INSTRUCTIONS_TOO_LONG = ("This call's instructions are longer than its model takes: about {asked} tokens, and the model takes "
+                         "{most}: the agent's instructions, its skills and the conversation the call continues among them. "
+                         "Start the call in a new task, or shorten the agent's instructions.")
 SWEEP_EVERY_S = 60               # a call nobody hung up on the gateway's side ends within this of its limit
 # A relayed call with a max_cost_usd is hung up once the tokens its harness has recorded reach it. Each sweep reads
 # the harness's record of at most SPEND_CHECKS such calls (the ones read least lately first), each read given at
@@ -190,17 +208,36 @@ TURN_BUSY = "This task is running a turn. Call once it has finished."
 TURN_FINAL = ("completed", "cancelled", "failed", "incomplete")
 # What the harness says ended a call, as this gateway's reason for it (its own end route says "ended").
 HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost": "device_lost",
-                      "provider_closed": "provider_closed", "error": "error"}
+                      "provider_closed": "provider_closed", "error": "error",
+                      # Realtime Harness 0.4.8 on: a call whose setup drops none of its conversation (when_context_is_full
+                      # end_call, the harness's default) ends so when the model's context is full; its error event says so
+                      "context_full": "context_full"}
+# What the harness answers (0.4.8 on) for a session it has dropped, a finished one past its retention (410
+# session_expired): it no longer holds it, as for 404. Read once, never asked again.
+GONE = (404, 410)
 FOLLOW_RETRY_MAX_S = 30.0        # the longest a follower waits before it reads the harness's events again
-# The most of the conversation before a call that the call starts with, in characters, newest kept first.
-CONTEXT_MAX = 12000
 # A call's note (the skills it left out, and why) opens its thread as a turn of its own, under this id of the call's
 # (turn_id): a harness's turns are named resp_..., so none is named this.
 NOTICE_TURN = "notice"
-NOTICE_MAX = 2000
-# How many provider credentials one relayed call may be given: its first connection, and the harness's
-# replacements when the provider drops (it makes at most two), with one to spare.
-MAX_UPSTREAM_MINTS = 4
+# How many provider credentials one relayed call may be given, and how often. A connection asks for one: the first, the
+# harness's replacements when the provider drops (it makes at most two), and on GPT-Live a new voice each time the caller
+# cuts in while the old one still talks (Realtime Harness 0.4.2), which no fixed count covers. So the bound grows with
+# the call: UPSTREAM_BASE, and UPSTREAM_PER_MINUTE more for every minute it has started. They come in bursts of at most
+# UPSTREAM_BURST, the burst refilling one every UPSTREAM_PACE_S (a cut-in opens its new voice before it closes the old
+# one, and a dropped connection's replacement may follow it at once). One asked for sooner than the burst allows WAITS
+# for the next to refill (at most UPSTREAM_PACE_S) and is given then: never refused for its pace, because the voice
+# service ends a call whose dropped connection's replacement is refused (Realtime Harness 0.4.2: a cut-in's refused new
+# voice keeps the old one, a drop's has nothing to keep). Only past the count is it refused, 429.
+UPSTREAM_BASE = 2
+UPSTREAM_PER_MINUTE = 4
+UPSTREAM_PACE_S = 2.0
+UPSTREAM_BURST = 2
+# A request that finds another holding the call's claim waits for it this long, a little at a time, before it is
+# refused 409: a cut-in's new voice and a drop's replacement may ask together, and the first may be waiting its pace.
+UPSTREAM_CLAIM_WAIT_S = 5.0
+UPSTREAM_CLAIM_POLL_S = 0.05
+pause = asyncio.sleep                                # the pace's wait (tests pass it on their clock)
+claim_pause = asyncio.sleep                          # the wait for the claim, a little at a time
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
@@ -222,6 +259,65 @@ USD_PER_MIN_GEMINI = 0.023
 # The realtime models a call can be placed on, and each one's prices: MODEL (the instance's, on Azure OpenAI)
 # and Gemini Live. A setup whose model is one of these calls on it; any other setup calls on MODEL.
 PRICES = {MODEL: USD_PER_M, GEMINI_MODEL: USD_PER_M_GEMINI}
+
+
+def _pairs(name: str) -> dict[str, str]:
+    """`a=b,c=d` in the environment as {a: b, c: d}; an entry without both halves is skipped."""
+    out: dict[str, str] = {}
+    for part in os.environ.get(name, "").split(","):
+        key, _, val = part.partition("=")
+        if key.strip() and val.strip():
+            out[key.strip()] = val.strip()
+    return out
+
+
+# GPT-LIVE: a voice model that hands its reasoning to a second model, the brain, picked beside it. The voice only
+# speaks and listens: what the caller asks is worked out by the setup's brain model (its `brain_model`), which holds the
+# call's tools. The Realtime Harness runs both; this gateway gives it, per call, the voice's connection (`upstream`, as
+# for every relayed call) and the brain's (`brain`: this gateway's model door and a credential good for that one call
+# and its one model).
+#   LIVE_MODEL: the GPT-Live model a call may be placed on.
+#   LIVE_DEPLOYMENT: this instance's deployment of it, on the Azure OpenAI connection LIVE_INTEGRATION (the voice's own,
+#     INTEGRATION, unless named). Unset: GPT-Live is not offered here.
+#   LIVE_USD_PER_MIN: its clock rate. The provider counts a GPT-Live session in seconds, not tokens, at $0.05 a minute
+#     active (developers.openai.com/api/docs/models/gpt-live-1, read 2026-12-19: "Active $0.05 minute", "Standby $0.02
+#     minute", billed per second). Silence and the wait for the brain count as active there, so the clock bills them.
+#   BRAIN_INTEGRATION: the Azure OpenAI connection, by name, the brains run on (the voice's own unless named). Only an
+#     Azure connection on an Azure endpoint is taken, as for the voice (pick_integration).
+#   BRAIN_DEPLOYMENTS: the brain models offered here, each to its deployment on that connection
+#     ("gpt-6.1-sol=my-sol-deployment"). The voice service names the model; the door sends the deployment. Unset: no
+#     brain, so no GPT-Live call.
+LIVE_PREFIX = "gpt-live"
+LIVE_MODEL = os.environ.get("HR_REALTIME_LIVE_MODEL", "gpt-live-1.2").strip() or "gpt-live-1.2"
+LIVE_DEPLOYMENT = os.environ.get("HR_REALTIME_LIVE_DEPLOYMENT", "").strip()
+LIVE_INTEGRATION = os.environ.get("HR_REALTIME_LIVE_INTEGRATION", "").strip() or INTEGRATION
+LIVE_USD_PER_MIN = _env_float("HR_REALTIME_LIVE_USD_PER_MIN", 0.05)
+# The voice's own count of its seconds is billed only while it keeps up with the call: a count more than this far behind
+# the call's own time (a connection that dropped stops reporting its seconds) is stale, and the call is billed by the
+# clock instead, never less than it ran. It covers the moments between the call's record and its session starting.
+LIVE_STALE_S = _env_float("HR_REALTIME_LIVE_STALE_S", 60.0)
+BRAIN_INTEGRATION = os.environ.get("HR_REALTIME_BRAIN_INTEGRATION", "").strip() or LIVE_INTEGRATION
+BRAIN_DEPLOYMENTS = _pairs("HR_REALTIME_BRAIN_DEPLOYMENTS")
+# how hard the brain thinks, as the voice service takes it: the setup's reasoning_effort when it is one of these, else
+# the voice service's own (low: the caller is waiting on the line)
+BRAIN_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+BRAIN_API = "responses"           # the brain is asked on the Responses API: a reasoning model takes tools and an effort there
+# the brain's tokens, read by the model door off each of its answers (app._brain_door), each billed as a typed turn's
+# tokens are (llm.<model>.<kind>, by the thousand), with input_tokens FRESH input, the cached part its own row
+BRAIN_COUNTED = (("input_tokens", "input_1k"), ("output_tokens", "output_1k"), ("cache_read_tokens", "cache_read_1k"))
+LIVE_PROVIDER = "openai-live"     # the voice connection's wire, as the voice service's upstream answer names it
+# At most this many of one call's voice connections are open on the gateway's relay at once: a cut-in opens its new one
+# before it closes the old, and one more for a socket the voice service has left that has not closed yet.
+LIVE_OPEN_MAX = 3
+LIVE_NOT_SET_UP = ("Calls on GPT-Live need its deployment (HR_REALTIME_LIVE_DEPLOYMENT), a brain model "
+                   "(HR_REALTIME_BRAIN_DEPLOYMENTS) and an address the voice service reaches this instance at (the "
+                   "loopback beside it, or an https address), and this one lacks one of them.")
+BRAIN_NEEDED = ("This agent's voice model hands its thinking to a brain model, and the agent has none. Choose its brain "
+                "model (brain_model) in the agent's settings.")
+BRAIN_NOT_HERE = "Only a harness on the realtime base takes a brain model."
+BRAIN_SAID = "brain_model names one model, as text."
+LIVE_TYPED_REFUSED = ("GPT-Live takes calls only: its voice speaks and listens, and a typed message has no voice to "
+                      "answer it. Call this agent, or type on another realtime model.")
 GEMINI_NOT_SET_UP = ("Calls on a Gemini Live model need a Google AI Studio connection with an API key, and this "
                      "instance has none.")
 GEMINI_HOST = "generativelanguage.googleapis.com"
@@ -230,6 +326,13 @@ GEMINI_LIVE_URL = (f"wss://{GEMINI_HOST}/ws/google.ai.generativelanguage.v1beta.
                    "BidiGenerateContentConstrained")
 
 clock = time.time                                     # tests move it
+
+
+def _upstream_allowed(v: dict) -> int:
+    """How many provider credentials the call `v` may have been given by now: UPSTREAM_BASE, and UPSTREAM_PER_MINUTE for
+    each minute it has started (at least one), from when its record was made."""
+    started = max(1, math.ceil(max(clock() - _f(v.get("created_at")), 0.0) / 60.0))
+    return UPSTREAM_BASE + UPSTREAM_PER_MINUTE * started
 sleep = asyncio.sleep                                 # tests: a follower's wait before it reads the harness again
 transport: httpx.AsyncBaseTransport | None = None     # tests: the provider's API
 
@@ -248,18 +351,147 @@ def is_gemini(model: str) -> bool:
     return str(model or "").strip().lower().startswith("gemini-")
 
 
+def is_live(model: str) -> bool:
+    """A GPT-Live model: a voice that hands its reasoning to a brain model (the voice service's live.is_live)."""
+    return str(model or "").strip().lower().startswith(LIVE_PREFIX)
+
+
+def live_on() -> bool:
+    """Whether this instance serves GPT-Live calls: its deployment is named (LIVE_DEPLOYMENT). Off by default."""
+    return bool(LIVE_DEPLOYMENT)
+
+
+def placeable(model: str) -> bool:
+    """Whether a call can be placed on `model` here at all: a model whose tokens are priced (PRICES), or LIVE_MODEL where
+    this instance serves it (its voice is billed by its seconds, LIVE_USD_PER_MIN, never by PRICES)."""
+    return model in PRICES or (model == LIVE_MODEL and live_on())
+
+
 def call_model(hv: dict | None, asked: str | None = None) -> str:
     """The realtime model a call runs: the one the call asked for (SessionBody.model, which the route has checked
-    this instance serves), else the setup's own when it is one a call can be placed on (PRICES), else the
+    this instance serves), else the setup's own when it is one a call can be placed on (placeable), else the
     instance's MODEL. A model asked for that no call can be placed on is refused (model_unavailable), never
     swapped for another: the caller said which model the call is on."""
     a = str(asked or "").strip()
     if a:
-        if a not in PRICES:
+        if not placeable(a):
             raise _err(422, "model_unavailable", model_unavailable(a), "model")
         return a
     m = str((hv or {}).get("default_model") or "").strip()
-    return m if m in PRICES else MODEL
+    return m if placeable(m) else MODEL
+
+
+def brain_of(hv: dict | None) -> str:
+    """The brain model a setup names (`brain_model` on its record), "" for none."""
+    return str((hv or {}).get("brain_model") or "").strip()
+
+
+def brain_effort(level) -> str:
+    """The setup's reasoning_effort as the brain takes it (BRAIN_EFFORTS), "" to leave the voice service's own."""
+    e = str(level or "").strip().lower()
+    return e if e in BRAIN_EFFORTS else ""
+
+
+def brain_unavailable(model: str) -> str:
+    """What a setup or a call naming a brain model this instance does not offer is told (422 model_unavailable)."""
+    return (f"Model '{model[:80]}' is not available as a brain model here. GET /v1/models lists the brain models each of "
+            "the realtime base's models takes (brains).")
+
+
+# ── when the model's context is full (Realtime Harness 0.4.8 and 0.4.9) ─────────────────────────
+# What a call does when its conversation fills its model's window: the harness's `when_context_is_full`, the setup's own
+# choice, exactly one of these two. `end_call` (the harness's default) drops nothing, and a call whose context is full
+# ends with reason `context_full`; `drop_oldest` has the harness drop the oldest of the conversation and go on. A setup
+# that names none sends nothing, and the harness keeps its own way. The source is the setup (a harness of the realtime
+# base) and nothing else: never a number this gateway keeps per model.
+CONTEXT_FULL = ("end_call", "drop_oldest")
+CONTEXT_FULL_SAID = 'when_context_is_full is "end_call" or "drop_oldest".'
+CONTEXT_FULL_NOT_HERE = "Only a harness on the realtime base takes when_context_is_full."
+
+
+def context_full_valid(asked) -> str | None:
+    """A setup write's when_context_is_full: exactly "end_call" or "drop_oldest", None for none; anything else (another
+    word, a different case, a number) is refused 422 naming both, never read as one of them."""
+    if asked is None:
+        return None
+    if isinstance(asked, str) and asked in CONTEXT_FULL:
+        return asked
+    raise _err(422, "invalid_input", CONTEXT_FULL_SAID, "when_context_is_full")
+
+
+def context_full_of(hv: dict | None) -> str:
+    """The setup's when_context_is_full as its record keeps it, "" for none (then nothing is sent)."""
+    v = str((hv or {}).get("when_context_is_full") or "")
+    return v if v in CONTEXT_FULL else ""
+
+
+# The sizes of a call's context a setup on the realtime base may give (Realtime Harness 0.4.9): the harness's fields of
+# these names, each a whole number, sent beside when_context_is_full, each only when the setup gives it (null or left
+# out: not given, nothing sent, the harness keeps its own). A harness before 0.4.9 ignores them (fields it does not
+# know). Field -> (the name a read shows it by, camelCase as the setup's other fields; the least; the most, None for no
+# most):
+#   context_window_tokens: the model's window as the harness counts it, in tokens; 0 is not given.
+#   context_reserve_percent: the share of the window kept free for what comes next (the harness's default 20).
+#   context_target_percent: the share a drop_oldest call drops down to when it drops (its default 60); with the reserve,
+#     at most 100: the target is at most 100 minus the reserve, each read as its default when the setup gives none.
+# One more field is one more entry here and one more field on app.HarnessBody: validated, stored, read, versioned and
+# sent as these are, with nothing else to write.
+CONTEXT_SIZES = {"context_window_tokens": ("contextWindowTokens", 0, None),
+                 "context_reserve_percent": ("contextReservePercent", 1, 99),
+                 "context_target_percent": ("contextTargetPercent", 1, 99)}
+CONTEXT_RESERVE, CONTEXT_TARGET = "context_reserve_percent", "context_target_percent"
+CONTEXT_DEFAULTS = {CONTEXT_RESERVE: 20, CONTEXT_TARGET: 60}       # the harness's own, for one the setup leaves unset
+CONTEXT_SIZES_NOT_HERE = "Only a harness on the realtime base takes {field}."
+CONTEXT_PAIR_SAID = ("context_target_percent is at most 100 minus context_reserve_percent: with a reserve of {reserve}, at "
+                     "most {most}.")
+
+
+def context_size_said(field: str) -> str:
+    """The words a refused context size `field` is refused in."""
+    _shown, least, most = CONTEXT_SIZES[field]
+    if most is None:
+        return f"{field} is a whole number of tokens, {least} or more ({least}: not given)."
+    return f"{field} is a whole number from {least} to {most}."
+
+
+def context_size_valid(asked, field: str) -> int | None:
+    """A setup write's context size `field`: a whole number within its range (CONTEXT_SIZES; the window's 0 is not given);
+    None for null. Anything else (out of range, a fraction, a string, true or false) is refused 422 naming the field,
+    never read as a number."""
+    if asked is None:
+        return None
+    _shown, least, most = CONTEXT_SIZES[field]
+    if isinstance(asked, bool) or not isinstance(asked, int) or asked < least or (most is not None and asked > most):
+        raise _err(422, "invalid_input", context_size_said(field), field)
+    return asked
+
+
+def context_pair_valid(reserve: int | None, target: int | None, field: str) -> None:
+    """The reserve and the target a setup would have together (each the harness's default when it gives none): the target
+    at most 100 minus the reserve, else 422 naming `field` (the one the write named)."""
+    r = reserve or CONTEXT_DEFAULTS[CONTEXT_RESERVE]
+    t = target or CONTEXT_DEFAULTS[CONTEXT_TARGET]
+    if t > 100 - r:
+        raise _err(422, "invalid_input", CONTEXT_PAIR_SAID.format(reserve=r, most=100 - r), field)
+
+
+def context_sizes_of(hv: dict | None) -> dict[str, int]:
+    """The setup's context sizes as its record keeps them: {field: value} for each it gives, {} for none. A kept value
+    outside its range reads as none (nothing is sent for it)."""
+    out: dict[str, int] = {}
+    for field, (_shown, least, most) in CONTEXT_SIZES.items():
+        raw = str((hv or {}).get(field) or "").strip()
+        if raw.isdigit() and max(least, 1) <= int(raw) and (most is None or int(raw) <= most):
+            out[field] = int(raw)
+    return out
+
+
+def context_settings_of(hv: dict | None) -> dict:
+    """What the setup says of its model's context, as the harness's own fields take them: when_context_is_full and each
+    size it gives, {} for none. A call's set-up sends them in its harness block; a typed turn on the setup runs with them
+    too (app._resp_execute, runner/realtime_driver.py), so a call and a typed turn of one setup have one configuration."""
+    full = context_full_of(hv)
+    return {**({"when_context_is_full": full} if full else {}), **context_sizes_of(hv)}
 
 
 def model_unavailable(model: str) -> str:
@@ -270,7 +502,10 @@ def model_unavailable(model: str) -> str:
 
 
 def usd_per_min(model: str) -> float:
-    """The clock rate of a call on `model`: Google's per-minute figure for Gemini Live, else USD_PER_MIN."""
+    """The clock rate of a call on `model`: Google's per-minute figure for Gemini Live, the provider's for GPT-Live's
+    voice (LIVE_USD_PER_MIN), else USD_PER_MIN."""
+    if is_live(model):
+        return LIVE_USD_PER_MIN
     return USD_PER_MIN_GEMINI if is_gemini(model) else USD_PER_MIN
 
 
@@ -354,9 +589,10 @@ def voice_of(asked: str | None, model: str = "", setup: str | None = None) -> st
 # caller speaks. The rule for a code is the harness's own (realtime_harness.config.languages_of), so what is handed on
 # is what it takes.
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")
-MAX_LANGUAGES = 8                # a device may list many: the first ones, the likeliest, are kept
-# What a request may send at all, read before any code is: a device lists a handful of languages, so a list longer
-# than this, a string longer than this, or a code longer than any real one is refused whole. Without these bounds a
+# Every language a call names is handed on, in its order: the Realtime Harness takes as many (a Gemini Live call's
+# transcript is asked for in each), and none is dropped. What a request may send at all, read before any code is: a
+# device lists a handful of languages, so a list longer than this, a string longer than this, or a code longer than any
+# real one is refused whole. Without these bounds a
 # single request naming 100,000 distinct codes held the event loop for seconds (CAT and HR2, 2026-12-03).
 MAX_LANGUAGE_ITEMS = 32
 MAX_LANGUAGES_TEXT = 512
@@ -397,10 +633,11 @@ def languages_of(value) -> list[str]:
 
 
 def call_languages(asked) -> list[str]:
-    """The languages a call says its caller speaks (SessionBody.languages), the first MAX_LANGUAGES of them; [] for
-    none. A code that is not one is refused 422 `invalid_input` naming `languages`, before anything is made."""
+    """The languages a call says its caller speaks (SessionBody.languages), every one of them, in order; [] for none. A
+    code that is not one, or more than MAX_LANGUAGE_ITEMS, is refused 422 `invalid_input` naming `languages`, before
+    anything is made; none is dropped."""
     try:
-        return languages_of(asked)[:MAX_LANGUAGES]
+        return languages_of(asked)
     except ValueError as e:
         raise _err(422, "invalid_input", str(e), "languages") from None
 
@@ -463,6 +700,17 @@ class CallSpec:
     # the languages the caller speaks, the most likely first (call_languages); () leaves the language of each line to
     # be detected
     languages: tuple[str, ...] = ()
+    # whether the model may put a question on the caller's screen during the call (the harness's askUser, UHP Tasks
+    # §3.2.2): a harness that carries the call offers its ask_user only when this is true
+    ask_user: bool = True
+    # a GPT-Live call's brain, as the voice service's create body takes it: {base_url, api_key, model, api,
+    # reasoning_effort?} (Service.create, Ports.brain). None on every other call, which is created exactly as before.
+    brain: dict | None = None
+    # the setup's when_context_is_full (context_full_of): sent in a call's harness block only when the setup names one
+    when_context_is_full: str = ""
+    # the setup's context sizes (context_sizes_of), each (name, value): sent in the call's harness block beside
+    # when_context_is_full, only those the setup gives. () sends none.
+    context_sizes: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -600,9 +848,10 @@ class AzureRealtime:
         self.transcribe = TRANSCRIBE if transcribe is None else transcribe
         self.ttl_s = ttl_s or SECRET_TTL_S
 
-    async def _conn(self) -> tuple[str, dict, str]:
-        """The resource's host, the one credential header, and the deployment's name."""
-        integ = pick_integration(await self._integrations(), self.integration)
+    async def _conn(self, name: str | None = None) -> tuple[str, dict, str]:
+        """The resource's host, the one credential header, and the deployment's name, on the connection `name` names
+        (the voice's own, `integration`, when none is given)."""
+        integ = pick_integration(await self._integrations(), self.integration if name is None else name)
         if not integ:
             raise ProviderError(503, NOT_SET_UP)
         cfg = integ.get("config") or {}
@@ -656,6 +905,18 @@ class AzureRealtime:
                       webrtc_url=f"https://{host}/openai/v1/realtime/calls",
                       deployment=deployment, model=self.model, voice=voice,
                       ref={"provider": self.name, "session": str(sess.get("id") or "")[:80]})
+
+    async def live_socket(self) -> tuple[str, dict]:
+        """Where this gateway opens one GPT-Live connection for a call it relays (app.realtime_live), and how it signs in
+        there: (wss://<the live connection's host>/openai/v1/live/sessions, its one credential header), the key in
+        `api-key` or the Entra token as the bearer, exactly as `mint` signs in. Azure mints no credential of any narrower
+        reach for the Live API (measured 2026-12-19: /openai/v1/live/client_secrets 404, the realtime client-secret mint
+        400 for a GPT-Live deployment), so this header never leaves this process: the voice service is handed a token for
+        one connection to this gateway's relay instead (live_answer)."""
+        if not live_on():
+            raise ProviderError(503, LIVE_NOT_SET_UP)
+        host, credential, _deployment = await self._conn(LIVE_INTEGRATION)
+        return f"wss://{host}/openai/v1/live/sessions", dict(credential)
 
     async def end(self, ref: dict) -> None:
         # The call is addressed by the call id Azure gives the browser's SDP answer (its Location
@@ -832,6 +1093,41 @@ def tokens_usd(responses: list[dict], prices: dict | None = None) -> tuple[float
     return round(usd, 6), t
 
 
+def live_usage(doc: dict) -> Usage | None:
+    """What a GPT-Live call's voice used, from the voice service's record of it: the session's time with listening
+    included (`voice_seconds` in the call's top-level `usage`, its total, readable while the call runs; never the turns'
+    sum, since the last seconds come after the last turn), at LIVE_USD_PER_MIN. The tokens the record also counts are its
+    brain's, and are never read here: the model door bills each of the brain's answers as it ends (app._brain_door), so
+    a record that cannot be read leaves nothing of the brain unbilled, and no token is priced as a voice's.
+    detail["seconds"] is None where the record says no seconds (the clock bills the voice then). None only for no record
+    at all (unread)."""
+    if not isinstance(doc, dict):
+        return None
+    usage = doc.get("usage") if isinstance(doc.get("usage"), dict) else {}
+    secs = usage.get("voice_seconds")
+    if isinstance(secs, bool) or not isinstance(secs, (int, float)) or not 0 <= secs < float("inf"):
+        secs = None
+    usd = round(float(secs) / 60.0 * LIVE_USD_PER_MIN, 6) if secs is not None else 0.0
+    return Usage(usd, {"tokens": {}, "seconds": round(float(secs), 3) if secs is not None else None})
+
+
+def live_answer(url: str, token: str) -> dict:
+    """The upstream answer for one GPT-Live connection, in the shape the voice service takes it (Realtime Harness 0.4.2,
+    credentials._minted): the wire, the socket it opens (this gateway's relay of the call, app.realtime_live: ws:// on
+    loopback for the voice service beside it, which Realtime Harness 0.4.4 takes, else wss://), the bearer that opens it
+    (good for that one connection of that one call), and the deployment it names in session.start."""
+    return {"provider": LIVE_PROVIDER, "url": url, "token": token, "deployment": LIVE_DEPLOYMENT}
+
+
+def _live_parts(v: dict) -> dict:
+    """What a GPT-Live call's end answer says of its two parts, from its ended record: {"voice_usd", "brain_model"} (the
+    brain's tokens were billed at the model door, each answer as it ended); {} for every other call, whose answer is as
+    before."""
+    if not is_live(str(v.get("model") or "")) or v.get("rt_voice_usd") in (None, ""):
+        return {}
+    return {"voice_usd": _f(v.get("rt_voice_usd")), "brain_model": str(v.get("rt_brain_model") or "")}
+
+
 class HarnessRealtime:
     """A Realtime Harness (github.com/HarnessRouter/RealtimeHarness) that relays the call: the device talks to
     the harness, the harness to the provider. This gateway is the harness's operator: it creates each call
@@ -849,8 +1145,11 @@ class HarnessRealtime:
 
     def __init__(self, inner, *, key: typing.Callable[[], str],
                  upstream: typing.Callable[[str], tuple[str, str]], base: str = "", public: str = "", model: str = "",
-                 gemini=None):
+                 gemini=None, live: typing.Callable[[str, float], tuple[str, str]] | None = None):
         self._inner, self._key, self._upstream, self._gemini = inner, key, upstream, gemini
+        # live(call, until): where one GPT-Live connection of `call` is opened (this gateway's relay, app.realtime_live)
+        # and a token for that one connection, good until `until`. None: no GPT-Live connection is given.
+        self._live = live
         self.base = (base or HARNESS_URL).rstrip("/")
         self.public = (public or HARNESS_PUBLIC_URL).rstrip("/")
         self.model = model or MODEL
@@ -875,7 +1174,11 @@ class HarnessRealtime:
         url, token = self._upstream(spec.session_id)
         harness = {"id": spec.harness_id, "name": spec.harness_name or spec.harness_id,
                    "instructions": spec.instructions, "voice": spec.voice, "max_call_minutes": spec.max_minutes,
-                   "mcp_servers": [dict(s) for s in spec.servers]}
+                   "mcp_servers": [dict(s) for s in spec.servers], "ask_user": spec.ask_user,
+                   # what the call does when its context is full, and the sizes it is read by (Realtime Harness 0.4.8,
+                   # 0.4.9): only what the setup gives, so a setup that gives none is placed exactly as before
+                   **({"when_context_is_full": spec.when_context_is_full} if spec.when_context_is_full else {}),
+                   **dict(spec.context_sizes)}
         if spec.tool_timeout_seconds:
             harness["tool_timeout_seconds"] = spec.tool_timeout_seconds
         if TRANSCRIBE:
@@ -888,8 +1191,16 @@ class HarnessRealtime:
         # a Gemini call is refused here, before the harness is asked, when no token could be minted for it
         if is_gemini(model) and (self._gemini is None or not await self._gemini.configured(model)):
             raise ProviderError(503, GEMINI_NOT_SET_UP)
+        if is_live(model):
+            # GPT-Live: the brain it hands its reasoning to rides in the create body, its credential for this call alone
+            # (never on a record or a line); the harness names the model too, as the voice service's setup reads it
+            if not spec.brain:
+                raise ProviderError(422, BRAIN_NEEDED)
+            harness["brain_model"] = str(spec.brain.get("model") or "")
+        # `brain` only on a GPT-Live call: any other call is created exactly as before
         status, doc = await self._ask("POST", "/v1/realtime/sessions", {
-            "transport": "websocket", "model": model, "harness": harness, "upstream": {"url": url, "token": token}})
+            "transport": "websocket", "model": model, "harness": harness, "upstream": {"url": url, "token": token},
+            **({"brain": dict(spec.brain)} if spec.brain and is_live(model) else {})})
         connect = doc.get("connect") if isinstance(doc.get("connect"), dict) else {}
         secret, rid = str(connect.get("token") or ""), str(doc.get("id") or "")
         if status != 201 or not secret or not rid:
@@ -914,6 +1225,8 @@ class HarnessRealtime:
         - Azure OpenAI: a client secret, the resource's realtime address and the deployment.
         - Gemini Live: an ephemeral token (`provider: "gemini"`) for one session of the model, whose messages are
           taken for `minutes` (what is left of the call) and a minute more, so a resumed connection keeps it."""
+        if is_live(model):
+            raise ProviderError(503, LIVE_NOT_SET_UP)       # its connections are this gateway's relay (live_credential)
         if is_gemini(model):
             if self._gemini is None:
                 raise ProviderError(503, GEMINI_NOT_SET_UP)
@@ -923,7 +1236,19 @@ class HarnessRealtime:
         m = await self._inner.mint(CallSpec("", [], voice or default_voice(self.model), 1))
         return {"client_secret": m.client_secret, "webrtc_url": m.webrtc_url, "deployment": m.deployment}
 
+    def live_credential(self, call: str, until: float) -> dict:
+        """One GPT-Live connection of relayed call `call` (Service.upstream): live_answer with this gateway's relay of the
+        call and a token for that one connection, good until the call's deadline `until`. No provider credential: the
+        Live API has none of a call's reach (AzureRealtime.live_socket), so the relay signs in upstream itself."""
+        if self._live is None or not live_on():
+            raise ProviderError(503, LIVE_NOT_SET_UP)
+        url, token = self._live(call, until)
+        return live_answer(url, token)
+
     async def _session(self, ref: dict) -> dict | None:
+        """The harness's record of the call, or None for any other answer: 404, 410 session_expired (0.4.8 on: a session
+        it has dropped) and every other refusal read as a record that cannot be read, once (never asked again here): its
+        usage is then the clock's, never nothing."""
         rid = str((ref or {}).get("session") or "")
         if not rid:
             return None
@@ -951,6 +1276,8 @@ class HarnessRealtime:
         doc = await self._session(ref)
         if doc is None:
             return None
+        if is_live(str((ref or {}).get("model") or "")):
+            return live_usage(doc)                    # its voice's seconds and its brain's tokens, never voice prices
         turns = [r for r in doc.get("responses") or [] if isinstance(r, dict)]
         total = doc.get("usage") if isinstance(doc.get("usage"), dict) else None
         # priced at the call's model's prices: the gateway's own word for the model (the ref it minted), else USD_PER_M
@@ -975,7 +1302,8 @@ class HarnessRealtime:
     async def events(self, ref: dict) -> typing.AsyncIterator[dict]:
         """The call's events as the harness streams them (GET /v1/sessions/{id}/events): every one from the
         call's first, then each as it happens, ending with `realtime.session.ended`. A harness that no longer
-        holds the call answers 404 (ProviderError 404); one that cannot be reached, ProviderError 502."""
+        holds the call answers 404, or 410 session_expired for one it has dropped (0.4.8 on): both ProviderError 404,
+        never asked again. One that cannot be reached, ProviderError 502."""
         rid = str((ref or {}).get("session") or "")
         key = (self._key() or "").strip()
         if not (rid and self.base and key):
@@ -987,7 +1315,7 @@ class HarnessRealtime:
             async with httpx.AsyncClient(transport=transport, timeout=timeout) as c:
                 async with c.stream("GET", url, headers={"authorization": f"Bearer {key}",
                                                          "accept": "text/event-stream"}) as r:
-                    if r.status_code == 404:
+                    if r.status_code in GONE:
                         raise ProviderError(404, "The voice service no longer holds this call.")
                     if r.status_code != 200:
                         raise ProviderError(502, f"The voice service would not stream the call (HTTP {r.status_code}).")
@@ -1100,13 +1428,17 @@ class CallStream:
     typed: true for words they typed during the call}, where response_id
     is the turn the words are the input of, or None while they wait for the model's answer (the turn that answers
     them takes them), as the harness assigns them. And the call's own events, realtime.session.live, .paused,
-    .resumed, .provider_reconnected, realtime.speech_started, and last realtime.session.ended {reason};
-    realtime.session.live also says the call's `voice`.
+    .resumed, .provider_reconnected, realtime.speech_started, realtime.context.dropped (what a drop_oldest call
+    dropped, counts and tokens only), and last realtime.session.ended {reason}; realtime.session.live also says the
+    call's `voice`.
 
     `sequence_number` counts this stream's events from 0, and is the same for every reader of the call."""
 
     PASS = ("realtime.session.live", "realtime.session.paused", "realtime.session.resumed",
-            "realtime.session.provider_reconnected", "realtime.speech_started")
+            "realtime.session.provider_reconnected", "realtime.speech_started",
+            # Realtime Harness 0.4.9: what a call that may drop the oldest of its conversation (when_context_is_full
+            # drop_oldest) dropped, as counts and tokens: handed on as the harness says it, nothing taken out
+            "realtime.context.dropped")
 
     def __init__(self, session_id: str, call_id: str, model: str, prev: str | None = None, notice: str = "",
                  started: float = 0.0, voice: str = ""):
@@ -1366,13 +1698,53 @@ def instructions(system_prompt: str, context: str = "", skills: str = "", now: s
     ctx = (context or "").strip()
     if ctx:
         out += ("\n\nThis call continues a conversation you already had with the caller in this session. Do not "
-                "repeat it; take it up from where it stands.\n" + ctx[-CONTEXT_MAX:])
+                "repeat it; take it up from where it stands.\n" + ctx)
     return out
+
+
+_TOKEN_PIECES = re.compile(r"[A-Za-z]+|[0-9]{1,3}|[\u0400-\u052f]+|[\u0370-\u03ff\u0530-\u1fff]+|[\u3040-\u30ff]+|[\uac00-\ud7ff]+"
+                           r"|[\u2e80-\u9fff\uf900-\ufaff]+|[^\sA-Za-z0-9]|\n+|[ \t]{2,}")
+
+
+def tokens_about(text: str) -> int:
+    """About how many tokens a text is to the model, and not fewer: against the provider's own tokenizer (o200k_base) on
+    prose, code, JSON, ids, names and many languages, 1.01 to 1.7 times the real count."""
+    n = 0.0
+    for piece in _TOKEN_PIECES.findall(text):
+        c, size = piece[0], len(piece)
+        if c.isascii():
+            n += 1 + (size - 1) // 6 if c.isalpha() else 1
+        elif "\u0400" <= c <= "\u052f":
+            n += max(1.0, size * 0.28)
+        elif "\u0370" <= c <= "\u1fff":
+            n += max(1.0, size * 0.45)
+        elif "\u3040" <= c <= "\u30ff":
+            n += size * 0.8
+        elif "\uac00" <= c <= "\ud7ff":
+            n += size * 0.65
+        elif "\u2e80" <= c <= "\u9fff" or "\uf900" <= c <= "\ufaff":
+            n += size * 0.9
+        else:
+            n += 3 if c > "\uffff" else 1.2
+    return int(n * 1.12) + 1
+
+
+def instructions_fit(instructions: str, model: str) -> None:
+    """Refuses (422) a call whose instructions are longer than its model takes of them (INSTRUCTIONS_TOKENS): the
+    provider would drop the set-up whole and the model would answer with none of it. A token is a byte or more, so
+    instructions within that many bytes fit without counting. Nothing is cut to fit."""
+    most = INSTRUCTIONS_TOKENS.get(model or MODEL)
+    if most is None or len(instructions.encode()) <= most:
+        return
+    asked = tokens_about(instructions)
+    if asked > most:
+        raise _err(422, "invalid_input", INSTRUCTIONS_TOO_LONG.format(asked=f"{asked:,}", most=f"{most:,}"), "session_id")
 
 
 def function_tools(mcp_tools: list[dict]) -> list[dict]:
     """The plugs server's tools as the realtime API's function definitions, in its order: a name the API
-    cannot take is left out, a long description is cut, at most MAX_TOOLS."""
+    cannot take is left out (the provider's own rule for a name); every description whole, every tool (tools_fit
+    refuses a call over the provider's MAX_TOOLS)."""
     out: list[dict] = []
     for t in mcp_tools or []:
         if not isinstance(t, dict):
@@ -1384,22 +1756,27 @@ def function_tools(mcp_tools: list[dict]) -> list[dict]:
         params = {k: v for k, v in params.items() if k != "$schema"} or {"type": "object", "properties": {}}
         params.setdefault("type", "object")
         out.append({"type": "function", "name": name,
-                    "description": str(t.get("description") or "")[:DESC_MAX], "parameters": params})
-        if len(out) >= MAX_TOOLS:
-            break
+                    "description": str(t.get("description") or ""), "parameters": params})
     return out
 
 
+def tools_fit(tools: list[dict]) -> None:
+    """Refuses a call with more tools than the provider takes in one session (422 naming `client_tools`), rather than
+    leave some out without a word."""
+    if len(tools) > MAX_TOOLS:
+        raise _err(422, "invalid_input", TOOLS_TOO_MANY.format(n=len(tools), most=MAX_TOOLS), "client_tools")
+
+
 def client_tools_of(raw: list | None) -> list[dict]:
-    """The caller's page tools as function definitions: at most MAX_CLIENT_TOOLS, each named page_<name>, its
-    parameters a JSON schema object. They are the caller's page's to run: the call's tool calls route never runs
+    """The caller's page tools as function definitions, as many as it sends (with the harness's, at most the
+    provider's MAX_TOOLS: tools_fit), each named page_<name>, its parameters a JSON schema object of any size, its
+    description whole. They are the caller's page's to run: the call's tool calls route never runs
     one (only the harness's plug tools are recorded as the call's). A session.update of `tools` from the browser
     replaces the whole list, the harness's tools with it, which is why they are put in at the mint."""
     if not raw:
         return []
-    if not isinstance(raw, list) or len(raw) > MAX_CLIENT_TOOLS:
-        raise _err(422, "invalid_input", f"client_tools is a list of at most {MAX_CLIENT_TOOLS} function tools.",
-                   "client_tools")
+    if not isinstance(raw, list):
+        raise _err(422, "invalid_input", "client_tools is a list of function tools.", "client_tools")
     out: list[dict] = []
     for t in raw:
         name = str((t or {}).get("name") or "") if isinstance(t, dict) else ""
@@ -1409,11 +1786,9 @@ def client_tools_of(raw: list | None) -> list[dict]:
         if str(t.get("type") or "function") != "function":
             raise _err(422, "invalid_input", "A client tool is a function tool.", "client_tools")
         params = t.get("parameters") if t.get("parameters") is not None else {"type": "object", "properties": {}}
-        if not isinstance(params, dict) or str(params.get("type") or "object") != "object" \
-                or len(json.dumps(params)) > CLIENT_PARAMS_MAX:
-            raise _err(422, "invalid_input", f"A client tool's parameters are a JSON schema object of at most "
-                                             f"{CLIENT_PARAMS_MAX} characters.", "client_tools")
-        out.append({"type": "function", "name": name, "description": str(t.get("description") or "")[:DESC_MAX],
+        if not isinstance(params, dict) or str(params.get("type") or "object") != "object":
+            raise _err(422, "invalid_input", "A client tool's parameters are a JSON schema object.", "client_tools")
+        out.append({"type": "function", "name": name, "description": str(t.get("description") or ""),
                     "parameters": {"type": "object", **params}})
     return out
 
@@ -1482,7 +1857,7 @@ def result_text(result: dict) -> str:
             parts.append(str(c.get("text") or ""))
         elif isinstance(c, dict):
             parts.append(f"[{c.get('type') or 'content'}]")
-    return "\n".join(parts)[:OUTPUT_MAX]
+    return "\n".join(parts)
 
 
 def tool_answer(result: dict, parked: dict | None) -> dict:
@@ -1568,6 +1943,10 @@ class Ports:
     # workspace(call, record): once a call has ended, the task's workspace its commands changed is kept as the task's
     # (a checkpoint, as a turn's end takes one). Not for a call whose session is being deleted. None: nothing kept.
     workspace: typing.Callable[[str, dict], typing.Awaitable[None]] | None = None
+    # A GPT-Live call's. brain(record, setup): its brain, (the fields its record keeps of it, the create body's `brain`
+    # with a credential for this call alone, good until its deadline). Raises ProviderError when none can be given.
+    # None: no GPT-Live call is placed.
+    brain: typing.Callable[[dict, dict], typing.Awaitable[tuple[dict, dict]]] | None = None
 
 
 # The longest a call's end waits for its workspace to be kept: a command still running (at most call_shell's
@@ -1620,6 +1999,13 @@ class Service:
         if page and relayed:
             raise _err(422, "invalid_input", "client_tools are not offered on this instance: its calls run on a "
                                              "harness, which runs a call's tools itself.", "client_tools")
+        # a GPT-Live call thinks with the setup's brain model, or is not placed: refused before anything is written
+        live_call = is_live(model)
+        if live_call:
+            if self.ports.brain is None or not relayed or getattr(self.provider, "live_credential", None) is None:
+                raise _err(503, "realtime_not_enabled", LIVE_NOT_SET_UP)
+            if not brain_of(hv):
+                raise _err(422, "brain_model_required", BRAIN_NEEDED, "brain_model")
         meta = body.metadata or {}
         sid = SID_PREFIX + uuid.uuid4().hex
         session_id = session_id or sid
@@ -1642,13 +2028,15 @@ class Service:
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
                # the session (task) the call belongs to, and the response its first turn follows
                "session_id": session_id, "rt_prev": prev or "",
-               **({"rt_max_cost_usd": repr(cap)} if cap is not None else {})}
+               **({"rt_max_cost_usd": repr(cap)} if cap is not None else {}),
+               **({"rt_brain_model": brain_of(hv)} if live_call else {})}
         # the record first: no call is minted that nothing would meter
         if not await self.ports.put(sid, rec):
             raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
         try:
             listed, _ = await self.ports.plugs(hid, sid, "tools/list", {})
-            tools = function_tools((listed or {}).get("tools") or [])[:MAX_TOOLS - len(page)]
+            tools = function_tools((listed or {}).get("tools") or [])
+            tools_fit(tools + page)
             if any(t["name"] == c["name"] for t in tools for c in page):
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
@@ -1674,17 +2062,26 @@ class Service:
                     srv["name"], n = f"{base_name}-{n}", n + 1
                 ours.append(srv)
             servers = [*ours, *servers]
-            minted = await self.provider.mint(CallSpec(instructions(str(hv.get("system_prompt") or ""), context,
-                                                                    str(kit.get("catalog") or ""),
-                                                                    now_line(body.time_zone),
-                                                                    str(shell.get("environment") or "")
-                                                                    if shell.get("server") else ""), tools + page,
-                                                       voice, limit, session_id=sid, harness_id=hid,
-                                                       harness_name=str(hv.get("name") or ""), servers=tuple(servers),
-                                                       model=model,
-                                                       tool_timeout_seconds=(shell.get("tool_timeout_seconds")
-                                                                             if shell.get("server") else None),
-                                                       languages=languages))
+            brain = None
+            if live_call:
+                # its brain's connection on the record before its credential is handed out: the model door holds every
+                # use of the credential to it (app._brain_door)
+                kept, brain = await self.ports.brain({**rec, "id": sid}, hv)
+                if not await self.ports.put(sid, kept):
+                    raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
+                rec.update(kept)
+            spec = CallSpec(instructions(str(hv.get("system_prompt") or ""), context, str(kit.get("catalog") or ""),
+                                         now_line(body.time_zone),
+                                         str(shell.get("environment") or "") if shell.get("server") else ""),
+                            tools + page, voice, limit, session_id=sid, harness_id=hid,
+                            harness_name=str(hv.get("name") or ""), servers=tuple(servers), model=model,
+                            tool_timeout_seconds=(shell.get("tool_timeout_seconds") if shell.get("server") else None),
+                            languages=languages,
+                            ask_user=str(hv.get("ask_user") or "true").strip().lower() != "false", brain=brain,
+                            when_context_is_full=context_full_of(hv), context_sizes=tuple(context_sizes_of(hv).items()))
+            # instructions the model can't take are refused in words (the provider would drop them whole), never cut
+            instructions_fit(spec.instructions, spec.model)
+            minted = await self.provider.mint(spec)
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
             raise _err(e.status, "provider_error", e.text) from None
@@ -1694,7 +2091,7 @@ class Service:
         names = [t["name"] for t in tools]
         # rt_tools: the tools the tool calls route may run, the harness's alone; page tools are only listed.
         # None for a relayed call: the harness runs them, at the plugs server, and that route runs nothing.
-        note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)[:NOTICE_MAX]
+        note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)
         live = {"status": LIVE, "rt_deployment": minted.deployment, "rt_voice": minted.voice,
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),
@@ -1718,7 +2115,8 @@ class Service:
               f"max_minutes={minutes}" + (f" max_cost_usd={cap} limit_minutes={round(limit, 3)}" if cap is not None else "")
               + (f" skills={len(offered)} skills_left_out={len(left)}" if offered or left else "")
               + (" run_command=1" if shell.get("server") else "")
-              + (f" continues={session_id}" if context else ""), flush=True)
+              + (f" continues={session_id}" if context else "")
+              + (f" brain={str(rec.get('rt_brain_model') or '')}" if live_call else ""), flush=True)
         if note and self.ports.turns is not None:
             try:
                 await self.ports.turns(sid, {**rec, "id": sid}, [])      # the thread says it from the start
@@ -1733,7 +2131,9 @@ class Service:
                 **({"webrtc_url": minted.webrtc_url} if minted.transport == "webrtc" else {}),
                 "deployment": minted.deployment, "model": model, "voice": minted.voice,
                 "tools": names, "client_tools": [c["name"] for c in page], "max_minutes": minutes,
-                "skills": offered, "skills_unavailable": left, "run_command": bool(shell.get("server"))}
+                "skills": offered, "skills_unavailable": left, "run_command": bool(shell.get("server")),
+                # a GPT-Live call says the model it thinks with (its credential is the voice service's alone)
+                **({"brain_model": str(rec.get("rt_brain_model") or "")} if live_call else {})}
 
     async def _skills(self, hid: str, call: str, until: float, shell: bool = False) -> dict:
         """The setup's skills as this call offers them (ports.skills), or none: a call whose skills could not be read
@@ -1848,14 +2248,19 @@ class Service:
             raise _err(403, "call_ended", ENDED_DETAIL)
         # The count is read, checked and written under the call's own claim, so requests that arrive together
         # cannot each read the same count (twelve at once were all given one). A request that finds the claim
-        # held is refused: a call's connections ask one after another, never together.
+        # held waits for it, up to UPSTREAM_CLAIM_WAIT_S, and is refused only past that.
         claim = f"realtime-upstream::{sid}"
-        try:
-            mine = await self.ports.lock(claim, UPSTREAM_CLAIM_S)
-        except Exception:  # noqa: BLE001 — the claim's store did not answer: nothing is counted, so nothing is given
-            raise _err(503, "server_error", "The call could not be checked just now. Try again.") from None
-        if not mine:
-            raise _err(409, "session_busy", "This call is being given a provider credential. Ask again in a moment.")
+        polls = max(1, round(UPSTREAM_CLAIM_WAIT_S / UPSTREAM_CLAIM_POLL_S))
+        for polled in range(polls + 1):
+            try:
+                mine = await self.ports.lock(claim, UPSTREAM_CLAIM_S)
+            except Exception:  # noqa: BLE001 — the claim's store did not answer: nothing is counted, so nothing is given
+                raise _err(503, "server_error", "The call could not be checked just now. Try again.") from None
+            if mine:
+                break
+            if polled == polls:
+                raise _err(409, "session_busy", "This call is being given a provider credential. Ask again in a moment.")
+            await claim_pause(UPSTREAM_CLAIM_POLL_S)
         try:
             try:
                 v = await self.ports.get(sid)
@@ -1865,9 +2270,19 @@ class Service:
                     or str(v.get("status")) != LIVE or clock() >= _f(v.get("rt_deadline"))):
                 raise _err(403, "call_ended", ENDED_DETAIL)
             asked = int(_f(v.get("rt_upstream")))
-            if asked >= MAX_UPSTREAM_MINTS:
+            if asked >= _upstream_allowed(v):
                 raise _err(429, "rate_limited", "This call has been given every provider credential a call can need.")
-            if not await self.ports.put(sid, {"rt_upstream": str(asked + 1)}):
+            # a burst of UPSTREAM_BURST, refilling one every UPSTREAM_PACE_S, read and spent under the call's claim like
+            # the count; past it, the request waits for the next one (at most UPSTREAM_PACE_S) rather than being refused.
+            # A record written before the burst (no rt_upstream_bucket) refills from empty.
+            now, last = clock(), _f(v.get("rt_upstream_at"))
+            left = (float(UPSTREAM_BURST) if not last else
+                    min(float(UPSTREAM_BURST), _f(v.get("rt_upstream_bucket")) + max(now - last, 0.0) / UPSTREAM_PACE_S))
+            if left < 1.0:
+                await pause(min((1.0 - left) * UPSTREAM_PACE_S, UPSTREAM_PACE_S))
+                now, left = clock(), 1.0
+            if not await self.ports.put(sid, {"rt_upstream": str(asked + 1), "rt_upstream_at": repr(now),
+                                              "rt_upstream_bucket": repr(round(left - 1.0, 6))}):
                 raise _err(503, "server_error", "The call could not be recorded just now. Try again.")
         finally:
             try:
@@ -1875,6 +2290,12 @@ class Service:
             except Exception as e:  # noqa: BLE001 — the claim lapses on its own within UPSTREAM_CLAIM_S
                 print(f"[realtime] upstream claim not let go sid={sid}: {type(e).__name__}", flush=True)
         try:
+            if is_live(str(v.get("model") or "")):
+                # a GPT-Live connection: this gateway's relay of the call, with a token for that one connection
+                live = getattr(self.provider, "live_credential", None)
+                if live is None:
+                    raise ProviderError(503, LIVE_NOT_SET_UP)
+                return live(sid, _f(v.get("rt_deadline")))
             # the call's model is its record's, never the harness's word for it; a token lasts what is left of it
             return await credential(str(v.get("rt_voice") or ""), model=str(v.get("model") or MODEL),
                                     minutes=max((_f(v.get("rt_deadline")) - clock()) / 60.0, 1.0))
@@ -1890,7 +2311,7 @@ class Service:
             return {"minutes": 0.0, "spend_usd": 0.0}
         v = await self._own(p, call)
         if str(v.get("status")) == ENDED:
-            return {"minutes": _f(v.get("rt_minutes")), "spend_usd": _f(v.get("spend_usd"))}
+            return {"minutes": _f(v.get("rt_minutes")), "spend_usd": _f(v.get("spend_usd")), **_live_parts(v)}
         if str(v.get("status")) != LIVE:
             return {"minutes": 0.0, "spend_usd": 0.0}       # never started: nothing to meter
         return await self._finish(v, _time_up(v) if clock() >= _f(v.get("rt_deadline")) else "ended")
@@ -1907,7 +2328,7 @@ class Service:
         if not mine:
             done = await self.ports.get(sid) or {}
             if str(done.get("status")) == ENDED:
-                return {"minutes": _f(done.get("rt_minutes")), "spend_usd": _f(done.get("spend_usd"))}
+                return {"minutes": _f(done.get("rt_minutes")), "spend_usd": _f(done.get("spend_usd")), **_live_parts(done)}
             raise _err(409, "session_ending", "This call is being ended. Ask again in a moment.", "session_id")
         try:
             now = clock()
@@ -1923,17 +2344,25 @@ class Service:
                 await self.provider.end(ref)
             except Exception as e:  # noqa: BLE001 — the record and the meter stop whatever the provider does
                 print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
+            live_call = is_live(str(v.get("model") or ""))
+            said: Usage | None = None
             try:
                 said = await self.provider.usage(ref)
-                if said is not None:
+                if said is not None and not live_call:
                     usd = round(said.usd, 6)                # what the call used, whatever its max_cost_usd
                     billed = "tokens"
                 turns = await self.provider.transcript(ref)
             except Exception as e:  # noqa: BLE001 — the clock still meters
                 print(f"[realtime] provider usage or transcript failed sid={sid}: {type(e).__name__}", flush=True)
+            # A GPT-Live call is its voice and its brain. Its voice, here: the voice's own seconds while they keep up with
+            # the call, else the clock (live_voice), its dollars. Its brain was billed at the model door, each answer as it
+            # ended (app._brain_door), as a typed turn's tokens are: nothing of it is read or posted here.
+            if live_call:
+                usd, billed = self.live_voice(v, said, now)
             ended = {"status": ENDED, "rt_open": "0", "rt_ended_at": str(now), "rt_minutes": repr(minutes),
                      "spend_usd": repr(usd), "rt_end_reason": reason, "rt_billed_by": billed,
-                     **({"rt_turns": str(len(turns))} if turns is not None else {})}
+                     **({"rt_turns": str(len(turns))} if turns is not None else {}),
+                     **({"rt_voice_usd": repr(usd)} if live_call else {})}
             if str(v.get("status")) != LIVE:
                 ended.pop("status")                       # a session deleted or retired keeps its status; its call is billed
             if not await self.ports.put(sid, ended):
@@ -1970,7 +2399,33 @@ class Service:
                 print(f"[realtime] the workspace was not kept sid={sid}: {type(e).__name__}", flush=True)
         print(f"[realtime] ended sid={sid} reason={reason} minutes={minutes} usd={usd} billed_by={billed}"
               + (f" turns={len(turns)}" if turns is not None else ""), flush=True)
-        return {"minutes": minutes, "spend_usd": usd}
+        return {"minutes": minutes, "spend_usd": usd, **_live_parts({**v, **ended})}
+
+    # ── a GPT-Live call's voice: its own seconds, or the clock ──
+    @staticmethod
+    def live_voice(v: dict, said: Usage | None, now: float) -> tuple[float, str]:
+        """(dollars, how) a GPT-Live call's voice is billed at its end: the voice's own seconds (live_usage) at the rate
+        the call was placed at, when they keep up with the call's own time (no more than LIVE_STALE_S behind it, which
+        never runs past its limit); else the clock, never less than it ran. "seconds" or "clock"."""
+        rate = _f(v.get("rt_usd_per_min"), LIVE_USD_PER_MIN)
+        _, by_clock = meter(_f(v.get("created_at")), now, _limit_of(v), rate)
+        secs = (said.detail or {}).get("seconds") if said is not None else None
+        ran = max(0.0, min(now - _f(v.get("created_at")), _limit_of(v) * 60.0))
+        if isinstance(secs, (int, float)) and secs >= ran - LIVE_STALE_S:
+            return round(secs / 60.0 * rate, 6), "seconds"
+        return by_clock, "clock"
+
+    @staticmethod
+    def _live_voice_now(v: dict, said: Usage | None) -> float:
+        """A live GPT-Live call's voice so far: by the clock at the rate it was placed at (never past its limit), or the
+        voice's own count of its seconds where that is more. The clock stands beside the count mid-call: a count that
+        has stopped coming never lets a call run past its cap."""
+        rate = _f(v.get("rt_usd_per_min"), LIVE_USD_PER_MIN)
+        _, voice_usd = meter(_f(v.get("created_at")), clock(), _limit_of(v), rate)
+        secs = (said.detail or {}).get("seconds") if said is not None else None
+        if isinstance(secs, (int, float)):
+            voice_usd = max(voice_usd, round(secs / 60.0 * rate, 6))
+        return voice_usd
 
     # ── calls nobody ended ──
     async def settle(self, sid: str, v: dict | None, reason: str) -> dict | None:
@@ -2044,7 +2499,11 @@ class Service:
         n = 0
         for v, said in zip(calls, await asyncio.gather(*(self._spend(v) for v in calls))):
             cap = _cap(v)
-            if said is None or cap is None or said.usd < cap:
+            if cap is not None and is_live(str(v.get("model") or "")):
+                # a GPT-Live call: its voice (the clock beside its own count of seconds), never its brain's tokens
+                if self._live_voice_now(v, said) < cap:
+                    continue
+            elif said is None or cap is None or said.usd < cap:
                 continue
             try:
                 await self._finish(v, "max_cost_usd")

@@ -1018,7 +1018,7 @@ def test_v38g_a_walk_that_billed_and_delivered_nothing_is_in_the_session_spend(c
     hostile.handle = no_task_id
     res = _call(client, _cred(hid, sid), "generate_video", {"prompt": "a cat", "seconds": 6})
     assert res.get("isError") is True, res
-    # MiniMax-Hailuo-2.3 is the one candidate this walk reaches with a MEASURED price ($0.28).
+    # kling-v3 is the one candidate this walk reaches with a MEASURED price (6 s x $0.112).
     assert asyncio.run(app._media_spend(sid)) >= 0.28, (
         "two renders billed inside one submit walk and the session reports none of it")
 
@@ -1124,16 +1124,17 @@ def test_v39d_the_scrub_removes_our_keys_and_names_the_shape_it_cannot(client, k
 
     Our own credentials are exact-matched and are removed from anywhere in a provider document.
     A THIRD PARTY's token, in a field that is not an error, survives unless its shape happens to
-    be in the pattern list — and the list is deliberately not grown to catch every vendor prefix,
-    because the same characters are what a provider's task ids are made of and a redacted task id
-    is a render nobody can poll. This test holds both halves: the guarantee, and its edge.
+    be in the pattern list, and the list holds a vendor's shape only with its prefix and a run long
+    enough to be a key, because the same characters are what a provider's task ids are made of and a
+    redacted task id is a render nobody can poll. A bare hex string is outside it. This test holds
+    both halves: the guarantee, and its edge.
     """
     hid = _launch(client, kit)
     sid = _session(hid)
     hostile.video_bytes = _mp4()
     jid = _ok(_call(client, _cred(hid, sid), "generate_video",
                     {"prompt": "r", "seconds": 6}))["job_id"]
-    foreign = "hf_QeRtYuIoPaSdFgHjKlZxCvBnM1234567890"
+    foreign = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"
     hostile.poll_answer = httpx.Response(200, json={"code": "success", "data": {
         "status": "IN_PROGRESS",
         "progress": f"30% for {PROVIDER_KEY} (worker {foreign})"}})
@@ -1142,7 +1143,7 @@ def test_v39d_the_scrub_removes_our_keys_and_names_the_shape_it_cannot(client, k
     assert PROVIDER_KEY not in tool and PROVIDER_KEY not in json.dumps(_vertex(jid)), (
         f"OUR OWN key survived a non-error field: {tool[:300]}")
     assert media_plane.scrub(foreign) == foreign, (
-        "the pattern list grew to cover third-party prefixes — check it cannot eat a task id, "
+        "the pattern list grew to cover a bare hex string; check it cannot eat a task id, "
         "then update the note in media_plane.scrub that says it does not")
 
 
@@ -1459,16 +1460,16 @@ def test_v41d_both_ways_a_render_ends_agree_that_it_was_bought(client, kit, host
     hostile.poll_answer = httpx.Response(200, json={"code": "success", "data": answer})
     hid = _launch(client, kit)
     sid = _session(hid)
-    # MiniMax-Hailuo-2.3 is the first video candidate with a measured price ($0.28).
+    # kling-v3 is the first video candidate on the relay with a measured price (6 s x $0.112 = $0.672).
     app._media_quarantine["dreamina-seedance-2-5-hc"] = time.time() + 9999
     jid = _ok(_call(client, _cred(hid, sid), "generate_video",
                     {"prompt": "a cat", "seconds": 6}))["job_id"]
-    assert asyncio.run(app._media_job_get(jid))["model"] == "MiniMax-Hailuo-2.3"
+    assert asyncio.run(app._media_job_get(jid))["model"] == "kling-v3"
     _sweep(jid)
-    assert app._media_quarantine.get("MiniMax-Hailuo-2.3", 0) > time.time(), (
+    assert app._media_quarantine.get("kling-v3", 0) > time.time(), (
         f"[{exit_}] a render that was paid for and delivered nothing is still first in the chain")
-    assert asyncio.run(app._media_spend(sid)) >= 0.28, (
-        f"[{exit_}] $0.28 of render was bought and the session reports "
+    assert asyncio.run(app._media_spend(sid)) >= 0.672, (
+        f"[{exit_}] $0.672 of render was bought and the session reports "
         f"${asyncio.run(app._media_spend(sid)):.2f}")
 
 

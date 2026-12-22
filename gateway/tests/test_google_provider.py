@@ -121,7 +121,8 @@ def test_llmtr_and_the_aggregators_carry_fable_5_1_and_llmtr_the_gemini_family()
                                                                                  | gw._GOOGLE_ANSWERS_AS_ANOTHER) - gemini_4 - live
     for h, c in gw._MODEL_CATALOG.items():
         if "claude-fable-5" in c["models"]:
-            assert "claude-fable-5-1" in c["models"], h
+            # unless a base measured it failing: then it is in _NOT_OFFERED with the reason (vimax, 0.46.0)
+            assert "claude-fable-5-1" in c["models"] or "claude-fable-5-1" in gw._NOT_OFFERED.get(h, frozenset()), h
 
 
 # ── Gemini function declarations through TokenRouter (2026-09-06) ─────────────────────────

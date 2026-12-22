@@ -469,18 +469,18 @@ offers you providers that work.
 
 | Connection `provider` | Backends that can use it |
 |---|---|
-| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, fx |
-| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, fx |
-| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Claude Code, Roder, fx |
-| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, Realtime Harness, fx |
-| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, Docker Agent, fast-agent, Realtime Harness, fx |
+| `anthropic` | Claude Code, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, fx |
+| `openai` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
+| `openrouter` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, System One, CheetahClaws, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Claude Code, Roder, fx |
+| `azure-foundry` | Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, Realtime Harness, fx |
+| `google` | Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, ZeroClaw, MiMo Code, jcode, OpenSquilla, nanobot, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Docker Agent, fast-agent, Realtime Harness, fx |
 | `typesafe` | System One (Jev on TypeSafe's own API: `jev-latest`, `jev-preview`) |
 | `bedrock` | Claude Code, Hermes |
-| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, fx |
-| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, fx |
-| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, fx |
-| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, Roder, fx |
-| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm (OpenAI format), Roder (Responses format), fx (OpenAI format) |
+| `tokenrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
+| `harnessrouter` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Gemini CLI, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, System One (the open-weight models `laya`, `openthai-systemone` and `system-one-phase2`, served by the hosted service and billed to the key's credits), Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
+| `vercel` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, CheetahClaws, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
+| `llmtr` | Claude Code, Codex, Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, Deep Agents Code, fast-agent, Docker Agent, Mistral Vibe, Z Code, JiuwenSwarm, ViMax, Roder, fx |
+| `custom` | Claude Code, Codex (Responses format), Hermes, Pi, DeepSeek Harness, OpenCode, Kilo Code, Qwen Code, Cline, Oh My Pi, goose, Kimi Code CLI, MiniMax Code, Grok Build, Aider, OpenHands, Agent Zero, MiMo Code, jcode, OpenSquilla, nanobot, ZeroClaw, CheetahClaws (OpenAI format), Deep Agents Code (Responses format), fast-agent (OpenAI format), Docker Agent (OpenAI format), Mistral Vibe (OpenAI format), Z Code, JiuwenSwarm, ViMax (OpenAI format), JiuwenSwarm (OpenAI format), Roder (Responses format), fx (OpenAI format) |
 
 </details>
 
@@ -808,7 +808,7 @@ whose query works.
 <details>
 <summary>Connecting a database</summary>
 
-Three things to know before you connect one.
+Four things to know before you connect one.
 
 **The container has to be able to reach it.** If your database is another container, put both on
 the same user-defined network so the database's *name* resolves. Docker's default bridge has no
@@ -824,6 +824,18 @@ docker run -d --name harnessrouter --network hr-net \
 Then `my-postgres:5432` works as a host in the connection string. A database on the host machine
 rather than in a container is reachable at `host.docker.internal` on Docker Desktop, or via
 `--add-host=host.docker.internal:host-gateway` on Linux.
+
+**Where it may be, and what the string may say.** A database on your own network (another
+container, `host.docker.internal`, a machine on your LAN) is allowed; set
+`HR_DATABASE_PRIVATE_NETWORKS=refuse` to turn that off. `localhost`, `127.0.0.1` and local sockets
+are refused unless you set `HR_DATABASE_LOCAL=allow` (inside the container they are the container
+itself, not your host machine). A link-local or cloud metadata address is always refused. A
+connection string may carry options that act on the connection itself (`sslmode`,
+`application_name`, `options`, `target_session_attrs`); one that names a file on the server, such
+as `sslrootcert` or `passfile`, is refused. To check a server's certificate against your own
+authority, set `PGSSLROOTCERT` on the container instead. A MySQL string's `ssl-mode` is used:
+`REQUIRED` encrypts, `VERIFY_CA` also checks the server's certificate against the system's
+authorities (or `MYSQL_SSL_CA` set on the container), and `VERIFY_IDENTITY` also checks its name.
 
 **The connection string is encrypted at rest**, like every stored credential, under a key derived
 from `HR_SECRET_KEY`. An instance given none generates one at its first start and keeps it in
@@ -1267,14 +1279,15 @@ OpenAI-compatible surface, a direct Anthropic key through that vendor's OpenAI-c
 or a custom endpoint with `api_format=openai`). Its default model is `claude-sonnet-5.5`. Its
 instruction file is `AGENTS.md`.
 
-**Two limits worth knowing before you switch a tool off on this base.** fx has two permission modes
-and only one of them honours a rule, so the runner picks per turn: a harness with nothing switched
-off runs with `--full-access`, and a harness that withholds any tool runs in fx's `auto` mode with
-the deny rules it needs to mean anything. In `auto` mode fx sends **every shell call to a separate
-safety-review model request first** — measured on 0.0.20 with no rules, with `{"*": "allow"}`, with
-`{"bash": "allow"}` and on commands as plain as `echo x > f`, and the reviewer ran every time — so a
-harness with a tool switched off pays one extra provider request per shell call, and a reviewer that
-does not answer holds that action ("Review unavailable") instead of running it. Second: fx's own MCP
+**Two limits worth knowing on this base.** fx has two permission modes and only one of them
+honours a rule, and every fx turn withholds fx's own question tool (the harness asks through the
+platform's question tool, or works on its own), so every turn runs in fx's `auto` mode with the
+deny rules it needs. In `auto` mode fx sends **every shell call and every MCP tool call to a
+separate safety-review model request first**. Measured on 0.0.20 with no rules, with
+`{"*": "allow"}`, with `{"bash": "allow"}` and on commands as plain as `echo x > f`, and the reviewer
+ran every time, so a turn pays one extra provider request per such call, and a reviewer that does
+not answer holds that action ("Review unavailable") instead of running it. The platform's question
+tool is cleared past the reviewer, so a question is never held. Second: fx's own MCP
 client does not speak SSE (`status: "not_supported"`), so an SSE server a harness declares is
 bridged to stdio by the runner and reaches the agent that way; its streamable-HTTP client is used as
 it is, loopback included.
@@ -1778,6 +1791,14 @@ not a coding agent: its tools are the harness's MCP servers' and `run_command`, 
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions
 and what is not measured yet.
+
+### ViMax
+
+Add `vimax` to `HR_BACKENDS` to install ViMax, an agent that plans a short film from an idea or a
+script and renders it. It is opt-in (656 MB in a venv of its own) and still qualifying. Its pictures
+and clips come from the media server, which a new ViMax harness is given when it is made, so a film
+spends from the session's media budget. See [ViMax setup and verification](vimax.md) for
+connections, installation, the limits on spending, tools and what is not measured yet.
 
 ### Z Code
 

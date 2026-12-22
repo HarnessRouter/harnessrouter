@@ -96,11 +96,11 @@ takes no call.
 | Field | Default | |
 |---|---|---|
 | `voice` | the setup's own, else the model's default | One of the call's model's voices, by the vendor's name, in any case: `GET /v1/models` lists them on each realtime model (`voices`). OpenAI's realtime models: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` (default `marin`, or `HR_REALTIME_VOICE`). Gemini Live: Google's thirty prebuilt voices, `Zephyr` … `Sulafat` (default `Puck`). Any other is 422 `voice_unavailable`, `param: "voice"`, with the model's voices in `error.detail.available`, before anything is made. See [Voices](#voices). |
-| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). The first 8 are kept; a code that is not one is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
+| `languages` | none | The languages the caller speaks, as their device lists them (language codes such as `en-US`, the most likely first; a list or one comma-separated string). Every one is kept, in order; a code that is not one, or more than 32 codes, is `422` `invalid_input`, `param: "languages"`, before anything is made. See [The caller's language](#the-callers-language). |
 | `max_minutes` | 10 | At least 1; more than 30 is read as 30. |
 | `max_cost_usd` | none | Where the call stops, not a ceiling on its bill. See [Metering](#metering). |
 | `metadata.task_ref` | none | Kept on the session, up to 120 characters. |
-| `client_tools` | none | Up to 8 function tools the caller's own page runs, each named `page_…`. See [Tools](#tools). |
+| `client_tools` | none | Function tools the caller's own page runs, each named `page_…`, any number within the model's own most of 128 tools a call. See [Tools](#tools). |
 
 Answers `201`:
 
@@ -118,7 +118,7 @@ one of its own model's:
 
 | Model | Voices | Default | Source |
 |---|---|---|---|
-| `gpt-realtime-2.1` (and any OpenAI realtime model) | `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` | `marin` | [OpenAI, Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations): "Current voice options are …", and "For best quality, we recommend using `marin` or `cedar`." |
+| `gpt-realtime-2.1`, `gpt-live-1.2` (and any OpenAI realtime model) | `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, `cedar` | `marin` | [OpenAI, Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations): "Current voice options are …", and "For best quality, we recommend using `marin` or `cedar`." |
 | `gemini-3.8-live` | `Zephyr`, `Puck`, `Charon`, `Kore`, `Fenrir`, `Leda`, `Orus`, `Aoede`, `Callirrhoe`, `Autonoe`, `Enceladus`, `Iapetus`, `Umbriel`, `Algieba`, `Despina`, `Erinome`, `Algenib`, `Rasalgethi`, `Laomedeia`, `Achernar`, `Alnilam`, `Schedar`, `Gacrux`, `Pulcherrima`, `Achird`, `Zubenelgenubi`, `Vindemiatrix`, `Sadachbia`, `Sadaltager`, `Sulafat` | `Puck` | [Google, Live API capabilities](https://aistudio.google.com/docs/live-api/capabilities): native audio models "support any of the voices available for our Text-to-Speech (TTS) models", listed in [speech generation, Voices](https://aistudio.google.com/docs/speech-generation#voices); the default, [Firebase AI Logic](https://firebase.google.com/docs/ai-logic/live-api/configuration): "If you don't specify a response voice, the default is `Puck`." |
 
 The voice cascades from the model, as the model does from the setup:
@@ -184,7 +184,7 @@ It answers `200` with one of:
 {"status": "refused", "detail": "…"}
 ```
 
-`output` and `detail` are text for the model to speak from, at most 16,000 characters. A call is
+`output` and `detail` are text for the model to speak from, whole. A call is
 refused, in words, when the call has ended or passed its limit, the tool is not one of the
 call's, the arguments are not a JSON object, or the plugs server refused it. A `call_id` sent twice
 is answered from the first answer and the tool is not run again (on the replica that ran it).
@@ -225,8 +225,10 @@ so a client that runs tools does not use it.
 
 A call's tools are the harness's plugs. They are listed and run through the plugs server itself,
 with the credential a text turn's agent is given for it, so a tool is listed, refused, recorded and
-run exactly as on a text turn. A harness with no plugs has a call with no tools. At most 128 tools
-reach the model, and a description is cut to 1,024 characters.
+run exactly as on a text turn. A harness with no plugs has a call with no tools. Each description
+reaches the model whole. The model takes at most 128 tools in one call: a call that would carry
+more, its plugs and its `client_tools` together, answers **422** `invalid_input`
+(`param: "client_tools"`), naming the number, before anything is made.
 
 A direct call's tools are the plugs alone: the harness's other MCP servers, its skills and its files are not
 part of it. A **relayed** call is also given the harness's own MCP servers, the ones its text turns are
@@ -288,7 +290,12 @@ A call is ended once, by whichever comes first:
 - the deletion of its session, which meters the call before the session's record is reduced.
 
 The session's `rt_end_reason` says why: `max_cost_usd` for a call stopped at a limit its
-`max_cost_usd` set, `max_minutes` for one stopped at its `max_minutes`.
+`max_cost_usd` set, `max_minutes` for one stopped at its `max_minutes`. A relayed call the harness
+ended says the harness's reason: `hangup`, `device_lost`, `provider_closed`, `error`,
+`context_full` (the model's context was full, and the setup drops none of it:
+[docs/realtime.md](realtime.md#when-the-conversation-fills-the-models-window)), or `provider_lost`
+when the harness no longer holds the call (it answers 404, or 410 `session_expired` for a finished
+session past its retention), billed by the clock.
 
 Across replicas one of them meters a call, decided by a lock; the others read the figures it wrote.
 
@@ -329,8 +336,10 @@ device ══ audio and events, WebSocket ══▶ Realtime Harness ══ the 
 
 **Placing the call.** The first route is the same, with the same checks. The gateway creates the
 call on the harness with the call's own configuration: the gateway harness's instructions and voice,
-the call's limit as `max_call_minutes`, and the plugs server's address with the credential a text
-turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
+the call's limit as `max_call_minutes`, what the call does when the model's context is full
+(`when_context_is_full` and the sizes it is read by, each only when the setup gives it; see
+[docs/realtime.md](realtime.md#when-the-conversation-fills-the-models-window)), and the plugs
+server's address with the credential a text turn's agent is given for it. That credential lasts until the call's limit, not a text turn's hours,
 and the plugs server refuses it as soon as the call has ended (it reads the call's record for a
 voice call's credential, and for no other), so no plug tool runs after the hang-up. The answer's
 `transport` is `websocket`, `connect_url` is where the device opens its socket, and
@@ -422,6 +431,20 @@ mono at 24 kHz in 100 ms frames, plays what comes back as it arrives, drops what
 microphone is let go with it. A socket that drops mid-call goes back to the same call with its resume
 token, three times, before the call is said to be lost.
 
+**A question during a call.** When the setup lets its agent ask (**Settings › Environment & limits › Allow asking user
+questions**, on by default), the voice can put a question on the caller's screen while it asks it aloud. It arrives on
+the call's socket as `realtime.input_request {item}`, the same item a task's question uses: a choice, a yes or no, a
+number, a short answer, or a set of them. The console shows it on the task's own question card, right above the call
+bar, and the call's controls stay usable. A tap sends `realtime.input_response {input_request_id, answer}`, or
+`{input_request_id, answers}` for a set, with Skip sent as `null`. The caller may also just say the answer.
+- `realtime.input_response.done` means the answer was taken. The card shows it answered, then closes.
+- `realtime.input_response.refused` means it did not fit, and the card says why.
+- `realtime.input_request.closed` means the voice asked something else in its place, and the card goes.
+- The card also goes when the call ends.
+
+With the switch off, the voice gets no way to put a question on the screen. A call never asks for a password or a
+key.
+
 What the browser needs:
 
 - **The microphone.** The console's pages send `Permissions-Policy: microphone=(self)`; the relays, a
@@ -450,6 +473,11 @@ What the browser needs:
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
+| `HR_REALTIME_LIVE_DEPLOYMENT` | none | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not offered. See [GPT-Live](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model). |
+| `HR_REALTIME_LIVE_INTEGRATION` | `HR_REALTIME_INTEGRATION` | The Azure OpenAI connection that deployment is on. |
+| `HR_REALTIME_LIVE_USD_PER_MIN` | `0.05` | What a minute of a GPT-Live call's voice is metered at. |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | none | The brain models a GPT-Live call may think with, each to its deployment: `model=deployment,...`. |
+| `HR_REALTIME_BRAIN_INTEGRATION` | the GPT-Live one | The Azure OpenAI connection the brains run on. |
 
 ## What is verified, and what is not
 
@@ -482,6 +510,11 @@ provider:
 - A second call that continued the same task.
 
 Not verified:
+
+- **A GPT-Live call on this instance against the provider.** Its two connections (on loopback and
+  at the public address), the frame checks, the brain's credential and the billing of each of its
+  answers at the model route are covered by `gateway/tests/test_gpt_live.py`, with the provider
+  stood in.
 
 - **A relayed call's token figure against the provider's bill.**
 - **A browser client of a direct call, over WebRTC.** None ships here; "The browser's part" is written

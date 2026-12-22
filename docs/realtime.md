@@ -40,10 +40,19 @@ connection's key still never reaches the turn's process:
 4. The driver opens the provider's WebSocket with that secret: the OpenAI realtime wire on Azure,
    or the Live API's `BidiGenerateContentConstrained` method on Gemini.
 
-The turn's relay route makes that one request, once, and nothing else. Any other path or method
-sent with the placeholder, and a second mint, is answered 403 by the relay and never reaches
-the provider. Whatever body, query string or headers the caller sends with the mint stay in the
-relay.
+The turn's relay route makes that one request, at most twice (the turn's connection and its one
+retry, below), and nothing else. Any other path or method sent with the placeholder is answered 403
+by the relay, and a third mint 401 `invalid_credential`; neither reaches the provider. Whatever
+body, query string or headers the caller sends with the mint stay in the relay.
+
+**A turn that fails before it begins is tried once more** (Realtime Harness 0.4.10). When its first
+try fails for a reason a new connection may not meet, it mints again and opens a new connection:
+the provider could not be reached (the mint or the socket failed, or the mint answered 5xx or 429),
+or it failed on its own side (a `server_error`). Only before anything reached the turn's stream (no
+text, so no tool ran) and with no tokens counted; never for a stop, a timeout, a full context or a
+request the provider refused. The turn's `result` event says `attempts` (1 or 2), and after two,
+`first_attempt_error`: the first try's `type`, `code` and `param`, never its words. A turn whose second
+try fails too fails with the second one's reason.
 
 ## Connections
 
@@ -114,12 +123,60 @@ docker run -e HR_BACKENDS=claude,codex,realtime ...
 ```
 
 The installer builds a virtual environment of its own at
-`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 76 distributions,
+`/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 74 distributions,
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.2.7, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.16, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
+
+**What 0.4.8 to 0.4.16 change for an operator.**
+
+- **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
+  caller types, a tool's result and every error a provider or a tool gives. And a long call's
+  provider is no longer left to drop the oldest of its conversation on its own, which dropped what
+  the call was placed with first and said nothing.
+- **What a call does when the model's context is full** is the setup's choice (0.4.8, with three
+  sizes in 0.4.9): `when_context_is_full`, `context_window_tokens`, `context_reserve_percent` and
+  `context_target_percent`. By default (`end_call`) nothing is dropped, and a call whose context is
+  full ends with the reason `context_full`: a setup whose long calls should go on says
+  `drop_oldest`. See
+  [When the conversation fills the model's window](#when-the-conversation-fills-the-models-window).
+- **What a call dropped is said** (0.4.9): `realtime.context.dropped` on the call's events.
+- **A session the harness no longer holds** (0.4.8): it answers `410 session_expired` for a finished
+  session past its retention, and `409 call_ended` for a task result sent to a call that has ended.
+  This gateway reads a 410 as a 404: the call is `provider_lost`, and billed by the clock where its
+  record can no longer be read. It sends no task results to a call.
+- **A typed turn that fails before it begins is tried once more** (0.4.10), on a new connection
+  ([How a turn runs](#how-a-turn-runs)).
+- **Every tool result gets an answer** (0.4.11), on an OpenAI or Azure realtime call: a result
+  counts as answered only by a response that began after it arrived, so a result that lands while
+  the model is speaking, or while it answers the caller's next question, is asked for once that
+  answer ends. Each result's line in the log says how it was answered (`call.tool_result
+  answered_by=response|rth`), and the session record counts the ones the harness asked for
+  (`answered_by_harness`). From 0.4.12, an answer cut off before it says anything leaves its results
+  owed again (`call.tool_result_requeued`), for the next answer to take in.
+- **A tool call waits for the setup's tool time limit** (0.4.13), on Streamable HTTP and SSE alike: it
+  was cut after 30 seconds of silence before. A tool server whose connection broke is connected to
+  again before the next call (`call.tool_server_reconnect`). 0.4.14 requires the MCP SDK 2.4 or later.
+- **While a call of the model's is still running, the caller hears only that the work is under way**
+  (0.4.15): never which tools it uses, or what it has so far.
+- **The latest mute or unmute is the one in force** (0.4.16). A page that muted and unmuted as its call
+  began could leave the whole call muted. Up to two minutes of audio sent before the provider is ready
+  is kept and reaches it in order.
+- **A task's result sent again goes into its call once** (0.4.16): the items route reads
+  `Idempotency-Key`.
+
+An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
+are fields it does not know, and a typed turn is tried once.
+
+**Its log.** The Realtime Harness writes one line to the container's log for each step of a call:
+the set-up (the model, the size of the instructions, the number of tools), the provider accepting
+or refusing it (with the provider's code), and the end (the reason, the minutes, the turns). From
+0.4.9 the set-up line also says the call's `when_context_is_full` and `context_window_tokens`, and a
+call that drops part of its conversation logs each drop with the event's numbers. Sizes and codes
+only: no line holds what anyone said, the instructions or a tool's result. Before 0.4.7,
+its library's debug lines, which hold the conversation, went to the log too; upgrading removes them.
 
 It is installed with its `gemini` extra (Google's `google-genai`), which a call on Gemini Live runs
 on. A Realtime Harness older than 0.2.0, set with `HR_REALTIME_VERSION` or `HR_REALTIME_SPEC`, does
@@ -218,9 +275,12 @@ realtime model reads no files, so this base does what the
 - The name and description of each skill are added to the session's instructions, after the
   harness's own.
 - A tool, `load_skill`, returns one skill's instructions when the model asks for them. A skill
-  longer than 12,000 characters comes in numbered parts, and nothing is cut.
-- A second tool, `read_skill_resource`, returns a text reference file of a skill. It is offered
-  only when a skill has one. A file is read only by a path the skill itself listed.
+  longer than 250,000 characters (what the provider takes in one item, less room for the part's
+  own line) comes in numbered parts: each part says which it is and how many there are, every part
+  can be asked for by number, and nothing is cut.
+- A second tool, `read_skill_resource`, returns a text reference file of a skill, whole, in parts
+  the same way when it is long. It is offered only when a skill has one. A file is read only by a
+  path the skill itself listed, and every file the skill holds is named.
 
 **A skill that carries scripts** (any file under `scripts/`, or a file with a script's
 extension) runs them with `run_command`. Where the turn has the tool, such a skill is offered like
@@ -231,14 +291,17 @@ typed turn on this base finds its skills), so the model runs them there
 Where the turn has no `run_command` (the setup disables it, or the instance cannot run commands),
 such a skill is not offered, with the reason "it runs scripts, and this base has no shell".
 
-A skill is also left out when its `SKILL.md` is missing or empty, or when the list has no room
-for it. Each skill left out is named on the reply with the reason, and the turn runs with the rest.
+A skill is also left out when its `SKILL.md` is missing or empty. Each skill left out is named on
+the reply with the reason, and the turn runs with the rest.
 
 Limits to know:
 
-- **The list is capped at 6,000 characters.** A realtime session's instructions and tools share
-  one ceiling (16,384 tokens on `gpt-realtime-2.1`), which the harness's instructions and its
-  MCP tools also draw on.
+- **Every skill is listed whole**, with its name, title and description. A realtime session's
+  instructions and tools share one ceiling (16,384 tokens on `gpt-realtime-2.1`), which the
+  harness's instructions and its MCP tools also draw on. A reply whose instructions, the list
+  among them, are longer than its model takes fails before anything is opened, with an error that
+  names the size asked and the model's ceiling; nothing is cut to fit. Turn some skills off, or
+  shorten the agent's instructions.
 - **A loaded skill is part of the conversation, not of the instructions.** It is replayed with
   the session on a follow-up turn. When a long session fills the model's window the provider
   drops the oldest items, a loaded skill among them, and the model has to load it again.
@@ -324,9 +387,12 @@ call is never sent those values. The setup's plain variables stay.
 **Limits.** At most 8,000 characters of command. A typed turn's command runs at most 300 seconds
 (60 when it names none) and never past the turn's own end; a call's at most 25 (20 when it names
 none), and a call that offers the tool gives the harness a 30-second tool timeout, so a command ends
-and says so before the harness stops waiting. Each stream is kept as its head and its tail (stdout
-3,000 + 7,000 bytes, stderr 1,000 + 3,000), with how much was cut said between them. Whatever the
-command leaves running ends with it; one past its time gets SIGTERM, then SIGKILL two seconds later.
+and says so before the harness stops waiting. Both streams come back whole, as they came, up to
+what one answer carries (240,000 characters of output together; the provider takes 256,000 in one
+item). A command that prints more still runs to its end, and the answer says how many bytes of each
+stream it does not carry (`bytes_not_carried`) and how to read them all: send the output to a file in
+the workspace and read the file in pieces. Whatever the command leaves running ends with it; one
+past its time gets SIGTERM, then SIGKILL two seconds later.
 At most 30 commands a minute and 200 a reply, or 200 a call.
 
 **Files.** A command writes into the task's workspace. A typed turn's files are the task's as every
@@ -396,7 +462,7 @@ a typed turn on it). The body is optional:
 | `branch_from` | A reply (response id) in one of this setup's tasks, with no `session_id`: the call starts a new task branched from it, made as a typed branch is (the files as they stood when the reply ended, the conversation up to it), and starts from what was said up to it. A reply that cannot be branched is **409** `branch_unavailable`, before anything is made; a call that then does not start leaves no branch. |
 | `model` | The realtime model this call runs on: one of the realtime base's models that this instance serves (`GET /v1/models`, `backends.realtime`, each marked `available`). Without it, the setup's own model. |
 | `time_zone` | The caller's IANA time zone, such as `America/Los_Angeles` (the console sends the browser's). The call's instructions say the date and time it starts there, in one line after the call's own: `Now: Monday 30 November 2026, 23:19 (America/Los_Angeles).` A zone this instance's time zone database does not list, or none, is UTC. |
-| `languages` | The languages the caller speaks, as their device lists them (the console sends the browser's, the first four): language codes such as `en-US`, the most likely first, as a list or one comma-separated string. On a Gemini Live call they are a hint for Google's transcript of what the caller says; an OpenAI call is given none. The first 8 are kept; a code that is not one is **422** `invalid_input` (`param: "languages"`), before anything is made. See [docs/voice-calls.md, "The caller's language"](voice-calls.md#the-callers-language). |
+| `languages` | The languages the caller speaks, as their device lists them (the console sends the browser's, the first four): language codes such as `en-US`, the most likely first, as a list or one comma-separated string. On a Gemini Live call they are a hint for Google's transcript of what the caller says; an OpenAI call is given none. Every one is kept, in order; a code that is not one, or more than 32 codes, is **422** `invalid_input` (`param: "languages"`), before anything is made. See [docs/voice-calls.md, "The caller's language"](voice-calls.md#the-callers-language). |
 | `voice` | One of the call's model's voices, by the vendor's name, in any case (`GET /v1/models` lists each realtime model's `voices`). Without it, the setup's own voice where the model has it, else the model's default (`marin` on OpenAI's, `Puck` on Gemini Live). Any other is **422** `voice_unavailable` (`param: "voice"`, the model's voices in `error.detail.available`), before anything is made. See [docs/voice-calls.md, "Voices"](voice-calls.md#voices). |
 | `max_minutes` | How long the call may last, 1 to 30 (default 10). |
 | `max_cost_usd` | Where the call stops when its tokens reach this figure. |
@@ -404,9 +470,10 @@ a typed turn on it). The body is optional:
 - **A new task** (no `session_id`) is listed at once, as a running task titled "Voice call",
   while the call runs.
 - **A task continued** (`session_id`): the model starts from what was said in it, typed turns and
-  earlier calls alike. The session's turns, oldest first and the newest kept within 12,000
-  characters, are added to the call's instructions; the call's first turn follows the task's
-  last response.
+  earlier calls alike. The session's turns, all of them and oldest first, are added to the call's
+  instructions; the call's first turn follows the task's last response. A call whose instructions
+  are longer than its model takes (16,384 tokens on `gpt-realtime-2.1`) answers **422**
+  `invalid_input` (`param: "session_id"`), naming both numbers, before anything is made.
 - **Each call picks its model**, as each typed turn does: a task may hold a call on `gpt-realtime-2.1` and
   then one on `gemini-3.8-live`. A call continuing a task on another model than its last call starts from
   what was said in it all the same, and its turns, its live events and its bill carry its own model.
@@ -442,6 +509,43 @@ own MCP servers). `run_command` says whether the call offers it ([run_command](#
 leaves out, `{name, reason}` (see [Skills in a call](#skills-in-a-call)); both are `[]` for a setup
 without skills. The last six fields repeat `connect` in the shape the first version answered.
 
+### When the conversation fills the model's window
+
+A long call can fill its model's context. A setup on the realtime base says what its calls do then
+(`POST /v1/harnesses` or `PUT /v1/harnesses/{id}`, in snake_case or camelCase; a read shows each in
+camelCase, `null` when it gives none):
+
+| Field | Default | |
+|---|---|---|
+| `when_context_is_full` | `end_call` | `end_call` or `drop_oldest`. |
+| `context_window_tokens` | none | The model's window in tokens, as you state it: nothing on this instance holds a figure for any model. Read by `drop_oldest` only. A whole number; `0` is none. |
+| `context_reserve_percent` | 20 | With a window: dropping starts once what the model read for an answer passes the window less this share. 1 to 99. |
+| `context_target_percent` | 60 | Dropping goes on until the conversation is about this share of the window. 1 to 99, and at most 100 less the reserve (each read as its default when the setup gives none). |
+
+A field a write leaves out is kept; `null` removes it. Anything else (another word, a fraction, a
+string, `true`, a pair over 100), or any value on a setup of another base, is **422**
+`invalid_input` naming the field, and nothing of the write is kept. The source is the setup alone:
+a setup that gives none is placed exactly as before, and the harness's defaults hold.
+
+- **`end_call`**: nothing is dropped. When the provider says the conversation is longer than the
+  model can read, the caller gets an `error` event with code `context_full`, and the call ends with
+  the reason `context_full` (the task's end reason too). On Gemini Live there is no compression
+  either, so a Gemini call ends at Google's own session limits.
+- **`drop_oldest`**: the harness drops the oldest of the conversation and goes on, never what
+  the call was placed with (its earlier conversation) and never the latest exchange. With a window
+  given, once what the model read for an answer passes the window less the reserve, it drops the
+  oldest before the next answer, down to the target; with or without one, an answer the provider
+  refuses for a full context is asked again once after a drop. Each drop is a
+  `realtime.context.dropped` event: `context`, `trigger` (`proactive` or `refused`), `items`,
+  `freed_tokens_est`, `window_tokens`, `window_from`, `read_tokens`, `estimate_tokens` and
+  `placed_items`, numbers only. The task's turns keep everything that was said; only the model no
+  longer has it. On Gemini Live, which cannot delete an item, the provider's own
+  sliding window compresses the context instead.
+
+A typed turn on the setup is handed the same settings as its calls, so the two have one
+configuration. A typed turn is read whole all the same, as before: a conversation longer than the
+model reads fails with the provider's reason.
+
 ### Tools and skills in a call
 
 A call has the tools a typed turn on the setup has: the tools of its MCP servers (its own and its
@@ -472,8 +576,8 @@ skills and the image's built-ins.
   the folder it is written to in the task's workspace (the runner writes the setup's skills there
   with the call's first command), and its scripts run with `run_command`. Without the tool it is
   not offered.
-- A skill that carries scripts on a call without `run_command`, one whose `SKILL.md` is missing or
-  empty, and one the list has no room for are not offered; disabling `load_skill` withdraws them all.
+- A skill that carries scripts on a call without `run_command`, and one whose `SKILL.md` is missing
+  or empty, are not offered; disabling `load_skill` withdraws them all.
   Each one is named, with the reason, in the answer's `skills_unavailable`, and the call's thread
   opens with a note that says so (`_Note: the skill was not offered on this call: "…" (it runs
   scripts, and this base has no shell)._`): the first turn of the call, said before anything the
@@ -525,8 +629,9 @@ model's: the note that names it (one message, `metadata.notice` on the kept turn
 | `realtime.speech_started` | the caller started speaking (over the model, when it was talking) |
 | `realtime.session.paused`, `.resumed` | the device dropped and came back (`resume_within_seconds`) |
 | `realtime.session.provider_reconnected` | the provider's connection was replaced mid-call |
-| `error` | `code`, `message`, as for a typed turn |
-| `realtime.session.ended` | `reason`, as the harness gives it for a live call: `hangup` (the device, the end route or Stop), `budget` (its time), `device_lost`, `provider_closed`, `error`, or `provider_lost` (the harness no longer holds it). With no call live, the reason the task's last call was ended for: `ended`, `hangup`, `max_minutes`, `max_cost_usd`, `device_lost`, `deleted`, … or `no_call` |
+| `realtime.context.dropped` | a `drop_oldest` call dropped the oldest of its conversation: the numbers of the drop, never what was dropped ([When the conversation fills the model's window](#when-the-conversation-fills-the-models-window)) |
+| `error` | `code`, `message` (whole, as the provider or the tool gave it), as for a typed turn; `context_full` when the model's context is full |
+| `realtime.session.ended` | `reason`, as the harness gives it for a live call: `hangup` (the device, the end route or Stop), `budget` (its time), `device_lost`, `provider_closed`, `error`, `context_full` (the model's context was full and nothing more of it may be dropped), or `provider_lost` (the harness no longer holds it: 404, or 410 `session_expired`). With no call live, the reason the task's last call was ended for: `ended`, `hangup`, `max_minutes`, `max_cost_usd`, `device_lost`, `context_full`, `deleted`, … or `no_call` |
 
 `sequence_number` counts the stream's events from 0, and is the same for every reader of a call.
 The transcription of what the caller said often arrives after the model has begun answering it,
@@ -540,8 +645,8 @@ both has the same id, and the client keeps one.
 
 Each spoken exchange is a turn of the task, written **as it completes**, not at the hang-up. Its
 `user` is what the caller said, its `assistant` what the model said aloud, `tools` the tools it
-called (the same fields a typed turn uses), each with what it answered as `output`: its first
-8 KiB, with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
+called (the same fields a typed turn uses), each with what it answered as `output`: whole,
+with credentials taken out, as a typed turn keeps a memory tool's answer (a typed turn keeps
 no other tool's; a share link shows none), `model` the realtime model the call asked for and
 `served_model` the model the harness reported for the turn, or `null` with a
 `served_model_reason` (`not_reported` or `unconfirmed`; see
@@ -557,9 +662,9 @@ task reads like any other. Each turn is also a response: `GET /v1/responses/{id}
   harness closes the device's connection, the call is metered by the tokens its turns reported,
   and its last turns are kept. Asked again, it answers the same figures.
 - **Stop** on the task (`POST /v1/sessions/{session_id}/cancel`) does the same.
-- The device hanging up or going away, the call's `max_minutes`, its `max_cost_usd` and the
-  provider closing all end it in the harness, and the gateway ends it the moment the harness
-  says so.
+- The device hanging up or going away, the call's `max_minutes`, its `max_cost_usd`, the
+  provider closing and a full context (`context_full`, on `end_call`) all end it in the harness,
+  and the gateway ends it the moment the harness says so.
 - Deleting the task hangs the call up and meters it; nothing it said is kept.
 
 Billing is by the tokens each turn reported (`media.usd`), with the clock only where the harness's
@@ -587,6 +692,94 @@ On Gemini each turn's input is the whole conversation the model re-read for it, 
 it each turn, so a long call's turns cost more than its first. The clock rate is also where a
 `max_cost_usd` first sets the call's limit; the call's tokens hang it up when they reach the cap.
 
+### GPT-Live: a voice that hands its thinking to a brain model
+
+`gpt-live-1.2` is a voice model that only speaks and listens. What the caller asks is worked out
+by a second model, the setup's **brain model**, which holds the call's tools. The Realtime Harness
+runs both halves of the call; the gateway gives it two connections, each good for that one call
+and nothing else:
+
+- **The brain's**: this gateway's model route (`/v1/llm/responses`) with a credential made for the
+  call. It opens `POST /v1/llm/responses` only, for the call's one brain model, with function
+  tools only, and only while the call is open: it stops working at hang-up and at the call's
+  limit. Every other use answers the same 401. The harness is handed it when the call is created;
+  no answer, record or log line holds it.
+- **The voice's**: a WebSocket on this gateway, `/v1/realtime/live`, with a token for one
+  connection. The harness this image starts beside the gateway (`rth serve`) reaches it on the
+  container's own loopback, `ws://127.0.0.1:<gateway port>/v1/realtime/live` (from
+  `HARNESS_GATEWAY_URL`); a harness anywhere else reaches it at your public address,
+  `wss://<your address>/v1/realtime/live`. The route takes a connection on either. A harness takes
+  a `ws://` voice connection on a loopback address from Realtime Harness 0.4.4. The gateway opens the provider's socket on your own Azure OpenAI
+  connection and passes every frame both ways as it came, after reading it: the first frame must
+  start a session on your GPT-Live deployment, and no frame may name another model or hand the
+  session's thinking to the provider. A frame that tries is not sent on, and the socket closes
+  with 4401 "This connection's session is set by the server." A call may hold up to three of these
+  connections at once: the harness opens a new voice each time the caller cuts in, before it
+  closes the old one.
+
+```
+device ══ audio ══▶ Realtime Harness ══ ws(s) /v1/realtime/live ═▶ gateway ══▶ GPT-Live (your deployment)
+                    Realtime Harness ── POST /v1/llm/responses ─▶ gateway ──▶ the brain model (your deployment)
+```
+
+**Turning it on.** All of these, beside the voice-call settings above:
+
+| Variable | |
+|---|---|
+| `HR_REALTIME_LIVE_DEPLOYMENT` | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not listed and no call is placed on it. |
+| `HR_REALTIME_LIVE_INTEGRATION` | The Azure OpenAI connection, by name, that deployment is on. Default: the one calls are placed on (`HR_REALTIME_INTEGRATION`). |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | The brain models offered, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, no brain is offered, so no GPT-Live call is placed. |
+| `HR_REALTIME_BRAIN_INTEGRATION` | The Azure OpenAI connection, by name, the brains run on. Default: the GPT-Live one. |
+| `HR_REALTIME_LIVE_USD_PER_MIN` | The voice's rate, `0.05` a minute. |
+| `HARNESS_PUBLIC_BASE_URL` | Only for a harness you run yourself (`HR_REALTIME_HARNESS_URL` set to an address off this machine): it must be `https://`, since such a harness takes the voice connection over `wss://` only, and a proxy in front of the gateway must pass WebSocket upgrades on `/v1/realtime/live`. Such an instance with no https address places no GPT-Live call (503). The harness the image starts needs none of this: it connects on loopback. |
+
+`GET /v1/models` lists `gpt-live-1.2` on the realtime base only where its deployment is set, with
+`brains`, the brain models it takes; it is `available` once a brain is offered too.
+
+**The setup.** A realtime setup on `gpt-live-1.2` names its brain model in `brain_model`
+(`POST /v1/harnesses` or `PUT /v1/harnesses/{id}`): one of the `brains` `GET /v1/models` lists. A setup read
+says it as `brainModel`. Left out of a write, the stored one stays; `null` or `""` removes it.
+A setup on another base answers **422** `invalid_input`, and a brain this instance does not offer
+**422** `model_unavailable` (`param: "brain_model"`). The setup's `reasoning_effort`, where it is
+one the brain takes, is how hard the brain thinks; without it, the harness's own (low: the caller
+is waiting on the line).
+
+**A call.** Placed as any other. A setup with no brain model answers **422**
+`brain_model_required` (`param: "brain_model"`), and a brain no longer offered **422**
+`model_unavailable`, both before anything is made. The answer adds `brain_model`. GPT-Live takes no
+typed message: a typed turn on it answers **422** `model_unavailable`.
+
+**A long `input`.** The brain has all of a call's `input` and all of what was said, every time. The
+voice starts with less: a GPT-Live session takes at most 128 messages and 8,192 tokens of earlier
+conversation. So each voice, the first and every replacement, starts with the latest of the
+conversation filled to both: the newest messages, each whole, and then the latest part of the one
+before them when only part of it fits. Nothing is shortened in the middle. What the voice was not
+given stays with the brain, and the voice hands it any request that needs it.
+
+**What it is billed.** Its two halves apart:
+
+- the voice by its own count of the seconds it ran, at `HR_REALTIME_LIVE_USD_PER_MIN`, posted as
+  the call's spend. Where that count falls more than a minute behind the call's own time (a
+  connection that dropped stops counting), or cannot be read at the end, the clock bills it, never
+  less than the call ran;
+- the brain's tokens as a typed turn's are, on the brain model's own price rows: fresh input,
+  output and cached input, each by the thousand. The model route bills each of the brain's
+  answers as it ends, from the usage the answer carries, so nothing of the brain waits on the
+  call's end or on the harness's record of it. An answer cut off before its usage arrives (the
+  caller cut in while it was being written) is billed only where the answer was already complete.
+
+The end answer adds `voice_usd` and `brain_model`. A `max_cost_usd` holds the voice: the clock
+sets the call's limit from it, and the call is hung up once its voice reaches it. The brain's
+tokens do not count toward it: they are priced by your price list in credits, not in dollars.
+
+**How often a call is given a connection.** Every relayed call asks the gateway for a credential
+per connection: at most 2, and 4 more for each minute it has started, in bursts of 2 that refill
+one every 2 seconds. An ask that comes sooner than the burst allows waits for the next, at most
+2 seconds, and is then given: a call is never refused for its pace, since a connection that
+dropped and is refused its replacement ends the call. Past the count, the ask answers **429**.
+A GPT-Live call may also hold at most three voice connections open at once; a fourth is refused
+with **429** before it opens anything, and its token stays unused.
+
 ## Verification
 
 The unit and registration tests need no provider key:
@@ -598,6 +791,7 @@ python -m pytest gateway/tests/test_realtime_catalog.py gateway/tests/test_instr
 python -m pytest gateway/tests/test_realtime_plane.py gateway/tests/test_realtime_harness.py gateway/tests/test_realtime_routes.py
 python -m pytest gateway/tests/test_call_skills.py gateway/tests/test_call_shell.py
 python -m pytest gateway/tests/test_realtime_gemini.py runner/tests/test_realtime_gemini_route.py
+python -m pytest gateway/tests/test_gpt_live.py
 python -m pytest runner/tests/test_realtime_shell.py
 ```
 

@@ -148,7 +148,7 @@ def _fake_pg(monkeypatch, peer):
         async def fetch(self, n):
             return []
 
-    async def connect(dsn):
+    async def connect(dsn, **kw):
         return Conn()
     monkeypatch.setitem(sys.modules, "asyncpg", types.SimpleNamespace(connect=connect))
     return ran
@@ -160,30 +160,32 @@ def test_a_database_that_now_answers_inside_is_closed_before_any_query(monkeypat
     ran = _fake_pg(monkeypatch, "10.0.0.5")
     with pytest.raises(sql_plane.SqlError) as e:
         asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@db.example/app", "SELECT 1"))
-    assert "private, local or metadata" in str(e.value) and ran == []
+    assert "private network" in str(e.value) and ran == []
 
 
 def test_a_database_outside_runs_and_a_self_hosted_one_inside_runs_too(monkeypatch):
     import sql_plane
+    monkeypatch.delenv("HR_DATABASE_PRIVATE_NETWORKS", raising=False)
     monkeypatch.setattr(gw, "_pool_is_local", lambda: False)
     ran = _fake_pg(monkeypatch, "140.82.112.3")
     asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@db.example/app", "SELECT 1"))
     assert len(ran) == 1
     monkeypatch.setattr(gw, "_pool_is_local", lambda: True)
-    ran = _fake_pg(monkeypatch, "127.0.0.1")
-    asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@localhost/app", "SELECT 1"))
+    ran = _fake_pg(monkeypatch, "192.168.1.20")
+    asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@db.lan/app", "SELECT 1"))
     assert len(ran) == 1
 
 
-def test_a_self_hosted_database_on_a_local_socket_runs(monkeypatch):
-    """A Unix socket has no peer address. 0.32.1 refused it everywhere; only a shared deployment
-    should, where an address that cannot be read is not one this server vouches for."""
+def test_a_self_hosted_database_on_a_local_socket_runs_where_the_operator_allows_it(monkeypatch):
+    """A Unix socket has no peer address. It is this machine's own database: used where the operator
+    set HR_DATABASE_LOCAL=allow, and not otherwise."""
     import sql_plane
+    monkeypatch.setenv("HR_DATABASE_LOCAL", "allow")
     monkeypatch.setattr(gw, "_pool_is_local", lambda: True)
     ran = _fake_pg(monkeypatch, "")
     asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@/app?host=/var/run/postgresql", "SELECT 1"))
     assert len(ran) == 1
-    monkeypatch.setattr(gw, "_pool_is_local", lambda: False)
+    monkeypatch.delenv("HR_DATABASE_LOCAL")
     ran = _fake_pg(monkeypatch, "")
     with pytest.raises(sql_plane.SqlError):
         asyncio.run(sql_plane.run_query("postgres", "postgres://u:p@/app?host=/var/run/postgresql", "SELECT 1"))

@@ -47,6 +47,27 @@ from typing import Protocol
 import httpx
 
 
+def _error_shape(e: BaseException) -> str:
+    """What a log line says of an error: its type and the length of its words, never the words, which can echo a
+    request, an address or a key (app.py's _error_shape, without its status and code)."""
+    return f"type={type(e).__name__} len={len(str(e))}"
+
+
+# Top folders the runner makes in every workspace: their names say nothing of a person's files.
+_WS_FIXED_TOP = frozenset({".harness", ".claude", ".codex", "tmp"})
+
+
+def ws_path_label(path) -> str:
+    """A workspace path as a log line says it: its length and its extension, and its top folder when that is one the
+    runner makes in every workspace; never the path itself (a file's name is the person's own words)."""
+    p = str(path or "")
+    parts = [x for x in p.split("/") if x not in ("", ".")]
+    ext = os.path.splitext(parts[-1])[1] if parts else ""
+    ext = ext if len(ext) <= 9 and ext[1:].isalnum() and ext[1:].isascii() else ""
+    top = parts[0] if len(parts) > 1 and parts[0] in _WS_FIXED_TOP else ""
+    return f"len={len(p)} ext={ext or '-'}" + (f" top={top}" if top else "")
+
+
 # ── interfaces ────────────────────────────────────────────────────────────────────
 class GraphStore(Protocol):
     async def get(self, vid: str, label: str | None = None) -> dict | None: ...
@@ -65,6 +86,22 @@ class GraphStore(Protocol):
         ...
 
 
+class StoreTooLong(Exception):
+    """The store refused a write as too long to keep in one record (its own limit: the local store keeps a record's values
+    as one value, at most SQLite's length limit, 1,000,000,000 bytes unless it was built with another). The caller's
+    content to shorten, never a fault and never cut: `said` names the record's size and the most, in words a person may
+    read. Not a RuntimeError, so no best-effort write swallows it as an outage."""
+
+    def __init__(self, said: str):
+        super().__init__(said)
+        self.said = said
+
+
+def too_long_said(size: int, most: int) -> str:
+    return (f"This is too large to keep in one record: it is {size:,} bytes, and one record holds at most {most:,}. "
+            "Shorten it, or keep it as a file.")
+
+
 class BlobUnavailable(RuntimeError):
     """The blob store could not answer a read (as opposed to: the object is not there)."""
 
@@ -77,6 +114,14 @@ class BlobStore(Protocol):
         ...
     async def put(self, kb: str, file_id: str, data: bytes) -> bool: ...
     async def delete(self, kb: str, file_id: str) -> bool: ...
+    # Streamed, never held whole. A store without them (a test's stand-in) is read and written whole by app.py's
+    # _blob_to_file / _blob_put_file.
+    async def get_to_path(self, kb: str, file_id: str, path: str) -> int:
+        """The object written to the local file `path` as it streams in: its size, 0 when there is none."""
+        ...
+    async def put_file(self, kb: str, file_id: str, path: str) -> bool:
+        """The local file `path` stored as the object, read in chunks."""
+        ...
     async def list(self, kb: str, prefix: str, limit: int = 20, cursor: str | None = None) -> dict: ...
     async def probe(self) -> None: ...
 
@@ -206,12 +251,20 @@ class SqliteGraphStore:
         def _do():
             with self._conn() as c:
                 row = c.execute("SELECT props FROM vertices WHERE vid=?", (vid,)).fetchone()
-                merged = {**(json.loads(row[0]) if row else {}), **clean}
-                c.execute("INSERT INTO vertices(vid,label,props) VALUES(?,?,?) "
-                          "ON CONFLICT(vid) DO UPDATE SET props=excluded.props",
-                          (vid, label, json.dumps(merged)))
+                merged = json.dumps({**(json.loads(row[0]) if row else {}), **clean})
+                try:
+                    c.execute("INSERT INTO vertices(vid,label,props) VALUES(?,?,?) "
+                              "ON CONFLICT(vid) DO UPDATE SET props=excluded.props",
+                              (vid, label, merged))
+                except sqlite3.DataError as e:
+                    # the store's own limit on one value (SQLITE_TOOBIG): the record's values are one value here
+                    if getattr(e, "sqlite_errorname", "") != "SQLITE_TOOBIG" and "too big" not in str(e):
+                        raise
+                    raise StoreTooLong(too_long_said(len(merged.encode()), c.getlimit(sqlite3.SQLITE_LIMIT_LENGTH))) from None
         try:
             await asyncio.to_thread(_do)
+        except StoreTooLong:
+            raise                       # the caller's content, refused by the store: never a dropped best-effort write
         except Exception:
             if raise_on_fail:
                 raise RuntimeError("graph write failed")
@@ -317,6 +370,35 @@ class FileBlobStore:
                 tmp = p.with_suffix(p.suffix + ".tmp")
                 tmp.write_bytes(data)
                 tmp.replace(p)                      # atomic: a torn write never replaces a good blob
+                return True
+            except (OSError, ValueError):
+                return False
+        return await asyncio.to_thread(_do)
+
+    async def get_to_path(self, kb: str, file_id: str, path: str) -> int:
+        def _do():
+            try:
+                src = self._p(kb, file_id)
+                shutil.copyfile(src, path)          # the OS's own copy, chunked; never read whole here
+                return os.path.getsize(path)
+            except (OSError, ValueError):
+                return 0
+        return await asyncio.to_thread(_do)
+
+    async def put_file(self, kb: str, file_id: str, path: str) -> bool:
+        def _do():
+            try:
+                if not os.path.getsize(path):
+                    return False
+                p = self._p(kb, file_id)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_suffix(f"{p.suffix}.{uuid.uuid4().hex}.tmp")
+                try:
+                    shutil.copyfile(path, tmp)
+                    tmp.replace(p)                  # atomic, as put
+                except BaseException:
+                    tmp.unlink(missing_ok=True)     # a film's worth of disk, and a full disk is how a copy fails
+                    raise
                 return True
             except (OSError, ValueError):
                 return False
@@ -918,7 +1000,7 @@ class RunnerWorkspaceFiles:
                 if outcome in (WS_EXISTS, WS_BAD_PATH):
                     if live:
                         print(f"[workspace] checkpoint refused a {op} the live directory allowed "
-                              f"sid={sid} path={member}: {outcome}", flush=True)
+                              f"sid={sid} path=({ws_path_label(member)}): {outcome}", flush=True)
                     return outcome
                 if await self.blob.put(self.ckpt_kb, key, tar):
                     return WS_OK
@@ -928,9 +1010,9 @@ class RunnerWorkspaceFiles:
         except Exception as e:   # noqa: BLE001
             if not live:
                 return WS_FAILED
-            why = f"{type(e).__name__}: {e}"
+            why = _error_shape(e)
         # The live change stands, but a restore from this checkpoint would undo it. Say so.
-        print(f"[workspace] checkpoint {op} not applied sid={sid} path={member}: {why}", flush=True)
+        print(f"[workspace] checkpoint {op} not applied sid={sid} path=({ws_path_label(member)}): {why}", flush=True)
         return WS_OK
 
     async def _capture(self, sid: str, member: str, data: bytes) -> None:
@@ -965,11 +1047,11 @@ async def put_app_capture(blob, kb: str, sid: str, member: str, data: bytes) -> 
             await blob.put(kb, f"containers/{sid}/{cfile}.meta", meta)
             return True
     except Exception as e:   # noqa: BLE001
-        print(f"[workspace] durable capture failed sid={sid} path={member}: {e}", flush=True)
+        print(f"[workspace] durable capture failed sid={sid} path=({ws_path_label(member)}): {_error_shape(e)}", flush=True)
         return False
     # A live write that was not captured is the old silent-loss shape. Say so rather than
     # letting it look like a clean save.
-    print(f"[workspace] durable capture rejected sid={sid} path={member}", flush=True)
+    print(f"[workspace] durable capture rejected sid={sid} path=({ws_path_label(member)})", flush=True)
     return False
 
 
@@ -1002,7 +1084,7 @@ class CheckpointWorkspaceFiles:
             try:
                 await self.on_rewrite(sid, hashlib.sha256(tar).hexdigest())
             except Exception as e:   # noqa: BLE001
-                print(f"[workspace] checkpoint sha not recorded sid={sid}: {e}; not rewritten", flush=True)
+                print(f"[workspace] checkpoint sha not recorded sid={sid}: {_error_shape(e)}; not rewritten", flush=True)
                 return False
         return bool(await self.blob.put(self.kb, key, tar))
 

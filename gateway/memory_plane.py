@@ -44,9 +44,10 @@ CORE_TYPES = ("episode", "fact", "note", "procedure", "link", "entity")
 # and its `object`. These are the reference names with a defined meaning; any other is carried.
 REFERENCE_RELS = ("derived_from", "part_of", "about", "subject", "object")
 GRAPH_SCAN = 2000         # records read to answer one graph; past it the answer says it was cut
-GRAPH_NODES = 500
+# A graph answer holds as many nodes as the caller asks for; when more are connected than asked for, `truncated` says so.
 _MID = re.compile(r"hmem_[0-9a-f]{32}")
-_NAME_MAX, _DESC_MAX = 120, 2000
+# A memory's name and description are kept whole. _END_USER_MAX bounds an end user's id, not words anyone wrote.
+_END_USER_MAX = 480
 
 # The store the records of the TREE live in (memories and grants): the gateway's graph backing,
 # bound by app.py at import. Providers keep the records of the memories themselves.
@@ -137,6 +138,20 @@ def cover_clean(data: bytes, kind: str) -> bytes:
 # redaction (its keys and the shapes of everyone's), `REDACT(text) -> text`. Every writer goes through
 # `remember` and `observe` below, a person's request and an agent's tool and a finished task alike.
 REDACT = None
+# How an engine's error words are cleaned before a person, an agent or the memory's record reads them: whole, without
+# the engine's key (`secrets`) or any other credential. app.py sets it (_error_words); without it, REDACT and the keys.
+ERROR_WORDS = None
+
+
+def error_words(text, *secrets) -> str:
+    """An engine's or a memory's error, whole, without its key (each of `secrets`) or any other credential."""
+    if ERROR_WORDS:
+        return ERROR_WORDS(str(text or ""), *secrets)
+    out = str(text or "")
+    for s in secrets:
+        if s and len(str(s)) >= 8:
+            out = out.replace(str(s), "[redacted]")
+    return clean_text(out)
 _ROLES = ("user", "assistant", "system", "tool")
 # A record whose title starts with this is the gateway's own probe of an engine (app.py's connect check): it is
 # written into a memory of its own and deleted at once, and neither a recall nor a listing ever answers with one.
@@ -209,6 +224,12 @@ def _now_ms() -> str:
     return str(int(time.time() * 1000))
 
 
+class AtLeast(int):
+    """A record count read from a listing that came back at its engine's most: the memory holds this many or more.
+    It is a number wherever it is used as one; the memory object keeps the number and says it is a lower bound
+    (`records.at_least`), so no reader takes it for the exact count."""
+
+
 # ── the provider seam ─────────────────────────────────────────────────────────────────────────
 class Provider:
     """What a memory provider answers for the memories bound to it. `mid` is the memory's id: the
@@ -246,6 +267,8 @@ class Provider:
         return None
 
     async def count(self, mid: str) -> int:
+        """How many records the memory holds: None where it can't be read, an AtLeast where the engine's listing
+        stopped at its most and the memory may hold more."""
         return 0
 
     async def observe(self, mid: str, episodes: list[dict], writer: dict) -> dict:
@@ -654,7 +677,9 @@ async def out(org: str, memory: dict, principals: list[str], privs: list[str] | 
             "parent_id": parent if parent and parent in anc else None, "ancestors": anc,
             "restricted": str(memory.get("restricted") or "0") == "1",
             "provider": memory.get("provider") or "", "engine": memory.get("provider") or "", "privileges": privs,
-            "records": {"count": n}, "children": {"count": kids},
+            # a count the engine's listing stopped short of keeps its number and says it is a lower bound
+            "records": {"count": int(n), "at_least": True} if isinstance(n, AtLeast) else {"count": n},
+            "children": {"count": kids},
             "createdAt": int(memory.get("created_at") or 0), "updatedAt": int(memory.get("updated_at") or 0),
             "last_used_at": _ms_or_none(memory.get("last_used_at")), "last_ok_at": _ms_or_none(memory.get("last_ok_at")),
             "last_error": str(memory.get("last_error") or "") or None, "last_error_at": _ms_or_none(memory.get("last_error_at")),
@@ -701,9 +726,9 @@ async def neighbours(org: str, memory: dict, principals: list[str]) -> dict:
 
 def _clean(name, description) -> tuple[str, str]:
     name = str(name or "").strip()
-    if not name or len(name) > _NAME_MAX:
-        raise MemoryError(422, "memory_invalid", "Give the memory a name of at most 120 characters.", "name")
-    return name, str(description or "").strip()[:_DESC_MAX]
+    if not name:
+        raise MemoryError(422, "memory_invalid", "Give the memory a name.", "name")
+    return name, str(description or "").strip()
 
 
 async def create(org: str, member: str, workspace: str, principals: list[str], *, name, description="",
@@ -788,14 +813,14 @@ async def end_user_node(org: str, parent: dict, user: str) -> tuple[dict, str]:
     principal, mid = end_user_principal(pid, user), end_user_mid(pid, user)
     node = await _load(org, mid)
     # named after the person (Richard 11-10): one named by a hash read as an empty stranger to the person it was for
-    named = user[:_NAME_MAX]
+    named = user[:_END_USER_MAX]
     if node is not None and str(node.get("name") or "") == end_user_hash(user):
         await GRAPH.upsert("Memory", mid, {"name": named}, raise_on_fail=True)
         node = {**node, "name": named}
     if node is None:
         node = await _make(org, str(parent.get("created_by") or ""), str(parent.get("workspace") or ""),
                            named, _PERSON_DESC, parent, True, str(parent.get("provider") or ""), mid=mid,
-                           extra={"end_user": user[:_NAME_MAX * 4], "end_user_hash": end_user_hash(user), "end_user_of": pid})
+                           extra={"end_user": user[:_END_USER_MAX], "end_user_hash": end_user_hash(user), "end_user_of": pid})
     if not any(str(g.get("principal") or "") == principal and str(g.get("deleted") or "0") != "1"
                and set(json.loads(g.get("privileges") or "[]")) >= {"read", "write"}
                for g in await GRAPH.find("MemoryGrant", {"org": org, "memory_id": mid})):
@@ -812,7 +837,8 @@ def _people_forget(ids: set[str]) -> None:
 
 
 # ── what a memory says about its own health, and when it was last used ──────────────────────────
-# `last_error` is one plain sentence for the last thing that failed when this memory was written to or its
+# `last_error` is one plain sentence, whole and without a credential (error_words), for the last thing that failed when
+# this memory was written to or its
 # engine reached (an observe, a remember, a connect), with `last_error_at`; `last_ok_at` is the last time one
 # worked. A reader compares the two. `last_used_at` is the last time an agent read or wrote it. Written at
 # most once a minute per memory and kind on this replica: a busy memory is not a write per call.
@@ -827,7 +853,7 @@ async def mark(org: str, mid: str, error: str = "", *, used: bool = False, write
     now = time.time()
     if error:
         at = _now_ms()
-        props = {"last_error": " ".join(str(REDACT(error) if REDACT else error).split())[:300] or "It failed.",
+        props = {"last_error": " ".join(error_words(error).split()) or "It failed.",
                  "last_error_at": at, **({"write_error_at": at} if write else {})}
         # the next success anywhere is written at once, not up to a minute later: whether an engine is failing is read
         # off the newest failure and the newest success of its memories
@@ -1115,9 +1141,32 @@ async def prime(org: str, memories: list[dict], budget: int) -> dict:
     return {"records": kept, "tokens": used, "truncated": truncated}
 
 
+# Records one recall answers at most: a page. A larger limit is answered with this many and said in `degraded`
+# (limit:capped_at_100), and when more follow the answer carries `next_offset`, the `offset` that reads the next page.
+# Nothing is out of reach: every record a question finds is on some page, once.
+RECALL_PAGE_MAX = 100
+
+
+def _score(x: dict) -> float:
+    return float(x.get("score") or 0)
+
+
+def _ranked(x: dict) -> tuple:
+    """One total order for a recall's results: score, highest first, then the memory and the record, so records an
+    engine scores alike come in the same order on every call and a page boundary never falls between two orders."""
+    return (-_score(x), str(x.get("memory_id") or ""), str((x.get("record") or {}).get("id") or ""))
+
+
 async def recall(org: str, memories: list[dict], req: dict) -> dict:
     """One question over a set of memories the caller may read: grouped by the provider that keeps
-    each, asked once per provider, merged into one ranking. Each result names the memory it is in."""
+    each, asked once per provider, merged into one ranking. Each result names the memory it is in.
+
+    Answered a page at a time: `limit` records (at most RECALL_PAGE_MAX) from `offset` in the ranking (_ranked), and
+    `next_offset` when more follow. Each engine is asked for every record up to one past the page. An engine that
+    answered all it was asked for may hold more that score as low as the lowest it answered, so when the page's last
+    record scores no higher than that, the page could fall inside a run of records scored alike: the engines are asked
+    again for twice as many, until the page's last record scores above every such run or the engines hold no more.
+    So the pages, read in turn, hold every record once, for engines that score the same records the same way."""
     first: dict[tuple[str, str, str], dict] = {}
     mids_by_key: dict[tuple[str, str, str], list[str]] = {}
     for m in memories:
@@ -1127,21 +1176,38 @@ async def recall(org: str, memories: list[dict], req: dict) -> dict:
     # Read-only bind reuse: Announced._above is only consulted on writes.
     bound = dict(zip(first, await _gather_ordered(provider_of(m) for m in first.values())))
     groups = [(bound[k], mids) for k, mids in mids_by_key.items()]
-    answers = await _gather_ordered(prov.recall_many(mids, req) for prov, mids in groups)
-    results, degraded, abstains = [], [], []
+    asked_limit = max(1, int(req.get("limit") or 8))
+    page = min(asked_limit, RECALL_PAGE_MAX)
+    offset = max(0, int(req.get("offset") or 0))
+    end = offset + page
+    ask = {k: v for k, v in req.items() if k != "offset"}
+    want = end + 1
     asked = [s for s in ("query", "text", "filters") if req.get(s)]
-    for (prov, _), res in zip(groups, answers):
-        signals = (prov.capabilities().get("recall") or {}).get("signals") or []
-        results += res.get("results") or []
-        for d in (res.get("degraded") or []) + [f"{s}:not_supported" for s in asked if s not in signals]:
-            if d not in degraded:
-                degraded.append(d)
-        abstains.append(bool(res.get("abstain")))
-    results = [r for r in results if not is_probe(r.get("record") or {})]
-    results.sort(key=lambda x: -(x.get("score") or 0))
-    results = results[: int(req.get("limit") or 8)]
+    while True:
+        ask["limit"] = want
+        answers = await _gather_ordered(prov.recall_many(mids, ask) for prov, mids in groups)
+        results, degraded, abstains, lows = [], [], [], []
+        for (prov, _), res in zip(groups, answers):
+            signals = (prov.capabilities().get("recall") or {}).get("signals") or []
+            got = res.get("results") or []
+            results += got
+            if len(got) >= want:          # this engine may hold more, scored no higher than the lowest it answered
+                lows.append(min(_score(x) for x in got))
+            for d in (res.get("degraded") or []) + [f"{s}:not_supported" for s in asked if s not in signals]:
+                if d not in degraded:
+                    degraded.append(d)
+            abstains.append(bool(res.get("abstain")))
+        results = [r for r in results if not is_probe(r.get("record") or {})]
+        results.sort(key=_ranked)
+        if not lows or (len(results) > end and all(_score(results[end - 1]) > low for low in lows)):
+            break
+        want *= 2
+    if asked_limit > RECALL_PAGE_MAX:
+        degraded.append(f"limit:capped_at_{RECALL_PAGE_MAX}")
+    more = len(results) > end
+    results = results[offset:end]
     return {"results": results + await _other_sides(memories, results, bound), "degraded": degraded,
-            "abstain": bool(abstains) and all(abstains)}
+            "abstain": bool(abstains) and all(abstains), **({"next_offset": end} if more else {})}
 
 
 async def _other_sides(memories: list[dict], results: list[dict], bound: dict) -> list[dict]:
@@ -1193,8 +1259,11 @@ def _same_word(a, b) -> bool:
 
 
 async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> list[dict]:
-    out, cursor = [], ""
-    for _ in range(20):
+    """The memory's active facts that hold one value for `subject` and `predicate`, read a page at a time, every page:
+    an older value past a fixed number of pages would stay open. A cursor a provider answers twice ends the read, so a
+    provider that pages wrongly can't hold it forever."""
+    out, cursor, seen = [], "", set()
+    while True:
         page = await prov.list(mid, {"types": ["fact"], "limit": 200, "cursor": cursor, "include": "active"})
         for r in page.get("records") or []:
             a = r.get("attributes") or {}
@@ -1202,8 +1271,9 @@ async def _facts_about(prov: Provider, mid: str, subject: str, predicate) -> lis
                     any(x.get("rel") == "subject" and str(x.get("record_id")) == subject for x in r.get("references") or []):
                 out.append(r)
         cursor = str(page.get("next") or "")
-        if not cursor:
+        if not cursor or cursor in seen:
             break
+        seen.add(cursor)
     return out
 
 
@@ -1552,7 +1622,7 @@ async def graph(org: str, memory: dict, principals: list[str], *, around: str = 
     if types:
         keep = {k for k in keep if recs[k].get("type") in types}
     ordered = sorted(keep, key=lambda k: (k != (own, around), k[0] != own, str((recs[k].get("time") or {}).get("written_at") or ""), k[1]))
-    limit = max(1, min(int(limit or 200), GRAPH_NODES))
+    limit = max(1, int(limit or 200))
     truncated = len(ordered) > limit
     shown = set(ordered[:limit])
     seen: dict = {}
@@ -1908,16 +1978,13 @@ def parts_of(content, *, empty_ok: bool = False) -> list[dict]:
     return parts
 
 
-TITLE_MAX = 300
-
-
 def title_of(v) -> str:
     """A record's title: one line naming it (a document's heading, an entity's name, a fact's
-    statement). Optional; a record without one is named by how its content begins."""
+    statement), whole whatever its length. Optional; a record without one is named by how its content begins."""
     if v is None:
         return ""
-    if not isinstance(v, str) or "\n" in v.strip() or len(v.strip()) > TITLE_MAX:
-        raise MemoryError(422, "memory_invalid", f"A title is one line of at most {TITLE_MAX} characters.", "title")
+    if not isinstance(v, str) or "\n" in v.strip():
+        raise MemoryError(422, "memory_invalid", "A title is one line.", "title")
     return v.strip()
 
 

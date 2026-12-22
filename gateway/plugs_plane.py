@@ -36,7 +36,7 @@ TELEM_MCP = "https://mcp.telem.ai/mcp"   # Telem's own MCP server; its tools are
 CALL_TIMEOUT_S = 60            # one vendor request
 DEPLOY_WAIT_S = 120            # how long deploy_from_repo watches a deployment before handing back
 DEPLOY_POLL_S = 5
-TEXT_CAP = 200_000             # the most text one tool result carries back to the agent
+# A tool result goes back to the agent whole: nothing here cuts it.
 
 # Tests set an httpx transport here so every vendor call is exercised and nothing is spent.
 transport: httpx.BaseTransport | None = None
@@ -53,6 +53,17 @@ def client() -> httpx.AsyncClient:
 
 class PlugToolError(RuntimeError):
     """The vendor refused or the arguments do not make a call; the message is for the agent."""
+
+
+# Set by the gateway to its _error_words. An error whose words go INSIDE a result (not raised, so the call path's
+# own cleaning never sees it) is cleaned here, with the plug's own fields as the secrets; unset, only its type is said.
+error_words = None
+
+
+def _words(e: Exception, fields: dict) -> str:
+    if error_words is None:
+        return type(e).__name__
+    return error_words(e, *(str(v) for v in (fields or {}).values() if v))
 
 
 # ── the registry of tools ─────────────────────────────────────────────────────────────────────
@@ -165,10 +176,8 @@ async def call(plug: str, name: str, args: dict, fields: dict, config: dict) -> 
         raise PlugToolError("arguments must be an object")
     async with client() as c:
         out = await t["fn"](c, fields, config, args)
-    text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
-    if len(text) > TEXT_CAP:
-        text = text[:TEXT_CAP] + f"\n…[{len(text) - TEXT_CAP} more characters not shown]"
-    return text
+    # whole, however long
+    return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
 
 
 def _pick(d, keys: tuple) -> dict:
@@ -244,7 +253,6 @@ M365_DELEGATED_SCOPES = ("openid", "profile", "offline_access", "User.Read", "Us
                          "Sites.Read.All", "Files.Read.All", "Mail.Read", "Calendars.Read")
 M365_TEXT_TYPES = ("text/", "application/json", "application/xml", "application/x-yaml", "application/javascript")
 M365_TEXT_EXT = (".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".xml", ".html", ".htm", ".log", ".py", ".js", ".ts")
-M365_MAX_CHARS = 60_000
 _m365_tokens: dict[str, tuple[str, float]] = {}      # identity key -> (access token, expires_at)
 
 
@@ -264,14 +272,28 @@ def _m365_msg(r: httpx.Response) -> str:
         d = r.json()
         e = d.get("error") if isinstance(d, dict) else None
         if isinstance(e, dict):
-            return str(e.get("message") or e.get("code") or r.text[:200])
+            return str(e.get("message") or e.get("code") or r.text)
         if isinstance(d, dict) and d.get("error_description"):
-            return str(d["error_description"]).splitlines()[0][:300]
+            return str(d["error_description"])
         if isinstance(d, dict) and d.get("error"):
-            return str(d["error"])[:200]
+            return str(d["error"])
     except ValueError:
         pass
-    return r.text[:200]
+    return r.text
+
+
+def _graph_list(d: dict, key: str, rows: list) -> dict:
+    """A list Microsoft answered, under key, led by a notice when Microsoft says it has more than this page (its
+    @odata.nextLink): never a part taken for the whole. Microsoft's own most per call applies to top, and a top past
+    it is refused in Microsoft's words."""
+    if isinstance(d, dict) and d.get("@odata.nextLink"):
+        return {"notice": f"Microsoft has more than these {len(rows):,}: ask again with a larger top, or narrow it.", key: rows}
+    return {key: rows}
+
+
+def _led(got: dict) -> dict:
+    """The notice, when there is one, first: the first thing the agent reads."""
+    return {"notice": got.pop("notice")} if "notice" in got else {}
 
 
 async def _m365_token(c: httpx.AsyncClient, fields: dict, config: dict) -> str:
@@ -403,65 +425,72 @@ async def _(c, f, cfg, a):
 
 @_tool("microsoft365", "find_people", "read",
        "People in the organization's directory matching a name or address: display name, sign-in address, mail, title, department.",
-       _obj({"query": _s("A name, part of a name, or an address"), "top": _i("How many, at most 50")}, ("query",)))
+       _obj({"query": _s("A name, part of a name, or an address"), "top": _i("How many (default 10)")}, ("query",)))
 async def _(c, f, cfg, a):
     q = str(_need(a, "query")).replace('"', "")
-    top = min(_whole(a, "top", 10, minimum=1), 50)
+    top = _whole(a, "top", 10, minimum=1)
     d = await _graph(c, f, cfg, "GET", "/users",
                      params={"$search": f'"displayName:{q}" OR "mail:{q}" OR "userPrincipalName:{q}"',
                              "$select": "id,displayName,userPrincipalName,mail,jobTitle,department", "$top": top},
                      headers={"ConsistencyLevel": "eventual"})
-    return [_pick(u, ("id", "displayName", "userPrincipalName", "mail", "jobTitle", "department")) for u in d.get("value") or []]
+    people = [_pick(u, ("id", "displayName", "userPrincipalName", "mail", "jobTitle", "department")) for u in d.get("value") or []]
+    return _graph_list(d, "people", people) if d.get("@odata.nextLink") else people
 
 
 @_tool("microsoft365", "list_sites", "read",
        "SharePoint sites this identity can see, by a search word (or all of them): name, address, and the "
        "`site` form the files tools take.",
-       _obj({"query": _s("A word in the site's name; * for every site"), "top": _i("How many, at most 100")}))
+       _obj({"query": _s("A word in the site's name; * for every site"), "top": _i("How many (default 25)")}))
 async def _(c, f, cfg, a):
     q = str(a.get("query") or "*").replace("'", "")
     d = await _graph(c, f, cfg, "GET", "/sites", params={"search": q, "$select": "id,name,displayName,webUrl",
-                                                           "$top": min(_whole(a, "top", 25, minimum=1), 100)})
-    return [{"site": _site_ref(s), **_pick(s, ("name", "displayName", "webUrl", "id"))} for s in d.get("value") or []]
+                                                           "$top": _whole(a, "top", 25, minimum=1)})
+    sites = [{"site": _site_ref(s), **_pick(s, ("name", "displayName", "webUrl", "id"))} for s in d.get("value") or []]
+    return _graph_list(d, "sites", sites) if d.get("@odata.nextLink") else sites
 
 
 @_tool("microsoft365", "list_files", "read",
        "Files and folders at a path of a SharePoint site's document library, a person's OneDrive, or your own.",
        _obj({"site": _s("SharePoint site as hostname:/sites/name (from list_sites)"),
              "user": _s("A person's sign-in address, for their OneDrive; omit for your own"),
-             "path": _s("Folder path under the root; empty for the root"), "top": _i("How many, at most 200")}))
+             "path": _s("Folder path under the root; empty for the root"), "top": _i("How many (default 50)")}))
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     path = _m365_path(a)
     url = f"{root}/root/children" if not path else f"{root}/root:/{path}:/children"
     d = await _graph(c, f, cfg, "GET", url, params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference",
-                                                    "$top": min(_whole(a, "top", 50, minimum=1), 200)})
-    return {"resource": where, "path": "/" + path, "items": [_item_out(x) for x in d.get("value") or []]}
+                                                    "$top": _whole(a, "top", 50, minimum=1)})
+    items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
+    return {**_led(items), "resource": where, "path": "/" + path, **items}
 
 
 @_tool("microsoft365", "search_files", "read",
        "Search a site's document library, a person's OneDrive, or your own, by name or content.",
        _obj({"site": _s("SharePoint site as hostname:/sites/name"), "user": _s("A person's sign-in address; omit for your own"),
-             "query": _s("Words to search for"), "top": _i("How many, at most 100")}, ("query",)))
+             "query": _s("Words to search for"), "top": _i("How many (default 25)")}, ("query",)))
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     q = str(_need(a, "query")).replace("'", "''")
     d = await _graph(c, f, cfg, "GET", f"{root}/root/search(q='{q}')",
-                     params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": min(_whole(a, "top", 25, minimum=1), 100)})
-    return {"resource": where, "query": a.get("query"), "items": [_item_out(x) for x in d.get("value") or []]}
+                     params={"$select": "name,id,size,lastModifiedDateTime,webUrl,folder,file,parentReference", "$top": _whole(a, "top", 25, minimum=1)})
+    items = _graph_list(d, "items", [_item_out(x) for x in d.get("value") or []])
+    return {**_led(items), "resource": where, "query": a.get("query"), **items}
 
 
 @_tool("microsoft365", "read_file", "read",
        "The content of a text file (txt, md, csv, json, yaml, xml, html, code) at a path of a site, a person's "
        "OneDrive, or your own; for another file type, its facts and address, not its bytes.",
        _obj({"site": _s("SharePoint site as hostname:/sites/name"), "user": _s("A person's sign-in address; omit for your own"),
-             "path": _s("File path under the root"), "max_chars": _i("At most this many characters of text, up to 60000")}, ("path",)))
+             "path": _s("File path under the root"),
+             "max_chars": _i("At most this many characters of text; all of it when omitted")}, ("path",)))
 async def _(c, f, cfg, a):
     root, where = _m365_drive(cfg, a)
     path = _m365_path(a)
     if not path:
         raise PlugToolError("path names the file to read.")
-    cap = max(1, min(_whole(a, "max_chars", 20_000), M365_MAX_CHARS))
+    # All of the text unless the agent asks for less; at least one character when it does.
+    asked = _whole(a, "max_chars", 0)
+    cap = max(1, asked) if asked else 0
     meta = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}", params={"$select": "name,id,size,lastModifiedDateTime,webUrl,file,folder"})
     if "folder" in meta:
         raise PlugToolError(f"{path} is a folder; list_files reads its entries.")
@@ -474,8 +503,8 @@ async def _(c, f, cfg, a):
         return out
     r = await _graph(c, f, cfg, "GET", f"{root}/root:/{path}:/content", raw=True)
     text = r.content.decode("utf-8", "replace")
-    out["content"] = text[:cap]
-    if len(text) > cap:
+    out["content"] = text[:cap] if cap else text
+    if cap and len(text) > cap:
         out["truncated"] = f"{len(text) - cap} more characters not shown"
     return out
 
@@ -492,18 +521,18 @@ def _addr(x) -> str:
        "The newest messages in a folder of a mailbox (yours, or a person's): subject, sender, date, a preview.",
        _obj({"user": _s("The person's sign-in address; omit for your own mailbox"),
              "folder": _s("inbox (default), sentitems, drafts, archive, or a folder id"),
-             "search": _s("Words to search for in the folder"), "top": _i("How many, at most 50")}))
+             "search": _s("Words to search for in the folder"), "top": _i("How many (default 20)")}))
 async def _(c, f, cfg, a):
     prefix, who = _m365_person(cfg, a)
     folder = str(a.get("folder") or "inbox").strip()
-    params = {"$select": "id,subject,from,receivedDateTime,isRead,hasAttachments,bodyPreview,webLink", "$top": min(_whole(a, "top", 20, minimum=1), 50)}
+    params = {"$select": "id,subject,from,receivedDateTime,isRead,hasAttachments,bodyPreview,webLink", "$top": _whole(a, "top", 20, minimum=1)}
     if a.get("search"):
         params["$search"] = '"' + str(a["search"]).replace('"', "") + '"'
     else:
         params["$orderby"] = "receivedDateTime desc"
     d = await _graph(c, f, cfg, "GET", f"{prefix}/mailFolders/{folder}/messages", params=params)
-    return {"resource": f"mailbox of {who}", "folder": folder,
-            "messages": [{**_pick(m, _MAIL), "from": _addr(m.get("from"))} for m in d.get("value") or []]}
+    got = _graph_list(d, "messages", [{**_pick(m, _MAIL), "from": _addr(m.get("from"))} for m in d.get("value") or []])
+    return {**_led(got), "resource": f"mailbox of {who}", "folder": folder, **got}
 
 
 @_tool("microsoft365", "read_mail", "read",
@@ -518,47 +547,76 @@ async def _(c, f, cfg, a):
     body = str((m.get("body") or {}).get("content") or "")
     return {"resource": f"mailbox of {who}", **_pick(m, ("id", "subject", "receivedDateTime", "hasAttachments", "webLink")),
             "from": _addr(m.get("from")), "to": [_addr(x) for x in m.get("toRecipients") or []], "cc": [_addr(x) for x in m.get("ccRecipients") or []],
-            "body": body[:M365_MAX_CHARS]}
+            "body": body}
 
 
 @_tool("microsoft365", "list_events", "read",
        "A calendar (yours, or a person's) between two moments: subject, start, end, location, organizer, attendees.",
        _obj({"user": _s("The person's sign-in address; omit for your own calendar"), "start": _s("ISO 8601 start, e.g. 2026-09-29T00:00:00Z"),
-             "end": _s("ISO 8601 end"), "top": _i("How many, at most 100")}, ("start", "end")))
+             "end": _s("ISO 8601 end"), "top": _i("How many (default 50)")}, ("start", "end")))
 async def _(c, f, cfg, a):
     prefix, who = _m365_person(cfg, a)
     d = await _graph(c, f, cfg, "GET", f"{prefix}/calendarView",
                      params={"startDateTime": str(_need(a, "start")), "endDateTime": str(_need(a, "end")),
                              "$select": "id,subject,start,end,location,organizer,attendees,isAllDay,webLink",
-                             "$orderby": "start/dateTime", "$top": min(_whole(a, "top", 50, minimum=1), 100)})
+                             "$orderby": "start/dateTime", "$top": _whole(a, "top", 50, minimum=1)})
     out = []
     for e in d.get("value") or []:
         out.append({**_pick(e, ("id", "subject", "isAllDay", "webLink")),
                     "start": (e.get("start") or {}).get("dateTime"), "end": (e.get("end") or {}).get("dateTime"),
                     "location": (e.get("location") or {}).get("displayName"), "organizer": _addr(e.get("organizer")),
                     "attendees": [_addr(x) for x in e.get("attendees") or []]})
-    return {"resource": f"calendar of {who}", "events": out}
+    got = _graph_list(d, "events", out)
+    return {**_led(got), "resource": f"calendar of {who}", **got}
 
 
 # ── GitHub: the company repository, through an installation token scoped to it ───────────────
 def _gh_msg(r: httpx.Response) -> str:
     try:
         d = r.json()
-        return str(d.get("message") or d)[:300] if isinstance(d, dict) else r.text[:300]
+        return str(d.get("message") or d) if isinstance(d, dict) else r.text
     except ValueError:
-        return r.text[:300]
+        return r.text
 
 
 async def _gh(c: httpx.AsyncClient, fields: dict, method: str, path: str, *, body=None, params=None,
-              accept: str = "application/vnd.github+json", text: bool = False):
+              accept: str = "application/vnd.github+json", text: bool = False, raw: bool = False):
     r = await c.request(method, GITHUB_API + path, json=body, params=params,
                         headers={"Authorization": f"Bearer {fields.get('token', '')}", "Accept": accept,
                                  "X-GitHub-Api-Version": "2022-11-28"})
     if r.status_code >= 400:
         raise PlugToolError(f"GitHub answered {r.status_code}: {_gh_msg(r)}")
+    if raw:
+        return r
     if text:
         return r.text
     return r.json() if r.content else {}
+
+
+GH_PER_PAGE_MAX = 100          # GitHub's own most per page
+
+
+def _gh_page_args(default: int = 30) -> dict:
+    return {"per_page": _i(f"How many a page, at most {GH_PER_PAGE_MAX} (GitHub's own most); {default} when omitted"),
+            "page": _i("Which page, counting from 1, as a notice names it")}
+
+
+async def _gh_page(c, f, path: str, a: dict, params: dict | None = None, *, default: int = 30):
+    """One page of a GitHub list: (what GitHub answered, the notice when it has more). per_page goes up to GitHub's own
+    most, and when GitHub's Link header names a next page the notice says so and which page to ask for, so a page is
+    never taken for the whole."""
+    page = _whole(a, "page", 1, minimum=1)
+    params = {**(params or {}), "per_page": min(_whole(a, "per_page", default, minimum=1), GH_PER_PAGE_MAX), "page": page}
+    r = await _gh(c, f, "GET", path, params=params, raw=True)
+    d = r.json() if r.content else {}
+    more = 'rel="next"' in str(r.headers.get("link") or "")
+    return d, (f"GitHub has more: this is page {page}, at most {params['per_page']} a page. Read on with page={page + 1}."
+               if more else "")
+
+
+def _gh_led(notice: str, rows: list, key: str = "items"):
+    """A list as the agent reads it: the list itself, or led by the notice when there is more."""
+    return {"notice": notice, key: rows} if notice else rows
 
 
 def _repo(config: dict, args: dict | None = None) -> str:
@@ -570,12 +628,12 @@ def _repo(config: dict, args: dict | None = None) -> str:
     if want:
         if "/" not in want or want not in (repos or [own]):
             raise PlugToolError(f"the GitHub plug does not cover {want}; it covers "
-                                + (", ".join(repos[:20]) if repos else (own or "no repository")))
+                                + (", ".join(repos) if repos else (own or "no repository")))
         return want
     if "/" in own:
         return own
     if repos:
-        raise PlugToolError("the GitHub plug covers several repositories; pass repo, one of " + ", ".join(repos[:20]))
+        raise PlugToolError("the GitHub plug covers several repositories; pass repo, one of " + ", ".join(repos))
     raise PlugToolError("the GitHub plug names no repository; reconnect it in the workspace's Plugs page")
 
 
@@ -633,19 +691,20 @@ async def _(c, f, cfg, a):
     return _pick(d, ("path", "sha", "size", "type", "download_url"))
 
 
-@_tool("github", "list_branches", "read", "Branches of the repository with their head commits.", _obj({}))
+@_tool("github", "list_branches", "read", "Branches of the repository with their head commits.", _obj(_gh_page_args(100)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/branches", params={"per_page": 100})
-    return [{"name": b.get("name"), "sha": (b.get("commit") or {}).get("sha"), "protected": b.get("protected")} for b in d]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/branches", a, default=100)
+    return _gh_led(more, [{"name": b.get("name"), "sha": (b.get("commit") or {}).get("sha"), "protected": b.get("protected")}
+                          for b in d])
 
 
 @_tool("github", "list_commits", "read", "Recent commits, optionally on one branch or touching one path.",
        _obj({"sha": _s("Branch name or commit sha to start from"), "path": _s("Only commits touching this path"),
-             "per_page": _i("How many, at most 100")}))
+             **_gh_page_args()}))
 async def _(c, f, cfg, a):
     params = {k: a[k] for k in ("sha", "path") if a.get(k)}
-    params["per_page"] = min(_whole(a, "per_page", 30, minimum=1), 100)
-    return [_commit_out(x) for x in await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/commits", params=params)]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/commits", a, params)
+    return _gh_led(more, [_commit_out(x) for x in d])
 
 
 @_tool("github", "get_commit", "read", "One commit with the files it changed.", _obj({"sha": _s("Commit sha or ref")}, ("sha",)))
@@ -656,20 +715,20 @@ async def _(c, f, cfg, a):
 
 
 @_tool("github", "search_code", "read", "Search code in the repository (GitHub code search syntax).",
-       _obj({"query": _s("Search terms; the repository qualifier is added for you")}, ("query",)))
+       _obj({"query": _s("Search terms; the repository qualifier is added for you"), **_gh_page_args(100)}, ("query",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", "/search/code", params={"q": f"{_need(a, 'query')} repo:{_repo(cfg, a)}", "per_page": 30})
-    return {"total": d.get("total_count"), "items": [_pick(x, ("path", "sha", "html_url")) for x in d.get("items") or []]}
+    d, more = await _gh_page(c, f, "/search/code", a, {"q": f"{_need(a, 'query')} repo:{_repo(cfg, a)}"}, default=100)
+    return {**({"notice": more} if more else {}), "total": d.get("total_count"),
+            "items": [_pick(x, ("path", "sha", "html_url")) for x in d.get("items") or []]}
 
 
 @_tool("github", "list_issues", "read", "Issues of the repository (pull requests excluded).",
        _obj({"state": _s("open, closed or all", enum=["open", "closed", "all"]), "labels": _s("Comma-separated label names"),
-             "per_page": _i("How many, at most 100")}))
+             **_gh_page_args()}))
 async def _(c, f, cfg, a):
     params = {k: a[k] for k in ("state", "labels") if a.get(k)}
-    params["per_page"] = min(_whole(a, "per_page", 30, minimum=1), 100)
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues", params=params)
-    return [_issue_out(x) for x in d if "pull_request" not in x]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/issues", a, params)
+    return _gh_led(more, [_issue_out(x) for x in d if "pull_request" not in x])
 
 
 @_tool("github", "get_issue", "read", "One issue.", _obj({"number": _i("Issue number")}, ("number",)))
@@ -678,24 +737,25 @@ async def _(c, f, cfg, a):
 
 
 @_tool("github", "get_issue_comments", "read", "Comments on an issue or pull request.",
-       _obj({"number": _i("Issue or pull request number")}, ("number",)))
+       _obj({"number": _i("Issue or pull request number"), **_gh_page_args(100)}, ("number",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}/comments", params={"per_page": 100})
-    return [{**_pick(x, ("id", "body", "created_at", "html_url")), "user": _user(x)} for x in d]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/issues/{_whole(a, 'number', minimum=1)}/comments", a, default=100)
+    return _gh_led(more, [{**_pick(x, ("id", "body", "created_at", "html_url")), "user": _user(x)} for x in d])
 
 
 @_tool("github", "search_issues", "read", "Search issues and pull requests in the repository.",
-       _obj({"query": _s("Search terms; the repository qualifier is added for you")}, ("query",)))
+       _obj({"query": _s("Search terms; the repository qualifier is added for you"), **_gh_page_args(100)}, ("query",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", "/search/issues", params={"q": f"{_need(a, 'query')} repo:{_repo(cfg, a)}", "per_page": 30})
-    return {"total": d.get("total_count"), "items": [_issue_out(x) for x in d.get("items") or []]}
+    d, more = await _gh_page(c, f, "/search/issues", a, {"q": f"{_need(a, 'query')} repo:{_repo(cfg, a)}"}, default=100)
+    return {**({"notice": more} if more else {}), "total": d.get("total_count"),
+            "items": [_issue_out(x) for x in d.get("items") or []]}
 
 
 @_tool("github", "list_pull_requests", "read", "Pull requests of the repository.",
-       _obj({"state": _s("open, closed or all", enum=["open", "closed", "all"]), "per_page": _i("How many, at most 100")}))
+       _obj({"state": _s("open, closed or all", enum=["open", "closed", "all"]), **_gh_page_args()}))
 async def _(c, f, cfg, a):
-    params = {"state": a.get("state") or "open", "per_page": min(_whole(a, "per_page", 30, minimum=1), 100)}
-    return [_pull_out(x) for x in await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls", params=params)]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/pulls", a, {"state": a.get("state") or "open"})
+    return _gh_led(more, [_pull_out(x) for x in d])
 
 
 @_tool("github", "get_pull_request", "read", "One pull request.", _obj({"number": _i("Pull request number")}, ("number",)))
@@ -704,10 +764,10 @@ async def _(c, f, cfg, a):
 
 
 @_tool("github", "get_pull_request_files", "read", "Files a pull request changes.",
-       _obj({"number": _i("Pull request number")}, ("number",)))
+       _obj({"number": _i("Pull request number"), **_gh_page_args(100)}, ("number",)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}/files", params={"per_page": 100})
-    return [_pick(x, ("filename", "status", "additions", "deletions", "patch")) for x in d]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/pulls/{_whole(a, 'number', minimum=1)}/files", a, default=100)
+    return _gh_led(more, [_pick(x, ("filename", "status", "additions", "deletions", "patch")) for x in d])
 
 
 @_tool("github", "get_pull_request_diff", "read", "The unified diff of a pull request.",
@@ -717,24 +777,22 @@ async def _(c, f, cfg, a):
                      accept="application/vnd.github.diff", text=True)
 
 
-@_tool("github", "list_workflows", "read", "GitHub Actions workflows of the repository.", _obj({}))
+@_tool("github", "list_workflows", "read", "GitHub Actions workflows of the repository.", _obj(_gh_page_args(100)))
 async def _(c, f, cfg, a):
-    d = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/workflows")
-    return [_pick(x, ("id", "name", "path", "state")) for x in d.get("workflows") or []]
+    d, more = await _gh_page(c, f, f"/repos/{_repo(cfg, a)}/actions/workflows", a, default=100)
+    return _gh_led(more, [_pick(x, ("id", "name", "path", "state")) for x in d.get("workflows") or []])
 
 
 @_tool("github", "list_workflow_runs", "read", "Recent workflow runs, for one workflow or all.",
        _obj({"workflow_id": _s("Workflow id or file name (ci.yml); all workflows when omitted"),
-             "branch": _s("Only runs on this branch"), "per_page": _i("How many, at most 100")}))
+             "branch": _s("Only runs on this branch"), **_gh_page_args(20)}))
 async def _(c, f, cfg, a):
-    params = {"per_page": min(_whole(a, "per_page", 20, minimum=1), 100)}
-    if a.get("branch"):
-        params["branch"] = a["branch"]
+    params = {"branch": a["branch"]} if a.get("branch") else {}
     path = (f"/repos/{_repo(cfg, a)}/actions/workflows/{a['workflow_id']}/runs" if a.get("workflow_id")
             else f"/repos/{_repo(cfg, a)}/actions/runs")
-    d = await _gh(c, f, "GET", path, params=params)
-    return [_pick(x, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at", "run_number"))
-            for x in d.get("workflow_runs") or []]
+    d, more = await _gh_page(c, f, path, a, params, default=20)
+    return _gh_led(more, [_pick(x, ("id", "name", "head_branch", "head_sha", "status", "conclusion", "html_url", "created_at",
+                                    "run_number")) for x in d.get("workflow_runs") or []])
 
 
 @_tool("github", "get_workflow_run", "read", "One workflow run with its jobs.", _obj({"run_id": _i("Run id")}, ("run_id",)))
@@ -746,10 +804,10 @@ async def _(c, f, cfg, a):
             "jobs": [_pick(j, ("id", "name", "status", "conclusion", "started_at", "completed_at")) for j in jobs.get("jobs") or []]}
 
 
-@_tool("github", "get_job_logs", "read", "The log of one workflow job (the tail, when long).", _obj({"job_id": _i("Job id")}, ("job_id",)))
+@_tool("github", "get_job_logs", "read", "The whole log of one workflow job.", _obj({"job_id": _i("Job id")}, ("job_id",)))
 async def _(c, f, cfg, a):
-    text = await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/jobs/{_whole(a, 'job_id', minimum=1)}/logs", accept="*/*", text=True)
-    return text if len(text) <= 60_000 else "…" + text[-60_000:]
+    # whole, however long
+    return await _gh(c, f, "GET", f"/repos/{_repo(cfg, a)}/actions/jobs/{_whole(a, 'job_id', minimum=1)}/logs", accept="*/*", text=True)
 
 
 async def _gh_sha_of(c, f, repo: str, path: str, branch: str) -> str | None:
@@ -910,9 +968,9 @@ async def _(c, f, cfg, a):
 def _vc_msg(r: httpx.Response) -> str:
     try:
         d = r.json()
-        return str(((d.get("error") or {}).get("message")) or d)[:300] if isinstance(d, dict) else r.text[:300]
+        return str(((d.get("error") or {}).get("message")) or d) if isinstance(d, dict) else r.text
     except ValueError:
-        return r.text[:300]
+        return r.text
 
 
 async def _vc(c: httpx.AsyncClient, fields: dict, config: dict, method: str, path: str, *, body=None, params=None):
@@ -953,22 +1011,29 @@ def _deploy_out(d: dict) -> dict:
 async def _(c, f, cfg, a):
     d = await _vc(c, f, cfg, "GET", f"/v9/projects/{_project(cfg)}")
     doms = await _vc(c, f, cfg, "GET", f"/v9/projects/{_project(cfg)}/domains")
-    latest = [(_deploy_out(x)) for x in d.get("latestDeployments") or []][:3]
+    latest = [(_deploy_out(x)) for x in d.get("latestDeployments") or []]
     return {**_pick(d, ("id", "name", "framework", "nodeVersion", "rootDirectory", "updatedAt")),
             "link": _pick(d.get("link") or {}, ("type", "org", "repo", "repoId", "productionBranch")),
             "domains": [x.get("name") for x in doms.get("domains") or []], "latestDeployments": latest}
 
 
-@_tool("vercel", "list_deployments", "read", "Recent deployments with state and url.",
-       _obj({"limit": _i("How many, at most 100"), "state": _s("Only this state (READY, ERROR, BUILDING, QUEUED, CANCELED)"),
-             "target": _s("production or preview", enum=["production", "preview"])}))
+@_tool("vercel", "list_deployments", "read", "Recent deployments with state and url, newest first.",
+       _obj({"limit": _i("How many (default 20); Vercel's own most per call applies"),
+             "state": _s("Only this state (READY, ERROR, BUILDING, QUEUED, CANCELED)"),
+             "target": _s("production or preview", enum=["production", "preview"]),
+             "until": _i("Only deployments made before this time, as a notice gives it, to read on")}))
 async def _(c, f, cfg, a):
-    params = {"projectId": _project(cfg), "limit": min(_whole(a, "limit", 20, minimum=1), 100)}
+    params = {"projectId": _project(cfg), "limit": _whole(a, "limit", 20, minimum=1)}
     for k in ("state", "target"):
         if a.get(k):
             params[k] = a[k]
+    if a.get("until") not in (None, ""):
+        params["until"] = _whole(a, "until", minimum=1)
     d = await _vc(c, f, cfg, "GET", "/v6/deployments", params=params)
-    return [_deploy_out(x) for x in d.get("deployments") or []]
+    rows = [_deploy_out(x) for x in d.get("deployments") or []]
+    nxt = (d.get("pagination") or {}).get("next") if isinstance(d.get("pagination"), dict) else None
+    # Vercel says when it has more (pagination.next): said here, with how to read on
+    return {"notice": f"Vercel has more than these {len(rows):,}. Read on with until={nxt}.", "deployments": rows} if nxt else rows
 
 
 @_tool("vercel", "get_deployment", "read", "One deployment: state, url, error.", _obj({"id": _s("Deployment id or url")}, ("id",)))
@@ -976,11 +1041,12 @@ async def _(c, f, cfg, a):
     return _deploy_out(await _vc(c, f, cfg, "GET", f"/v13/deployments/{_need(a, 'id')}"))
 
 
-@_tool("vercel", "get_deployment_logs", "read", "Build and runtime log lines of a deployment.",
-       _obj({"id": _s("Deployment id"), "limit": _i("How many lines, at most 500")}, ("id",)))
+@_tool("vercel", "get_deployment_logs", "read", "Build and runtime log lines of a deployment: all of them, or the newest limit.",
+       _obj({"id": _s("Deployment id"), "limit": _i("Only the newest this many lines; all of them when omitted")}, ("id",)))
 async def _(c, f, cfg, a):
+    # every line unless the agent asks for fewer: -1 is Vercel's own "all of them"
     d = await _vc(c, f, cfg, "GET", f"/v3/deployments/{_need(a, 'id')}/events",
-                  params={"limit": min(_whole(a, "limit", 200, minimum=1), 500), "builds": 1, "direction": "backward"})
+                  params={"limit": _whole(a, "limit", -1, minimum=1), "builds": 1, "direction": "backward"})
     rows = d if isinstance(d, list) else d.get("events") or []
     lines = []
     for e in rows:
@@ -1113,7 +1179,7 @@ async def _inf(c: httpx.AsyncClient, fields: dict, config: dict, method: str, pa
         headers["Prefer"] = prefer
     r = await c.request(method, _inf_base(config) + path, json=body, params=params, headers=headers)
     if r.status_code >= 400:
-        raise PlugToolError(f"InsForge answered {r.status_code}: {r.text[:300]}")
+        raise PlugToolError(f"InsForge answered {r.status_code}: {r.text}")
     if not r.content:
         return {}
     try:
@@ -1135,7 +1201,7 @@ async def _(c, f, cfg, a):
     try:
         health = await _inf(c, f, cfg, "GET", "/api/health")
     except PlugToolError as e:
-        health = {"error": str(e)}
+        health = {"error": _words(e, f)}
     return {**_pick(cfg, ("project", "project_id", "url", "region")), "anon_key": f.get("anon_key") or None, "health": health}
 
 
@@ -1160,14 +1226,21 @@ async def _(c, f, cfg, a):
              "order": _s("Column with direction, e.g. created_at.desc"), "limit": _i("At most this many rows (default 100)"),
              "offset": _i("Skip this many rows")}, ("table",)))
 async def _(c, f, cfg, a):
-    params = {**_filters(a), "limit": min(_whole(a, "limit", 100, minimum=1), 1000)}
+    # as many rows as asked, with no ceiling of ours
+    limit = _whole(a, "limit", 100, minimum=1)
+    params = {**_filters(a), "limit": limit}
     for k in ("select", "order"):
         if a.get(k) not in (None, ""):
             params[k] = a[k]
     offset = _whole(a, "offset", 0, minimum=0)
     if offset > 0:
         params["offset"] = offset
-    return await _inf(c, f, cfg, "GET", f"/api/database/records/{_need(a, 'table')}", params=params)
+    rows = await _inf(c, f, cfg, "GET", f"/api/database/records/{_need(a, 'table')}", params=params)
+    if isinstance(rows, list) and len(rows) >= limit:
+        # a full page may not be the whole table: said, with where to read on
+        return {"notice": f"{len(rows):,} rows, the limit asked; there may be more. Read on with offset={offset + len(rows)}.",
+                "rows": rows}
+    return rows
 
 
 @_tool("insforge", "create_table", "write", "Create a table. id, created_at and updated_at are added for you.",
@@ -1323,7 +1396,7 @@ async def telem_check(api_key: str) -> str:
     if "error" in msg:
         err = msg.get("error")
         said = err.get("message") if isinstance(err, dict) else err
-        return f"Telem refused the key: {_telem_clean(str(said or err), api_key)[:300]}"
+        return f"Telem refused the key: {_telem_clean(str(said or err), api_key)}"
     return ""
 
 
@@ -1336,19 +1409,19 @@ async def _telem(c: httpx.AsyncClient, fields: dict, config: dict, tool: str, ar
         raise PlugToolError(f"Telem refused the workspace's key ({r.status_code}). Ask the person to check the Telem "
                             "plugin's key on the workspace's Plugins page; you cannot change it yourself.")
     if r.status_code >= 400:
-        raise PlugToolError(f"Telem answered {r.status_code}: {_telem_clean(r.text, key)[:300]}")
+        raise PlugToolError(f"Telem answered {r.status_code}: {_telem_clean(r.text, key)}")
     msg = _telem_answer(r)
     if msg is None:
         raise PlugToolError("Telem's answer could not be read. Try again.")
     if "error" in msg:
         err = msg.get("error")
         said = err.get("message") if isinstance(err, dict) else err
-        raise PlugToolError(f"Telem refused the call: {_telem_clean(str(said or err), key)[:300]}")
+        raise PlugToolError(f"Telem refused the call: {_telem_clean(str(said or err), key)}")
     result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
     text = _telem_clean("\n\n".join(str(x.get("text") or "") for x in result.get("content") or []
                                     if isinstance(x, dict) and x.get("type") == "text" and x.get("text")), key)
     if result.get("isError"):
-        raise PlugToolError(text[:2000] or "Telem could not complete the call and said nothing more.")
+        raise PlugToolError(text or "Telem could not complete the call and said nothing more.")
     return text or "Telem answered with no text."
 
 

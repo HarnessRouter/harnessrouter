@@ -24,7 +24,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getCustom, saveCustom, getSkillFiles, pluginSchemas, getHarnessPlugs, setHarnessPlugs, PLUGS_ENTRY_ID,
   oobById, oobDefaultModel, oobModels, modelAvailability, availabilityNote, useBases, useModelCatalogRead, useRuntimeDefaults,
-  modelVoices, voiceFor, voiceLabel,
+  modelVoices, voiceFor, voiceLabel, modelBrains, modelTakesBrain, refusedParam,
   type CustomHarness, type HarnessPlugin, type HarnessPlugs, type McpServer,
 } from '@/lib/harness';
 import { listEnvironments, type Environment } from '@/lib/environments';
@@ -67,7 +67,9 @@ const newSkillId = () => 'skl_' + crypto.randomUUID().replace(/-/g, '');
 /** What each thinking level is called; the levels themselves are the server's, per model. */
 const THINKING: Record<string, string> = { none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high' };
 /** the input each validated field is, so a refused Save can point at it */
-const FIELD_OF: Partial<Record<CfgKey, string>> = { name: 'setName', turns: 'setTurns', mins: 'setMins' };
+const FIELD_OF: Partial<Record<CfgKey, string>> = { name: 'setName', turns: 'setTurns', mins: 'setMins', brain: 'setBrain' };
+/** the field a refusal's `param` names, for the refusals said on their field */
+const FIELD_OF_PARAM: Record<string, string> = { brain_model: 'setBrain' };
 const PLUGIN_PACKAGE_MAX = 16 * 1024 * 1024;   // the gateway's own cap on one package
 const fmtMb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
 
@@ -134,12 +136,15 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
 
   // the field a refused Save points at: marked, and focused once its layer is open
   const [bad, setBad] = useState('');
+  // a Save the server refused for one field, in its words, said under that field until the field changes
+  const [refused, setRefused] = useState<{ fid: string; say: string } | null>(null);
   const focusNext = useRef('');      // a field to focus once it is drawn (a refused field, a new row)
   const point = (fid: string) => { focusNext.current = fid; setBad(fid); };
   const set = <K extends CfgKey>(k: K, v: Cfg[K]) => {
     setPatch((p) => ({ ...p, [k]: v }));
     setJustSaved(false);
     if (bad && bad === FIELD_OF[k]) setBad('');
+    if (refused && refused.fid === FIELD_OF[k]) setRefused(null);
   };
 
   const Ly: LayerKey = layerOf(layer);
@@ -255,6 +260,8 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   const skills = rec.skills || [];
   const ownSkills = skills.filter(isOwn);
   const takesSkills = srv?.takesSkills !== false;
+  // whether a task on this agent harness can stop to ask the person: the catalog says (GET /v1/bases), never a list here
+  const canAsk = srv?.takesInputRequests === true;
   const builtinOff = (b: { name: string; defaultEnabled: boolean }) => {
     const stored = skills.find((s) => s.name === b.name && !isOwn(s));
     return stored ? stored.enabled === false : !b.defaultEnabled;
@@ -312,15 +319,19 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
       if (has('model')) next.defaultModel = c.model;
       if (has('thinking')) next.reasoningEffort = c.thinking;
       if (has('voice')) next.voice = c.voice;
+      // none ('': a model that thinks for itself was chosen) is sent as null, which clears it
+      if (has('brain')) next.brainModel = c.brain || null;
       if (has('agentsMd')) next.systemPrompt = c.agentsMd;
       if (has('turns')) next.maxStep = turns ? parseInt(turns, 10) : null;
       if (has('mins')) next.timeoutSeconds = mins ? Math.max(1, Math.round(+mins)) * 60 : null;
+      if (has('ask')) next.askUser = c.ask;
       if (has('tools')) next.disabledTools = c.tools;
       if (has('mcp')) next.mcpServers = [...(h.mcpServers || []).filter(isServiceEntry), ...c.mcp.filter((m) => m.name || m.url)];
       if (has('vars')) next.env = Object.fromEntries(c.vars.filter((v) => v.name.trim()).map((v) => [v.name.trim(), storeRef(v.value.trim())]));
       if (has('headers')) next.additionalHeaders = c.headers.map((x) => x.trim()).filter(Boolean);
       setRec(await saveCustom(next));
       setPatch({});
+      setRefused(null);
       setJustSaved(true); toast('Saved.');
       onSaved();
       // a memory made for this setup, still named after it, takes its new name (setupMemory.ts followRename)
@@ -329,10 +340,16 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
           .then((renamed) => { if (renamed) { toast('Saved. Its memory is renamed too.'); void announceAgentMemory(id).catch(() => {}); } })
           .catch(() => toast('Saved. Its memory kept its old name: rename it on its page.'));
       }
-    } catch (e) { toast(plain(e, 'The changes were not saved. Try again.')); }
+    } catch (e) {
+      const say = plain(e, 'The changes were not saved. Try again.');
+      // a refusal that names a field this layer has is said on that field too, and the field is marked
+      const fid = FIELD_OF_PARAM[refusedParam(e)];
+      if (fid) { setRefused({ fid, say }); onLayer('harness'); point(fid); }
+      toast(say);
+    }
     finally { setBusy(''); }
   }
-  const discard = () => { setPatch({}); setBad(''); toast('Changes discarded'); };
+  const discard = () => { setPatch({}); setBad(''); setRefused(null); toast('Changes discarded'); };
 
   // ── what each layer says about itself ──────────────────────────────────────────────────────
   // Each tab lists everything the setup can use, built-ins included (scope 'all'), and counts the
@@ -391,7 +408,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
     caps: addedLine({ plugin: plugCount, skill: countOn(setupSkills(rec, srv, 'added')), tool: countOn(setupTools(draftRec, srv, 'added')) }),
     memory: memorySummary(memoryRead),
     runtime: [envX?.name || '', c.vars.length ? plural(c.vars.length, 'variable') : '', c.headers.length ? plural(c.headers.length, 'header') : '',
-      c.turns ? c.turns + ' steps' : '', c.mins ? c.mins + ' min' : ''].filter(Boolean).join(' · ') || 'Defaults',
+      c.turns ? c.turns + ' steps' : '', c.mins ? c.mins + ' min' : '', canAsk && !c.ask ? 'Autonomous' : ''].filter(Boolean).join(' · ') || 'Defaults',
   };
   // a layer says something about itself only where a person needs it (Richard 10-19): Capabilities
   // mixes changes that apply at once with ones Save writes
@@ -400,11 +417,17 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   };
 
   // ── the pieces the layers are made of (plain functions, so a field keeps its focus) ──────────
-  const field = (fid: string, label: ReactNode, ctrl: ReactNode, help?: ReactNode) => (
-    <div className="set-f"><label htmlFor={fid}>{label}</label>{ctrl}{help ? <p className="set-help">{help}</p> : null}</div>
-  );
-  const sub = (title: string, note: ReactNode, act: ReactNode, body: ReactNode) => (
-    <div className="lg-sub" key={title}><div className="lg-sub-h"><h3>{title}{note ? <span className="muted">{note}</span> : null}</h3>{act}</div>{body}</div>
+  // a field's help line, or in its place the server's refusal of it (in the refusal's colour)
+  const field = (fid: string, label: ReactNode, ctrl: ReactNode, help?: ReactNode) => {
+    const no = refused?.fid === fid ? refused.say : '';
+    return (
+      <div className="set-f"><label htmlFor={fid}>{label}</label>{ctrl}
+        {no ? <p className="set-help say-bad" id={`${fid}Help`} role="alert">{no}</p>
+          : help ? <p className="set-help" id={`${fid}Help`}>{help}</p> : null}</div>
+    );
+  };
+  const sub = (title: string, note: ReactNode, act: ReactNode, body: ReactNode, hid?: string) => (
+    <div className="lg-sub" key={title}><div className="lg-sub-h"><h3 id={hid}>{title}{note ? <span className="muted">{note}</span> : null}</h3>{act}</div>{body}</div>
   );
   const tog = (on: boolean, label: string, onClick: () => void, disabled = false) => (
     <button type="button" className={`tog${on ? ' on' : ''}`} aria-pressed={on} aria-label={label} disabled={disabled} onClick={onClick}><i />{on ? 'On' : 'Off'}</button>
@@ -433,10 +456,23 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   // the voice as the list names it; one kept that the list does not have is shown as it is, never as another voice
   const listedVoice = c.voice ? voices.find((v) => v.id.toLowerCase() === c.voice.toLowerCase()) : undefined;
   const keptVoice = !!c.voice && !listedVoice;
+  // The brain a GPT-Live voice model thinks and runs its tools with (Richard 12-18: pick the voice model, then its
+  // brain model). Only where the chosen model takes one, as the server's catalog says; its brains are the model's own,
+  // so the field follows the model as Voice does: one that offers the brain keeps it, one that does not starts on
+  // its first brain, and a model that thinks for itself has none (Save clears it).
+  const brainOn = c.model || harnessDefault;
+  const takesBrain = modelTakesBrain(oob?.backend, brainOn);
+  const brains = takesBrain ? modelBrains(oob?.backend, brainOn) : [];
+  const keptBrain = !!c.brain && !brains.some((b) => b.id === c.brain);
   const pickModel = (m: string) => {
     set('model', m);
     const next = modelVoices(oob?.backend, m || harnessDefault);
     if (c.voice && !next.some((v) => v.id.toLowerCase() === c.voice.toLowerCase())) set('voice', '');
+    const nextBrains = modelBrains(oob?.backend, m || harnessDefault);
+    const brain = !modelTakesBrain(oob?.backend, m || harnessDefault) ? ''
+      // the brain in the draft, else the one saved, where the new model offers it; else its first
+      : [c.brain, rec.brainModel || ''].find((b) => b && nextBrains.some((x) => x.id === b)) || nextBrains[0]?.id || '';
+    if (brain !== c.brain) set('brain', brain);
   };
 
   const logo = harnessLogoSrc(rec.base);
@@ -470,6 +506,20 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             {voices.map((v) => <option key={v.id} value={v.id}>{v.label}{v.default ? ' · default' : ''}</option>)}
             {keptVoice ? <option value={c.voice}>{voiceLabel(c.voice)}</option> : null}
           </select>) : null}
+        {/* the model it thinks with, under the voice model it serves: a choice only where this instance offers one */}
+        {takesBrain ? field('setBrain', 'Brain model',
+          brains.length ? (
+            <select id="setBrain" className="set-in" value={c.brain} aria-invalid={inv('setBrain')} aria-describedby="setBrainHelp"
+              onChange={(e) => set('brain', e.target.value)}>
+              {!c.brain ? <option value="">Choose a brain model</option> : null}
+              {brains.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+              {keptBrain ? <option value={c.brain}>{c.brain}</option> : null}
+            </select>
+          ) : <div className="set-ro" id="setBrain" aria-describedby="setBrainHelp"><span>No brain model is set up on this instance.</span></div>,
+          !brains.length ? `Calls on ${brainOn} can’t start without one.`
+            : keptBrain ? 'This brain model isn’t offered here any more. Choose another.'
+              : !c.brain ? `Calls on ${brainOn} need one. It thinks and runs tools while the voice model talks.`
+                : 'Thinks and runs tools while the voice model talks.') : null}
         {levels.length || c.thinking ? field('setThinking', 'Reasoning effort',
           <select id="setThinking" className="set-in" value={c.thinking} onChange={(e) => set('thinking', e.target.value)}>
             <option value="">Model default</option>
@@ -647,6 +697,17 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             </div>
           ) : null}
         </>)}
+      {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: a section of its own,
+          its title at the same level as Limits and its switch on the title's row, what each state means under it. Saved
+          with the rest of the settings. */}
+      {canAsk ? sub('Allow asking user questions', '', (
+        <button id="setAsk" type="button" role="switch" className={`tog${c.ask ? ' on' : ''}`} aria-checked={c.ask}
+          aria-labelledby="setAskL" aria-describedby="setAskHelp" onClick={() => set('ask', !c.ask)}><i />{c.ask ? 'On' : 'Off'}</button>
+      ), (
+        <p className="set-help" id="setAskHelp">{c.ask
+          ? 'The agent can stop and ask you when it needs your answer.'
+          : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>
+      ), 'setAskL') : null}
       {sub('Limits', '', null,
         <>
           <div className="two-f">

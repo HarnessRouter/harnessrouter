@@ -211,6 +211,8 @@ def test_jcode_tools_that_cannot_work_in_the_sandbox_are_off_on_every_turn():
     assert off == set(_JCODE_SANDBOX_OFF) and {"browser", "macos_computer_use", "gmail", "maintainer_feedback"} <= off
     # the way into its runaway turns (grok-4.20: 84 calls, 47 of them todo; with both off, 3 of 3 runs finished)
     assert {"todo", "memory"} <= off
+    # its desktop app's buttons, which nobody sees: a turn waited on them until its time ran out (0.46.0-rc.24)
+    assert "applet" in off
     assert _JCODE_SANDBOX_OFF <= ALL_JCODE_TOOLS and "bash" not in off and "webfetch" not in off
 
 

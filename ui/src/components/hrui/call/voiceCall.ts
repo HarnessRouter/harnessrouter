@@ -19,6 +19,13 @@
 //      POST /v1/realtime/sessions/{sid}/end, which meters it. Leaving the task or the page and a call that fails
 //      once placed all end it the same way, and the microphone is always let go.
 //
+// During a call the model can put a question on the caller's screen (UEP #944), on the socket as JSON text:
+// realtime.input_request {item} (the item a task's question is, drawn by the same card), .closed {input_request_id,
+// reason} when it goes (asked again in its place, answered aloud), realtime.input_response.done when an answer was
+// taken (shown as answered a moment, then closed) and .refused {code, param, message} when it did not fit (the question
+// stands). The caller's tap goes back as realtime.input_response {input_request_id, answer | answers}, the task card's
+// own reply. The call's end takes any question with it.
+//
 // A socket that drops mid-call (anything but 1000) comes back to the same call with its resume token: the call
 // waits 20 s for it. Three tries in a row that do not get back (1 s, 2 s, 3 s apart), then the call is over and
 // said to be lost. The events feed that drops is read again (1 s, doubling to 8 s) while the call is on: it sends the
@@ -28,6 +35,7 @@ import { harnessFetch } from '@/lib/hfetch';
 import { basesDoc, gwHeaders } from '@/lib/harness';
 import { readSSEStream } from 'reifyui';
 import { readUntilIdle, STREAM_IDLE_MS } from '@/lib/chat';
+import type { InputReply } from '@/lib/conversation';
 import { startAudio, type CallAudio } from './callAudio';
 import {
   AUDIO_FAILED, MIC_INSECURE, NETWORK, NO_CONNECT, NO_LIVE, NOT_FROM_HERE, micError, placeError,
@@ -57,7 +65,7 @@ export function useVoiceCalls(): boolean | null {
 
 export type Placed =
   | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string; voice?: string }
-  | { ok: false; error: string; retry: boolean };
+  | { ok: false; error: string; retry: boolean; fix?: 'brain' };
 
 /** Plain ws:// is allowed only to the device's own machine (a harness on the same computer); anywhere else the token
  *  and the call's audio would cross the network unencrypted. */
@@ -84,10 +92,12 @@ export function callerTimeZone(): string {
 
 // a language code as the service takes one (BCP-47: two or three letters, then subtags of two to eight)
 const LANGUAGE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+/** How many languages a call takes (the voice service refuses more, in words). */
+export const CALLER_LANGUAGES_MAX = 32;
 
 /** The languages the caller speaks, as the browser lists them (its languages, most preferred first; else its one
- *  language): trimmed, each once, the first four, and only codes the service takes, so a call is never refused for
- *  how a browser writes one. [] where it lists none. A hint for the transcript of what the caller says, as the time
+ *  language): trimmed, each once, up to the service's 32 (CALLER_LANGUAGES_MAX), and only codes the service takes, so a
+ *  call is never refused for how a browser writes one or how many it lists. [] where it lists none. A hint for the transcript of what the caller says, as the time
  *  zone is for the date: nothing a person sets. */
 export function callerLanguages(): string[] {
   try {
@@ -98,7 +108,7 @@ export function callerLanguages(): string[] {
       const code = String(l || '').trim();
       if (code && LANGUAGE.test(code) && !out.includes(code)) out.push(code);
     }
-    return out.slice(0, 4);
+    return out.slice(0, CALLER_LANGUAGES_MAX);
   } catch { return []; }
 }
 
@@ -122,7 +132,7 @@ export async function placeCall(harnessId: string, sessionId?: string | null, mo
   try { d = await r.json() as Record<string, unknown> | null; } catch { /* the status says enough */ }
   if (!r.ok) {
     const err = obj(d?.error);
-    return { ok: false, ...placeError(r.status, str(err?.code)) };
+    return { ok: false, ...placeError(r.status, str(err?.code), str(err?.message)) };
   }
   const sid = str(d?.session_id);
   const c = obj(d?.connect);
@@ -172,6 +182,8 @@ export const RETRIES = 3;
 const RETRY_WAIT_MS = 1000;
 /** The longest wait before the events feed is read again. */
 export const FEED_WAIT_MAX_MS = 8000;
+/** How long a question the call took an answer to stays on the screen, said to be answered, before it closes. */
+export const ANSWERED_MS = 1500;
 // what may wait in the socket's own buffer before the microphone's frames are dropped (about 10 s of audio): a
 // link too slow for the call loses audio, not the page's memory
 const MAX_BUFFERED = 240_000;
@@ -216,6 +228,7 @@ export class VoiceCall {
   private feed: AbortController | null = null;
   private feedTimer: ReturnType<typeof setTimeout> | null = null;
   private feedWake: (() => void) | null = null;
+  private askTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly d: Required<CallDeps>;
   private readonly ownMic: boolean;
 
@@ -269,7 +282,7 @@ export class VoiceCall {
         ? await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null, this.opts.voice)
         : await this.d.placeCall(this.harnessId, this.opts.sessionId || null, this.opts.model || null);
     if (this.done) { if (placed.ok) this.d.endCall(placed.sid); return; }
-    if (!placed.ok) { this.fail(placed.error, placed.retry); return; }
+    if (!placed.ok) { this.fail(placed.error, placed.retry, placed.fix); return; }
     this.sid = placed.sid;
     this.connectUrl = placed.connectUrl;
     this.dispatch({ type: 'local.placed', sid: placed.sid, maxMinutes: placed.maxMinutes, ...(placed.model ? { model: placed.model } : {}),
@@ -306,6 +319,16 @@ export class VoiceCall {
     const t = text.trim();
     if (!t || this.done || !this.ws || this.ws.readyState !== 1 || this.back) return false;
     this.say({ type: 'realtime.input.text', text: t } as { type: string });
+    return true;
+  }
+
+  /** The caller's answer to the question `id` on their screen, as the card made it (`{answer}`, or `{answers}` for a
+   *  form; null or left out = skipped), sent on the call (realtime.input_response); `shown` is the answer in words, for
+   *  the card's answered state. False when there is no live call to take it (nothing is sent). */
+  answer(id: string, reply: InputReply, shown: string): boolean {
+    if (!id || this.done || !this.ws || this.ws.readyState !== 1 || this.back) return false;
+    this.say({ type: 'realtime.input_response', input_request_id: id, ...reply });
+    this.dispatch({ type: 'local.asked', id, shown });
     return true;
   }
 
@@ -432,8 +455,15 @@ export class VoiceCall {
     if (e.type === 'realtime.output_audio.cleared') { this.audio?.clear(); return; }
     // anything the call says once it runs shows it is live; a failure or an end before that does not
     if (e.type !== 'error' && e.type !== 'realtime.session.ended' && e.type !== 'realtime.session.paused') this.wentLive();
-    // what was said is drawn from the task's events, not from here: only where the call stands is
+    // what was said is drawn from the task's events, not from here: only where the call stands is, and the question
+    // on the caller's screen (callState: realtime.input_request, .closed, realtime.input_response.done, .refused)
     this.dispatch({ type: 'event', event: e, at: this.d.now() });
+    if (e.type === 'realtime.input_response.done' && typeof e.input_request_id === 'string') {
+      // answered: said on the card a moment, then it closes (a question asked meanwhile is not this one, and stays)
+      const id = e.input_request_id;
+      if (this.askTimer) clearTimeout(this.askTimer);
+      this.askTimer = setTimeout(() => { this.askTimer = null; if (!this.done) this.dispatch({ type: 'local.ask_closed', id }); }, ANSWERED_MS);
+    }
     if (e.type === 'realtime.session.ended') this.finish();
   }
 
@@ -466,9 +496,9 @@ export class VoiceCall {
     this.fail(opened ? NO_LIVE : NO_CONNECT, true);
   }
 
-  private fail(error: string, retry: boolean): void {
+  private fail(error: string, retry: boolean, fix?: 'brain'): void {
     if (this.done) return;
-    this.dispatch({ type: 'local.failed', error, retry, at: this.d.now() });
+    this.dispatch({ type: 'local.failed', error, retry, ...(fix ? { fix } : {}), at: this.d.now() });
     this.finish();
   }
 
@@ -480,7 +510,8 @@ export class VoiceCall {
     if (this.liveTimer) clearTimeout(this.liveTimer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.feedTimer) clearTimeout(this.feedTimer);
-    this.liveTimer = this.retryTimer = this.feedTimer = null;
+    if (this.askTimer) clearTimeout(this.askTimer);
+    this.liveTimer = this.retryTimer = this.feedTimer = this.askTimer = null;
     this.feed?.abort();
     this.feed = null;
     this.feedWake?.();
