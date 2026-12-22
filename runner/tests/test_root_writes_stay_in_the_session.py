@@ -31,6 +31,27 @@ pytestmark = pytest.mark.skipif(not _ROOT_ON_LINUX, reason="the write-wall is ro
 UID = 20777
 
 
+@pytest.fixture(autouse=True)
+def _start_files_as_the_image_has_them(monkeypatch):
+    """The files a CLI starts with, where a session's uid can read them, as the image's /app/runner is. A CI checkout under
+    a home folder isn't readable by other users, and a turn without its start file doesn't start."""
+    if not _ROOT_ON_LINUX:
+        yield
+        return
+    d = pathlib.Path(tempfile.mkdtemp(prefix="hrstart-"))
+    os.chmod(d, 0o755)
+    for name in ("GEMINI_PRELOAD_CJS", "MINIMAX_PRELOAD_CJS", "ZCODE_PRELOAD_CJS"):
+        own = pathlib.Path(getattr(server, name))
+        shutil.copyfile(own, d / own.name)
+        os.chmod(d / own.name, 0o444)
+        monkeypatch.setattr(server, name, str(d / own.name))
+    (d / "cline_start").mkdir()
+    os.chmod(d / "cline_start", 0o555)
+    monkeypatch.setattr(server, "CLINE_START_DIR", str(d / "cline_start"))
+    yield
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def _session(monkeypatch):
     monkeypatch.setattr(server, "_SESSION_UIDS", True)
     ws = tempfile.mkdtemp(prefix="hrws-")
