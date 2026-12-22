@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
-// Settings › Environment & limits › Allow asking user questions (UEP #944, the harness's askUser): a switch in the Limits
-// group, one row, its label above it and what each state means under it, saved with the other limits. Shown only where
+// Settings › Environment & limits › Allow asking user questions (UEP #944, the harness's askUser): a section of its
+// own right above Limits, its switch on the title's row and what each state means under it, saved with the other settings. Shown only where
 // the catalog says the agent harness can ask (GET /v1/bases takesInputRequests), never from a list kept here.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -73,12 +73,13 @@ const sw = () => el.querySelector<HTMLButtonElement>('#setAsk');
 const help = () => el.querySelector('#setAskHelp')?.textContent;
 const button = (t: string) => Array.from(el.querySelectorAll('button')).find((b) => b.textContent === t) as HTMLButtonElement | undefined;
 
-test('a harness that can ask has its own section after Limits: its title at the same level, the switch on the title row, on by default', async () => {
+test('a harness that can ask has its own section right above Limits: its title at the same level, the switch on the title row, on by default', async () => {
   await settings(setup());
   const subs = Array.from(el.querySelectorAll('.lg-sub'));
   const titles = subs.map((s) => s.querySelector('.lg-sub-h > h3')?.textContent);
   const at = titles.indexOf('Allow asking user questions');
-  expect(at).toBe(titles.indexOf('Limits') + 1);                               // a section of its own, right after Limits
+  expect(at).toBeGreaterThanOrEqual(0);
+  expect(at).toBe(titles.indexOf('Limits') - 1);                               // a section of its own, right above Limits
   expect(subs[titles.indexOf('Limits')].querySelector('#setAsk')).toBeNull();
   const head = subs[at].querySelector('.lg-sub-h')!;                            // the title, then the switch, in one row
   expect(Array.from(head.children).map((x) => x.tagName)).toEqual(['H3', 'BUTTON']);

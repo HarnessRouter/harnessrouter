@@ -697,17 +697,6 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             </div>
           ) : null}
         </>)}
-      {sub('Limits', '', null,
-        <>
-          <div className="two-f">
-            {field('setTurns', 'Max steps',
-              <input id="setTurns" className="set-in" type="number" min={1} placeholder={limits ? String(limits.maxStep) : undefined} value={c.turns} aria-invalid={inv('setTurns')}
-                onChange={(e) => set('turns', e.target.value)} />)}
-            {field('setMins', 'Timeout (minutes)',
-              <input id="setMins" className="set-in" type="number" min={1} placeholder={limits ? String(Math.round(limits.timeoutSeconds / 60)) : undefined} value={c.mins} aria-invalid={inv('setMins')}
-                onChange={(e) => set('mins', e.target.value)} />)}
-          </div>
-        </>)}
       {/* whether the agent may stop a task to ask you (askUser), on an agent harness that can ask: a section of its own,
           its title at the same level as Limits and its switch on the title's row, what each state means under it. Saved
           with the rest of the settings. */}
@@ -719,6 +708,17 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
           ? 'The agent can stop and ask you when it needs your answer.'
           : 'Autonomous: the agent works on its own and never waits for your answer.'}</p>
       ), 'setAskL') : null}
+      {sub('Limits', '', null,
+        <>
+          <div className="two-f">
+            {field('setTurns', 'Max steps',
+              <input id="setTurns" className="set-in" type="number" min={1} placeholder={limits ? String(limits.maxStep) : undefined} value={c.turns} aria-invalid={inv('setTurns')}
+                onChange={(e) => set('turns', e.target.value)} />)}
+            {field('setMins', 'Timeout (minutes)',
+              <input id="setMins" className="set-in" type="number" min={1} placeholder={limits ? String(Math.round(limits.timeoutSeconds / 60)) : undefined} value={c.mins} aria-invalid={inv('setMins')}
+                onChange={(e) => set('mins', e.target.value)} />)}
+          </div>
+        </>)}
     </>,
   };
 
