@@ -8,17 +8,23 @@ something the transcript cannot render.
 Nothing enforced this when the catalog was written by hand; models were picked by vendor family
 and happened to be chat models. This checks it instead of hoping.
 
-Capabilities are read from OpenRouter's live catalog, which publishes input/output modalities and
-supported parameters for the same models. The test SKIPS when the network is unavailable, so it
-never turns an offline checkout red — it is a correctness gate, not a liveness probe.
+Capabilities are OpenRouter's own, which publishes input/output modalities and supported parameters
+for the same models. The build reads them as recorded in data/openrouter-models.json, so a model the
+provider withdraws never turns an unrelated pull request red; adding a model that isn't recorded
+does, until the record is read again:
+
+    python gateway/tests/test_model_catalog_capabilities.py --record
+
+.github/workflows/provider-lists.yml reads the live list every day (HR_LIVE_MODEL_LISTS=1) and
+fails when it can't be read or no longer carries what the catalog offers.
 """
 from __future__ import annotations
 
 import json
 import os
+import pathlib
 import re
 import sys
-import urllib.error
 import urllib.request
 
 import pytest
@@ -27,6 +33,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.py")
 _OPENROUTER = "https://openrouter.ai/api/v1/models"
+_RECORD = pathlib.Path(__file__).with_name("data") / "openrouter-models.json"
+
+
+def _live() -> dict[str, dict]:
+    """The provider's list now, cut to what the tests read."""
+    with urllib.request.urlopen(_OPENROUTER, timeout=30) as r:
+        rows = json.load(r)["data"]
+    return {m["id"]: {"in": sorted((m.get("architecture") or {}).get("input_modalities") or []),
+                      "out": sorted((m.get("architecture") or {}).get("output_modalities") or []),
+                      "tools": "tools" in (m.get("supported_parameters") or [])} for m in rows}
 
 
 def _vendor_models() -> dict[str, dict[str, str]]:
@@ -68,11 +84,9 @@ def _catalog() -> dict[str, dict]:
 
 @pytest.fixture(scope="module")
 def openrouter() -> dict[str, dict]:
-    try:
-        with urllib.request.urlopen(_OPENROUTER, timeout=30) as r:
-            return {m["id"]: m for m in json.load(r)["data"]}
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        pytest.skip(f"OpenRouter catalog unreachable ({e}) — capability check skipped")
+    models = _live() if os.environ.get("HR_LIVE_MODEL_LISTS") == "1" else json.loads(_RECORD.read_text())
+    assert len(models) > 100, f"only {len(models)} models: not the provider's whole list"
+    return models
 
 
 def test_every_catalog_model_is_a_chat_llm(openrouter):
@@ -83,16 +97,12 @@ def test_every_catalog_model_is_a_chat_llm(openrouter):
         meta = openrouter.get(slug)
         if meta is None:
             continue                      # covered by the slug test below
-        arch = meta.get("architecture") or {}
-        inputs = arch.get("input_modalities") or []
-        outputs = arch.get("output_modalities") or []
-        params = meta.get("supported_parameters") or []
         why = []
-        if "text" not in inputs:
-            why.append(f"input={inputs}")
-        if "text" not in outputs:
-            why.append(f"output={outputs}")
-        if "tools" not in params:
+        if "text" not in meta["in"]:
+            why.append(f"input={meta['in']}")
+        if "text" not in meta["out"]:
+            why.append(f"output={meta['out']}")
+        if not meta["tools"]:
             why.append("no tool calling")
         if why:
             unusable.append(f"{canonical} ({slug}): {', '.join(why)}")
@@ -113,3 +123,12 @@ def test_catalog_and_vendor_tables_agree():
     servable = set().union(*(set(t) for t in vendors.values()))
     orphans = sorted({m for c in _catalog().values() for m in c["models"]} - servable)
     assert not orphans, f"catalog models no vendor serves: {orphans}"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--record"]:
+        sys.exit("usage: test_model_catalog_capabilities.py --record")
+    rows = _live()
+    _RECORD.parent.mkdir(exist_ok=True)
+    _RECORD.write_text("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(rows[k])}" for k in sorted(rows)) + "\n}\n")
+    print(f"{len(rows)} models recorded")

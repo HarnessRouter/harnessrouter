@@ -1,0 +1,29 @@
+# Whether the providers still carry the models the catalog offers. Their lists change without a commit
+# here, so this reads them live once a day; the build itself reads the recorded list
+# (gateway/tests/test_model_catalog_capabilities.py).
+name: provider lists
+
+on:
+  schedule:
+    - cron: '23 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: gateway/requirements.txt
+      - run: pip install -r gateway/requirements.txt pytest pytest-asyncio
+      - name: The catalog against the live lists
+        env:
+          HR_LIVE_MODEL_LISTS: "1"
+        run: python -m pytest gateway/tests/test_model_catalog_capabilities.py -q
