@@ -325,6 +325,24 @@ GEMINI_HOST = "generativelanguage.googleapis.com"
 GEMINI_LIVE_URL = (f"wss://{GEMINI_HOST}/ws/google.ai.generativelanguage.v1beta.GenerativeService."
                    "BidiGenerateContentConstrained")
 
+# GEMINI LIVE ON GOOGLE CLOUD (Vertex AI), for an instance whose calls must be processed in one place: at the location `eu`
+# Google processes a call inside the European Union, which the Gemini API (a Google AI Studio key) does not promise.
+#   VERTEX_PROJECT, VERTEX_LOCATION: the Google Cloud project and the location (`eu`, `us`, or a region). With both set
+#     every Gemini Live call here runs there and nowhere else: a Google AI Studio connection is never used instead, and a
+#     sign-in that fails is a call refused. With neither, Gemini Live is the Gemini API's, as before.
+# Google Cloud mints no credential of a call's reach (its access token is the account's), so, as for GPT-Live, the voice
+# service opens this gateway's relay (app.realtime_live) with a token for one connection, and the relay signs in.
+VERTEX_PROJECT = os.environ.get("HR_REALTIME_VERTEX_PROJECT", "").strip()
+VERTEX_LOCATION = os.environ.get("HR_REALTIME_VERTEX_LOCATION", "").strip().lower()
+VERTEX_PROVIDER = "gemini-vertex"      # the voice connection's wire, as the voice service's upstream answer names it (0.4.17)
+VERTEX_PATH = "/ws/google.cloud.aiplatform.v1.LlmBidiService/BidiGenerateContent"
+VERTEX_NOT_SET_UP = ("Calls on a Gemini Live model run on Google Cloud here, and this instance's sign-in to it is not "
+                     "working. Check HR_REALTIME_VERTEX_PROJECT, HR_REALTIME_VERTEX_LOCATION and the Google Cloud credentials.")
+VERTEX_TYPED_REFUSED = ("This instance takes calls only on Gemini Live: a typed message on it would not stay in the "
+                        "place its calls are processed. Call this agent, or type on another realtime model.")
+_VERTEX_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_VERTEX_LOCATION = re.compile(r"^(eu|us|[a-z]+-[a-z]+[0-9]+)$")
+
 clock = time.time                                     # tests move it
 
 
@@ -354,6 +372,28 @@ def is_gemini(model: str) -> bool:
 def is_live(model: str) -> bool:
     """A GPT-Live model: a voice that hands its reasoning to a brain model (the voice service's live.is_live)."""
     return str(model or "").strip().lower().startswith(LIVE_PREFIX)
+
+
+def vertex_on() -> bool:
+    """Whether Gemini Live runs on Google Cloud here. Either name set is the wish; a name that is missing or is not one
+    Google Cloud has refuses calls (vertex_target), and never falls back to the Gemini API."""
+    return bool(VERTEX_PROJECT or VERTEX_LOCATION)
+
+
+def vertex_target(model: str) -> tuple[str, str]:
+    """(the Live API's address at VERTEX_LOCATION, the model as Google Cloud names it)."""
+    if not (_VERTEX_PROJECT.match(VERTEX_PROJECT) and _VERTEX_LOCATION.match(VERTEX_LOCATION) and model in PRICES
+            and is_gemini(model)):
+        raise ProviderError(503, VERTEX_NOT_SET_UP)
+    host = (f"aiplatform.{VERTEX_LOCATION}.rep.googleapis.com" if VERTEX_LOCATION in ("eu", "us")
+            else f"{VERTEX_LOCATION}-aiplatform.googleapis.com")
+    return (f"wss://{host}{VERTEX_PATH}",
+            f"projects/{VERTEX_PROJECT}/locations/{VERTEX_LOCATION}/publishers/google/models/{model}")
+
+
+def relayed_live(model: str) -> bool:
+    """Whether a call's voice connections are this gateway's relay: GPT-Live, and Gemini Live on Google Cloud."""
+    return is_live(model) or (is_gemini(model) and vertex_on())
 
 
 def live_on() -> bool:
@@ -997,10 +1037,18 @@ class GeminiRealtime:
         return pick_google(integrations, name) if name else None
 
     async def configured(self, model: str = "") -> bool:
-        """Whether a token can be minted for `model`: a Google AI Studio connection with a key serves it."""
+        """Whether a token can be minted for `model`: a Google AI Studio connection with a key serves it. On Google Cloud
+        (vertex_on), whether its names make an address."""
+        if vertex_on():
+            try:
+                return bool(vertex_target(model or GEMINI_MODEL))
+            except ProviderError:
+                return False
         return await self._connection(model) is not None
 
     async def mint(self, spec: CallSpec) -> Minted:
+        if vertex_on():
+            raise ProviderError(503, VERTEX_NOT_SET_UP)      # its connections are the relay's; never the Gemini API instead
         integ = await self._connection(spec.model)
         if not integ:
             raise ProviderError(503, GEMINI_NOT_SET_UP)
@@ -1190,7 +1238,7 @@ class HarnessRealtime:
             harness["languages"] = list(spec.languages)
         # a Gemini call is refused here, before the harness is asked, when no token could be minted for it
         if is_gemini(model) and (self._gemini is None or not await self._gemini.configured(model)):
-            raise ProviderError(503, GEMINI_NOT_SET_UP)
+            raise ProviderError(503, VERTEX_NOT_SET_UP if vertex_on() else GEMINI_NOT_SET_UP)
         if is_live(model):
             # GPT-Live: the brain it hands its reasoning to rides in the create body, its credential for this call alone
             # (never on a record or a line); the harness names the model too, as the voice service's setup reads it
@@ -1235,6 +1283,16 @@ class HarnessRealtime:
                     "deployment": m.deployment}
         m = await self._inner.mint(CallSpec("", [], voice or default_voice(self.model), 1))
         return {"client_secret": m.client_secret, "webrtc_url": m.webrtc_url, "deployment": m.deployment}
+
+    def vertex_credential(self, call: str, until: float, model: str) -> dict:
+        """One Gemini Live connection of relayed call `call` on Google Cloud: this gateway's relay of the call, a token for
+        that one connection good until the call's deadline, and the model as Google Cloud names it (Realtime Harness 0.4.17,
+        gemini.handed_vertex)."""
+        name = vertex_target(model)[1]
+        if self._live is None:
+            raise ProviderError(503, VERTEX_NOT_SET_UP)
+        url, token = self._live(call, until)
+        return {"provider": VERTEX_PROVIDER, "url": url, "token": token, "model": name}
 
     def live_credential(self, call: str, until: float) -> dict:
         """One GPT-Live connection of relayed call `call` (Service.upstream): live_answer with this gateway's relay of the
@@ -2296,6 +2354,12 @@ class Service:
                 if live is None:
                     raise ProviderError(503, LIVE_NOT_SET_UP)
                 return live(sid, _f(v.get("rt_deadline")))
+            model = str(v.get("model") or MODEL)
+            if relayed_live(model):                      # Gemini Live on Google Cloud: the relay too
+                vertex = getattr(self.provider, "vertex_credential", None)
+                if vertex is None:
+                    raise ProviderError(503, VERTEX_NOT_SET_UP)
+                return vertex(sid, _f(v.get("rt_deadline")), model)
             # the call's model is its record's, never the harness's word for it; a token lasts what is left of it
             return await credential(str(v.get("rt_voice") or ""), model=str(v.get("model") or MODEL),
                                     minutes=max((_f(v.get("rt_deadline")) - clock()) / 60.0, 1.0))

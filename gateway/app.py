@@ -12544,9 +12544,12 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     plain = (lambda m: True) if servable is None else (lambda m: m in servable)
     brains = await _realtime_brains() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
     live_ok = bool(brains) and await _realtime_live_ready()
+    gemini_ok = realtime_plane.vertex_on() and await _REALTIME_GEMINI.configured() and bool(_realtime_live_origin())
 
     def ok(m: str) -> bool:
         # GPT-Live is served by its own deployment and a brain, not by a vendor table's row
+        if backend == realtime_plane.KIND and realtime_plane.is_gemini(m) and realtime_plane.vertex_on():
+            return gemini_ok                 # by this instance's Google Cloud project, whatever keys it has
         return live_ok if backend == realtime_plane.KIND and realtime_plane.is_live(m) else plain(m)
     models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
                **_model_voices(backend, m), **_model_brains(backend, m, brains)}
@@ -14882,6 +14885,8 @@ async def create_response(body: CreateResponseBody, request: Request):
     if backend == realtime_plane.KIND and realtime_plane.is_live(model_req):
         # GPT-Live's voice speaks and listens only: a typed message has nothing to answer it (a call is placed instead)
         raise uhp_error(422, "model_unavailable", realtime_plane.LIVE_TYPED_REFUSED, "model")
+    if backend == realtime_plane.KIND and realtime_plane.is_gemini(model_req) and realtime_plane.vertex_on():
+        raise uhp_error(422, "model_unavailable", realtime_plane.VERTEX_TYPED_REFUSED, "model")
     want_partial = _want_partial(backend, meta)
     # Codex streaming path: run the codex turn via the app-server protocol (the only codex mode that
     # streams assistant text). Flag-gated (env HARNESS_CODEX_APPSERVER or metadata.codex_appserver);
@@ -31675,6 +31680,237 @@ def _live_frame_refusal(data, first: bool = False) -> str:
     return ""
 
 
+# what the voice service sends on a Gemini Live connection, in either spelling the API reads (proto JSON takes both)
+_GEMINI_FRAMES = frozenset({"clientContent", "client_content", "realtimeInput", "realtime_input", "toolResponse",
+                            "tool_response"})
+_GEMINI_SETUP = frozenset({"model", "generationConfig", "generation_config", "systemInstruction", "system_instruction",
+                           "tools", "realtimeInputConfig", "realtime_input_config", "sessionResumption",
+                           "session_resumption", "contextWindowCompression", "context_window_compression",
+                           "inputAudioTranscription", "input_audio_transcription", "outputAudioTranscription",
+                           "output_audio_transcription", "proactivity", "historyConfig", "history_config"})
+_GEMINI_TOOL = frozenset({"functionDeclarations", "function_declarations"})
+# what a message, the instructions or a tool's result may hold: words, data sent in the frame itself, and tool calls with
+# their results. Never a file by its address (fileData): Google would fetch it as this instance's account.
+_GEMINI_PART = frozenset({"text", "thought", "thoughtSignature", "thought_signature", "inlineData", "inline_data",
+                          "functionCall", "function_call", "functionResponse", "function_response"})
+_GEMINI_RESULT = frozenset({"id", "name", "response", "willContinue", "will_continue", "scheduling", "parts"})
+_GEMINI_INPUT = frozenset({"audio", "video", "text", "mediaChunks", "media_chunks", "audioStreamEnd", "audio_stream_end",
+                           "activityStart", "activity_start", "activityEnd", "activity_end"})
+
+
+def _either(d: dict, camel: str, snake: str) -> list:
+    """What `d` holds under a field's two spellings: none, one, or (ambiguous, so each is checked) both."""
+    return [d[k] for k in (camel, snake) if k in d]
+
+
+def _gemini_result_ok(r) -> bool:
+    return (isinstance(r, dict) and set(r) <= _GEMINI_RESULT
+            and (r.get("parts") is None or isinstance(r["parts"], list)
+                 and all(isinstance(p, dict) and set(p) <= {"inlineData", "inline_data"} for p in r["parts"])))
+
+
+def _gemini_content_ok(c) -> bool:
+    """Whether a content ({role, parts}) holds only what _GEMINI_PART names."""
+    if not (isinstance(c, dict) and set(c) <= {"role", "parts"}):
+        return False
+    parts = c.get("parts")
+    if parts is None:
+        return True
+    return isinstance(parts, list) and all(
+        isinstance(p, dict) and set(p) <= _GEMINI_PART
+        and all(_gemini_result_ok(r) for r in _either(p, "functionResponse", "function_response")) for p in parts)
+
+
+def _gemini_later_ok(doc: dict) -> bool:
+    for cc in _either(doc, "clientContent", "client_content"):
+        if not (isinstance(cc, dict) and set(cc) <= {"turns", "turnComplete", "turn_complete"}):
+            return False
+        turns = cc.get("turns")
+        if turns is not None and not (isinstance(turns, list) and all(_gemini_content_ok(t) for t in turns)):
+            return False
+    for tr in _either(doc, "toolResponse", "tool_response"):
+        if not (isinstance(tr, dict) and set(tr) <= {"functionResponses", "function_responses"}):
+            return False
+        for rs in _either(tr, "functionResponses", "function_responses"):
+            if not (isinstance(rs, list) and all(_gemini_result_ok(r) for r in rs)):
+                return False
+    return all(isinstance(ri, dict) and set(ri) <= _GEMINI_INPUT for ri in _either(doc, "realtimeInput", "realtime_input"))
+
+
+# A SESSION'S HANDLE. Google keeps a session so a dropped connection can go on with it, and names it by a handle. On Google
+# Cloud a handle belongs to the project, not to one call's token, so whoever sent it would be given that conversation. The
+# voice service therefore never holds a bare one: the relay signs each handle for its own call as it passes, and takes back
+# only one signed for the call whose connection this is. Nothing is stored, so any replica of this gateway can check it.
+_RESUME_PREFIX = "hrrs_"
+_RESUME_DOMAIN = b"realtime-resume|"
+
+
+def _resume_signed(call: str, handle: str) -> str:
+    return f"{_RESUME_PREFIX}{_call_cred_sig(_RESUME_DOMAIN, call + '|' + handle)}.{handle}"
+
+
+def _resume_handle(call: str, signed) -> str:
+    """Google's handle, of one this gateway signed for `call`; "" for anything else."""
+    if not isinstance(signed, str) or not signed.startswith(_RESUME_PREFIX):
+        return ""
+    sig, _, handle = signed[len(_RESUME_PREFIX):].partition(".")
+    want = _call_cred_sig(_RESUME_DOMAIN, call + "|" + handle)
+    return handle if handle and hmac.compare_digest(sig.encode(), want.encode()) else ""
+
+
+def _gemini_from_google(data, call: str):
+    """A frame from Google as it goes on to the voice service: as it came, unless it names a session's handle, which goes
+    on signed for this call. One that names a handle in a way not read here goes on bare, and is refused when it returns."""
+    if (b"esumption" if isinstance(data, (bytes, bytearray)) else "esumption") not in data:
+        return data
+    try:
+        doc = json.loads(data)
+    except (ValueError, RecursionError):
+        return data
+    changed = False
+    for u in _either(doc, "sessionResumptionUpdate", "session_resumption_update") if isinstance(doc, dict) else []:
+        for k in ("newHandle", "new_handle"):
+            if isinstance(u, dict) and isinstance(u.get(k), str) and u[k]:
+                u[k], changed = _resume_signed(call, u[k]), True
+    if not changed:
+        return data
+    out = json.dumps(doc)
+    return out.encode() if isinstance(data, (bytes, bytearray)) else out
+
+
+def _gemini_setup_out(data, call: str):
+    """A setup already found good, as it goes on to Google: as it came, but with Google's own handle for a signed one."""
+    doc = json.loads(data)
+    changed = False
+    for s in _either(doc["setup"], "sessionResumption", "session_resumption"):
+        if s and s.get("handle"):
+            s["handle"], changed = _resume_handle(call, s["handle"]), True
+    return json.dumps(doc) if changed else data
+
+
+def _gemini_frame_refusal(data, first: bool, model: str, call: str) -> str:
+    """Why a frame from the voice service may not go on to Google Cloud, "" when it goes on as it came (_live_frame_refusal's
+    twin for Gemini Live). The connection is signed in as the instance's own Google Cloud account, so:
+      - the first frame is one `setup`, of the call's model at this instance's project and location, and no later one is;
+      - a setup names only what a call uses, and its tools are functions the caller's harness runs: Google's own (search,
+        code, retrieval) would run on this account, unmetered;
+      - a session it resumes is this call's own (_resume_handle);
+      - no frame names a file by its address, which Google would fetch as this account;
+      - every frame is one JSON object that names each key once."""
+    try:
+        doc = json.loads(bytes(data).decode("utf-8") if isinstance(data, (bytes, bytearray)) else data,
+                         object_pairs_hook=_live_unique)
+    except (ValueError, RecursionError):
+        return "a frame is not one plain JSON object"
+    if not isinstance(doc, dict):
+        return "a frame is not one plain JSON object"
+    if not first:
+        if not (set(doc) <= _GEMINI_FRAMES and _gemini_later_ok(doc)):
+            return "a later frame is not the call's audio, words or tool results"
+        return ""
+    setup = doc.get("setup")
+    if set(doc) != {"setup"} or not isinstance(setup, dict):
+        return "its first frame is not setup"
+    if setup.get("model") != model:
+        return "a setup names another model, or none"
+    if not set(setup) <= _GEMINI_SETUP:
+        return "a setup names something a call does not use"
+    tools = setup.get("tools")
+    if tools is not None and not (isinstance(tools, list) and all(isinstance(t, dict) and set(t) <= _GEMINI_TOOL
+                                                                  for t in tools)):
+        return "a setup asks for a tool that is not a function"
+    if not all(_gemini_content_ok(c) for c in _either(setup, "systemInstruction", "system_instruction") if c is not None):
+        return "a setup's instructions hold something other than words"
+    for s in _either(setup, "sessionResumption", "session_resumption"):
+        if s is None:
+            continue
+        if not (isinstance(s, dict) and set(s) <= {"handle", "transparent"}):
+            return "a setup names something a call does not use"
+        if s.get("handle") not in (None, "") and not _resume_handle(call, s["handle"]):
+            return "a setup resumes a session that is not this call's"
+    return ""
+
+
+_VERTEX_CREDS: dict = {}
+_VERTEX_SIGN_IN_S = 10.0         # the longest this instance's sign-in to Google Cloud may take
+
+
+# On Azure (Container Apps, App Service) with no key file: a managed identity of this app proves itself to Google Cloud,
+# whose workload identity pool lets it act as one service account. All four or none:
+#   client_id        the managed identity's client id. Named, so no other identity of the app is ever used for this
+#   resource         the Azure app registration its token is made out to (api://...), which exists for this alone
+#   pool             the pool's provider, //iam.googleapis.com/projects/N/locations/global/workloadIdentityPools/P/providers/X
+#   service_account  the service account's address
+_VERTEX_AZURE = {"client_id": os.environ.get("HR_REALTIME_VERTEX_AZURE_CLIENT_ID", "").strip(),
+                 "resource": os.environ.get("HR_REALTIME_VERTEX_AZURE_RESOURCE", "").strip(),
+                 "pool": os.environ.get("HR_REALTIME_VERTEX_POOL", "").strip(),
+                 "service_account": os.environ.get("HR_REALTIME_VERTEX_SERVICE_ACCOUNT", "").strip()}
+
+
+def _azure_identity_token() -> str:
+    """The managed identity's token for _VERTEX_AZURE["resource"], from this replica's own identity endpoint. Its header
+    differs per replica, so it is read from the environment at each ask. No redirect is followed, and an error says the
+    status only, never the answer."""
+    endpoint, header = os.environ.get("IDENTITY_ENDPOINT", ""), os.environ.get("IDENTITY_HEADER", "")
+    if not (endpoint and header):
+        raise RuntimeError("this machine has no managed identity endpoint")
+    r = httpx.get(endpoint, params={"api-version": "2019-08-01", "resource": _VERTEX_AZURE["resource"],
+                                    "client_id": _VERTEX_AZURE["client_id"]},
+                  headers={"X-IDENTITY-HEADER": header}, timeout=_VERTEX_SIGN_IN_S, follow_redirects=False, trust_env=False)
+    token = r.json().get("access_token") if r.status_code == 200 else ""
+    if not token:
+        raise RuntimeError(f"the managed identity gave no token (HTTP {r.status_code})")
+    return str(token)
+
+
+def _vertex_azure_creds(scopes: list[str]):
+    """Google Cloud credentials by _VERTEX_AZURE. Part of it set is a mistake to be told of: nothing else is tried."""
+    if not (all(_VERTEX_AZURE.values()) and _VERTEX_AZURE["pool"].startswith("//iam.googleapis.com/projects/")
+            and re.fullmatch(r"[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com", _VERTEX_AZURE["service_account"])):
+        raise RuntimeError("the Google Cloud sign-in from Azure is only partly set")
+    from google.auth import identity_pool
+
+    class Supplier(identity_pool.SubjectTokenSupplier):
+        def get_subject_token(self, context, request) -> str:
+            return _azure_identity_token()
+    return identity_pool.Credentials(
+        audience=_VERTEX_AZURE["pool"], subject_token_type="urn:ietf:params:oauth:token-type:jwt",
+        token_url="https://sts.googleapis.com/v1/token", subject_token_supplier=Supplier(), scopes=scopes,
+        service_account_impersonation_url="https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+                                          f"{_VERTEX_AZURE['service_account']}:generateAccessToken")
+
+
+def _vertex_token() -> str:
+    """This instance's Google Cloud access token: Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS: a
+    service account's file or a workload identity's), kept until close to its end. Runs in a thread; never logged."""
+    import google.auth
+    import google.auth.transport.requests
+    creds = _VERTEX_CREDS.get("c")
+    if creds is None:
+        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+        if any(_VERTEX_AZURE.values()):
+            creds = _vertex_azure_creds(scopes)       # named, so this one and never whatever else the machine has
+        else:
+            creds, _ = google.auth.default(scopes=scopes)
+        _VERTEX_CREDS["c"] = creds
+    if not creds.valid:
+        creds.refresh(functools.partial(google.auth.transport.requests.Request(), timeout=_VERTEX_SIGN_IN_S))
+    return str(creds.token or "")
+
+
+async def _vertex_socket(model: str) -> tuple[str, dict]:
+    """Where one Gemini Live connection opens on Google Cloud, and its sign-in header, which never leaves this process."""
+    url, _name = realtime_plane.vertex_target(model)
+    try:
+        token = await asyncio.wait_for(asyncio.to_thread(_vertex_token), _VERTEX_SIGN_IN_S)
+    except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote a credential
+        print(f"[live] the sign-in to Google Cloud failed ({type(e).__name__})", flush=True)
+        token = ""
+    if not token:
+        raise realtime_plane.ProviderError(503, realtime_plane.VERTEX_NOT_SET_UP)
+    return url, {"Authorization": f"Bearer {token}"}
+
+
 @app.websocket(_LIVE_PATH)
 async def realtime_live(ws: WebSocket) -> None:
     """One GPT-Live connection of a relayed call: the voice service's socket, passed through to the provider's."""
@@ -31700,8 +31936,10 @@ async def realtime_live(ws: WebSocket) -> None:
     except Exception as e:  # noqa: BLE001
         return await deny(503, f"the call could not be read ({type(e).__name__})", call)
     if not (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
-            and realtime_plane.is_live(str(rec.get("model") or ""))):
-        return await deny(401, "the call is over, or not a GPT-Live call", call)
+            and realtime_plane.relayed_live(str(rec.get("model") or ""))):
+        return await deny(401, "the call is over, or not one this gateway relays", call)
+    model = str(rec.get("model") or "")
+    google = realtime_plane.is_gemini(model)
     # at most realtime_plane.LIVE_OPEN_MAX of the call's connections open at once: a place held while the socket is open,
     # let go when it closes, and lapsing with the call's time should this process stop
     hold_s = int(max(realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock(), 0)) + 120
@@ -31724,11 +31962,16 @@ async def realtime_live(ws: WebSocket) -> None:
         await _live_let_go(place)
         return await deny(401, "its token already opened a connection", call)
     try:
-        url, headers = await _REALTIME_AZURE.live_socket()
+        if google:
+            named = realtime_plane.vertex_target(model)[1]
+            url, headers = await _vertex_socket(model)
+        else:
+            url, headers = await _REALTIME_AZURE.live_socket()
         up = await _live_connect(url, headers)
     except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote the request
         await _live_let_go(place)
-        return await deny(502, f"the provider's socket did not open ({type(e).__name__})", call)
+        status = e.status if isinstance(e, realtime_plane.ProviderError) else 502
+        return await deny(status, f"the provider's socket did not open ({type(e).__name__})", call)
     await ws.accept()
     n = {"to_provider": 0, "to_voice": 0, "bytes_to_provider": 0, "bytes_to_voice": 0}
     refused: dict = {}
@@ -31739,9 +31982,11 @@ async def realtime_live(ws: WebSocket) -> None:
         data = msg.get("text") if msg.get("text") is not None else msg.get("bytes")
         if data is None:
             return ""
-        why = _live_frame_refusal(data, first)
+        why = _gemini_frame_refusal(data, first, named, call) if google else _live_frame_refusal(data, first)
         if why:
             return why
+        if google and first:
+            data = _gemini_setup_out(data, call)
         await up.send(data)
         n["to_provider"] += 1
         n["bytes_to_provider"] += len(data)
@@ -31759,6 +32004,8 @@ async def realtime_live(ws: WebSocket) -> None:
 
     async def from_provider() -> str:
         async for data in up:
+            if google:
+                data = _gemini_from_google(data, call)
             if isinstance(data, str):
                 await ws.send_text(data)
             else:
