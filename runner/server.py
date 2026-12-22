@@ -59,6 +59,7 @@ import os
 import pathlib
 import posixpath
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -15352,9 +15353,17 @@ _VIBE_KEY_ENV = "HR_VIBE_RELAY_KEY"
 # Every tool the unified harness declares, read off the requests of a measured turn. The gateway's
 # catalog carries the same list; gateway/tests/test_vibe_tools.py holds the two equal.
 ALL_VIBE_TOOLS = ("search_tool_functions", "run_typescript", "read_file", "write_file", "edit",
-                  "bash", "skill", "todo", "unified_harness_scratchpad",
-                  # 3.0.0: the agent waits for the next message or for background work to finish
-                  "wait")
+                  "bash", "skill", "todo", "unified_harness_scratchpad")
+# vibe's `wait` (3.0.0) holds the turn until the next message or a background result, up to an hour a call, and nobody
+# can send a message into a running turn. Told to ask with asking off, gpt-5.5 called it and the turn sat there; on an
+# answered question it called it while the session was restored, and vibe's own server gave up after 120 s
+# (0.46.0-rc.25, 2026-12-22). Every turn refuses it with a reason, through vibe's own pre_tool hook: --disabled-tools does
+# not reach it (its runtime runs self.wait before any policy), and switching off what makes vibe offer it (background
+# processes, subagents) would take those away. A background command's output is read with tools.process.output, which
+# waits for it. It is no switch of ours either: it is off on every turn.
+_VIBE_NEVER = ("wait",)
+_VIBE_WAIT_REFUSED = ("No message can arrive during this turn, so there is nothing to wait for. For a background command, "
+                      "read tools.process.output, which waits for its output. Otherwise finish with your answer.")
 # 3.0.1 sends max_tokens on every request: the declared max_context_length minus the input minus a
 # 4096-token reserve, about 187,000 here, which providers refuse as an output cap. 2.26.1 sent none.
 # The relay takes it off, as it does for kimi and openhands, and max_context_length stays declared
@@ -15507,6 +15516,19 @@ def _vibe_profile(home: pathlib.Path, model: str) -> None:
         "bypass_tool_permissions = true",
         "",
     ]))
+
+
+def _vibe_hooks(home: pathlib.Path) -> None:
+    """Write $VIBE_HOME/hooks.toml: one strict pre_tool hook a name in _VIBE_NEVER, which refuses the call and tells the
+    model why. Strict, so a hook that cannot run refuses too. The name is new every turn: vibe reads a trusted project's
+    own hooks first and drops a later hook of the same name, so a fixed name could be taken by a file in the workspace."""
+    said = json.dumps({"decision": "deny", "reason": _VIBE_WAIT_REFUSED})
+    lines = ["# written per turn by the harness runner — do not edit, it is overwritten"]
+    for name in _VIBE_NEVER:
+        lines += ["[[hooks]]", f"name = {_vibe_toml(f'harness-{name}-{secrets.token_hex(8)}')}", 'type = "pre_tool"',
+                  f"match = {_vibe_toml(name)}", "strict = true",
+                  f"command = {_vibe_toml('printf %s ' + shlex.quote(said))}", ""]
+    (home / "hooks.toml").write_text("\n".join(lines))
 
 
 def _vibe_export(cwd: str) -> dict:
@@ -15678,6 +15700,7 @@ def _build_vibe(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     home, out = _vibe_home(cwd), _vibe_out(cwd)
     _vibe_config(auth, model, home, mcp_servers)
     _vibe_profile(home, model)
+    _vibe_hooks(home)
     env["VIBE_HOME"] = str(home)
     env[_VIBE_KEY_ENV] = auth.api_key or ""
     # Last turn's export must not be able to answer for this one: the eof handler reads this file,

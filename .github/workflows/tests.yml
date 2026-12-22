@@ -134,6 +134,14 @@ jobs:
           "$rt/python" -c "import importlib.util as u; left = [m for m in ('soxr', 'num2words', 'docopt') if u.find_spec(m)]; assert not left, left; import realtime_harness, mcp, pipecat"
           "$rt/pip" install -q --disable-pip-version-check pytest pytest-asyncio
           "$rt/python" -m pytest runner/tests/test_realtime_driver.py -q -rs -p no:cacheprovider
+      # vibe is a binary the suite skips without. Its `wait` tool holds a turn for a message that cannot come, and the
+      # runner refuses it through vibe's own hook file, so the pinned vibe runs here against a local recorder: a pin
+      # that renames the tool or changes the hook format fails this step.
+      - name: vibe's wait is refused, on the venv its lock builds
+        run: |
+          python -m venv "$RUNNER_TEMP/vibe-venv"
+          "$RUNNER_TEMP/vibe-venv/bin/pip" install -q --disable-pip-version-check --require-hashes --no-deps --only-binary=:all: -r docker/locks/vibe.lock.txt
+          HR_VIBE_BIN="$RUNNER_TEMP/vibe-venv/bin/vibe" HR_REQUIRE_VIBE_TESTS=1 python -m pytest runner/tests/test_vibe_wait_hook.py -q -rs -p no:cacheprovider
       # The vimax base's driver imports ViMax, whose tree (OpenCV, FAISS, LangChain, MoviePy) is not the
       # runner's, so its tests skip in the steps above. They run here on a venv built from the base's own
       # lock the way docker/entrypoint.sh builds it: hashes required, no dependency resolved, wheels only,
