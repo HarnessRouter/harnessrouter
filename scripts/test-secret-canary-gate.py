@@ -50,8 +50,26 @@ class ScanTreeTests(unittest.TestCase):
         body = ast.get_source_segment(src, main)
         watch = body[body.index("def watch_folders"):body.index("watchers =")]
         self.assertIn("skip_names=(PROMPT_DIR,)", watch)
+        self.assertIn("folders_with_an_address(addressed)", watch)
         after = body[body.index("# After the turns"):]
         self.assertNotIn("skip_names", after.split("\n")[1])
+
+    def test_an_address_counts_from_when_it_was_there_and_only_in_its_own_session(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for sid in ("s1", "s2", "s3"):
+                (root / sid / ".harness").mkdir(parents=True)
+            served = root / "s1" / ".harness" / "aider-mcp.json"
+            served.write_text('{"url": "http://127.0.0.1:9/hr-mcp-sample"}')
+            (root / "s2" / "link").symlink_to(served)
+            (root / "s2" / "notes.txt").write_text("no address here")
+            (root / "s3" / "tmp" / gate.PROMPT_DIR).mkdir(parents=True)
+            (root / "s3" / "tmp" / gate.PROMPT_DIR / "p1").write_text("hr-mcp-sample")
+            found = set()
+            gate.folders_with_an_address(found, str(root))
+            served.unlink()                         # the turn ended, and its list went
+            gate.folders_with_an_address(found, str(root))
+            self.assertEqual(found, {"s1"})
 
 
 if __name__ == "__main__":

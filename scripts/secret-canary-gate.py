@@ -182,6 +182,25 @@ def scan_tree(root: str, table: Table, where: str, *, skip: tuple[str, ...] = ()
     return n
 
 
+def folders_with_an_address(found: set[str], root: str = "/data/workspaces") -> None:
+    """Adds the name of every session folder under `root` with a relay address in one of its files. It runs while turns do,
+    so a prompt folder is never opened, and neither is anything but a plain file."""
+    for d in glob.glob(f"{root}/*"):
+        if os.path.basename(d) in found:
+            continue
+        for dp, dns, fns in os.walk(d):
+            dns[:] = [n for n in dns if n != PROMPT_DIR]
+            for path in (os.path.join(dp, fn) for fn in fns):
+                try:
+                    if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE:
+                        continue
+                    with open(path, "rb") as fh:
+                        if MCP_ADDRESS.encode() in fh.read():
+                            found.add(os.path.basename(d))
+                except OSError:
+                    pass
+
+
 def scan_session_processes(table: Table) -> int:
     n = 0
     for d in glob.glob("/proc/[0-9]*"):
@@ -504,9 +523,13 @@ def main() -> int:
             procs["n"] += scan_session_processes(table)
             stop.wait(0.25)
 
+    # Session folders that held a relay address, during the turns or after them: a base's MCP list may go when its turn ends.
+    addressed: set[str] = set()
+
     def watch_folders() -> None:
         while not stop.is_set():
             scan_tree("/data/workspaces", table, "session folder", skip_names=(PROMPT_DIR,))
+            folders_with_an_address(addressed)
             stop.wait(2)
     watchers = [threading.Thread(target=watch_processes, daemon=True), threading.Thread(target=watch_folders, daemon=True)]
     for w in watchers:
@@ -523,21 +546,9 @@ def main() -> int:
     print(f"turns took {round(time.time() - t0)}s | session processes scanned {procs['n']} | volume files {files}", flush=True)
 
     # A relay address in the session is the proof its MCP config was written at all. Each route's token
-    # dies with its turn, so what is looked for is the shape, in the session's stored files.
-    mcp_addr: set[str] = set()
-    for r in rows:
-        sid = r.get("sid")
-        if not sid:
-            continue
-        for d in glob.glob(f"/data/workspaces/{sid}*"):
-            for dp, _dns, fns in os.walk(d):
-                for fn in fns:
-                    try:
-                        with open(os.path.join(dp, fn), "rb") as fh:
-                            if MCP_ADDRESS.encode() in fh.read(MAX_FILE):
-                                mcp_addr.add(r["base"])
-                    except OSError:
-                        pass
+    # dies with its turn, so what is looked for is the shape, in the session's files.
+    folders_with_an_address(addressed)
+    mcp_addr = {r["base"] for r in rows if r.get("sid") and any(d.startswith(r["sid"]) for d in addressed)}
 
     failed = 0
     detail: dict = {"bases": {}, "instance": {}}
