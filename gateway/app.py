@@ -6595,17 +6595,18 @@ UHP_CONFORMANCE_CLASS = "full"
 #   _OWN_QUESTION_TOOLS).
 # - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
 #   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
-# The three below cannot ask, so their harnesses ask in prose:
+# The four below cannot ask, so their harnesses ask in prose:
 # - qoder: its runtime is remote and reaches only HTTP servers, never the runner's local one.
 # - systemone: it takes one MCP server, its environment, and ignores a second.
 # - jiuwenswarm: declaring any MCP server turns off its tool allow-list, so its own ask_user comes back
 #   and fails the run.
+# - qwen: its non-interactive mode tells the model never to ask, even when asked to.
 # A harness whose askUser is false is served none, on any base (_harness_asks). GET /v1/bases says which can.
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "qwen", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
-_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -24631,15 +24632,15 @@ _BASE_CATALOG: dict[str, dict] = {
     "omp": {
         "label": "Oh My Pi", "backend": "omp", "status": "ready",
         "system_prompt": ("You are Oh My Pi (OMP), an autonomous coding agent. You operate on "
-                          "a real git workspace with shell, file access, LSP, web search, "
+                          "a real git workspace with shell, file access, web search, "
                           "and subagents to complete engineering tasks end to end."),
-        # The ten names omp 18.1.13 accepts on --tools, read by probing the binary itself (see
+        # The names omp 18.1.13 accepts on --tools as it is started here, read by probing the binary itself (see
         # ALL_OMP_TOOLS in runner/server.py). "python" and "browser" are not among them: omp
         # refuses an unknown name on the switch and the turn dies before it starts, so a toggle
         # offered here for either would have produced exactly that exit.
         "tools": [("bash", "Bash"), ("read", "File Read"), ("write", "File Write"),
                   ("edit", "Edit"), ("glob", "Glob"), ("grep", "Grep"),
-                  ("lsp", "LSP"), ("todo", "Todo"), ("task", "Task (subagents)"),
+                  ("todo", "Todo"), ("task", "Task (subagents)"),
                   ("web_search", "Web Search")],
         "tool_enforcement": "hard",
     },

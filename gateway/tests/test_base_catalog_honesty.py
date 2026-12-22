@@ -14,7 +14,7 @@ import app as A  # noqa: E402
 
 # Read by probing omp 18.1.13 itself: every name below is accepted on --tools, "python" and
 # "browser" are refused with "Unknown tool". runner/server.py pins the same set as ALL_OMP_TOOLS.
-OMP_ACCEPTED = {"bash", "read", "write", "edit", "glob", "grep", "lsp", "todo", "task", "web_search"}
+OMP_ACCEPTED = {"bash", "read", "write", "edit", "glob", "grep", "todo", "task", "web_search"}
 # The tools the 0.1.2rc1 sdk profile put in front of the model (request/header, 2026-09-08).
 DSH_OFFERED = {"bash", "create_goal", "edit", "exit_plan_mode", "get_goal", "glob", "grep", "interrupt_agent",
                "job_kill", "job_list", "job_output", "list_agents", "ralph", "read", "read_image", "send_message",
