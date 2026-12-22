@@ -28,11 +28,14 @@ pytestmark = pytest.mark.skipif(not REQUIRED and not os.access(BIN, os.X_OK), re
 
 
 WAIT = ("wait", {"timeout_ms": 3_600_000})
+CHILD = "HELPER-TASK"
+REFUSED = "No message can arrive from outside this turn"
 
 
 class _Turns:
-    """One workspace with the runner's files in vibe's home, and a recorder that answers with `says` in order, then "Red".
-    An answer is text or a (tool, arguments) call."""
+    """One workspace with the runner's files in vibe's home, and a recorder that answers with `says` in order, then
+    "Red". An answer is text or a (tool, arguments) call. A request that carries CHILD is a subagent's: it is answered
+    after a moment and kept out of `seen`."""
 
     def __init__(self, tmp_path):
         self.seen, self.says, turns = [], [], self
@@ -43,8 +46,12 @@ class _Turns:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                turns.seen.append(body)
-                say = turns.says.pop(0) if turns.says else "Red"
+                if CHILD in str(body["messages"][-1]["content"]):
+                    time.sleep(4)
+                    say = "the helper found BLUEBIRD"
+                else:
+                    turns.seen.append(body)
+                    say = turns.says.pop(0) if turns.says else "Red"
                 said, end = {"role": "assistant", "content": say}, "stop"
                 if isinstance(say, tuple):
                     call = {"name": say[0], "arguments": json.dumps(say[1])}
@@ -94,7 +101,7 @@ class _Turns:
         assert rc == 0, (rc, (self.tmp / "err").read_text()[-800:])
 
     def refused(self):
-        return any("No message can arrive during this turn" in str(m.get("content"))
+        return any(REFUSED in str(m.get("content"))
                    for m in self.seen[-1]["messages"] if m["role"] == "tool")
 
 
@@ -106,9 +113,11 @@ def turns(tmp_path):
     t.srv.server_close()
 
 
-def test_vibes_wait_is_refused_and_the_turn_finishes(turns):
+@pytest.mark.parametrize("more", [(), ("--disabled-tools", "wait")], ids=["as it runs", "wait saved as off"])
+def test_vibes_wait_is_refused_and_the_turn_finishes(turns, more):
+    """Also for a harness saved while `wait` was a switch of ours: its stored name still reaches the command line."""
     turns.says = [WAIT]
-    turns.finish(turns.start())
+    turns.finish(turns.start(*more))
     declared = {t["function"]["name"] for t in turns.seen[0]["tools"]}
     assert "wait" in declared
     assert declared <= set(rs.ALL_VIBE_TOOLS) | set(rs._VIBE_NEVER)
@@ -131,4 +140,16 @@ def test_wait_is_refused_when_a_resumed_session_carries_on_a_cut_turn(turns):
     assert len(ids) == 1, [str(f)[-80:] for f in metas]
     turns.says = [WAIT]
     turns.finish(turns.start("--resume", ids.pop()))
-    assert any("No message can arrive during this turn" in str(b["messages"]) for b in turns.seen)
+    assert any(REFUSED in str(b["messages"]) for b in turns.seen)
+
+
+def test_a_subagents_answer_still_reaches_the_turn(turns):
+    """What the refusal tells the model to do instead of waiting for an agent it started: look, pause, read."""
+    spawn = f'await tools.agents.spawn({{ name: "helper", message: "{CHILD[:6]}" + "{CHILD[6:]}" }});'
+    look = ("for (let i = 0; i < 40; i++) { const { agents } = await tools.agents.list({}); "
+            "if (agents.every((a) => a.status !== 'running')) break; await tools.self.sleep({ seconds: 1 }); }")
+    turns.says = [("run_typescript", {"code": spawn}), WAIT, ("run_typescript", {"code": look})]
+    turns.finish(turns.start())
+    assert len(turns.seen) >= 4 and REFUSED in str(turns.seen[2]["messages"])
+    assert "BLUEBIRD" not in str(turns.seen[2]["messages"])
+    assert "BLUEBIRD" in str(turns.seen[3]["messages"]), str(turns.seen[3]["messages"][-3:])[-1500:]

@@ -15359,11 +15359,15 @@ ALL_VIBE_TOOLS = ("search_tool_functions", "run_typescript", "read_file", "write
 # answered question it called it while the session was restored, and vibe's own server gave up after 120 s
 # (0.46.0-rc.25, 2026-12-22). Every turn refuses it with a reason, through vibe's own pre_tool hook: --disabled-tools does
 # not reach it (its runtime runs self.wait before any policy), and switching off what makes vibe offer it (background
-# processes, subagents) would take those away. A background command's output is read with tools.process.output, which
-# waits for it. It is no switch of ours either: it is off on every turn.
+# processes, subagents) would take those away. The reason names what serves instead: tools.process.output waits for a
+# background command, and a subagent's answer comes in as session input at the next step, so a pause with
+# tools.self.sleep collects it (runner/tests/test_vibe_wait_hook.py, on the real vibe). It is off on every turn, so it is
+# no switch of ours either.
 _VIBE_NEVER = ("wait",)
-_VIBE_WAIT_REFUSED = ("No message can arrive during this turn, so there is nothing to wait for. For a background command, "
-                      "read tools.process.output, which waits for its output. Otherwise finish with your answer.")
+_VIBE_WAIT_REFUSED = ("No message can arrive from outside this turn, so this does not wait. For a background command, read "
+                      "tools.process.output, which waits for its output. For an agent you started, check tools.agents.list and "
+                      "pause with tools.self.sleep while it is running; its answer then arrives in this conversation. "
+                      "Otherwise finish with your answer.")
 # 3.0.1 sends max_tokens on every request: the declared max_context_length minus the input minus a
 # 4096-token reserve, about 187,000 here, which providers refuse as an output cap. 2.26.1 sent none.
 # The relay takes it off, as it does for kimi and openhands, and max_context_length stays declared
