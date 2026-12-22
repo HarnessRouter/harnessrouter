@@ -244,6 +244,7 @@ for an idea is 3 to 5 shots.
       it started, with the turn. It does not inherit the driver's environment. It gets a short
       list of what a program needs to run (`PATH`, `HOME`, the locale, the temporary folder, the
       turn's environment), less anything shaped like a credential, plus the server's own `env`.
+      If you set a proxy address that contains a password, your own MCP command servers receive it.
       Every answer is bounded in size and in time. As on the other bases, the server can reach
       the network, and a process it starts that detaches itself into a session of its own
       outlives the turn.
