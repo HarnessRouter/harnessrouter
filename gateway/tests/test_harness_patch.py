@@ -4,6 +4,7 @@ import json
 import os
 import sys
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -99,6 +100,35 @@ def test_merge_and_clear_members(client, harness):
     assert [s["name"] for s in r.json()["mcpServers"]] == ["replacement"]
     assert r.json()["plugins"] == r.json()["skills"] == r.json()["additionalHeaders"] == []
     assert r.json().get("systemPrompt") in (None, "")
+
+
+def test_patches_from_the_same_snapshot_write_only_their_named_fields(client, harness, monkeypatch):
+    hid = stored(harness)["id"]
+    upsert = gw._vg_upsert
+    writes = []
+
+    async def concurrent_patches():
+        ready = asyncio.Event()
+
+        async def wait_for_both(label, key, props, **kwargs):
+            if label == "Harness" and key == hid:
+                writes.append(set(props) - {"updated_at"})
+                if len(writes) == 2:
+                    ready.set()
+                await asyncio.wait_for(ready.wait(), timeout=5)
+            return await upsert(label, key, props, **kwargs)
+
+        monkeypatch.setattr(gw, "_vg_upsert", wait_for_both)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gw.app),
+                                     base_url="http://testserver", headers=AUTH) as api:
+            return await asyncio.gather(api.patch(harness, json={"name": "new name"}),
+                                        api.patch(harness, json={"systemPrompt": "new prompt"}))
+
+    first, second = asyncio.run(concurrent_patches())
+    assert first.status_code == second.status_code == 200
+    assert {frozenset(written) for written in writes} == {frozenset({"name"}), frozenset({"system_prompt"})}
+    read = client.get(harness).json()
+    assert read["name"] == "new name" and read["systemPrompt"] == "new prompt"
 
 
 @pytest.mark.parametrize(("patch", "status", "code", "param"), [
