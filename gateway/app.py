@@ -31157,6 +31157,11 @@ async def patch_harness_public(hid: str, request: Request, response: Response) -
         body = HarnessBody.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors()]) from None
+    # Some settings distinguish an omitted value from an explicit clear on a write.
+    # Merge Patch removed null members above, so carry their presence into the shared saver.
+    body.model_fields_set.update(fields)
+    if "ask_user" in fields and body.ask_user is None:
+        body.ask_user = True  # Removing askUser restores its default.
     _harness_calibration_check(p, v, body)
     return await _save_harness_public(hid, body, p, v, response, fields=fields)
 

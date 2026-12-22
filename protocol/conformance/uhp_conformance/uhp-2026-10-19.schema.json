@@ -817,6 +817,12 @@
             "null"
           ]
         },
+        "askUser": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "environment": {
           "type": [
             "string",

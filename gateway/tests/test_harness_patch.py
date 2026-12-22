@@ -359,7 +359,7 @@ def test_api_key_held_to_another_workspace_cannot_patch(client, harness, monkeyp
         assert token == "test-scoped-key"
         return {"org": ORG, "workspace": "another-workspace", "via": "api_key"}
 
-    monkeypatch.setattr(gw, "_apikey_resolve", resolve_key)
+    monkeypatch.setattr(gw, "_key_principal", resolve_key)
     row = stored(harness)
     with TestClient(gw.app) as scoped:
         r = scoped.patch(harness, headers={"Authorization": "Bearer test-scoped-key"}, json={"name": "outside"})
@@ -382,3 +382,40 @@ def test_merge_copies_nested_objects_and_replaces_arrays():
     updated = gw._json_merge_patch(target, {"custom": {"leave_me": {"drop": None, "Add_Key": 3}, "array": [4]}})
     assert updated == {"custom": {"leave_me": {"keep": "same", "Add_Key": 3}, "array": [4]}}
     assert target == {"custom": {"leave_me": {"keep": "same", "drop": "old"}, "array": [1, 2]}}
+
+
+def test_ask_user_patch_preserves_omitted_setting_and_clears_to_default(client, harness):
+    changed = client.patch(harness, json={"askUser": False})
+    assert changed.status_code == 200 and changed.json()["askUser"] is False
+    renamed = client.patch(harness, json={"name": "autonomous"})
+    assert renamed.status_code == 200 and renamed.json()["askUser"] is False
+    cleared = client.patch(harness, json={"ask_user": None}, headers={"If-Match": renamed.headers["etag"]})
+    assert cleared.status_code == 200 and cleared.json()["askUser"] is True
+    assert cleared.headers["etag"] != renamed.headers["etag"]
+    assert client.get(harness).json() == cleared.json()
+
+
+def test_patch_realtime_context_settings_are_checked_and_can_be_cleared(client, monkeypatch):
+    async def offered_brains():
+        return ["openai/test-brain"]
+
+    monkeypatch.setattr(gw, "_realtime_brains", offered_brains)
+    made = client.post("/v1/harnesses", json={
+        "name": "Voice", "base": "realtime", "brainModel": "openai/test-brain",
+        "whenContextIsFull": "drop_oldest", "contextWindowTokens": 128000,
+        "contextReservePercent": 25, "contextTargetPercent": 50,
+    })
+    assert made.status_code == 200, made.text
+    path = f"/v1/harnesses/{made.json()['id']}"
+    before = client.get(path)
+    invalid = client.patch(path, json={"contextReservePercent": 60})
+    assert invalid.status_code == 422, invalid.text
+    assert client.get(path).json() == before.json()
+    cleared = client.patch(path, json={"brainModel": None, "whenContextIsFull": None,
+                                       "contextWindowTokens": None, "contextReservePercent": None},
+                           headers={"If-Match": before.headers["etag"]})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json() == {**before.json(), "brainModel": None, "whenContextIsFull": None,
+                              "contextWindowTokens": None, "contextReservePercent": None}
+    assert cleared.headers["etag"] != before.headers["etag"]
+    assert client.get(path).json() == cleared.json()

@@ -2356,6 +2356,7 @@ components:
         maxStep: { type: [integer, 'null'] }
         timeoutSeconds: { type: [integer, 'null'] }
         voice: { type: [string, 'null'] }
+        askUser: { type: [boolean, 'null'] }
         environment: { type: [string, 'null'] }
       additionalProperties: true
 
