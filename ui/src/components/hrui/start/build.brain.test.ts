@@ -1,4 +1,4 @@
-// New setup on a GPT-Live voice model (Richard 12-18): a Realtime setup saved on a voice model that only speaks and
+// New setup on a GPT-Live voice model: a Realtime setup saved on a voice model that only speaks and
 // listens is given the first brain model this instance offers for it, so it can take calls at once (a call on it with
 // none is refused). New setup asks nothing more for it. The server's build saves the setup; the console then writes the
 // brain in one update. A preset demo saved here sends it with its create. A setup that thinks for itself, one that
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 test('a Realtime setup the server saved on a GPT-Live model with no brain is given the first one offered, in one update', async () => {
   const end = await built();
-  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2');
+  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2', '');
   expect(save).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledWith({ ...RECORD, brainModel: 'gpt-6.1-sol' });
   expect(end).toMatchObject({ phase: 'done', id: 'chrn_live' });
@@ -72,7 +72,7 @@ test('a Realtime setup the server saved on a GPT-Live model with no brain is giv
 test('one saved on the base’s default model asks for that model’s brain', async () => {
   get.mockResolvedValue({ ...RECORD, defaultModel: '' });
   await built();
-  expect(brainOf).toHaveBeenCalledWith('realtime', '');
+  expect(brainOf).toHaveBeenCalledWith('realtime', '', '');
 });
 
 test('one that already has a brain, one that thinks for itself, and an instance with none set up are left as saved', async () => {
@@ -110,7 +110,7 @@ test('a preset demo saved here sends its brain with its create, when its model t
   let b = startBuild(DEMO_IN);
   resumeBuild(b.key);
   await settle(b.key);
-  expect(brainOf).toHaveBeenCalledWith('hermes', 'gpt-5.4');
+  expect(brainOf).toHaveBeenCalledWith('hermes', 'gpt-5.4', '');
   expect(create.mock.calls[0][0]).not.toHaveProperty('brainModel');            // a model that thinks for itself
   // the same create on a model the catalog gives a brain to sends it
   brainOf.mockResolvedValue('gpt-6.1-sol');
@@ -119,4 +119,12 @@ test('a preset demo saved here sends its brain with its create, when its model t
   resumeBuild(b.key);
   await settle(b.key);
   expect(create.mock.calls[0][0]).toMatchObject({ base: 'hermes', defaultModel: 'gpt-5.4', brainModel: 'gpt-6.1-sol' });
+});
+
+test('the brain chosen in New setup is the one asked for, wherever the setup is saved', async () => {
+  start.mockResolvedValue(saved);
+  const b = startBuild({ ...IN, brain: 'brain-b' });
+  resumeBuild(b.key);
+  await settle(b.key);
+  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2', 'brain-b');
 });

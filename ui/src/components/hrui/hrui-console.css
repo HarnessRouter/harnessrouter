@@ -437,8 +437,6 @@
    the same line beside the option (a link cannot sit in one), set in from the row's padding, its check and its gap
    (.pl-fly .nw-opt.dd-o: 8 px, 14 px, 8 px) so it starts under the name */
 #hrui .pg-mpop .dd-o .grow small{margin-left:0;padding-left:0;white-space:normal}
-#hrui .pg-mpop .dd-o .grow small.warn,#hrui .pg-mpop .pg-brain.warn{color:var(--warn)}
-#hrui .pg-mpop .pg-brain{margin:-4px 0 4px;padding:0 8px 0 calc(8px + 14px + 8px);font-size:12px;line-height:1.4;color:var(--faint)}
 /* Settings (SetupSettings.tsx). Delete setup is the settings' last row, with a layer row's anatomy
    (.ly-n: its name alone, the same padding and corners), past a hairline and outside the layers'
    list, its name red and a soft red behind it on hover. In the rail it sits right

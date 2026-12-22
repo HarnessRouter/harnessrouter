@@ -199,6 +199,8 @@ export interface CallDeps {
 }
 
 export interface CallOpts {
+  /** what is saved before the call is placed; it never throws */
+  ready?: () => Promise<void>;
   /** the task the call goes on in (a new task when absent) */
   sessionId?: string | null;
   /** with no task: the reply the call's new task is branched from (a branch not made yet) */
@@ -275,6 +277,8 @@ export class VoiceCall {
     if (this.done) { this.audio.close(); this.audio = null; return; }
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.onLeave);
     this.dispatch({ type: 'local.placing' });
+    await this.opts.ready?.();
+    if (this.done) return;
     const branchFrom = this.opts.sessionId ? '' : this.opts.branchFrom || '';
     const placed = branchFrom
       ? await this.d.placeCall(this.harnessId, null, this.opts.model || null, this.opts.voice || null, branchFrom)

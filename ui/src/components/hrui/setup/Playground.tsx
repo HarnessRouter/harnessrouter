@@ -42,18 +42,18 @@
 // model, an open task on its last call's voice; a model chosen that does not have the voice puts the call back on that
 // model's default, as Settings does. Nothing is offered before the server's catalog lists the model's voices.
 //
-// A voice model that only speaks and listens (GPT-Live) thinks and runs its tools with the setup's brain model, chosen
-// in Settings (Richard 12-18), never per call: the menu says under each such model which brain it thinks with, in a
-// quiet line, or that none is chosen, with the way to Settings. A call refused for want of one says the service's
-// words in the bar's error place, with the same way there.
+// A voice model that only speaks and listens (GPT-Live) thinks and runs its tools with the setup's brain model, offered
+// in the same menu between the model and the voice. A call names none, so one chosen here is saved on the setup, and a
+// setup with none is given the one shown when its call is placed. A call refused for want of one says the service's
+// words in the bar's error place, with the way to Settings there.
 //
 // The page's bar and its Agent stack name the open task's model, text or voice alike: its latest turn's, or the call's
 // on now, as its replies' lines name them (onModel), and the setup's own until the task has run one.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
-import { isVoiceBase, modelAvailability, modelBrains, modelTakesBrain, modelVoices, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
@@ -133,11 +133,13 @@ export function awayWords(name: string, voice: boolean): string {
 }
 
 /** One test: the composer, then its thread once sent. A new test mounts a fresh one. */
-function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
+function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultModel, headerValues, onRan, onBorn, pgOpts, first, resume, onSeen, onPreview, previewKey, onLive, taskTitle, top, hold, recording, instant, onFollowUp, onReplay, setupFirst, memoryId = '', branch, onBranch, taskHref, onCallModel, onModel, away }: {
   r: SetupRow; model: string; defaultModel: string; headerValues: Record<string, string>;
   /** the voice chosen for the next call ('' : the setup's own for its model, else the model's default, server side),
    *  and the one that is, as the picker names it, said in the bar until placing the call answers with its own */
   callVoice?: string; voiceShown?: string;
+  /** saves the brain model shown, where the setup has another or none, before a call is placed */
+  brainReady?: () => Promise<void>;
   /** a voice setup's call was placed on this model, in this voice: the picker shows them from then on (one left on
    *  the default, too) */
   onCallModel?: (model: string, voice?: string) => void;
@@ -270,6 +272,7 @@ function Test({ r, model, callVoice = '', voiceShown = '', defaultModel, headerV
     model: callModel,
     // the voice chosen for the call, or none: the setup's own for its model, else the model's default (server side)
     voice: () => callVoice,
+    ready: brainReady,
     onPlaced: (s, m, v) => {
       // a new task's first call made the task: from here this conversation is its, and the page lists and keeps it
       if (!sid && !conv.liveSessionId) { conv.adopt(s); setSid(s); onBorn(s); } else onRan();
@@ -718,6 +721,9 @@ export interface Slot {
   branch?: BranchDraft | null;
 }
 
+/** the longest a call waits for its brain model to be saved */
+const BRAIN_WAIT_MS = 5000;
+
 export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
   r: SetupRow; onRan: () => void;
   /** the setup is in another workspace than the console's: its tasks are read here, and run only there */
@@ -861,6 +867,40 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const voices = voice ? modelVoices(oob?.backend, callOn(model)) : [];
   const voiceNow = voiceFor(voices, callVoice, r.h.voice);
   const shownVoices = voices.filter((v) => v.label.toLowerCase().includes(q.trim().toLowerCase()));
+  // the brain model a GPT-Live voice model thinks with, between the model and the voice. It is the setup's
+  // own (a call names none), so one chosen here is saved on the setup; a setup with none is given the one shown when
+  // its call is placed
+  const [brainPick, setBrainPick] = useState('');
+  const brains = voice ? modelBrains(oob?.backend, callOn(model)) : [];
+  const brainNow = brains.find((b) => b.id === brainPick) || brains.find((b) => b.id === r.h.brainModel) || brains[0];
+  const brainSaved = useRef(r.h.brainModel || '');
+  useEffect(() => { brainSaved.current = r.h.brainModel || ''; }, [r.h.id, r.h.brainModel]);
+  const brainSaving = useRef<Promise<void>>(Promise.resolve());
+  const saveBrain = (id: string) => {
+    brainSaving.current = brainSaving.current.then(async () => {
+      if (!id || brainSaved.current === id) return;
+      try {
+        const h = await getCustom(r.h.id);
+        if (!h) throw new Error('');
+        await saveCustom({ ...h, brainModel: id });
+        brainSaved.current = id;
+        onRan();
+      } catch { setBrainPick(''); toast('The brain model wasn’t saved. Try again.'); }
+    });
+    return brainSaving.current;
+  };
+  // before a call: what is shown is saved, and one the setup had that is not offered any more is said. A save that hangs
+  // does not hold the call: the service answers for itself where the setup has no brain model
+  const brainReady = async () => {
+    if (!brainNow) return;
+    const had = brainSaved.current;
+    if (had && !brains.some((b) => b.id === had)) toast(`${had} isn’t offered any more. This call uses ${brainNow.label}.`);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([saveBrain(brainNow.id), new Promise<void>((done) => { t = setTimeout(done, BRAIN_WAIT_MS); })]);
+    clearTimeout(t);
+  };
+  const chooseBrain = (id: string) => { setBrainPick(id); setPop(null); setQ(''); pkRef.current?.focus(); void saveBrain(id); };
+  const shownBrains = brains.filter((b) => b.label.toLowerCase().includes(q.trim().toLowerCase()));
   const choose = (m: string) => {
     if (codexBlocked(oob?.backend, seen, m)) return;
     setModel(m);
@@ -869,19 +909,6 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     setPop(null); setQ(''); pkRef.current?.focus();
   };
   const chooseVoice = (id: string) => { setCallVoice(id); setPop(null); setQ(''); pkRef.current?.focus(); };
-  // The brain model a call on a model thinks with, as its menu row says it: the setup's own (a call never names one),
-  // for a voice model that takes one (the catalog lists its brains); null for a model that thinks for itself. `fix`:
-  // the setup has none this model offers while it offers some, so the row leads to Settings, where one is chosen.
-  const brainLine = (m: string): { say: ReactNode; fix: boolean; warn: boolean } | null => {
-    const on = callOn(m);
-    if (!modelTakesBrain(oob?.backend, on)) return null;
-    const offered = modelBrains(oob?.backend, on);
-    if (!offered.length) return { say: 'No brain model is set up on this instance.', fix: false, warn: true };
-    const mine = r.h.brainModel || '';
-    const b = mine ? offered.find((x) => x.id === mine) : undefined;
-    if (b) return { say: <>Thinks with <span className={b.label === b.id ? 'mono' : undefined}>{b.label}</span></>, fix: false, warn: false };
-    return { say: mine ? 'Its brain model isn’t offered with this model.' : 'No brain model chosen.', fix: true, warn: true };
-  };
   const forWhat = voice ? `${voices.length ? 'Model and voice' : 'Model'} for ${started ? 'your next call' : 'this call'}`
     : started ? 'Model for your next message' : 'Model for this test';
   // the composer's bar holds the model, as in Claude Code (pgOpts in the bar)
@@ -889,8 +916,9 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     <div className="pg-opts in-bar" ref={optsRef}>
       <button ref={pkRef} type="button" className={`nw-pk${pop === 'model' ? ' on' : ''}`} aria-haspopup="listbox" aria-expanded={pop === 'model'}
         title={cantRun ? `${model} cannot run right now. Choose another model.` : forWhat}
-        aria-label={`${forWhat}: ${nameOf(model)}${voiceNow ? `, voice ${voiceNow.label}` : ''}${cantRun ? ', cannot run right now' : ''}`}
+        aria-label={`${forWhat}: ${nameOf(model)}${brainNow ? `, brain model ${brainNow.label}` : ''}${voiceNow ? `, voice ${voiceNow.label}` : ''}${cantRun ? ', cannot run right now' : ''}`}
         onClick={() => setPop(pop === 'model' ? null : 'model')}><b className={model ? 'mono' : undefined}>{nameOf(model)}</b>
+        {brainNow ? <span className="pk-brain" data-testid="pick-brain">{`·\u00a0${brainNow.label}`}</span> : null}
         {voiceNow ? <span data-testid="pick-voice">{`·\u00a0${voiceNow.label}`}</span> : null}{cantRun ? <small className="warn">can’t run now</small> : null}{CHEV}</button>
       {declared.length
         ? <button ref={hdRef} type="button" className={`nw-pk${pop === 'headers' ? ' on' : ''}`} aria-haspopup="dialog" aria-expanded={pop === 'headers'}
@@ -927,30 +955,33 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
           {/* a call's model, then the voices of the model it is on (Richard 12-01): one menu, the voice cascading from the model */}
           <div role="group" aria-label="Model">
             {voices.length ? <span className="dd-gh" aria-hidden="true">Model</span> : null}
-            {shown.length ? shown.map((m, i) => {
+            {shown.length ? shown.map((m) => {
               const no = codexBlocked(oob?.backend, seen, m);
-              const name = <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>;
-              // a GPT-Live model's brain: a quiet line under its name; with none chosen, a line beside the option that
-              // says so with the way to Settings (a link cannot sit in the option)
-              const br = voice ? brainLine(m) : null;
-              const brId = br ? `pgBrain${i}` : undefined;
               return (
-                <Fragment key={m}>
-                <button type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                  aria-describedby={brId} title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
-                  {br && !br.fix ? <span className="grow">{name}<small id={brId} className={br.warn ? 'warn' : undefined} data-testid="pick-brain">{br.say}</small></span> : name}
+                  <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
                   {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
-                {br?.fix ? (
-                  <p className="pg-brain warn" id={brId} data-testid="pick-brain">{br.say}{' '}
-                    <Link className="link-q inl" href={brainHref(r.h.id)} onClick={() => setPop(null)}>Open Settings</Link></p>
-                ) : null}
-                </Fragment>
               );
             }) : voices.length && shownVoices.length ? null
               : <div className="dd-empty">{models.filter(Boolean).length ? 'No model matches.' : `No model of ${r.baseName} can run right now.`}</div>}
           </div>
+          {shownBrains.length || (voice && !brains.length && modelTakesBrain(oob?.backend, callOn(model))) ? (
+            <div role="group" aria-label={`Brain model of ${callOn(model)}`} data-testid="brain-group">
+              <span className="dd-gh" aria-hidden="true">Brain model</span>
+              {brains.length ? null : <div className="dd-empty">No brain model is set up on this instance.</div>}
+              {shownBrains.map((b) => {
+                const on = b.id === brainNow?.id;
+                return (
+                  <button key={b.id} type="button" className={`nw-opt dd-o${on ? ' sel' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(b.id)}>
+                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           {voices.length ? (
             <div role="group" aria-label={`Voice on ${callOn(model)}`} data-testid="voice-group">
               <span className="dd-gh" aria-hidden="true">Voice</span>
@@ -978,7 +1009,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         onFollowUp={onFollowUp} onReplay={onReplay} memoryId={own.read?.memory?.id || ''}
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
         branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
-        callVoice={callVoice} voiceShown={voiceNow?.id || ''}
+        brainReady={brainReady} callVoice={callVoice} voiceShown={voiceNow?.id || ''}
         onCallModel={(m, v) => { setModel((cur) => cur || m); if (v) setCallVoice((cur) => cur || v); }} onModel={onModel} away={away} />
       {modelPop}
       {headersPop}
