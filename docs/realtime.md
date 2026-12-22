@@ -63,6 +63,7 @@ default.
 |---|---|---|
 | `gpt-realtime-2.1` | **Azure OpenAI / Azure AI Foundry**, with an API key | The Realtime Harness's eleven realtime checks, on Azure OpenAI (2026-10-27) |
 | `gemini-3.8-live` | **Google AI Studio**, with a Gemini API key | The Realtime Harness's eleven realtime checks, on the Gemini API (2026-11-30) |
+| `gemini-3.8-live` | **Google Cloud (Vertex AI)**, with the instance's Google Cloud credentials; calls only | The Realtime Harness's eleven realtime checks, at the location `eu` (2026-12-21) |
 
 A setup's model picks the connection: a Gemini Live model is reached on the instance's Google AI
 Studio connection, `gpt-realtime-2.1` on its Azure OpenAI one. With more than one connection of that
@@ -88,7 +89,22 @@ Not supported yet:
   same reason.
 - **Any other provider.** OpenAI speaks Azure's wire and is added when it has a measured
   column. No aggregator carries a realtime socket, and no custom endpoint format names one.
-  Gemini Live on Vertex AI is not supported: only the Gemini API mints ephemeral tokens.
+
+**Google Cloud (Gemini Live on Vertex AI), to keep calls in the European Union.** Set
+`HR_REALTIME_VERTEX_PROJECT` to your Google Cloud project and `HR_REALTIME_VERTEX_LOCATION` to `eu`. Google
+[processes the call inside EU member states](https://docs.cloud.google.com/gemini/platform/resources/data-residency)
+there, which the Gemini API does not promise. `us` or a region that serves the model also works.
+
+- **Sign-in:** the gateway uses Google's
+  [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials):
+  mount a credentials file and name it in `GOOGLE_APPLICATION_CREDENTIALS`. The account needs the Vertex AI
+  User role on the project, and nothing more.
+- **The credentials stay in the gateway.** Google Cloud has no short-lived token for one call, so the voice
+  service opens each connection through this gateway, as for GPT-Live, and the gateway signs in.
+- **One place only.** With either name set, a Google AI Studio connection is never used for a call. If the
+  settings or the sign-in are wrong, the call is refused.
+- **Calls only.** A typed message on `gemini-3.8-live` is refused on such an instance.
+- It needs the Realtime Harness 0.4.17 or later.
 
 **Google AI Studio (Gemini Live).** The connection's key is a Gemini API key (`AIza…`, or a
 newer `AQ.` key); its base address stays Google's (`…/v1beta/openai`), and no model row is needed:
@@ -727,6 +743,7 @@ device ══ audio ══▶ Realtime Harness ══ ws(s) /v1/realtime/live �
 | Variable | |
 |---|---|
 | `HR_REALTIME_LIVE_DEPLOYMENT` | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not listed and no call is placed on it. |
+| `HR_REALTIME_VERTEX_PROJECT`, `HR_REALTIME_VERTEX_LOCATION` | The Google Cloud project and location that Gemini Live calls run in (`eu`, `us` or a region). Unset, they run on the Google AI Studio connection. |
 | `HR_REALTIME_LIVE_INTEGRATION` | The Azure OpenAI connection, by name, that deployment is on. Default: the one calls are placed on (`HR_REALTIME_INTEGRATION`). |
 | `HR_REALTIME_BRAIN_DEPLOYMENTS` | The brain models offered, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, no brain is offered, so no GPT-Live call is placed. |
 | `HR_REALTIME_BRAIN_INTEGRATION` | The Azure OpenAI connection, by name, the brains run on. Default: the GPT-Live one. |

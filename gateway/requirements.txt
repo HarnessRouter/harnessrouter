@@ -23,3 +23,6 @@ playwright==1.63.0
 # websockets' asyncio client (13 and later), for the GPT-Live relay. 16.x: the qoder base's SDK (qca-sdk 0.6.0) takes
 # websockets >=16.1,<17, and the offline audit image installs the two into one environment.
 websockets==16.1.1
+# Gemini Live on Google Cloud (app._vertex_token): the relay signs in with Application Default Credentials.
+google-auth==2.63.7
+requests>=2.32,<3

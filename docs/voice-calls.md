@@ -474,6 +474,7 @@ What the browser needs:
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
 | `HR_REALTIME_LIVE_DEPLOYMENT` | none | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not offered. See [GPT-Live](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model). |
+| `HR_REALTIME_VERTEX_PROJECT`, `HR_REALTIME_VERTEX_LOCATION` | none | Run Gemini Live calls on Google Cloud in one location, for example `eu`. See [Connections](realtime.md#connections). |
 | `HR_REALTIME_LIVE_INTEGRATION` | `HR_REALTIME_INTEGRATION` | The Azure OpenAI connection that deployment is on. |
 | `HR_REALTIME_LIVE_USD_PER_MIN` | `0.05` | What a minute of a GPT-Live call's voice is metered at. |
 | `HR_REALTIME_BRAIN_DEPLOYMENTS` | none | The brain models a GPT-Live call may think with, each to its deployment: `model=deployment,...`. |

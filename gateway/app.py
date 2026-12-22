@@ -12544,9 +12544,12 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     plain = (lambda m: True) if servable is None else (lambda m: m in servable)
     brains = await _realtime_brains() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
     live_ok = bool(brains) and await _realtime_live_ready()
+    gemini_ok = realtime_plane.vertex_on() and await _REALTIME_GEMINI.configured() and bool(_realtime_live_origin())
 
     def ok(m: str) -> bool:
         # GPT-Live is served by its own deployment and a brain, not by a vendor table's row
+        if backend == realtime_plane.KIND and realtime_plane.is_gemini(m) and realtime_plane.vertex_on():
+            return gemini_ok                 # by this instance's Google Cloud project, whatever keys it has
         return live_ok if backend == realtime_plane.KIND and realtime_plane.is_live(m) else plain(m)
     models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
                **_model_voices(backend, m), **_model_brains(backend, m, brains)}
@@ -14882,6 +14885,8 @@ async def create_response(body: CreateResponseBody, request: Request):
     if backend == realtime_plane.KIND and realtime_plane.is_live(model_req):
         # GPT-Live's voice speaks and listens only: a typed message has nothing to answer it (a call is placed instead)
         raise uhp_error(422, "model_unavailable", realtime_plane.LIVE_TYPED_REFUSED, "model")
+    if backend == realtime_plane.KIND and realtime_plane.is_gemini(model_req) and realtime_plane.vertex_on():
+        raise uhp_error(422, "model_unavailable", realtime_plane.VERTEX_TYPED_REFUSED, "model")
     want_partial = _want_partial(backend, meta)
     # Codex streaming path: run the codex turn via the app-server protocol (the only codex mode that
     # streams assistant text). Flag-gated (env HARNESS_CODEX_APPSERVER or metadata.codex_appserver);
@@ -31675,6 +31680,73 @@ def _live_frame_refusal(data, first: bool = False) -> str:
     return ""
 
 
+# what the voice service sends on a Gemini Live connection, in either spelling the API reads (proto JSON takes both)
+_GEMINI_FRAMES = frozenset({"clientContent", "client_content", "realtimeInput", "realtime_input", "toolResponse",
+                            "tool_response"})
+_GEMINI_SETUP = frozenset({"model", "generationConfig", "generation_config", "systemInstruction", "system_instruction",
+                           "tools", "realtimeInputConfig", "realtime_input_config", "sessionResumption",
+                           "session_resumption", "contextWindowCompression", "context_window_compression",
+                           "inputAudioTranscription", "input_audio_transcription", "outputAudioTranscription",
+                           "output_audio_transcription", "proactivity", "historyConfig", "history_config"})
+_GEMINI_TOOL = frozenset({"functionDeclarations", "function_declarations"})
+
+
+def _gemini_frame_refusal(data, first: bool, model: str) -> str:
+    """Why a frame from the voice service may not go on to Google Cloud, "" when it goes on as it came (_live_frame_refusal's
+    twin for Gemini Live). The connection is signed in as the instance's own Google Cloud account, so:
+      - the first frame is one `setup`, of the call's model at this instance's project and location, and no later one is;
+      - a setup names only what a call uses, and its tools are functions the caller's harness runs: Google's own (search,
+        code, retrieval) would run on this account, unmetered;
+      - every frame is one JSON object that names each key once."""
+    try:
+        doc = json.loads(bytes(data).decode("utf-8") if isinstance(data, (bytes, bytearray)) else data,
+                         object_pairs_hook=_live_unique)
+    except (ValueError, RecursionError):
+        return "a frame is not one plain JSON object"
+    if not isinstance(doc, dict):
+        return "a frame is not one plain JSON object"
+    if not first:
+        return "" if set(doc) <= _GEMINI_FRAMES else "a later frame is not the call's audio, words or tool results"
+    setup = doc.get("setup")
+    if set(doc) != {"setup"} or not isinstance(setup, dict):
+        return "its first frame is not setup"
+    if setup.get("model") != model:
+        return "a setup names another model, or none"
+    if not set(setup) <= _GEMINI_SETUP:
+        return "a setup names something a call does not use"
+    tools = setup.get("tools")
+    if tools is not None and not (isinstance(tools, list) and all(isinstance(t, dict) and set(t) <= _GEMINI_TOOL
+                                                                  for t in tools)):
+        return "a setup asks for a tool that is not a function"
+    return ""
+
+
+_VERTEX_CREDS: dict = {}
+
+
+def _vertex_token() -> str:
+    """This instance's Google Cloud access token: Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS: a
+    service account's file or a workload identity's), kept until close to its end. Runs in a thread; never logged."""
+    import google.auth
+    import google.auth.transport.requests
+    creds = _VERTEX_CREDS.get("c")
+    if creds is None:
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        _VERTEX_CREDS["c"] = creds
+    if not creds.valid:
+        creds.refresh(google.auth.transport.requests.Request())
+    return str(creds.token or "")
+
+
+async def _vertex_socket(model: str) -> tuple[str, dict]:
+    """Where one Gemini Live connection opens on Google Cloud, and its sign-in header, which never leaves this process."""
+    url, _name = realtime_plane.vertex_target(model)
+    token = await asyncio.to_thread(_vertex_token)
+    if not token:
+        raise realtime_plane.ProviderError(503, realtime_plane.VERTEX_NOT_SET_UP)
+    return url, {"Authorization": f"Bearer {token}"}
+
+
 @app.websocket(_LIVE_PATH)
 async def realtime_live(ws: WebSocket) -> None:
     """One GPT-Live connection of a relayed call: the voice service's socket, passed through to the provider's."""
@@ -31700,8 +31772,10 @@ async def realtime_live(ws: WebSocket) -> None:
     except Exception as e:  # noqa: BLE001
         return await deny(503, f"the call could not be read ({type(e).__name__})", call)
     if not (_realtime_open_record(rec) and str(rec.get("rt_relayed") or "") == "1"
-            and realtime_plane.is_live(str(rec.get("model") or ""))):
-        return await deny(401, "the call is over, or not a GPT-Live call", call)
+            and realtime_plane.relayed_live(str(rec.get("model") or ""))):
+        return await deny(401, "the call is over, or not one this gateway relays", call)
+    model = str(rec.get("model") or "")
+    google = realtime_plane.is_gemini(model)
     # at most realtime_plane.LIVE_OPEN_MAX of the call's connections open at once: a place held while the socket is open,
     # let go when it closes, and lapsing with the call's time should this process stop
     hold_s = int(max(realtime_plane._f(rec.get("rt_deadline")) - realtime_plane.clock(), 0)) + 120
@@ -31724,7 +31798,11 @@ async def realtime_live(ws: WebSocket) -> None:
         await _live_let_go(place)
         return await deny(401, "its token already opened a connection", call)
     try:
-        url, headers = await _REALTIME_AZURE.live_socket()
+        if google:
+            named = realtime_plane.vertex_target(model)[1]
+            url, headers = await _vertex_socket(model)
+        else:
+            url, headers = await _REALTIME_AZURE.live_socket()
         up = await _live_connect(url, headers)
     except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote the request
         await _live_let_go(place)
@@ -31739,7 +31817,7 @@ async def realtime_live(ws: WebSocket) -> None:
         data = msg.get("text") if msg.get("text") is not None else msg.get("bytes")
         if data is None:
             return ""
-        why = _live_frame_refusal(data, first)
+        why = _gemini_frame_refusal(data, first, named) if google else _live_frame_refusal(data, first)
         if why:
             return why
         await up.send(data)
