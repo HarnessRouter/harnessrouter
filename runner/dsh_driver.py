@@ -101,7 +101,9 @@ def _compose_patch(home: pathlib.Path, servers: list[dict], llm: dict | None = N
     # session's user-questions service, which this server does not provide, and fails. dsh's own ask_user_question
     # needs that service to register at all (dsh-tool-ask-user injects userQuestions), so it is never offered.
     # The question for the person is the platform's ask_user (runner/server.py, _OWN_QUESTION_TOOLS).
-    entries.append({"id": "planning", "disabled": True})
+    # The row is `plan-mode`, the plugin itself: `planning` is the group around it, and a disabled group still loads
+    # its child (0.1.2rc1, read off the request: exit_plan_mode was sent with `planning` off, gone with this row off).
+    entries.append({"id": "plan-mode", "disabled": True})
     cjs = home / ".dsh" / "hr_dsh_server.mjs"
     inserted: list = [{"id": "hr-sdk-jsonrpc-server", "name": str(cjs),
                        "inject": ["sdkAppStartup", "loader"],

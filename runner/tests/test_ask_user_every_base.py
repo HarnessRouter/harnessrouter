@@ -7,6 +7,7 @@ bases in _CANNOT_ASK take none. The base's own question tool is withheld. Off: n
 question server whatever else the request says, the own question tool withheld all the same, and one line in the
 instructions the base already reads. Each turn is started for real through _start_turn; nothing runs."""
 import json
+import shlex
 import pathlib
 import re
 import sys
@@ -298,4 +299,6 @@ def test_aider_is_told_the_command_its_gate_reads_as_the_question_tool():
     cmd = line[line.index("hr-mcp call"):]
     m = aider_driver._HR_MCP_CALL.search(cmd)
     assert m and (m.group(1), m.group(2)) == (server._ASK_SERVER_NAME, "ask_user")
-    assert json.loads(cmd.split("--params ", 1)[1].strip("'"))["kind"] == "choice"
+    assert json.loads(shlex.split(cmd.split(" (write", 1)[0])[-1])["kind"] == "choice"
+    # an apostrophe written as the line says stays inside the shell's quotes and reads back as one
+    assert "\\u0027" in line and json.loads(shlex.split("--params '{\"q\": \"What\\u0027s it?\"}'")[-1])["q"] == "What's it?"

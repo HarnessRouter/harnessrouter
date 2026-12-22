@@ -63,7 +63,8 @@ def test_dsh_still_asks_for_what_its_rows_cannot_withhold():
 
 def test_plan_mode_is_off_on_every_turn(tmp_path):
     """exit_plan_mode stays registered outside plan mode and presents a plan for the person's review, which a turn here
-    never has: the stock `planning` group is off whatever the harness switched off."""
+    never has: the plugin's own row is off whatever the harness switched off. The `planning` group around it is not
+    the switch: dsh 0.1.2rc1 still sent exit_plan_mode with the group off."""
     for off in ([], CATALOG):
         entries = _entries(tmp_path, off)
-        assert {"id": "planning", "disabled": True} in entries
+        assert {"id": "plan-mode", "disabled": True} in entries

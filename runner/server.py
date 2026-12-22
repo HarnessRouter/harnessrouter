@@ -18577,7 +18577,8 @@ _ASK_TOOL_WHERE = {
     "fx": f" It is in your toolbox, under {_ASK_SERVER_NAME}: open {_ASK_SERVER_NAME} there, then call {_FX_ASK_TOOL}.",
     "aider": f" You reach it with the hr-mcp command, proposed in a bash block: hr-mcp call {_ASK_SERVER_NAME} "
              f"{ask_user_mcp.TOOL_NAME} --params '{{\"question\": \"...\", \"kind\": \"choice\", "
-             f"\"options\": [{{\"label\": \"...\"}}]}}'",
+             f"\"options\": [{{\"label\": \"...\"}}]}}'"
+             " (write an apostrophe inside the JSON as \\u0027: a bare one ends the shell's quotes)",
 }
 
 
