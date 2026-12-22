@@ -1,6 +1,5 @@
 """An engine that takes calls and answers none no longer holds the list of memories up: its counts are unknown (null),
-the other engines' are there, and it is asked again after a rest. Seen on a test machine 2026-12-22: 140 of 177 memories
-on such an engine, and GET /v1/memories never answered."""
+the other engines' are there, and it is asked again after a rest."""
 from __future__ import annotations
 
 import asyncio
