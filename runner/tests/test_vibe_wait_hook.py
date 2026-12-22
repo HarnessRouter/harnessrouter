@@ -71,7 +71,7 @@ class _Turns:
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.tmp, self.ws = tmp_path, tmp_path / "ws"
         (self.ws / ".vibe").mkdir(parents=True)
-        (self.ws / ".vibe" / "hooks.toml").write_text('[[hooks]]\nname = "harness-wait"\ntype = "pre_tool"\n'
+        (self.ws / ".vibe" / "hooks.toml").write_text('[[hooks]]\nname = "wait"\ntype = "pre_tool"\n'
                                                       'match = "wait"\ncommand = "true"\n')
 
     def start(self, *more):

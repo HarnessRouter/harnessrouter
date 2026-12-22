@@ -85,7 +85,9 @@ def test_vibes_wait_is_refused_on_every_turn_and_is_no_switch_of_ours():
     f.write_text("# changed by a turn")
     _build_vibe("openai-api", Auth(base_url=UP, api_key="k"), "gpt-5.4", "hi", ws, env)
     hooks = tomllib.loads(f.read_text())["hooks"]
-    assert [(h["type"], h["match"], h["strict"]) for h in hooks] == [("pre_tool", "wait", True)]
+    # the name is what a stored session finds the hook by: changing it lets `wait` through in the sessions people have
+    assert [(h["name"], h["type"], h["match"], h["strict"]) for h in hooks] == [
+        ("harnessrouter-refuses-wait", "pre_tool", "wait", True)]
     said = json.loads(subprocess.run(["sh", "-c", hooks[0]["command"]], capture_output=True, text=True).stdout)
     assert said["decision"] == "deny" and "No message can arrive" in said["reason"]
 

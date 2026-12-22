@@ -59,7 +59,6 @@ import os
 import pathlib
 import posixpath
 import re
-import secrets
 import shlex
 import shutil
 import signal
@@ -15524,12 +15523,13 @@ def _vibe_profile(home: pathlib.Path, model: str) -> None:
 
 def _vibe_hooks(home: pathlib.Path) -> None:
     """Write $VIBE_HOME/hooks.toml: one strict pre_tool hook a name in _VIBE_NEVER, which refuses the call and tells the
-    model why. Strict, so a hook that cannot run refuses too. The name is new every turn: vibe reads a trusted project's
-    own hooks first and drops a later hook of the same name, so a fixed name could be taken by a file in the workspace."""
+    model why. Strict, so a hook that cannot run refuses too. The name never changes: vibe stores a turn's hooks by name
+    in the session and carries on a cut turn with those, skipping a name this turn's file does not have, so a renamed hook
+    lets the call through in a resumed session."""
     said = json.dumps({"decision": "deny", "reason": _VIBE_WAIT_REFUSED})
     lines = ["# written per turn by the harness runner — do not edit, it is overwritten"]
     for name in _VIBE_NEVER:
-        lines += ["[[hooks]]", f"name = {_vibe_toml(f'harness-{name}-{secrets.token_hex(8)}')}", 'type = "pre_tool"',
+        lines += ["[[hooks]]", f"name = {_vibe_toml(f'harnessrouter-refuses-{name}')}", 'type = "pre_tool"',
                   f"match = {_vibe_toml(name)}", "strict = true",
                   f"command = {_vibe_toml('printf %s ' + shlex.quote(said))}", ""]
     (home / "hooks.toml").write_text("\n".join(lines))
