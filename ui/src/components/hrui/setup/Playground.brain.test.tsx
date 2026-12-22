@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// A GPT-Live voice model's brain model (Richard 12-18, 12-22): chosen in the call bar's one menu, between the model and
+// A GPT-Live voice model's brain model: chosen in the call bar's one menu, between the model and
 // its voice, and saved on the setup (a call never names one). A setup with none is given the one shown when its call is
 // placed. A model that thinks for itself has none.
 import { act } from 'react';

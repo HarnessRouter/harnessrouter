@@ -42,10 +42,10 @@
 // model, an open task on its last call's voice; a model chosen that does not have the voice puts the call back on that
 // model's default, as Settings does. Nothing is offered before the server's catalog lists the model's voices.
 //
-// A voice model that only speaks and listens (GPT-Live) thinks and runs its tools with the setup's brain model, chosen
-// in Settings (Richard 12-18), never per call: the menu says under each such model which brain it thinks with, in a
-// quiet line, or that none is chosen, with the way to Settings. A call refused for want of one says the service's
-// words in the bar's error place, with the same way there.
+// A voice model that only speaks and listens (GPT-Live) thinks and runs its tools with the setup's brain model, offered
+// in the same menu between the model and the voice. A call names none, so one chosen here is saved on the setup, and a
+// setup with none is given the one shown when its call is placed. A call refused for want of one says the service's
+// words in the bar's error place, with the way to Settings there.
 //
 // The page's bar and its Agent stack name the open task's model, text or voice alike: its latest turn's, or the call's
 // on now, as its replies' lines name them (onModel), and the setup's own until the task has run one.
@@ -867,7 +867,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   const voices = voice ? modelVoices(oob?.backend, callOn(model)) : [];
   const voiceNow = voiceFor(voices, callVoice, r.h.voice);
   const shownVoices = voices.filter((v) => v.label.toLowerCase().includes(q.trim().toLowerCase()));
-  // the brain model a GPT-Live voice model thinks with, between the model and the voice (Richard 12-22). It is the setup's
+  // the brain model a GPT-Live voice model thinks with, between the model and the voice. It is the setup's
   // own (a call names none), so one chosen here is saved on the setup; a setup with none is given the one shown when
   // its call is placed
   const [brainPick, setBrainPick] = useState('');

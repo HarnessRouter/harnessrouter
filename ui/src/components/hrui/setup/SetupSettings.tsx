@@ -456,7 +456,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   // the voice as the list names it; one kept that the list does not have is shown as it is, never as another voice
   const listedVoice = c.voice ? voices.find((v) => v.id.toLowerCase() === c.voice.toLowerCase()) : undefined;
   const keptVoice = !!c.voice && !listedVoice;
-  // The brain a GPT-Live voice model thinks and runs its tools with (Richard 12-18: pick the voice model, then its
+  // The brain a GPT-Live voice model thinks and runs its tools with (pick the voice model, then its
   // brain model). Only where the chosen model takes one, as the server's catalog says; its brains are the model's own,
   // so the field follows the model as Voice does: one that offers the brain keeps it, one that does not starts on
   // its first brain, and a model that thinks for itself has none (Save clears it).

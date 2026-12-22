@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// A GPT-Live setup's brain model (Richard 12-18: pick the voice model, then its brain model). A voice model that only
+// A GPT-Live setup's brain model (pick the voice model, then its brain model). A voice model that only
 // speaks and listens thinks and runs its tools with a brain model: in Settings › Agent harness, under the model and its
 // voice, one field per row, its label above a full-width list of the brains the server offers for that model. The field
 // follows the model: another GPT-Live model keeps the brain where it offers it, else starts on its first; a model that

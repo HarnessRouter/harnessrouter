@@ -1,4 +1,4 @@
-// New setup on a GPT-Live voice model (Richard 12-18): a Realtime setup saved on a voice model that only speaks and
+// New setup on a GPT-Live voice model: a Realtime setup saved on a voice model that only speaks and
 // listens is given the first brain model this instance offers for it, so it can take calls at once (a call on it with
 // none is refused). New setup asks nothing more for it. The server's build saves the setup; the console then writes the
 // brain in one update. A preset demo saved here sends it with its create. A setup that thinks for itself, one that

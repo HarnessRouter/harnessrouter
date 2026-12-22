@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-// GPT-Live only speaks and listens, so the sheet asks for the model it thinks with right under it (Richard 12-18, 12-22):
+// GPT-Live only speaks and listens, so the sheet asks for the model it thinks with right under it:
 // the first one offered until another is chosen, sent with the build; no other model has the choice.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
