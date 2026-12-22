@@ -175,11 +175,12 @@ in it as [step 5](#5-connect-a-model-provider) describes.
 
 ### 3. Wait for it to say it is ready
 
-**Do not open the browser yet.** `docker run` gives your prompt back in about a second, but the
-first start downloads and installs the agents before the console opens. With the default agents that
-took about 11 minutes on our test machine (0.46.0); yours will differ. Until it finishes,
-<http://localhost:3000> does not open and Docker can report the container as `unhealthy`. That is the
-first start still working, not a broken container.
+`docker run` gives your prompt back in about a second, but the first start downloads and installs the
+agents before the console opens. With the default agents that took about 13 minutes on our test machine
+(0.46.3); yours will differ. Until it finishes, <http://localhost:3000> shows how many agents are done and
+then opens the console, every other request is answered with a 503, and Docker reports the container as
+`starting`. A container that still doesn't answer after 45 minutes turns `unhealthy`; its log shows the step it
+is on. To follow the log:
 
 ```bash
 docker logs -f harnessrouter

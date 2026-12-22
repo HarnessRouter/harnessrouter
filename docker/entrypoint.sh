@@ -417,10 +417,41 @@ check_sha() {
 # file_sha <path>: a lock or patch that ships in the image, as part of an identity.
 file_sha() { sha256sum "$1" 2>/dev/null | awk '{print $1}'; }
 
+# What the port answers until the console takes it (docker/starting.py): the first start installs for minutes, and
+# nothing answered meanwhile. The counts are this script's own: `total` = the bases asked for, `seen` = one line for each
+# that install_backends has come to (current is asked once for each), `now` = the one being installed. The page is not
+# the instance: if it can't start or be stopped, the start goes on.
+STARTING_DIR=""; STARTING_PID=""
+starting_note() { [ -z "${STARTING_DIR:-}" ] || printf '%s\n' "$1" >> "$STARTING_DIR/seen" || true; }
+starting_now()  { [ -z "${STARTING_DIR:-}" ] || printf '%s\n' "$1" > "$STARTING_DIR/now" || true; }
+starting_up() {
+  local b n=0
+  STARTING_DIR="$(mktemp -d /run/hr-starting.XXXXXX)" || { STARTING_DIR=""; return 0; }
+  for b in $(printf '%s\n' ${HR_BACKENDS//,/ } | sort -u); do [ -z "$(backend_bin "$b")" ] || n=$((n + 1)); done
+  if ! { : > "$STARTING_DIR/seen" && : > "$STARTING_DIR/now" && printf '%s\n' "$n" > "$STARTING_DIR/total" \
+         && chmod 755 "$STARTING_DIR" && chmod 644 "$STARTING_DIR"/*; } 2>/dev/null; then
+    rm -rf -- "$STARTING_DIR" || true
+    STARTING_DIR=""; return 0
+  fi
+  # A uid of its own (65533): nobody is the Realtime Harness's below, and that one's environment holds a key.
+  env -i PATH=/usr/bin:/bin setpriv --reuid=65533 --regid=65533 --clear-groups --no-new-privs \
+    "$PY" -I /app/starting.py "$PORT" "$STARTING_DIR" /app/ui/public/harnessrouter-wordmark.svg &
+  STARTING_PID=$!
+}
+starting_down() {
+  if [ -n "${STARTING_PID:-}" ]; then
+    kill "$STARTING_PID" 2>/dev/null || true
+    wait "$STARTING_PID" 2>/dev/null || true
+  fi
+  [ -z "${STARTING_DIR:-}" ] || rm -rf -- "$STARTING_DIR" || true
+  STARTING_PID=""; STARTING_DIR=""
+}
+
 declare -A STAMP_WANT=()
 # current <base> <identity>: the volume holds this base as pinned. Reads two things and runs none.
 current() {
   STAMP_WANT[$1]="$2"
+  starting_note "$1"
   [ -x "$(backend_bin "$1")" ] && [ -f "$STAMPS/$1" ] && [ ! -L "$STAMPS/$1" ] \
     && [ "$(cat "$STAMPS/$1" 2>/dev/null)" = "$2" ]
 }
@@ -432,14 +463,17 @@ current() {
 install_base() {
   ib_base="$1"; ib_label="$2"; shift 2
   ib_want="${STAMP_WANT[$ib_base]}"
+  starting_now "$ib_label"
   root_dir "$STAMPS"; rm -f -- "$STAMPS/$ib_base"
   case "$ib_want" in
     *unverified*) echo "[harnessrouter] WARN: $ib_label is an override ($ib_want) with no digest or lock here — NOT verified" ;;
   esac
   if try_install "$ib_label" install_as_uid "$ib_base" "$@" && [ -x "$(backend_bin "$ib_base")" ]; then
     printf '%s\n' "$ib_want" > "$STAMPS/$ib_base"
+    starting_now ""
     return 0
   fi
+  starting_now ""
   [ -x "$(backend_bin "$ib_base")" ] && echo "[harnessrouter]   removing the previous $ib_label: it is not the one pinned"
   rm -f -- "$(backend_bin "$ib_base")"
   return 1
@@ -2720,9 +2754,10 @@ install_backends() {
   return 0
 }
 
+starting_up
 install_backends
 iu_sweep || { echo "[harnessrouter] FATAL: what an install left behind could not be removed"; exit 1; }
-seal_tools    # nothing else is running yet: the runner and the gateway start below
+seal_tools    # only the waiting page is running (starting_up, a uid that owns nothing): the runner and the gateway start below
 # The installed CLIs go on PATH now, for the runner, which starts each one by name for a session, and
 # for the processes after it; the order is the one they always had (hermes's venv, then $TOOLS/bin).
 export PATH="$TOOLS/bin:$PATH"
@@ -2826,6 +2861,7 @@ for _ in $(seq 1 60); do
   curl -fsS "http://127.0.0.1:8080/healthz" >/dev/null 2>&1 && break
   sleep 1
 done
+starting_down
 
 # UI (the only published port).
 #
