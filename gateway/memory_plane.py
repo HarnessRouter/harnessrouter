@@ -647,6 +647,30 @@ async def need(org: str, mid: str, principals: list[str], privilege: str) -> tup
     return m, privs
 
 
+# A count is shown beside a memory, so it never holds the memories up: an engine gets COUNT_WAIT_S to answer one, and
+# after a wait in vain that connection is asked for none for COUNT_REST_S. Without the second, a list of 140 memories on an
+# engine that accepts calls and answers none waited the engine's whole timeout again and again, a dozen at a time.
+COUNT_WAIT_S, COUNT_REST_S = 5.0, 30.0
+_count_rests: dict[tuple[str, str, str], float] = {}
+
+
+async def _count(org: str, memory: dict):
+    """How many records a memory holds, or None: its engine can't be reached or didn't say in time. Unknown, not zero."""
+    where = (org, str(memory.get("provider") or ""), str(memory.get("workspace") or "") or "default")
+    if _count_rests.get(where, 0.0) > time.monotonic():
+        return None
+    try:
+        async with asyncio.timeout(COUNT_WAIT_S):
+            n = await (await provider_of(memory)).count(str(memory["id"]))
+    except TimeoutError:
+        _count_rests[where] = time.monotonic() + COUNT_REST_S
+        return None
+    except MemoryError:
+        return None
+    _count_rests.pop(where, None)
+    return n
+
+
 async def out(org: str, memory: dict, principals: list[str], privs: list[str] | None = None, *,
               count: bool = True, kids: int | None = None) -> dict:
     """The memory object as this caller sees it: ancestors only as far up as it may see. `count: False` leaves its
@@ -666,12 +690,7 @@ async def out(org: str, memory: dict, principals: list[str], privs: list[str] | 
     if kids is None:
         kids = len([k for k in await GRAPH.find("Memory", {"org": org, "parent_id": memory["id"]})
                     if str(k.get("deleted") or "0") != "1"])
-    n = None
-    if count:
-        try:
-            n = await (await provider_of(memory)).count(str(memory["id"]))
-        except MemoryError:
-            n = None                   # the provider is not reachable: unknown, not zero
+    n = await _count(org, memory) if count else None
     return {"id": memory["id"], "object": "memory", "name": memory.get("name") or "",
             "description": memory.get("description") or "",
             "parent_id": parent if parent and parent in anc else None, "ancestors": anc,
