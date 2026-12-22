@@ -139,6 +139,28 @@ test('a setup with no brain model is given the one shown before its call is plac
   expect(mockSave.mock.calls.map((c) => c[0].brainModel)).toEqual(['gpt-6.1-sol']);
 });
 
+test('a brain model that is not offered any more is replaced before the call, and said', async () => {
+  await open(H({ defaultModel: LIVE, brainModel: 'gone' }));
+  await act(async () => { await mockHook.opts!.ready!(); });
+  expect(mockSave).toHaveBeenCalledTimes(1);
+  expect(mockSave.mock.calls[0][0].brainModel).not.toBe('gone');
+  expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^gone isn’t offered any more\. This call uses /));
+});
+
+test('a save that hangs holds a call for five seconds at most', async () => {
+  await open(H({ defaultModel: LIVE }));
+  jest.useFakeTimers();
+  try {
+    mockSave.mockImplementation(() => new Promise(() => {}));
+    let over = false;
+    void mockHook.opts!.ready!().then(() => { over = true; });
+    await act(async () => { await jest.advanceTimersByTimeAsync(4900); });
+    expect(over).toBe(false);
+    await act(async () => { await jest.advanceTimersByTimeAsync(200); });
+    expect(over).toBe(true);
+  } finally { jest.useRealTimers(); }
+});
+
 test('a brain model that could not be saved goes back to the setup’s own, and says so', async () => {
   await open(H({ defaultModel: LIVE, brainModel: 'gpt-6.1-sol' }));
   mockSave.mockRejectedValueOnce(new Error('503'));

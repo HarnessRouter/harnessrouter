@@ -721,6 +721,9 @@ export interface Slot {
   branch?: BranchDraft | null;
 }
 
+/** the longest a call waits for its brain model to be saved */
+const BRAIN_WAIT_MS = 5000;
+
 export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = null, onLive, taskTitle, onFollowUp, onReplay, handedRec = null, onBranch, taskHref, onModel, away = null }: {
   r: SetupRow; onRan: () => void;
   /** the setup is in another workspace than the console's: its tasks are read here, and run only there */
@@ -886,6 +889,16 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
     });
     return brainSaving.current;
   };
+  // before a call: what is shown is saved, and one the setup had that is not offered any more is said. A save that hangs
+  // does not hold the call: the service answers for itself where the setup has no brain model
+  const brainReady = async () => {
+    if (!brainNow) return;
+    const had = brainSaved.current;
+    if (had && !brains.some((b) => b.id === had)) toast(`${had} isn’t offered any more. This call uses ${brainNow.label}.`);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([saveBrain(brainNow.id), new Promise<void>((done) => { t = setTimeout(done, BRAIN_WAIT_MS); })]);
+    clearTimeout(t);
+  };
   const chooseBrain = (id: string) => { setBrainPick(id); setPop(null); setQ(''); pkRef.current?.focus(); void saveBrain(id); };
   const shownBrains = brains.filter((b) => b.label.toLowerCase().includes(q.trim().toLowerCase()));
   const choose = (m: string) => {
@@ -996,7 +1009,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         onFollowUp={onFollowUp} onReplay={onReplay} memoryId={own.read?.memory?.id || ''}
         setupFirst={!!slot.recorded || (!!slot.resume && !!b && b.firstSid === slot.resume)}
         branch={slot.branch} onBranch={onBranch} taskHref={taskHref}
-        brainReady={() => saveBrain(brainNow?.id || '')} callVoice={callVoice} voiceShown={voiceNow?.id || ''}
+        brainReady={brainReady} callVoice={callVoice} voiceShown={voiceNow?.id || ''}
         onCallModel={(m, v) => { setModel((cur) => cur || m); if (v) setCallVoice((cur) => cur || v); }} onModel={onModel} away={away} />
       {modelPop}
       {headersPop}
