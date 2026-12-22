@@ -302,3 +302,23 @@ def test_aider_is_told_the_command_its_gate_reads_as_the_question_tool():
     assert json.loads(shlex.split(cmd.split(" (write", 1)[0])[-1])["kind"] == "choice"
     # an apostrophe written as the line says stays inside the shell's quotes and reads back as one
     assert "\\u0027" in line and json.loads(shlex.split("--params '{\"q\": \"What\\u0027s it?\"}'")[-1])["q"] == "What's it?"
+
+
+def test_a_mimo_turn_is_not_an_interactive_client(tmp_path):
+    """mimo registers its own `question` tool only for an interactive client (app, cli or desktop; cli when unset), and
+    that tool waits for a terminal nobody is at. A runner turn names a client of its own."""
+    env: dict = {"HOME": str(tmp_path / ".harness" / "home")}
+    server._build_mimo("openai-api", server.Auth(api_key="k", base_url="http://127.0.0.1:9/v1"), "m", "hi",
+                       str(tmp_path), env)
+    assert env.get("MIMOCODE_CLIENT") not in (None, "", "app", "cli", "desktop")
+
+
+def test_qwen_declares_the_question_tool_up_front_and_the_harness_servers_keep_the_default(tmp_path):
+    """Qwen Code keeps MCP tools behind its tool_search bridge unless the server says alwaysLoadTools: our question
+    server says it, a harness's own server does not."""
+    ask = server._ask_user_server("n" * 32, str(tmp_path / "rec.json"))
+    server._qwen_settings(tmp_path, [{"name": "docs", "url": "https://mcp.example/mcp"},
+                                     {"name": "fs", "command": sys.executable, "args": ["-m", "fs"]}, ask])
+    cfg = json.loads((tmp_path / ".qwen" / "settings.json").read_text())["mcpServers"]
+    assert cfg[server._ASK_SERVER_NAME].get("alwaysLoadTools") is True
+    assert "alwaysLoadTools" not in cfg["docs"] and "alwaysLoadTools" not in cfg["fs"]

@@ -9909,6 +9909,12 @@ def _qwen_settings(home: pathlib.Path, mcp_servers: list[dict] | None,
                 entry["env"] = {str(k): str(v) for k, v in envv.items()}
         else:
             continue
+        if _is_ask_server(sv):
+            # Qwen Code 0.26.3 declares an MCP server's tools to the model only behind its tool_search / tool_call
+            # bridge (settings toolSearch, on by default), so the question tool was one search away and a model
+            # often answered that it could not ask (0.46.0, 2026-12-20). alwaysLoadTools declares this server's one
+            # tool up front; the harness's own servers keep the CLI's default.
+            entry["alwaysLoadTools"] = True
         servers[name] = entry
     cfg: dict = {}
     if servers:
@@ -11763,6 +11769,11 @@ def _build_mimo(provider: str, auth: Auth, model: str, prompt: str, cwd: str, en
     # Measured on 0.1.15 with `mimo debug skill`: 37 skills without this, 15 with it, and the
     # skill from the harness's own skills path present both times.
     env["MIMOCODE_DISABLE_BUILTIN_SKILLS"] = "1"
+    # mimo's own `question` tool waits for an answer at a terminal nobody is at. mimo registers it only for an
+    # interactive client (MIMOCODE_CLIENT app, cli or desktop; "cli" when unset), as its own `mimo acp` relies on for
+    # its "acp" client, so a runner turn names a client of its own. The variable otherwise only labels mimo's user agent
+    # and telemetry. Without it a gpt-6.2-sol turn told to ask waited until its time ran out (0.46.0-rc.22 and rc.24).
+    env["MIMOCODE_CLIENT"] = "sdk"
     cmd = ["mimo", "run", "--format", "json", "--model", qualified,
            # The sandbox is the trust boundary and nobody is attached to answer a prompt — the
            # same grant claude gets with --dangerously-skip-permissions and pi with --approve.
@@ -13575,8 +13586,11 @@ ALL_JCODE_TOOLS = {
 # finished all three turns in three runs of three (4 to 12 calls a turn), and claude-sonnet-5.5,
 # gpt-5.4 and grok-4.6 finished faster than with them. No release after the pinned v0.90.0, through
 # v0.95.0, changes either. `memory` is jcode's own store under its home, not this product's memory.
+# `applet` draws buttons and forms in jcode's own desktop app and can wait for a press, up to an hour a call. Nobody
+# sees one here: told to ask with asking off, claude-sonnet-5.5 drew Red and Blue buttons and waited ten minutes, then
+# again, until the turn's time ran out (0.46.0-rc.24, 2026-12-22). A question for the person is the platform's ask_user.
 _JCODE_SANDBOX_OFF = frozenset({"browser", "macos_computer_use", "gmail", "maintainer_feedback",
-                                "todo", "memory"})
+                                "todo", "memory", "applet"})
 
 
 def _jcode_usage_add(state: dict, ev: dict) -> None:
@@ -18601,6 +18615,14 @@ def _ask_user_server(nonce: str = "", record: str = "", name: str = "") -> dict:
     if name and name != ask_user_mcp.TOOL_NAME:
         args += ["--name", name]
     return {"name": _ASK_SERVER_NAME, "command": sys.executable, "args": args}
+
+
+def _is_ask_server(sv: dict) -> bool:
+    """Whether an MCP server entry is the one _ask_user_server() builds for this turn (by its script, not its name, which
+    a harness's own server could share)."""
+    args = sv.get("args") or []
+    return sv.get("command") == sys.executable and bool(args) and \
+        str(args[0]) == str(pathlib.Path(__file__).with_name("ask_user_mcp.py"))
 
 
 def _ask_record_path(cwd: str, nonce: str) -> str:
