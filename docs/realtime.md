@@ -99,6 +99,12 @@ there, which the Gemini API does not promise. `us` or a region that serves the m
   [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials):
   mount a credentials file and name it in `GOOGLE_APPLICATION_CREDENTIALS`. The account needs the Vertex AI
   User role on the project, and nothing more.
+- **On Azure, without a key file:** a managed identity of the gateway's app can sign in through a Google Cloud
+  [workload identity pool](https://cloud.google.com/iam/docs/workload-identity-federation). Set all four:
+  `HR_REALTIME_VERTEX_AZURE_CLIENT_ID` (the identity), `HR_REALTIME_VERTEX_AZURE_RESOURCE` (the app
+  registration its token is for), `HR_REALTIME_VERTEX_POOL` (the pool's provider,
+  `//iam.googleapis.com/projects/…/providers/…`) and `HR_REALTIME_VERTEX_SERVICE_ACCOUNT`. With only some of
+  them set, calls are refused.
 - **The credentials stay in the gateway.** Google Cloud has no short-lived token for one call, so the voice
   service opens each connection through this gateway, as for GPT-Live, and the gateway signs in.
 - **One place only.** With either name set, a Google AI Studio connection is never used for a call. If the
