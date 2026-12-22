@@ -6,7 +6,8 @@
 # images: the second build picks up a newer base layer, a dependency that floated, a different
 # timestamp, and now `0.4.2` is not the `0.4.2` anyone already pulled. `imagetools create` copies
 # the manifest, so `latest` and the version resolve to the SAME digest, byte for byte, and the
-# job proves it before it finishes.
+# job proves it before it finishes. The digest is an input: the image that was tested is named, and
+# a version whose tag holds another image by now is refused.
 #
 # It is deliberately manual. `latest` is what an unpinned `docker run` gets, so moving it is a
 # decision about what strangers receive, not a step that should follow automatically from a build.
@@ -18,9 +19,14 @@ on:
       version:
         description: 'Published version to point latest at, without the v (e.g. 0.4.2)'
         required: true
+      digest:
+        description: 'The digest to publish, sha256:... (what the version has on Docker Hub)'
+        required: true
 
 env:
   IMAGE: harnessrouter/harnessrouter
+  V: ${{ inputs.version }}
+  DIGEST: ${{ inputs.digest }}
 
 permissions: {}
 
@@ -31,17 +37,19 @@ jobs:
       - name: Check the version is a real published tag
         run: |
           set -euo pipefail
-          V='${{ inputs.version }}'
           case "$V" in
             [0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "::error::'$V' is not a semver version"; exit 1 ;;
           esac
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the digest is not sha256: and 64 hex characters"; exit 1; }
           T=$(curl -sf "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${IMAGE}:pull" | jq -r .token)
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" \
+          code=$(curl -s -o /dev/null -D /tmp/headers -w '%{http_code}' -H "Authorization: Bearer $T" \
             -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json' \
             "https://registry-1.docker.io/v2/${IMAGE}/manifests/$V")
           [ "$code" = 200 ] || { echo "::error::${IMAGE}:$V is not published (HTTP $code)"; exit 1; }
-          echo "$V is published"
+          NOW=$(tr -d '\r' < /tmp/headers | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+          [ "$NOW" = "$DIGEST" ] || { echo "::error::$V is $NOW, not the digest given"; exit 1; }
+          echo "$V is published as $NOW"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -51,7 +59,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Point latest at it
-        run: docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${{ inputs.version }}"
+        run: docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}@${DIGEST}"
 
       # Read it back from the registry rather than trusting the command's exit code: the whole
       # promise of this job is that the two tags are the same bytes.
@@ -65,9 +73,9 @@ jobs:
               "https://registry-1.docker.io/v2/${IMAGE}/manifests/$1" \
               | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}'
           }
-          A=$(dig "${{ inputs.version }}"); B=$(dig latest)
-          echo "${{ inputs.version }} = $A"
+          A=$(dig "$V"); B=$(dig latest)
+          echo "$V = $A"
           echo "latest = $B"
-          [ -n "$A" ] && [ "$A" = "$B" ] || { echo "::error::latest does not match ${{ inputs.version }}"; exit 1; }
-          echo "### latest now serves ${{ inputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          [ "$A" = "$DIGEST" ] && [ "$B" = "$DIGEST" ] || { echo "::error::$V and latest are not both the digest given"; exit 1; }
+          echo "### latest now serves $V" >> "$GITHUB_STEP_SUMMARY"
           echo "\`$A\`" >> "$GITHUB_STEP_SUMMARY"
