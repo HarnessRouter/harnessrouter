@@ -428,8 +428,11 @@ starting_up() {
   local b n=0
   STARTING_DIR="$(mktemp -d /run/hr-starting.XXXXXX)" || { STARTING_DIR=""; return 0; }
   for b in $(printf '%s\n' ${HR_BACKENDS//,/ } | sort -u); do [ -z "$(backend_bin "$b")" ] || n=$((n + 1)); done
-  : > "$STARTING_DIR/seen"; : > "$STARTING_DIR/now"; printf '%s\n' "$n" > "$STARTING_DIR/total"
-  chmod 755 "$STARTING_DIR"; chmod 644 "$STARTING_DIR"/*
+  if ! { : > "$STARTING_DIR/seen" && : > "$STARTING_DIR/now" && printf '%s\n' "$n" > "$STARTING_DIR/total" \
+         && chmod 755 "$STARTING_DIR" && chmod 644 "$STARTING_DIR"/*; } 2>/dev/null; then
+    rm -rf -- "$STARTING_DIR" || true
+    STARTING_DIR=""; return 0
+  fi
   # A uid of its own (65533): nobody is the Realtime Harness's below, and that one's environment holds a key.
   env -i PATH=/usr/bin:/bin setpriv --reuid=65533 --regid=65533 --clear-groups --no-new-privs \
     "$PY" -I /app/starting.py "$PORT" "$STARTING_DIR" /app/ui/public/harnessrouter-wordmark.svg &
@@ -440,7 +443,7 @@ starting_down() {
     kill "$STARTING_PID" 2>/dev/null || true
     wait "$STARTING_PID" 2>/dev/null || true
   fi
-  [ -z "${STARTING_DIR:-}" ] || rm -rf -- "$STARTING_DIR"
+  [ -z "${STARTING_DIR:-}" ] || rm -rf -- "$STARTING_DIR" || true
   STARTING_PID=""; STARTING_DIR=""
 }
 
@@ -2754,7 +2757,7 @@ install_backends() {
 starting_up
 install_backends
 iu_sweep || { echo "[harnessrouter] FATAL: what an install left behind could not be removed"; exit 1; }
-seal_tools    # nothing else is running yet: the runner and the gateway start below
+seal_tools    # only the waiting page is running (starting_up, a uid that owns nothing): the runner and the gateway start below
 # The installed CLIs go on PATH now, for the runner, which starts each one by name for a session, and
 # for the processes after it; the order is the one they always had (hermes's venv, then $TOOLS/bin).
 export PATH="$TOOLS/bin:$PATH"

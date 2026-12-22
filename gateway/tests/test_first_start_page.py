@@ -1,6 +1,7 @@
 """While the agents install, the port answers: a page for a person, a 503 for a program, both with the real count. Before,
 the first start's minutes looked like a broken container: nothing answered and Docker called it unhealthy."""
 import json
+import os
 import pathlib
 import re
 import socket
@@ -24,6 +25,15 @@ def _fn(name: str) -> str:
     return m[0]
 
 
+def _bash4(script: str) -> subprocess.CompletedProcess:
+    bash = next((b for b in ("/usr/local/bin/bash", "/usr/bin/bash", "/bin/bash")
+                 if pathlib.Path(b).exists() and subprocess.run([b, "-c", "declare -A x=()"], capture_output=True).returncode == 0), None)
+    if not bash:
+        assert not os.environ.get("CI"), "CI has bash 4 and must run this"
+        pytest.skip("needs bash 4, which the image has")
+    return subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+
+
 @pytest.fixture
 def page(tmp_path):
     with socket.socket() as s:
@@ -42,6 +52,7 @@ def page(tmp_path):
             except urllib.error.URLError:
                 time.sleep(0.05)
         raise AssertionError("no answer")
+    get.port = port
     yield get, tmp_path
     proc.terminate()
     proc.wait(10)
@@ -91,12 +102,40 @@ echo "$(cat $D/total) $(cat $D/seen) $(cat $D/now)"; kill -0 $P && echo up
 starting_down; kill -0 $P 2>/dev/null || echo down; [ -e "$D" ] || echo gone
 current b two || echo quiet
 """
-    bash = next((b for b in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash")
-                 if pathlib.Path(b).exists() and subprocess.run([b, "-c", "declare -A x=()"], capture_output=True).returncode == 0), None)
-    if not bash:
-        pytest.skip("needs bash 4, which the image has")
-    r = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=30)
+    r = _bash4(script)
     assert r.stdout.split("\n")[:5] == ["2 a Agent A", "up", "down", "gone", "quiet"], r.stderr
+
+
+@pytest.mark.parametrize("breaks", ["mktemp() { return 1; }", "chmod() { return 1; }",
+                                    "mktemp() { command mktemp -d $T/s.XXXXXX | tee $T/dir; command chmod 500 $(cat $T/dir); }; printf() { return 1; }"])
+def test_a_page_that_cannot_start_never_stops_the_instance(tmp_path, breaks):
+    fns = "\n".join(_fn(n) for n in ("starting_note", "starting_now", "starting_up", "starting_down"))
+    r = _bash4(f"""set -euo pipefail
+T={tmp_path}; PY=false; PORT=1; HR_BACKENDS=a; STARTING_DIR=""; STARTING_PID=""
+backend_bin() {{ echo /nope; }}
+mktemp() {{ command mktemp -d $T/s.XXXXXX; }}
+env() {{ echo started; }}
+{fns}
+{breaks}
+starting_up; starting_note a; starting_now A; starting_down
+echo "went on [$STARTING_DIR$STARTING_PID] $(ls -d $T/s.* 2>/dev/null | wc -l | tr -d ' ')"
+""")
+    assert r.returncode == 0 and r.stdout == "went on [] 0\n", (r.stdout, r.stderr)
+
+
+def test_connections_are_bounded_and_come_back(page):
+    get, d = page
+    _put(d, 30, 3)
+    port = get.port
+    get("/starting.json")
+    held = [socket.create_connection(("127.0.0.1", port), 5) for _ in range(64)]
+    time.sleep(0.3)
+    with socket.create_connection(("127.0.0.1", port), 5) as one_more:
+        assert one_more.recv(10) == b""                # closed, not queued
+    for s in held:
+        s.close()
+    time.sleep(0.3)
+    assert get("/starting.json")[0] == 503
 
 
 def test_every_agent_is_counted_and_the_page_leaves_before_the_console_starts():

@@ -10,6 +10,7 @@ import http.server
 import json
 import pathlib
 import sys
+import threading
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -105,13 +106,39 @@ def handler(folder: pathlib.Path, logo: str) -> type:
     return Starting
 
 
+class Server(http.server.ThreadingHTTPServer):
+    """One thread for each connection, up to MOST of them; one more is closed unanswered."""
+    MOST = 64
+    daemon_threads = True
+
+    def __init__(self, *a) -> None:
+        self._free = threading.BoundedSemaphore(self.MOST)
+        super().__init__(*a)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._free.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._free.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._free.release()
+
+
 def main() -> None:
     port, folder, mark = int(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     try:
         logo = mark.read_text()
     except OSError:
         logo = ""
-    http.server.ThreadingHTTPServer(("0.0.0.0", port), handler(folder, logo)).serve_forever()
+    Server(("0.0.0.0", port), handler(folder, logo)).serve_forever()
 
 
 if __name__ == "__main__":

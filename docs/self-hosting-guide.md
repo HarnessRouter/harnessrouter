@@ -179,7 +179,8 @@ in it as [step 5](#5-connect-a-model-provider) describes.
 agents before the console opens. With the default agents that took about 13 minutes on our test machine
 (0.46.3); yours will differ. Until it finishes, <http://localhost:3000> shows how many agents are done and
 then opens the console, every other request is answered with a 503, and Docker reports the container as
-`starting`. To follow it in the log instead:
+`starting`. A container that still doesn't answer after 45 minutes turns `unhealthy`; its log shows the step it
+is on. To follow the log:
 
 ```bash
 docker logs -f harnessrouter
