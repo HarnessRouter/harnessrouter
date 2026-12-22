@@ -77,13 +77,15 @@ export interface VoiceCallView {
  *  the setup's own). `onPlaced` hears the task a call was placed in, the model it runs on and the voice it speaks in,
  *  `onTurn` each of its turns' live events, and `onOver` that the call is over (its task, to read again). The call
  *  ends with the view. */
-export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps }: {
+export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, ready, onPlaced, onTurn, onOver, deps }: {
   harnessId: string;
   sid: () => string | null;
   /** with no task: the reply a new task is branched from by the call (a branch not made yet); '' for none */
   branchFrom?: () => string;
   model?: () => string;
   voice?: () => string;
+  /** what is saved before the call is placed (its brain model); it never throws */
+  ready?: () => Promise<void>;
   onPlaced?: (sid: string, model: string, voice: string) => void;
   onTurn?: (ev: ServerEvent) => void;
   onOver?: (sid: string | null) => void;
@@ -92,8 +94,8 @@ export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlace
 }): VoiceCallView {
   const [s, dispatch] = useReducer(callReducer, undefined, initialCall);
   const call = useRef<VoiceCall | null>(null);
-  const cb = useRef({ sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps });
-  cb.current = { sid, branchFrom, model, voice, onPlaced, onTurn, onOver, deps };
+  const cb = useRef({ sid, branchFrom, model, voice, ready, onPlaced, onTurn, onOver, deps });
+  cb.current = { sid, branchFrom, model, voice, ready, onPlaced, onTurn, onOver, deps };
   useEffect(() => () => { call.current?.dispose(); call.current = null; }, []);
   const start = useCallback(() => {
     if (call.current && !call.current.over) return;
@@ -104,7 +106,8 @@ export function useVoiceCall({ harnessId, sid, branchFrom, model, voice, onPlace
       if (a.type === 'local.placed') cb.current.onPlaced?.(a.sid, a.model || '', a.voice || '');
     }, cb.current.deps, { sessionId: cb.current.sid(), model: cb.current.model?.() || null,
       ...(cb.current.branchFrom?.() ? { branchFrom: cb.current.branchFrom() } : {}),
-      ...(cb.current.voice?.() ? { voice: cb.current.voice() } : {}), onTurn: (ev) => cb.current.onTurn?.(ev) });
+      ...(cb.current.voice?.() ? { voice: cb.current.voice() } : {}), ready: () => cb.current.ready?.() ?? Promise.resolve(),
+      onTurn: (ev) => cb.current.onTurn?.(ev) });
     call.current = c;
     void c.start();
   }, [harnessId]);

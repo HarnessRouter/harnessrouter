@@ -107,19 +107,18 @@ const button = (t: string) => Array.from(el.querySelectorAll('button')).find((b)
 const save = async () => { await act(async () => { button('Save')!.click(); }); await flush(); };
 const help = () => el.querySelector('#setBrainHelp');
 
-test('a GPT-Live setup has a Brain model field under its model and voice: a label above a full-width list of the model’s brains', async () => {
+test('a GPT-Live setup has a Brain model field right under its model: a label above a full-width list of the model’s brains', async () => {
   await settings(setup());
   const fields = Array.from(el.querySelectorAll('.lg-sub .set-f'));
-  expect(fields.map((f) => f.querySelector('label')?.textContent)).toEqual(['Default model', 'Voice', 'Brain model']);
-  const f = fields[2];
+  expect(fields.map((f) => f.querySelector('label')?.textContent)).toEqual(['Default model', 'Brain model', 'Voice']);
+  const f = fields[1];
   expect(f.firstElementChild?.tagName).toBe('LABEL');
   expect(f.querySelector('label')?.getAttribute('for')).toBe('setBrain');
   // the same markup and class as the model field above it
   expect(brainSel()!.className).toBe(sel('setModel')!.className);
   expect(brainSel()!.value).toBe('gpt-6.1-sol');
   expect(optionsOf(brainSel())).toEqual([['gpt-6.1-sol', 'gpt-6.1-sol'], ['claude-sonnet-5.5', 'Claude Sonnet 5.5']]);
-  expect(help()!.textContent).toBe('Thinks and runs tools while the voice model talks.');
-  expect(brainSel()!.getAttribute('aria-describedby')).toBe('setBrainHelp');
+  expect(help()).toBeNull();                                            // a label and a list, no explanation
 });
 
 test('the brain chosen is saved with the rest', async () => {
@@ -163,7 +162,7 @@ test('a setup that has none yet asks for one, and opening it changes nothing', a
   await settings(setup({ brainModel: null }));
   expect(brainSel()!.value).toBe('');
   expect(optionsOf(brainSel())[0]).toEqual(['', 'Choose a brain model']);
-  expect(help()!.textContent).toBe(`Calls on ${LIVE} need one. It thinks and runs tools while the voice model talks.`);
+  expect(help()).toBeNull();
   // nothing changed: nothing to save
   expect(button('Save')).toBeUndefined();
 });
@@ -173,7 +172,7 @@ test('with none set up on this instance the field says so, with no options made 
   const f = Array.from(el.querySelectorAll('.lg-sub .set-f')).find((x) => x.querySelector('label')?.textContent === 'Brain model')!;
   expect(f.querySelector('select')).toBeNull();
   expect(f.querySelector('.set-ro')!.textContent).toBe('No brain model is set up on this instance.');
-  expect(help()!.textContent).toBe(`Calls on ${LIVE_BARE} can’t start without one.`);
+  expect(help()).toBeNull();
 });
 
 test('a brain the server refuses is said on the field, in its words, until the field changes', async () => {
@@ -190,7 +189,7 @@ test('a brain the server refuses is said on the field, in its words, until the f
   // still unsaved: the change stays, and the next choice puts the refusal away
   expect(button('Save')).toBeDefined();
   await choose(brainSel()!, 'gpt-6.1-sol');
-  expect(help()!.className).toBe('set-help');
+  expect(help()).toBeNull();
   expect(brainSel()!.getAttribute('aria-invalid')).toBeNull();
 });
 
@@ -199,6 +198,6 @@ test('a refusal that names another field is not said on the brain’s', async ()
   await settings(setup());
   await choose(brainSel()!, 'claude-sonnet-5.5');
   await save();
-  expect(help()!.textContent).toBe('Thinks and runs tools while the voice model talks.');
+  expect(help()).toBeNull();
   expect(toast).toHaveBeenLastCalledWith('The name is taken.');
 });

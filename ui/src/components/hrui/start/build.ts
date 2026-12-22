@@ -97,6 +97,8 @@ export interface BuildInput extends Chosen {
   pick: { baseName: string; model: string };
   /** an unchanged demo (its index in DEMOS), else null */
   demo: number | null;
+  /** the brain model chosen for a GPT-Live voice model; absent for every other */
+  brain?: string;
   // base, model: the agent harness and model chosen (ids, or AUTO, which goes to the server as is: it
   // picks); baseName: the name of `base`, as this account offers it (a demo's template names its
   // agent harness with it)
@@ -452,15 +454,15 @@ function tellList(id: string): void {
 
 /** The brain model a new setup starts with ('' for none): the first this instance offers when it is a Realtime setup on
  *  a voice model that takes one (lib/harness firstBrainFor). Never in the way of the save: '' when it cannot be told. */
-async function brainFor(base: string, model: string): Promise<string> {
-  try { return await firstBrainFor(base, model); } catch { return ''; }
+async function brainFor(base: string, model: string, chosen = ''): Promise<string> {
+  try { return await firstBrainFor(base, model, chosen); } catch { return ''; }
 }
 
 /** A setup the server saved on a voice model that takes a brain model, with none: it is given the first one offered,
  *  in one write. When that write fails the setup stays as it was saved (its Settings offer the choice). */
-async function withBrain(h: CustomHarness): Promise<CustomHarness> {
+async function withBrain(h: CustomHarness, chosen = ''): Promise<CustomHarness> {
   if (h.brainModel) return h;
-  const brain = await brainFor(h.base, h.defaultModel || '');
+  const brain = await brainFor(h.base, h.defaultModel || '', chosen);
   if (!brain) return h;
   try { return await saveCustom({ ...h, brainModel: brain }); } catch { return h; }
 }
@@ -472,7 +474,7 @@ async function savedByServer(key: string, r: BuildRecord): Promise<void> {
   tellList(id);
   // the setup's page opens with it already here (start/seed.ts) when it can be read at once
   const read = await getCustom(id).catch(() => null);
-  const h = read ? await withBrain(read) : null;
+  const h = read ? await withBrain(read, readKept(key)?.input?.brain) : null;
   if (h) seedSetup(id, { h });
   handFirstTest(id, { input: cfg?.exampleTask || '', send: false, free: false });
   track('harness_created', { base: cfg?.base || '', model: cfg?.model || '', workspace_id: getCurrentWorkspaceRef()?.id || null, surface: 'new_setup', composed: true });
@@ -499,7 +501,7 @@ async function create(key: string, i: BuildInput, c0: Composed, source?: string)
     const name = uniqName(i.demo != null ? DEMOS[i.demo].short : c0.name, have);
     if (name !== c0.name) set(key, (b) => ({ asm: b.asm && { ...b.asm, cfg: { ...b.asm.cfg, name } } }));
     keep(key, { name, sentAt: Date.now() });
-    const brain = await brainFor(c0.base, c0.model);
+    const brain = await brainFor(c0.base, c0.model, i.brain);
     const c = await createCustom({ name, base: c0.base, defaultModel: c0.model, systemPrompt: c0.instructions,
       ...(brain ? { brainModel: brain } : {}),
       ...(c0.ownSkills?.length ? { skills: c0.ownSkills } : {}), ...(source ? { source } : {}) });

@@ -500,26 +500,23 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             })}
           </select>,
           catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></> : undefined)}
+        {/* the model it thinks with, under the voice model it serves: a choice only where this instance offers one */}
+        {takesBrain ? field('setBrain', 'Brain model',
+          brains.length ? (
+            <select id="setBrain" className="set-in" value={c.brain} aria-invalid={inv('setBrain')} aria-describedby={keptBrain || refused?.fid === 'setBrain' ? 'setBrainHelp' : undefined}
+              onChange={(e) => set('brain', e.target.value)}>
+              {!c.brain ? <option value="">Choose a brain model</option> : null}
+              {brains.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+              {keptBrain ? <option value={c.brain}>{c.brain}</option> : null}
+            </select>
+          ) : <div className="set-ro" id="setBrain"><span>No brain model is set up on this instance.</span></div>,
+          keptBrain ? 'Not offered any more. Choose another.' : undefined) : null}
         {voices.length ? field('setVoice', 'Voice',
           <select id="setVoice" className="set-in" value={listedVoice?.id || c.voice} onChange={(e) => set('voice', e.target.value)}>
             {!rec.voice || !c.voice ? <option value="">{`Model default (${voiceFor(voices)?.label || ''})`}</option> : null}
             {voices.map((v) => <option key={v.id} value={v.id}>{v.label}{v.default ? ' · default' : ''}</option>)}
             {keptVoice ? <option value={c.voice}>{voiceLabel(c.voice)}</option> : null}
           </select>) : null}
-        {/* the model it thinks with, under the voice model it serves: a choice only where this instance offers one */}
-        {takesBrain ? field('setBrain', 'Brain model',
-          brains.length ? (
-            <select id="setBrain" className="set-in" value={c.brain} aria-invalid={inv('setBrain')} aria-describedby="setBrainHelp"
-              onChange={(e) => set('brain', e.target.value)}>
-              {!c.brain ? <option value="">Choose a brain model</option> : null}
-              {brains.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
-              {keptBrain ? <option value={c.brain}>{c.brain}</option> : null}
-            </select>
-          ) : <div className="set-ro" id="setBrain" aria-describedby="setBrainHelp"><span>No brain model is set up on this instance.</span></div>,
-          !brains.length ? `Calls on ${brainOn} can’t start without one.`
-            : keptBrain ? 'This brain model isn’t offered here any more. Choose another.'
-              : !c.brain ? `Calls on ${brainOn} need one. It thinks and runs tools while the voice model talks.`
-                : 'Thinks and runs tools while the voice model talks.') : null}
         {levels.length || c.thinking ? field('setThinking', 'Reasoning effort',
           <select id="setThinking" className="set-in" value={c.thinking} onChange={(e) => set('thinking', e.target.value)}>
             <option value="">Model default</option>

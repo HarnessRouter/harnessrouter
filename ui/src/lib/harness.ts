@@ -487,14 +487,15 @@ export function modelBrains(backend: string | null | undefined, model: string): 
 }
 
 /** The brain a new setup starts with, so it can take calls at once: on the Realtime base, on a model that thinks with a
- *  brain (its model, or with none the base's default), the first brain the catalog offers for it; '' for any other
+ *  brain (its model, or with none the base's default), the one chosen where the catalog offers it, else its first; '' for any other
  *  setup, and where none is set up. Reads the catalog first when it has not landed yet. */
-export async function firstBrainFor(base: string, model: string): Promise<string> {
+export async function firstBrainFor(base: string, model: string, chosen = ''): Promise<string> {
   if (!isVoiceBase(base)) return '';
   await fetchModelCatalog();
   const o = oobById(base);
   const m = model || oobDefaultModel(o);
-  return modelTakesBrain(o?.backend, m) ? modelBrains(o?.backend, m)[0]?.id || '' : '';
+  const brains = modelBrains(o?.backend, m);
+  return (brains.find((b) => b.id === chosen) || brains[0])?.id || '';
 }
 
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */

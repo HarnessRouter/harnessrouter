@@ -29,7 +29,7 @@
 // never picks it (the server's composer does not either).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
-import { isVoiceBase, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { isVoiceBase, modelBrains, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
 import { providerById, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
@@ -67,7 +67,7 @@ function codeAsk(t: string): boolean {
     || /\b(build|make|create)\s+(me\s+)?(a|an)\s+[a-z\- ]{0,24}\b(app|website|landing page|site)\b/i.test(x);
 }
 
-type Pick = 'h' | 'm' | null;
+type Pick = 'h' | 'm' | 'b' | null;
 
 export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => void }) {
   const router = useRouter();
@@ -108,6 +108,9 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const ta = useRef<HTMLTextAreaElement | null>(null);
   const btnH = useRef<HTMLButtonElement | null>(null);
   const btnM = useRef<HTMLButtonElement | null>(null);
+  const btnB = useRef<HTMLButtonElement | null>(null);
+  // the button a list belongs to
+  const pickBtn = useCallback((k: Pick) => (k === 'h' ? btnH.current : k === 'm' ? btnM.current : k === 'b' ? btnB.current : null), []);
   const pop = useRef<HTMLDivElement | null>(null);
   const qIn = useRef<HTMLInputElement | null>(null);
   const [pos, setPos] = useState<{ style: CSSProperties; side: boolean } | null>(null);
@@ -151,6 +154,11 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const anyRuns = !!catalog && autoBases.some(runs);
   const noneRuns = !!catalog && !offered.some((o) => runs(o.id));
   const hRuns = !!catalog && !!h && !hAuto && runs(h);
+  // a GPT-Live voice model only speaks and listens: the model it thinks with is chosen right under it, starting on the
+  // first one offered; every other model has none
+  const [brain, setBrain] = useState('');
+  const brains = !hAuto && !mAuto && isVoiceBase(h) ? modelBrains(oobById(h)?.backend, m) : [];
+  const brainNow = brains.find((x) => x.id === brain) || brains[0];
   const ready = offered.length > 0 && !!catalog && !!h && !!m && (hAuto ? anyRuns : hRuns);
 
   // the drawing: a brick drops in when its choice changes
@@ -164,7 +172,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   // the open list sits beside the button it belongs to, top-aligned with it; below (or above) it when
   // the window has no room on the right (the design's placeDD)
   const place = useCallback(() => {
-    const bt = pick === 'h' ? btnH.current : pick === 'm' ? btnM.current : null;
+    const bt = pickBtn(pick);
     if (!bt) { setPos(null); return; }
     const r = bt.getBoundingClientRect(), vh = window.innerHeight, vw = window.innerWidth, sh = bt.closest('.sheet');
     const sx = sh ? sh.getBoundingClientRect().right - 12 : vw - 12, room = sx - (r.right + 10);
@@ -178,14 +186,14 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
       const mh = Math.max(160, Math.min(328, up ? above : below));
       setPos({ side, style: { left, width: w, maxHeight: mh, ...(up ? { top: 'auto', bottom: vh - r.top + 6 } : { bottom: 'auto', top: r.bottom + 6 }) } });
     }
-  }, [pick]);
+  }, [pick, pickBtn]);
   useLayoutEffect(() => { place(); }, [place]);
   useEffect(() => {
     if (!pick) return;
-    const sh = (pick === 'h' ? btnH.current : btnM.current)?.closest('.sheet');
+    const sh = pickBtn(pick)?.closest('.sheet');
     const down = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (pop.current?.contains(t) || btnH.current?.contains(t) || btnM.current?.contains(t)) return;
+      if (pop.current?.contains(t) || btnH.current?.contains(t) || btnM.current?.contains(t) || btnB.current?.contains(t)) return;
       setPick(null);
     };
     window.addEventListener('resize', place);
@@ -194,10 +202,15 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     return () => { window.removeEventListener('resize', place); sh?.removeEventListener('scroll', place); document.removeEventListener('mousedown', down); };
   }, [pick, place]);
   // the search box takes focus as the list opens
-  useEffect(() => { if (pick && pos) qIn.current?.focus(); }, [pick, pos]);
+  // the search box takes focus as the list opens; Brain model's short list has none, so its choice does
+  useEffect(() => {
+    if (!pick || !pos) return;
+    if (pick === 'b') pop.current?.querySelector<HTMLButtonElement>('.dd-o.on')?.focus();
+    else qIn.current?.focus();
+  }, [pick, pos]);
 
-  const toggle = (k: 'h' | 'm') => { if (busy) return; setQ(''); setPick((p) => (p === k ? null : k)); };
-  const closePick = () => { const b = pick === 'h' ? btnH.current : btnM.current; setPick(null); setQ(''); b?.focus(); };
+  const toggle = (k: 'h' | 'm' | 'b') => { if (busy) return; setQ(''); setPick((p) => (p === k ? null : k)); };
+  const closePick = () => { const b = pickBtn(pick); setPick(null); setQ(''); b?.focus(); };
   const chooseH = (id: string) => {
     hChosen.current = true;
     if (id !== h) {
@@ -212,6 +225,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     closePick();
   };
   const chooseM = (id: string) => { mChosen.current = true; setM(id); closePick(); };
+  const chooseBrain = (id: string) => { setBrain(id); closePick(); };
   const close = () => { gone.current = true; onClose(); };
 
   const send = async () => {
@@ -226,6 +240,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     const b = startBuild({
       job: j, base: h, model: m, demo: demoNow, baseName: baseName(h, bases),
       pick: { baseName: hAuto ? '' : hName, model: mAuto ? '' : m },
+      ...(brainNow ? { brain: brainNow.id } : {}),
     });
     openNewSetup(router, { build: b.key });
   };
@@ -249,13 +264,20 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     </button>
   ) : null);
   const list = pick && pos ? (
-    <div ref={pop} className={`nw-pop pl-dd pl-fly${pos.side ? ' side' : ''}`} style={pos.style} role="listbox" aria-label={pick === 'h' ? 'Agent harness' : 'Model'}>
-      <div className="dd-s">
+    <div ref={pop} className={`nw-pop pl-dd pl-fly${pos.side ? ' side' : ''}`} style={pos.style} role="listbox" aria-label={pick === 'h' ? 'Agent harness' : pick === 'm' ? 'Model' : 'Brain model'}>
+      {pick === 'b' ? null : <div className="dd-s">
         <input ref={qIn} id="ddQ" className="dd-q" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
           placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : hAuto ? `Search ${models.length} models` : `Search ${models.length} models on ${hName}`}
           aria-label={pick === 'h' ? 'Search agent harnesses' : 'Search models'} />
-      </div>
-      {pick === 'h' ? (
+      </div>}
+      {pick === 'b' ? brains.map((x) => {
+        const on = x.id === brainNow?.id;
+        return (
+          <button key={x.id} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(x.id)}>
+            <span className="chk">{on ? CHECK : null}</span><b className={x.label === x.id ? 'mono' : undefined}>{x.label}</b>
+          </button>
+        );
+      }) : pick === 'h' ? (
         <>
           {autoRow(hAuto, () => chooseH(AUTO))}
           {hs.map((o) => {
@@ -324,6 +346,12 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
             disabled={busy} onClick={() => toggle('m')}>
             <span>Model</span><b>{pickM}</b>{CHEV}
           </button>
+          {brainNow ? (
+            <button ref={btnB} type="button" className={`nw-pk${pick === 'b' ? ' on' : ''}`} aria-haspopup="listbox" aria-expanded={pick === 'b'}
+              disabled={busy} onClick={() => toggle('b')}>
+              <span>Brain model</span><b className={brainNow.label === brainNow.id ? 'mono' : undefined}>{brainNow.label}</b>{CHEV}
+            </button>
+          ) : null}
           {list}
         </div>
       </div>

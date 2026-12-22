@@ -61,7 +61,7 @@ beforeEach(() => {
 
 test('a Realtime setup the server saved on a GPT-Live model with no brain is given the first one offered, in one update', async () => {
   const end = await built();
-  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2');
+  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2', '');
   expect(save).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledWith({ ...RECORD, brainModel: 'gpt-6.1-sol' });
   expect(end).toMatchObject({ phase: 'done', id: 'chrn_live' });
@@ -72,7 +72,7 @@ test('a Realtime setup the server saved on a GPT-Live model with no brain is giv
 test('one saved on the base’s default model asks for that model’s brain', async () => {
   get.mockResolvedValue({ ...RECORD, defaultModel: '' });
   await built();
-  expect(brainOf).toHaveBeenCalledWith('realtime', '');
+  expect(brainOf).toHaveBeenCalledWith('realtime', '', '');
 });
 
 test('one that already has a brain, one that thinks for itself, and an instance with none set up are left as saved', async () => {
@@ -110,7 +110,7 @@ test('a preset demo saved here sends its brain with its create, when its model t
   let b = startBuild(DEMO_IN);
   resumeBuild(b.key);
   await settle(b.key);
-  expect(brainOf).toHaveBeenCalledWith('hermes', 'gpt-5.4');
+  expect(brainOf).toHaveBeenCalledWith('hermes', 'gpt-5.4', '');
   expect(create.mock.calls[0][0]).not.toHaveProperty('brainModel');            // a model that thinks for itself
   // the same create on a model the catalog gives a brain to sends it
   brainOf.mockResolvedValue('gpt-6.1-sol');
@@ -119,4 +119,12 @@ test('a preset demo saved here sends its brain with its create, when its model t
   resumeBuild(b.key);
   await settle(b.key);
   expect(create.mock.calls[0][0]).toMatchObject({ base: 'hermes', defaultModel: 'gpt-5.4', brainModel: 'gpt-6.1-sol' });
+});
+
+test('the brain chosen in New setup is the one asked for, wherever the setup is saved', async () => {
+  start.mockResolvedValue(saved);
+  const b = startBuild({ ...IN, brain: 'brain-b' });
+  resumeBuild(b.key);
+  await settle(b.key);
+  expect(brainOf).toHaveBeenCalledWith('realtime', 'gpt-live-1.2', 'brain-b');
 });
