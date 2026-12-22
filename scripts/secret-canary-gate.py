@@ -226,6 +226,7 @@ class Stand:
     mcp_reached: set[str] = set()
     lock = threading.Lock()
     expected: dict[str, dict] = {}
+    look = staticmethod(lambda: None)   # looks through the session folders; run() sets it
 
 
 def _sse(events: list[str]) -> bytes:
@@ -350,7 +351,10 @@ class StandHandler(http.server.BaseHTTPRequestHandler):
             Stand.held.add(backend)
             Stand.model_reached.add(backend)
         if first:
-            time.sleep(HOLD_S)
+            # Before the answer, so the turn can't end first: a watcher's round over every folder can take longer than a turn.
+            t = time.time()
+            Stand.look()
+            time.sleep(max(0.0, HOLD_S - (time.time() - t)))
         ctype, data = _model_body(self.path.split("?")[0], body if isinstance(body, dict) else {})
         self._send(200, ctype, data)
 
@@ -525,6 +529,7 @@ def main() -> int:
 
     # Session folders that held a relay address, during the turns or after them: a base's MCP list may go when its turn ends.
     addressed: set[str] = set()
+    Stand.look = staticmethod(lambda: folders_with_an_address(addressed))
 
     def watch_folders() -> None:
         while not stop.is_set():
