@@ -33,7 +33,7 @@ check.
 | Option | Meaning |
 |---|---|
 | `--base-url` | Server root. The suite appends `/v1/...` itself. |
-| `--api-key` | Bearer token, or set `UHP_API_KEY`. |
+| `--api-key` | Bearer token, or set `UHP_API_KEY`. On HarnessRouter, use a key that belongs to a person, such as one made on the console's API Key page. The memory checks save a standing instruction, which only a person may do. |
 | `--class` | `core`, `extended` or `full`. Cumulative — `full` runs everything. |
 | `--harness-id` | Run tasks against a specific harness instead of the first one listed. |
 | `--model` | Run tasks with a specific model. Required when the harness named by `--harness-id` has no default model: the suite says so and stops before the first task rather than waiting out the task timeout on each. |
