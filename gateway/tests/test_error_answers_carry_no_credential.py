@@ -113,6 +113,37 @@ def test_a_background_turn_that_raises_says_an_internal_error_and_not_its_words(
     assert "type=RuntimeError" in out
 
 
+def test_a_recycle_answer_names_an_earlier_restore_failure_by_its_code(monkeypatch):
+    calls = []
+
+    class _R:
+        status_code = 200
+        headers = {"content-type": "application/json"}
+        text = ""
+
+        def json(self):
+            return {"ok": True, "restored": True}
+
+    async def relay(sid, params):
+        calls.append(sid)
+        if len(calls) == 1:
+            raise RuntimeError(f"stream dropped at {QUERY_URL} ({KEY})")
+        return _R()
+
+    async def vertex(sid):
+        return {"ws_sha": "abc123", "turn_status": "completed"}
+
+    async def sleep(s):
+        pass
+    monkeypatch.setattr(gw, "_hydrate_relay", relay)
+    monkeypatch.setattr(gw, "_vertex_get", vertex)
+    monkeypatch.setattr(gw.asyncio, "sleep", sleep)
+    out = asyncio.run(gw.recycle_session_sandbox("hsess_lines"))
+    assert out["hydrated"] is True and len(calls) == 2
+    _clean(json.dumps(out))
+    assert out["hydrate_error"] == "RuntimeError"
+
+
 @pytest.mark.parametrize("dsn, want", [
     (DSN, {KEY, QTOKEN}),
     ("mysql://root:short@db.example.com:3306/shop", {"short"}),

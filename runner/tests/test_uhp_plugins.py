@@ -93,7 +93,8 @@ def test_every_url_only_writer_now_carries_a_stdio_entry(tmp_path):
     home = tmp_path / "home"
     rn._cline_settings(home, "https://relay", "k", "m", srv)
     cline = json.loads((home / ".cline/data/settings/cline_mcp_settings.json").read_text())["mcpServers"]
-    assert cline["probe"]["transport"] == {"type": "stdio", "command": "/ws/.harness/plugin-data/demo/.launch-probe.sh", "args": ["--x", "1"]}
+    assert cline["probe"]["transport"] == {"type": "stdio", "command": "/ws/.harness/plugin-data/demo/.launch-probe.sh", "args": ["--x", "1"],
+                                           "cwd": str(tmp_path.parent)}       # the workspace: home is its .harness/home
     agent = tmp_path / "omp"
     assert rn._omp_write_mcp(agent, srv)
     omp = json.loads((agent / "mcp.json").read_text())["mcpServers"]
@@ -129,7 +130,7 @@ def test_a_symlinked_data_directory_is_not_followed(tmp_path):
     data = tmp_path / ".harness/plugin-data/demo_plugin"
     import shutil as _sh; _sh.rmtree(data); data.symlink_to(outside)
     (out,) = rn._plugin_launchers(str(tmp_path), [_server()])
-    assert not data.is_symlink() and data.is_dir(), "the planted link is replaced by a real directory"
+    assert not data.is_symlink() and data.is_dir(), "the sample link is replaced by a real directory"
     assert pathlib.Path(out["command"]).parent.resolve() == data.resolve()
     assert not list(outside.iterdir()), "nothing was written through the link"
 

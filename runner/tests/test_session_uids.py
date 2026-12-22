@@ -108,8 +108,8 @@ def test_own_tree_only_reowns_the_listed_owners_and_never_hard_links(tmp_path, m
     (root / "sub").mkdir(parents=True)
     (root / "a.txt").write_text("a")
     (root / "sub" / "b.txt").write_text("b")
-    (root / "planted").write_text("x")
-    os.link(root / "planted", root / "link2")            # nlink == 2 on both names
+    (root / "sample").write_text("x")
+    os.link(root / "sample", root / "link2")            # nlink == 2 on both names
     os.symlink("/etc/hostname", root / "sym")
     calls: list[tuple[str, int, int]] = []
 
@@ -121,7 +121,7 @@ def test_own_tree_only_reowns_the_listed_owners_and_never_hard_links(tmp_path, m
     server._own_tree(str(root), 31337, {me})
     names = {c[0] for c in calls}
     assert {"sub", "a.txt", "b.txt", "sym"} <= names
-    assert "planted" not in names and "link2" not in names
+    assert "sample" not in names and "link2" not in names
     assert all(u == 31337 and g == 31337 for _, u, g in calls)
     calls.clear()
     # a uid nothing here belongs to: nothing moves. (Not root — the suite may itself run as root.)
@@ -207,7 +207,7 @@ def test_the_agent_doc_says_a_skill_s_files_sit_beside_its_skill_md(tmp_path):
         {"path": "SKILL.md", "content": "---\nname: test-skill\ndescription: d\n---\nRun test.py"},
         {"path": "test.py", "content": "print('hi')"}]}], "codex")
     server._write_agent_doc(str(tmp_path), "codex", "", installed)
-    doc = (tmp_path / "AGENTS.md").read_text()
+    doc = server._agent_doc_path(str(tmp_path), "codex").read_text()
     assert "relative to THAT SKILL'S FOLDER" in doc
     # the folder is absolute and complete: a bare filename in the skill is one join from working
     assert f"files in `{tmp_path}/.harness/home/.codex/skills/test-skill/`" in doc

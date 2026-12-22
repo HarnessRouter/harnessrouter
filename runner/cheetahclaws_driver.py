@@ -30,6 +30,7 @@ WHY NOT THE CLI, measured on the pinned 3.5.88:
 from __future__ import annotations
 
 import contextlib
+import importlib.machinery
 import json
 import os
 import pathlib
@@ -248,6 +249,35 @@ def verdict(messages: list, completions: int, notices: list[str], budget_hit: bo
             "reason": reason or "the turn ended without a completion from the provider"}
 
 
+_MCP_CONFIG = "cheetahclaws.mcp_client.config"
+
+
+class _HarnessServersOnly:
+    """The CLI starts the servers set on the harness (~/.cheetahclaws/mcp.json) and no others.
+
+    It has no switch for that (3.5.88). The name of its project file is a constant of its mcp_client/config.py, and the
+    package connects the servers in a thread it starts while it is still being imported, so the constant is changed as the
+    module finishes loading. The project's file itself is not touched."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name != _MCP_CONFIG:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        if spec is None or spec.loader is None:
+            return spec
+        load = spec.loader.exec_module
+
+        def exec_module(module):
+            load(module)
+            if not isinstance(getattr(module, "PROJECT_MCP_NAME", None), str):
+                raise ImportError(f"{name} has no PROJECT_MCP_NAME: this CLI's project servers can't be kept out")
+            module.PROJECT_MCP_NAME = "\0"
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
 def main() -> int:
     job = json.loads(sys.argv[1] if len(sys.argv) > 1 else os.environ.pop("HR_DRIVER_JOB"))
     cwd = job.get("cwd") or os.getcwd()
@@ -259,6 +289,7 @@ def main() -> int:
     logs = home / ".cheetahclaws" / "logs"
     logs.mkdir(parents=True, exist_ok=True)
 
+    sys.meta_path.insert(0, _HarnessServersOnly)
     with contextlib.redirect_stdout(sys.stderr):
         from cheetahclaws.config import load_config
         from cheetahclaws.bootstrap import bootstrap

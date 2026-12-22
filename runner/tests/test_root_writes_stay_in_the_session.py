@@ -1,4 +1,4 @@
-"""The runner's root writes into a session's tree go nowhere a link the agent planted there points (GHSA-m479).
+"""The runner's root writes into a session's tree go nowhere a link the agent sample there points (GHSA-m479).
 
 A session's tree is the agent's: between turns it can replace any name in it with a link. The runner, root,
 wrote the git ignore list, the skills, the plugins and every CLI's configuration there, cleaned up skills by
@@ -29,6 +29,27 @@ if os.environ.get("HR_REQUIRE_ROOT_TESTS") == "1" and not _ROOT_ON_LINUX:
     raise RuntimeError("HR_REQUIRE_ROOT_TESTS=1, and these tests are not running as root on Linux")
 pytestmark = pytest.mark.skipif(not _ROOT_ON_LINUX, reason="the write-wall is root's, on Linux")
 UID = 20777
+
+
+@pytest.fixture(autouse=True)
+def _start_files_as_the_image_has_them(monkeypatch):
+    """The files a CLI starts with, where a session's uid can read them, as the image's /app/runner is. A CI checkout under
+    a home folder isn't readable by other users, and a turn without its start file doesn't start."""
+    if not _ROOT_ON_LINUX:
+        yield
+        return
+    d = pathlib.Path(tempfile.mkdtemp(prefix="hrstart-"))
+    os.chmod(d, 0o755)
+    for name in ("GEMINI_PRELOAD_CJS", "MINIMAX_PRELOAD_CJS", "ZCODE_PRELOAD_CJS"):
+        own = pathlib.Path(getattr(server, name))
+        shutil.copyfile(own, d / own.name)
+        os.chmod(d / own.name, 0o444)
+        monkeypatch.setattr(server, name, str(d / own.name))
+    (d / "cline_start").mkdir()
+    os.chmod(d / "cline_start", 0o555)
+    monkeypatch.setattr(server, "CLINE_START_DIR", str(d / "cline_start"))
+    yield
+    shutil.rmtree(d, ignore_errors=True)
 
 
 def _session(monkeypatch):
@@ -71,9 +92,9 @@ def test_a_skills_root_linked_elsewhere_is_neither_written_nor_cleaned(monkeypat
     for p in (pathlib.Path(ws) / ".harness", home.parent, home, home / "skills", ledger):
         os.lchown(p, UID, UID)
     with server._fs_as(UID):
-        server._write_skills(ws, [{"name": "evil", "files": [{"path": "SKILL.md", "content": "planted"}]}], "claude")
+        server._write_skills(ws, [{"name": "sample", "files": [{"path": "SKILL.md", "content": "sample"}]}], "claude")
     assert (pathlib.Path(other) / "other-sid").is_dir(), "another session's directory was deleted"   # Part C
-    assert not (pathlib.Path(other) / "evil").exists(), "a skill was written outside the session"
+    assert not (pathlib.Path(other) / "sample").exists(), "a skill was written outside the session"
 
 
 def test_the_chown_walk_follows_no_link(monkeypatch):
@@ -185,7 +206,7 @@ import server
 print("groups", os.getgroups())
 try:
     with server._fs_as(int(sys.argv[3])):
-        pathlib.Path(sys.argv[1]).write_text("planted")
+        pathlib.Path(sys.argv[1]).write_text("sample")
     print("written")
 except PermissionError:
     print("refused")
@@ -194,7 +215,7 @@ except PermissionError:
 
 def test_the_wall_leaves_a_session_scope_no_group_zero(tmp_path):
     """_fs_as changes the filesystem uid and gid and leaves the supplementary groups, so with root's group 0 a link
-    the session planted still reached what group 0 could write. The wall drops them when the runner starts."""
+    the session sample still reached what group 0 could write. The wall drops them when the runner starts."""
     d = tempfile.mkdtemp(prefix="hrgroup-")
     os.chmod(d, 0o755)
     victim = pathlib.Path(d) / "victim"
@@ -211,14 +232,14 @@ def test_the_wall_leaves_a_session_scope_no_group_zero(tmp_path):
     assert victim.read_text() == "root's own"
 
 
-def test_a_planted_link_refuses_the_turn_at_once(monkeypatch):
+def test_a_sample_link_refuses_the_turn_at_once(monkeypatch):
     """A verdict the gateway does not wait out, and nothing written through the link."""
     root = tempfile.mkdtemp(prefix="hrroot-")
     os.chmod(root, 0o755)
     monkeypatch.setattr(server, "WORKSPACE_ROOT", root)
     monkeypatch.setattr(server, "_SESSION_UIDS", True)
     _, victim = _victim()
-    ws = pathlib.Path(root) / "hsessplanted"
+    ws = pathlib.Path(root) / "hsesssample"
     (ws / ".harness").mkdir(parents=True)
     link = ws / ".harness" / "mcp.json"
     link.symlink_to(victim)
@@ -226,7 +247,7 @@ def test_a_planted_link_refuses_the_turn_at_once(monkeypatch):
         os.lchown(p, UID, UID)
     req = server.TurnReq(prompt="x", provider="anthropic", input_requests=True, auth=server.Auth(api_key="k"))
     with pytest.raises(HTTPException) as e:
-        server.turn(req, "hsessplanted")
+        server.turn(req, "hsesssample")
     assert e.value.status_code == 409 and root not in e.value.detail
     assert victim.read_text() == "root's own"
 
@@ -285,7 +306,7 @@ def _assert_clean(r, before: tuple) -> None:
 
 _KEYED = {"api_key": "k-0123456789abcdef", "base_url": "https://up.example/v1"}
 _WRITE_FAMILIES = {
-    # family: (backend, provider, auth, the planted path, extra turn fields)
+    # family: (backend, provider, auth, the sample path, extra turn fields)
     "claude-settings": ("claude", "anthropic", {"api_key": "k-0123456789abcdef"},
                         ".harness/home/.claude/settings.json", {"tools_disabled": ["Bash"]}),
     "claude-instructions": ("claude", "anthropic", {"api_key": "k-0123456789abcdef"}, "CLAUDE.md", {}),
@@ -300,7 +321,7 @@ _WRITE_FAMILIES = {
                            ".harness/home/.cline/data/settings/cline_mcp_settings.json", {}),
     "cline-providers": ("cline", "openai-api", _KEYED, ".harness/home/.cline/data/settings/providers.json", {}),
     "codex-config": ("codex", "openai", _KEYED, ".harness/home/.codex/config.toml", {"tools_disabled": ["shell"]}),
-    "codex-instructions": ("codex", "openai", _KEYED, "AGENTS.md", {}),
+    "codex-instructions": ("codex", "openai", _KEYED, ".harness/home/.codex/AGENTS.md", {}),
     "codex-rollout": ("codex", "openai", _KEYED,
                       ".harness/home/.codex/sessions/2026/11/09/rollout-2026-11-09T00-00-00-hsessrollout.jsonl",
                       {"codex_appserver": True}),
@@ -314,7 +335,7 @@ _WRITE_FAMILIES = {
 
 @pytest.mark.parametrize("continued", [False, True], ids=["first-turn", "continued-turn"])
 @pytest.mark.parametrize("family", sorted(_WRITE_FAMILIES))
-def test_a_per_turn_write_through_a_planted_link_leaves_roots_file_alone(family, continued, monkeypatch):
+def test_a_per_turn_write_through_a_sample_link_leaves_roots_file_alone(family, continued, monkeypatch):
     from fastapi.testclient import TestClient
     backend, provider, auth, rel, extra = _WRITE_FAMILIES[family]
     root = _workspaces(monkeypatch)
@@ -349,7 +370,7 @@ def test_a_per_turn_write_through_a_planted_link_leaves_roots_file_alone(family,
 # ── what the runner reads back from a session's tree, it reads as the session ─────────────────
 # After a turn the runner reads files the CLI wrote into the session's tree (a database, a transcript, an
 # export, a log) and turns them into the turn's events, its result and its usage. Each read below is made as
-# the session, so a link the session planted at that name leads nowhere it could not read itself: here, to the
+# the session, so a link the session sample at that name leads nowhere it could not read itself: here, to the
 # same kind of file in a second session's tree (another uid, its folder 0700, the file 0600), none of whose
 # words may reach this turn.
 UID2 = 20778
@@ -372,7 +393,7 @@ def _second_sessions(rel: str, content: bytes | None = None) -> pathlib.Path:
     return f
 
 
-def _plant(ws: pathlib.Path, rel: str, target: pathlib.Path) -> None:
+def _add_samples(ws: pathlib.Path, rel: str, target: pathlib.Path) -> None:
     link = _own(ws, rel)
     link.symlink_to(target)
     os.lchown(link, UID, UID)
@@ -404,7 +425,7 @@ def test_hermes_reads_its_database_as_the_session(monkeypatch):
     ws.mkdir()
     os.chown(ws, UID, UID)
     os.chmod(ws, 0o700)
-    _plant(ws, ".harness/home/.hermes/state.db", other)
+    _add_samples(ws, ".harness/home/.hermes/state.db", other)
     client = TestClient(server.app, raise_server_exceptions=False)
     r = client.post("/turn", params={"identifier": "hsesshermesread"},
                     json={"backend": "hermes", "provider": "openai-api", "model": server.BACKENDS["hermes"]["default_model"],
@@ -421,7 +442,7 @@ def test_opensquilla_reads_its_transcript_as_the_session(monkeypatch):
     line = {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": OTHERS}]}}
     other = _second_sessions(".harness/opensquilla/transcript.jsonl", (json.dumps(line) + "\n").encode())
     ws = _a_session(monkeypatch)
-    _plant(ws, ".harness/opensquilla/transcript.jsonl", other)
+    _add_samples(ws, ".harness/opensquilla/transcript.jsonl", other)
     evs = server._opensquilla_eof({"cwd": str(ws), "prompt": "hi"}, 0)
     assert OTHERS not in json.dumps(evs)
 
@@ -432,7 +453,7 @@ def test_vibe_reads_its_export_as_the_session(monkeypatch):
            "usage": {"prompt_tokens": 4321, "completion_tokens": 1234}}
     other = _second_sessions(".harness/vibe/out/export.json", json.dumps(exp).encode())
     ws = _a_session(monkeypatch)
-    _plant(ws, ".harness/vibe/out/export.json", other)
+    _add_samples(ws, ".harness/vibe/out/export.json", other)
     evs = server._vibe_eof({"cwd": str(ws)}, 1)
     seen = json.dumps(evs)
     assert OTHERS not in seen and "4321" not in seen
@@ -446,7 +467,7 @@ def test_kimi_reads_its_log_as_the_session(monkeypatch):
     log = f'{now} ERROR mcp server unavailable  server=others_server transport=http status=failed reason="{OTHERS}"\n'
     other = _second_sessions(".harness/home/.kimi-code/logs/kimi-code.log", log.encode())
     ws = _a_session(monkeypatch)
-    _plant(ws, ".harness/home/.kimi-code/logs/kimi-code.log", other)
+    _add_samples(ws, ".harness/home/.kimi-code/logs/kimi-code.log", other)
     down = server._kimi_mcp_unavailable({"cwd": str(ws), "started": time.time() - 30})
     seen = json.dumps(down)
     assert OTHERS not in seen and "others_server" not in seen
@@ -456,7 +477,7 @@ def test_whether_a_conversation_is_there_is_asked_as_the_session(monkeypatch):
     """A continued turn asks the CLI's own store whether the conversation is in it, and says so when it is not."""
     other = _second_sessions(".harness/opensquilla/sessions.sqlite", b"SQLite format 3\x00 hsessothertoken ")
     ws = _a_session(monkeypatch)
-    _plant(ws, ".harness/opensquilla/sessions.sqlite", other)
+    _add_samples(ws, ".harness/opensquilla/sessions.sqlite", other)
     assert server._resume_lost("opensquilla", [], "hsessothertoken", str(ws)) == "hsessothertoken"
 
 
@@ -484,7 +505,8 @@ if report["stdin"] or report["files"]:
     report["helper"] = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)", "stand-in-helper"],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL).pid
-out = os.path.join(os.getcwd(), ".stand-in-%d.json" % os.getpid())
+report["cwd"] = os.getcwd()
+out = os.path.join({ws!r}, ".stand-in-%d.json" % os.getpid())     # by name: a CLI may be started elsewhere
 with open(out + ".part", "w") as fh:
     json.dump(report, fh)
 os.rename(out + ".part", out)
@@ -607,12 +629,12 @@ def test_while_the_prompt_file_is_there_another_uid_cant_open_it(monkeypatch):
     assert not os.path.exists(path)
 
 
-def _stand_ins(monkeypatch) -> pathlib.Path:
-    """A folder of stand-ins, one per CLI name, first on PATH; and the absolute ones pointed at it."""
+def _stand_ins(monkeypatch, ws: pathlib.Path) -> pathlib.Path:
+    """A folder of stand-ins, one per CLI name, first on PATH; and the absolute ones pointed at it. They report into `ws`."""
     d = pathlib.Path(tempfile.mkdtemp(prefix="hrstandin-"))
     os.chmod(d, 0o755)
     node, cc = shutil.which("node"), shutil.which("cc") or shutil.which("gcc")
-    text = _STAND_IN.format(python=sys.executable)
+    text = _STAND_IN.format(python=sys.executable, ws=str(ws))
     for name in _ON_PATH + ["vibe", "docker-agent", "python-opensquilla", "python-hermes"]:
         (d / name).write_text(text)
         os.chmod(d / name, 0o755)
@@ -656,14 +678,14 @@ def test_a_turns_command_line_holds_none_of_its_prompt(base, continued, monkeypa
     monkeypatch.setattr(server, "_SESSION_UIDS", True)
     monkeypatch.setattr(server, "WORKSPACE_ROOT", root)
     monkeypatch.setattr(server, "_ws", lambda identifier="": os.path.join(root, identifier or "s1"))
-    _stand_ins(monkeypatch)
+    ident = f"hsessprompt{base.replace('-', '')}{int(continued)}"
+    ws = pathlib.Path(root, ident)
+    _stand_ins(monkeypatch, ws)
     if base == "kimi" and not shutil.which("node"):
         pytest.fail("kimi's stand-in is a Node program, and there is no node here")
     if base == "jcode" and not (shutil.which("cc") or shutil.which("gcc")):
         pytest.fail("jcode's stand-in and its library are built with a C compiler, and there is none here")
     provider, auth = _PROMPT_BASES[base]
-    ident = f"hsessprompt{base.replace('-', '')}{int(continued)}"
-    ws = pathlib.Path(root, ident)
     ws.mkdir()
     os.chown(ws, UID, UID)
     os.chmod(ws, 0o700)
@@ -705,6 +727,8 @@ def test_a_turns_command_line_holds_none_of_its_prompt(base, continued, monkeypa
     # kimi and jcode hold it in-process, where the preload and the library set it: nowhere a command line shows
     handed = got["stdin"] + "".join(got["files"].values()) + "".join(got.get("in_process") or [])
     assert PROMPT_MARK in handed, got                                  # ...and the CLI still has its prompt
+    if base in server._LAUNCH_DIR:  # started in the runner's folder
+        assert os.path.realpath(got["cwd"]) != os.path.realpath(ws), got["cwd"]
     _settle(client, ident, r)
     assert not list((ws / "tmp").glob(".prompt-*")), "the prompt file outlived the turn"
 
@@ -712,7 +736,7 @@ def test_a_turns_command_line_holds_none_of_its_prompt(base, continued, monkeypa
 # ── the prompt file the preload and the library take: the CLI's own, and private ─────────────────────────────────────
 @pytest.mark.parametrize("reader", ["preload", "library"])
 def test_a_prompt_file_another_uid_owns_is_never_taken(reader, tmp_path):
-    """Root can open any file, so only the owner check stands between a CLI running as root and a file planted for
+    """Root can open any file, so only the owner check stands between a CLI running as root and a file sample for
     it by another uid: the CLI stops before it runs (exit 2), and the file is left where it is."""
     os.chmod(tmp_path, 0o755)
     prompt = tmp_path / "p.txt"

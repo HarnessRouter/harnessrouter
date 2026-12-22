@@ -385,11 +385,11 @@ def test_the_capability_is_declared_and_the_bases_that_have_it_are_named():
     assert gw._BASE_CATALOG["claude-code"]["input_requests"] is True
     assert gw._BASE_CATALOG["realtime"]["input_requests"] is True
     assert gw._BASE_CATALOG["vimax"]["input_requests"] is True
-    # every base asks but the three that cannot take the runner's server (#944); each base is one or the other
+    # every base asks but the four that cannot take the runner's server (#944); each base is one or the other
     backends = {b["backend"] for b in gw._BASE_CATALOG.values()}
     assert gw._INPUT_REQUEST_BASES | gw._CANNOT_ASK == backends
     assert not gw._INPUT_REQUEST_BASES & gw._CANNOT_ASK
-    assert gw._CANNOT_ASK == {"qoder", "systemone", "jiuwenswarm"}
+    assert gw._CANNOT_ASK == {"qoder", "systemone", "jiuwenswarm", "qwen"}
     # a catalog entry that says input_requests is one the runner serves
     asking = {k for k, b in gw._BASE_CATALOG.items() if b.get("input_requests")}
     assert {gw._BASE_CATALOG[k]["backend"] for k in asking} <= gw._INPUT_REQUEST_BASES

@@ -170,7 +170,7 @@ def test_every_own_question_tool_is_a_name_its_base_knows():
 
 def test_the_asking_bases_are_every_base_but_those_that_cannot():
     assert server._ASKING_BASES == set(server.BACKENDS) - set(server._CANNOT_ASK)
-    assert set(server._CANNOT_ASK) == {"qoder", "systemone", "jiuwenswarm"}
+    assert set(server._CANNOT_ASK) == {"qoder", "systemone", "jiuwenswarm", "qwen"}
     assert "jiuwenswarm" not in server._OWN_QUESTION_TOOLS, "its own is withheld on every turn without MCP"
 
 

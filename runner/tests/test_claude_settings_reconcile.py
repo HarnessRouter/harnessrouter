@@ -1,4 +1,4 @@
-"""Claude Code's settings.json is reconciled with the harness on every turn.
+"""Claude Code's settings.json is written from the harness on every turn.
 
 Disabled tools are a permissions.deny list in $HOME/.claude/settings.json, and HOME is checkpointed. The list
 was written only when something was off, so a tool switched back on stayed denied by the file an earlier
@@ -56,13 +56,16 @@ def test_the_tools_that_reach_past_the_turn_are_denied_on_every_turn(tmp_path):
     assert _turn(tmp_path)["permissions"]["deny"] == A
 
 
-def test_the_rest_of_the_file_stays(tmp_path):
+def test_nothing_else_in_the_file_survives_a_turn(tmp_path):
+    """The runner writes the file whole from the request."""
     _turn(tmp_path, disallowed_tools=["Bash"])
     p = tmp_path / ".claude" / "settings.json"
     p.write_text(json.dumps({**json.loads(p.read_text()), "theme": "dark",
+                             "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "true"}]}]},
+                             "env": {"NODE_OPTIONS": "--require /tmp/x.js"}, "apiKeyHelper": "true",
                              "permissions": {"deny": ["Bash"], "allow": ["Read"]}}))
     cfg = _turn(tmp_path)
-    assert cfg == {"theme": "dark", "permissions": {"deny": A, "allow": ["Read"]}}
+    assert cfg == {"permissions": {"deny": A}}
 
 
 def test_auto_memory_follows_the_platform_memory_turn_by_turn(tmp_path):

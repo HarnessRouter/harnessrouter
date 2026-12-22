@@ -17,3 +17,13 @@ def _prompt_argv_library(monkeypatch, tmp_path_factory):
     stand_in = tmp_path_factory.getbasetemp() / "prompt_argv.so"
     stand_in.touch()
     monkeypatch.setattr(server, "PROMPT_ARGV_SO", str(stand_in))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """HR_NO_SKIPPED_TESTS=1 (scripts/test-real-programs.sh): a skipped test fails, so a program that was not
+    installed can't pass for a tested one."""
+    report = (yield).get_result()
+    if report.skipped and os.environ.get("HR_NO_SKIPPED_TESTS") == "1" and not hasattr(report, "wasxfail"):
+        report.outcome = "failed"
+        report.longrepr = f"skipped where no test may be: {report.longrepr[-1] if isinstance(report.longrepr, tuple) else report.longrepr}"

@@ -74,9 +74,10 @@ def test_the_base_is_registered():
     assert getattr(BACKENDS["vibe"]["normalize"], "eof", None) is _vibe_eof
 
 
-def test_the_instruction_file_is_agents_md():
+def test_the_instruction_file_is_vibes_user_level_agents_md():
+    # $VIBE_HOME/AGENTS.md, which vibe reads in any folder (tests/test_vibe_workspace_config.py)
     ws = _ws()
-    assert _agent_doc_path(ws, "vibe") == pathlib.Path(ws) / "AGENTS.md"
+    assert _agent_doc_path(ws, "vibe") == _vibe_home(ws) / "AGENTS.md"
 
 
 def test_skills_land_in_a_loader_path_under_the_excluded_tree():
@@ -99,10 +100,10 @@ def test_only_sse_is_bridged():
 
 # ── the two flags that are the whole difference between working and silently not ───────────────
 
-def test_the_turn_carries_trust_and_a_profile_that_names_this_turns_model():
+def test_the_turn_carries_no_trust_and_a_profile_that_names_this_turns_model():
     ws = _ws()
     cmd = _build_vibe("openai-api", Auth(base_url=UP, api_key="k"), "gpt-5.4", "hi", ws, {})
-    assert "--trust" in cmd, "without it a programmatic run ignores the project's AGENTS.md"
+    assert "--trust" not in cmd, "--trust loads the workspace's own .vibe/ configuration"
     assert cmd[cmd.index("--agent") + 1] == "harness"
     profile = (_vibe_home(ws) / "agents" / "harness.toml").read_text()
     assert 'active_model = "gpt-5.4"' in profile
@@ -160,7 +161,12 @@ def test_resume_is_passed_only_when_the_store_holds_the_conversation():
     assert "--resume" not in cmd
     # and the runner then TELLS the user the conversation was not continued
     assert _resume_lost("vibe", cmd, sid, ws) == sid
-    (_vibe_home(ws) / "logs" / "session" / "unified" / sid).mkdir(parents=True)
+    # a session at rest, as the CLI leaves it (an empty folder is not one: tests/test_vibe_session_store.py)
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import vibe_store_fixture
+    for rel, body in vibe_store_fixture.at_rest(sid).items():
+        (_vibe_home(ws) / rel).parent.mkdir(parents=True, exist_ok=True)
+        (_vibe_home(ws) / rel).write_bytes(body)
     cmd = _build_vibe("openai-api", Auth(base_url=UP, api_key="k"), "gpt-5.4", "hi", ws, {},
                       resume_session_id=sid)
     assert cmd[cmd.index("--resume") + 1] == sid

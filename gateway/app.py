@@ -4772,6 +4772,22 @@ def _broker_path_allowed(suffix: str) -> bool:
     return s in _BROKER_ALLOWED_EXACT or s.startswith(_BROKER_ALLOWED_PREFIX)
 
 
+_BROKER_KNOWN_ROUTES = tuple(sorted({*_BROKER_ALLOWED_EXACT, *_BROKER_IMAGE_PATHS}))
+_BROKER_KNOWN_SEGMENTS = tuple(sorted({r.split("/")[0] for r in (*_BROKER_KNOWN_ROUTES, *_BROKER_ALLOWED_PREFIX)}))
+
+
+def _broker_path_label(suffix: str) -> str:
+    """A broker path as a log line says it. The agent writes the path, so the line says the route it is or falls under
+    (_BROKER_KNOWN_ROUTES, then _BROKER_ALLOWED_PREFIX), else its first segment when that is one those routes start
+    with, else "other"; and always its length. Every name in it is one of the broker's own."""
+    s = (suffix or "").strip("/").lower()
+    route = (next((r for r in _BROKER_KNOWN_ROUTES if r == s), "")
+             or next((p.rstrip("/") + "/*" if p.endswith("/") else p + "*"
+                      for p in _BROKER_ALLOWED_PREFIX if s.startswith(p)), "")
+             or next((k + "/*" for k in _BROKER_KNOWN_SEGMENTS if k == s.split("/", 1)[0]), "other"))
+    return f"{route} ({len(suffix or '')} characters)"
+
+
 _BROKER_HOP = ("host", "content-length", "connection", "keep-alive", "transfer-encoding",
                "authorization", "api-key", "x-api-key", "x-goog-api-key")
 # OUR headers, never a provider's: the console signs its calls with x-harness-internal (HARNESS_INTERNAL_KEY) and
@@ -6406,14 +6422,14 @@ async def llm_broker(path: str, request: Request):
     # base_urls already end in /v1 — collapse the duplicate rather than 404 upstream.
     suffix = path[3:] if path.startswith("v1/") else path
     if not _broker_path_allowed(suffix):
-        print(f"[broker] path not on the inference allowlist: {suffix!r} (sid={sid}) "
+        print(f"[broker] path not on the inference allowlist: {_broker_path_label(suffix)} (sid={sid}) "
               f"mode={HR_BROKER_PATHS}", flush=True)
         if HR_BROKER_PATHS == "enforce":
             raise HTTPException(403, "this path is not available through the model broker")
     url = _conn_request_url(conn, base, suffix)
     if url is None:
-        print(f"[broker] {suffix!r} has no address on a connection whose address is a full request URL "
-              f"(sid={sid}); nothing sent", flush=True)
+        print(f"[broker] {_broker_path_label(suffix)} has no address on a connection whose address is a full "
+              f"request URL (sid={sid}); nothing sent", flush=True)
         raise HTTPException(404, "This connection's address is the full request URL for its API format, "
                                  "so this path has no address on it.")
     if request.url.query:
@@ -6468,7 +6484,7 @@ async def llm_broker(path: str, request: Request):
             refused = await up.aread()
         if up.status_code == 400:
             # The refusal reaches the harness, which shows it as "400 (no body)"; the cause is here.
-            print(f"[broker] google refused sid={sid} path={suffix!r}: "
+            print(f"[broker] google refused sid={sid} path={_broker_path_label(suffix)}: "
                   f"{_error_shape(text=refused.decode('utf-8', 'replace'), status=400)}", flush=True)
             # aread() hands back the DECODED body; passing Google's content-encoding header along with
             # it made the harness fail on the error itself ("Response decompression failed", "Failed
@@ -6595,17 +6611,18 @@ UHP_CONFORMANCE_CLASS = "full"
 #   _OWN_QUESTION_TOOLS).
 # - realtime and vimax, as a tool built into their drivers (runner/realtime_driver.py, runner/vimax_tools.py).
 #   A voice call is told the harness's askUser too: there the question goes on the caller's screen (CallSpec.ask_user).
-# The three below cannot ask, so their harnesses ask in prose:
+# The four below cannot ask, so their harnesses ask in prose:
 # - qoder: its runtime is remote and reaches only HTTP servers, never the runner's local one.
 # - systemone: it takes one MCP server, its environment, and ignores a second.
 # - jiuwenswarm: declaring any MCP server turns off its tool allow-list, so its own ask_user comes back
 #   and fails the run.
+# - qwen: its non-interactive mode tells the model never to ask, even when asked to.
 # A harness whose askUser is false is served none, on any base (_harness_asks). GET /v1/bases says which can.
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "qwen", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
-_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+_CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
 # claim older than this is decided by the response record alone.
@@ -14500,7 +14517,9 @@ async def recycle_session_sandbox(sid: str) -> dict:
     if not rec.get("hydrated"):
         raise HTTPException(502, f"workspace restore failed: {_hydrate_reason(rec)}")
     return {"session_id": sid, "checkpoint_sha": str(v.get("ws_sha") or ""),
-            "hydrated": bool(rec.get("hydrated")), "hydrate": rec.get("hydrate"), "hydrate_error": rec.get("hydrate_error")}
+            "hydrated": bool(rec.get("hydrated")), "hydrate": rec.get("hydrate"),
+            # an earlier attempt's failure, by its code (an exception's type or an HTTP status), never its words
+            "hydrate_error": rec.get("hydrate_code")}
 
 
 @app.post("/internal/reindex-traces", dependencies=[Depends(_internal_only)])
@@ -24631,15 +24650,15 @@ _BASE_CATALOG: dict[str, dict] = {
     "omp": {
         "label": "Oh My Pi", "backend": "omp", "status": "ready",
         "system_prompt": ("You are Oh My Pi (OMP), an autonomous coding agent. You operate on "
-                          "a real git workspace with shell, file access, LSP, web search, "
+                          "a real git workspace with shell, file access, web search, "
                           "and subagents to complete engineering tasks end to end."),
-        # The ten names omp 18.1.13 accepts on --tools, read by probing the binary itself (see
+        # The names omp 18.1.13 accepts on --tools as it is started here, read by probing the binary itself (see
         # ALL_OMP_TOOLS in runner/server.py). "python" and "browser" are not among them: omp
         # refuses an unknown name on the switch and the turn dies before it starts, so a toggle
         # offered here for either would have produced exactly that exit.
         "tools": [("bash", "Bash"), ("read", "File Read"), ("write", "File Write"),
                   ("edit", "Edit"), ("glob", "Glob"), ("grep", "Grep"),
-                  ("lsp", "LSP"), ("todo", "Todo"), ("task", "Task (subagents)"),
+                  ("todo", "Todo"), ("task", "Task (subagents)"),
                   ("web_search", "Web Search")],
         "tool_enforcement": "hard",
     },

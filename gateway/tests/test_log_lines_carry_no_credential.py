@@ -249,3 +249,56 @@ def test_a_key_test_names_the_provider_only_when_it_is_a_known_one(monkeypatch, 
     out = capsys.readouterr().out
     _clean(out)
     assert "provider=other " in out
+
+
+def _broker(monkeypatch, conn: dict, upstream=None):
+    async def vertex(sid):
+        return {}
+
+    async def resolve(conn_name, org):
+        return dict(conn)
+    monkeypatch.setattr(gw, "_verify_turn_cred", lambda tok: ("hsess_lines", "c1"))
+    monkeypatch.setattr(gw, "_vertex_get", vertex)
+    monkeypatch.setattr(gw, "_broker_resolve", resolve)
+    if upstream is not None:
+        async def send(rc, req, org_supplied, sid):
+            return upstream(req)
+        monkeypatch.setattr(gw, "_broker_send", send)
+    return TestClient(gw.app)
+
+
+def test_a_path_the_broker_refuses_is_logged_by_route_and_length(monkeypatch, capsys):
+    client = _broker(monkeypatch, {"name": "c1", "provider": "openai", "base_url": "https://api.example.com/v1",
+                                    "api_key": "k-not-logged"})
+    path = f"v1/{KEY}/{QTOKEN}"
+    r = client.post(f"/v1/llm/{path}", headers={"authorization": "Bearer hrt_any"}, json={})
+    assert r.status_code == 403
+    out = capsys.readouterr().out
+    _clean(out)
+    assert f"other ({len(path) - 3} characters)" in out
+
+
+def test_a_path_with_no_address_on_a_full_url_connection_is_logged_by_route_and_length(monkeypatch, capsys):
+    client = _broker(monkeypatch, {"name": "c1", "provider": "custom", "full_url": "1", "api_format": "openai",
+                                    "base_url": "https://llm.example.com/v1/chat/completions", "api_key": "k"})
+    path = f"v1/models/{KEY}-{QTOKEN}"
+    r = client.post(f"/v1/llm/{path}", headers={"authorization": "Bearer hrt_any"}, json={})
+    assert r.status_code == 404
+    out = capsys.readouterr().out
+    _clean(out)
+    assert f"models/* ({len(path) - 3} characters)" in out
+
+
+def test_a_google_refusal_is_logged_by_route_and_length(monkeypatch, capsys):
+    import httpx
+
+    def upstream(req):
+        return httpx.Response(400, json={"error": {"message": "bad request"}}, request=req)
+    client = _broker(monkeypatch, {"name": "c1", "provider": "google", "api_key": "k",
+                                    "base_url": "https://generativelanguage.example.com/v1beta/openai"}, upstream)
+    path = f"v1/models/{KEY}-{QTOKEN}"
+    r = client.post(f"/v1/llm/{path}", headers={"authorization": "Bearer hrt_any"}, json={"model": "m"})
+    assert r.status_code == 400
+    out = capsys.readouterr().out
+    _clean(out)
+    assert f"path=models/* ({len(path) - 3} characters)" in out

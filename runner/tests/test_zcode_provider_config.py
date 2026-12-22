@@ -210,8 +210,10 @@ def test_the_relay_placeholder_rides_the_environment_as_well_as_the_file(ws):
     assert placeholder in out["env"].values(), out["env"].keys()
     # and the REAL key is in neither (#615)
     assert KEY not in json.dumps(out["env"]) and KEY not in json.dumps(out["provider_config"])
-    # the variable this CLI never reads is prefixed so a stdio MCP server does not start with it
-    assert all(k.startswith("HR_") or k == "HOME" for k in out["env"]), out["env"].keys()
+    # the variable this CLI never reads is prefixed so a stdio MCP server does not start with it; NODE_OPTIONS carries only
+    # the preload, which takes its own option back out at the CLI's start (zcode_preload.cjs)
+    assert all(k.startswith("HR_") or k in ("HOME", "NODE_OPTIONS") for k in out["env"]), out["env"].keys()
+    assert out["env"]["NODE_OPTIONS"] == f"--require {server.ZCODE_PRELOAD_CJS}"
 
 
 def test_the_turns_route_sends_the_model_the_turn_asked_for(ws):

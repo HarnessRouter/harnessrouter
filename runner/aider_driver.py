@@ -32,6 +32,7 @@ normalised by _aider_to_claude in server.py.
 """
 from __future__ import annotations
 
+import atexit
 import codecs
 import contextlib
 import copy
@@ -39,8 +40,10 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 _T0 = time.time()
@@ -886,6 +889,7 @@ def _write_model_metadata(cwd: str, model: str) -> str | None:
     if not info:
         return None
     path = pathlib.Path(cwd, ".harness", "aider", "model-metadata.json")
+    _drop(path)
     try:
         path.write_text(json.dumps({model: dict(info)}, default=str))
     except OSError:
@@ -915,6 +919,34 @@ def _history_budget(meta_path: str | None) -> int:
     return max(window // 2, 8192) if window else fallback
 
 
+def _only_named_files() -> None:
+    """aider reads the files this driver names, and no others.
+
+    No default config file, and for the environment, model settings and model metadata only the file named on the command
+    line, which main() names (os.devnull, or the runner's own metadata). aider has no switch for it (0.86.2). Set before
+    aider's main() runs; the turn is its own process, so the patch outlives nothing."""
+    import aider.main as aider_main_module
+
+    get_parser = aider_main_module.get_parser
+
+    def only_named(default_file, git_root, command_line_file):
+        return [str(pathlib.Path(command_line_file).resolve())] if command_line_file else []
+
+    aider_main_module.get_parser = lambda _default_config_files, git_root: get_parser([], git_root)
+    aider_main_module.generate_search_path_list = only_named
+
+
+def _drop(path: pathlib.Path) -> None:
+    """Remove a file, a link (as a link) or a directory tree, if it is there; never follow a link."""
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def main() -> int:
     job = json.loads(sys.argv[1] if len(sys.argv) > 1 else os.environ.pop("HR_DRIVER_JOB"))
     cwd = job.get("cwd") or os.getcwd()
@@ -922,13 +954,17 @@ def main() -> int:
 
     # The repo-map tags cache is `Path(root) / RepoMap.TAGS_CACHE_DIR` with no CLI flag, so the
     # stock value drops a `.aider.tags.cache.v4/` directory in the workspace ROOT — which this
-    # product collects and hands back to the user as a produced file on every turn. Under .harness/
-    # it is excluded by _PRODUCED_EXCLUDE_PREFIX and still checkpointed. Set BEFORE any Coder is
-    # constructed, because RepoMap reads it in __init__.
+    # product collects and hands back to the user as a produced file on every turn. Set BEFORE any
+    # Coder is constructed, because RepoMap reads it in __init__.
+    # A directory of this turn's own, made new each turn. An absolute path joins onto the root as itself. The
+    # copy an earlier driver kept under .harness/aider goes.
     from aider.repomap import RepoMap
-    RepoMap.TAGS_CACHE_DIR = ".harness/aider/tags.cache.v4"
+    RepoMap.TAGS_CACHE_DIR = tempfile.mkdtemp(prefix="hr-aider-tags-")
+    atexit.register(shutil.rmtree, RepoMap.TAGS_CACHE_DIR, True)
     pathlib.Path(cwd, ".harness", "aider").mkdir(parents=True, exist_ok=True)
+    _drop(pathlib.Path(cwd, ".harness", "aider", "tags.cache.v4"))
 
+    _only_named_files()
     from aider.main import main as aider_main
 
     hist = pathlib.Path(cwd, ".harness", "aider")
@@ -937,6 +973,7 @@ def main() -> int:
     # MCP shim, none of which is the user's project. The map then describes the task's files
     # alone, and an empty workspace gets no map at all.
     ignore = hist / "aiderignore"
+    _drop(ignore)
     ignore.write_text(".harness/\nAGENTS.md\n.gitignore\n")
     argv = [
         "--aiderignore", str(ignore),
@@ -972,10 +1009,12 @@ def main() -> int:
         # fresh — and the file travels in the checkpoint, which is what lets a follow-up after a
         # sandbox recycle still know what was said. Without it every aider turn is a new thread.
         "--restore-chat-history",
+        # aider reads the files named here and no others (_only_named_files).
+        "--env-file", os.devnull,
+        "--model-settings-file", os.devnull,
     ]
     meta = _write_model_metadata(cwd, job["model"])
-    if meta:
-        argv += ["--model-metadata-file", meta]
+    argv += ["--model-metadata-file", meta or os.devnull]
     argv += ["--max-chat-history-tokens", str(_history_budget(meta))]
     # aider's URL scrape (a URL in the user's message is fetched into the chat after a
     # confirmation) stays off: the web is reached through a shell command like everything else,

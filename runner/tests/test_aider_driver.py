@@ -1271,7 +1271,7 @@ def test_the_record_is_handed_to_aider_on_the_command_line():
     """A file written and never passed is the defect the MCP block already taught this backend."""
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("aider_driver.py").read_text()
     assert 'meta = _write_model_metadata(cwd, job["model"])' in src
-    assert 'argv += ["--model-metadata-file", meta]' in src
+    assert 'argv += ["--model-metadata-file", meta or os.devnull]' in src     # os.devnull: none of the workspace's
 
 
 def test_the_conversation_is_kept_verbatim_rather_than_summarised_at_aiders_cap():

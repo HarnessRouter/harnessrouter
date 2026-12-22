@@ -171,8 +171,22 @@ def test_the_omp_tool_list_is_what_the_pinned_build_accepts():
     were in this list and are not tools of that build, so every harness that disabled ANY tool sent
     an allowlist omp refused ("Unknown tool in --tools") and every one of its turns died."""
     from server import ALL_OMP_TOOLS
-    assert ALL_OMP_TOOLS == {"bash", "read", "write", "edit", "glob", "grep", "lsp", "todo", "task", "web_search"}
+    assert ALL_OMP_TOOLS == {"bash", "read", "write", "edit", "glob", "grep", "todo", "task", "web_search"}
     assert "python" not in ALL_OMP_TOOLS and "browser" not in ALL_OMP_TOOLS
+
+
+def test_the_allowlist_never_names_the_tool_no_lsp_takes_away():
+    """omp started with --no-lsp refuses "lsp" on --tools and the turn dies ("Unknown tool in --tools: lsp"), so a
+    harness with any other tool off must not send it. "lsp" on the disable list removes nothing: it is off already."""
+    auth = Auth(api_key="sk-test")
+    for off in sorted({"bash", "read", "write", "edit", "glob", "grep", "todo", "task", "web_search"}):
+        d = tempfile.mkdtemp()
+        cmd = _build_omp("openai", auth, "gpt-5.4", "do task", d, {"HOME": d}, tools_disabled=[off])
+        sent = next(x for x in cmd if x.startswith("--tools=")).removeprefix("--tools=").split(",")
+        assert "--no-lsp" in cmd and "lsp" not in sent and off not in sent and len(sent) == 8
+    d = tempfile.mkdtemp()
+    cmd = _build_omp("openai", auth, "gpt-5.4", "do task", d, {"HOME": d}, tools_disabled=["lsp (LSP)"])
+    assert not any(x.startswith("--tools") for x in cmd)
 
 
 def test_a_disable_list_that_names_none_of_omps_tools_sends_no_allowlist():

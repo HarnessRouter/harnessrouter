@@ -83,7 +83,7 @@ def test_mcp_is_declared_or_switched_off_but_never_discovered():
     assert "--no-mcp" in _job()["argv"]
     job = _job(mcp_servers=[{"name": "x", "url": "https://mcp.example/sse", "transport": "sse"}])
     assert "--no-mcp" not in job["argv"]
-    assert "--mcp-config" in job["argv"] and "--trust-project-mcp" in job["argv"]
+    assert "--mcp-config" in job["argv"] and "--trust-project-mcp" not in job["argv"]
 
 
 def test_nothing_withheld_passes_no_allow_list_at_all():

@@ -97,6 +97,11 @@ export HR_ENV_ROOT="${HR_ENV_ROOT:-$DATA_DIR/environments}"
 root_dir "$HR_ENV_ROOT"
 mkdir -p /env
 chmod 751 "$HR_ENV_ROOT" /env
+# The runner's own cache (runner/server.py, _cache_fill): what a CLI unpacks or fetches on first use, filled once by the
+# runner and read by every session, which can write none of it. Root's, like the environments.
+export HR_RUNNER_CACHE="${HR_RUNNER_CACHE:-$DATA_DIR/runner-cache}"
+root_dir "$HR_RUNNER_CACHE"
+chmod 755 "$HR_RUNNER_CACHE"
 # A login shell (`bash -lc`, which codex uses for its commands) runs /etc/profile, and Debian's
 # sets PATH from scratch, which dropped the environment's venv and node_modules/.bin that the runner
 # had put first (measured on 0.26.0-rc.1: `python3` was /usr/local's, not the venv's). The runner
@@ -1478,6 +1483,10 @@ ZCODE_CLI_PIN="0.18.4"
 ZCODE_SHA="$(pin_sha ZCODE 4.2.0 "$ZCODE_PIN" "$(by_arch \
   789c58b5ab465ee3a088a27c49a0f0e9b1ee5bdf788610a2fb64547066d758da \
   7396758096b1b78fcf74b6bff11ebd0e3945390d955cc038ce40034c640ad656)")"
+# Z Code is installed only when runner/zcode_preload.cjs works on it. The check starts the CLI, so it runs as the install
+# uid.
+ZCODE_DOTENV_CHECK=/app/runner/patches/zcode_dotenv_check.py
+ZCODE_PRELOAD=/app/runner/zcode_preload.cjs
 install_zcode() {
   case "$HR_ARCH" in
     amd64) zd_arch="x64" ;;
@@ -1516,6 +1525,8 @@ install_zcode() {
   # A session uid must be able to read the bundle and run the helpers beside it; the package's own
   # owners and modes are not trusted for that.
   chmod -R a+rX "$zd_glm" || { rm -rf "$zd_stage"; return 1; }
+  chmod a+rx "$zd_stage" && iu python3 -I "$ZCODE_DOTENV_CHECK" "$zd_glm/zcode.cjs" "$ZCODE_PRELOAD" \
+    || { rm -rf "$zd_stage"; return 1; }
   rm -rf "$TOOLS/zcode" && mv "$zd_glm" "$TOOLS/zcode" || { rm -rf "$zd_stage"; return 1; }
   rm -rf "$zd_stage"
   chmod 755 "$TOOLS/zcode" || return 1
@@ -1541,6 +1552,11 @@ install_zcode() {
   [ -s "$TOOLS/zcode/provider/zcode-builtin.json" ] \
     || { echo "zcode installed without provider/zcode-builtin.json beside the bundle"; return 1; }
 }
+# A version an operator chose carries the check in its identity, so one installed before there was a check is asked too.
+zcode_ident() {
+  if [ "$ZCODE_PIN" = 4.2.0 ]; then ident "$ZCODE_PIN" "$ZCODE_SHA"
+  else echo "$(ident "$ZCODE_PIN" "$ZCODE_SHA") dotenv:$(file_sha "$ZCODE_DOTENV_CHECK")"; fi
+}
 
 # omp (Oh My Pi, MIT) ships standalone prebuilt binaries on GitHub releases. Pinned EXACTLY, like
 # every other backend here: upstream releases almost daily (18.1.8 through 18.1.13 in five days),
@@ -1556,18 +1572,34 @@ OMP_PIN="${HR_OMP_VERSION:-18.1.13}"; OMP_PIN="${OMP_PIN#v}"
 OMP_SHA="$(pin_sha OMP 18.1.13 "$OMP_PIN" "$(by_arch \
   3be5a308cc91e6f6bba148175fbe651d3583ff6d32ae221cb931dc08a64e1f39 \
   06fc72183ca0c5b3add7d1dcc1a3005e17b9b67b679f04b5c646b08bfe763cb6)")"
+# The pinned program gets one change (runner/patches/omp_workspace_tools.py), and omp is not installed without it. The
+# patch is part of omp's identity, as hermes's is, so a volume that holds omp as released gets this one.
+OMP_TOOLS_PATCH=/app/runner/patches/omp_workspace_tools.py
+# The bytes the change makes of each pinned build. A version an operator chose has none, and isn't installed: only a
+# build the change was shown to work on is.
+OMP_CHANGED_SHA=""
+[ "$OMP_PIN" != 18.1.13 ] || OMP_CHANGED_SHA="$(by_arch \
+  d70da192fe7200cfc9a569893962e70981f37e842a71cbb3ecbadff269859f8c \
+  b8916f4ad37d4e4a6fd491b0a02a683f690043b219eeb2422b9ac87c681d2346)"
 install_omp() {
   case "$HR_ARCH" in
     amd64) omp_arch="x64" ;;
     arm64) omp_arch="arm64" ;;
     *) echo "unsupported architecture $HR_ARCH for omp"; return 1 ;;
   esac
+  [ -n "$OMP_CHANGED_SHA" ] || { echo "omp $OMP_PIN: omp isn't installed in this version, only 18.1.13 is"; return 1; }
   omp_tmp="$(mktemp -d)"
   curl -fsSL "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_PIN}/omp-linux-$omp_arch" \
     -o "$omp_tmp/omp" || { rm -rf "$omp_tmp"; return 1; }
   check_sha "omp $OMP_PIN" "$omp_tmp/omp" "$OMP_SHA" || { rm -rf "$omp_tmp"; return 1; }
-  mkdir -p "$TOOLS/bin" && install -m 755 "$omp_tmp/omp" "$TOOLS/bin/omp" || { rm -rf "$omp_tmp"; return 1; }
+  python3 -I "$OMP_TOOLS_PATCH" "$omp_tmp/omp" || { rm -rf "$omp_tmp"; return 1; }
+  check_sha "omp $OMP_PIN with its change" "$omp_tmp/omp" "$OMP_CHANGED_SHA" || { rm -rf "$omp_tmp"; return 1; }
+  # Beside its place, asked for its version, then renamed: an install that stops halfway leaves no omp that is half one.
+  mkdir -p "$TOOLS/bin" && install -m 755 "$omp_tmp/omp" "$TOOLS/bin/omp.new" || { rm -rf "$omp_tmp"; return 1; }
   rm -rf "$omp_tmp"
+  omp_got="$(iu "$TOOLS/bin/omp.new" --version </dev/null 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+  [ "$omp_got" = "$OMP_PIN" ] || { echo "omp with its change answers version '$omp_got', not $OMP_PIN"; rm -f -- "$TOOLS/bin/omp.new"; return 1; }
+  mv -f -- "$TOOLS/bin/omp.new" "$TOOLS/bin/omp"
 }
 
 # ── this batch's five ─────────────────────────────────────────────────────────────────────────
@@ -2263,6 +2295,29 @@ MIMO_SPEC="@mimo-ai/cli@$MIMO_PIN"
 # Claude Code's install script copies its platform's native binary over the bin/claude.exe stub;
 # without it the command prints "native binary not installed". The binary comes from the lock.
 install_claude() { install_npm claude "$CLAUDE_SPEC" @anthropic-ai/claude-code; }
+# cline gets one change (runner/patches/cline_workspace_code.py), and is not installed without it. The lock has checked the bytes the change is made to. An override's
+# install script may have put a second copy of the program beside its launcher; the launcher finds the changed one without.
+CLINE_CODE_PATCH=/app/runner/patches/cline_workspace_code.py
+install_cline() {
+  install_npm cline "$CLINE_SPEC" || return 1
+  case "$HR_ARCH" in amd64) cl_arch="x64" ;; arm64) cl_arch="arm64" ;; *) echo "unsupported architecture $HR_ARCH for cline"; return 1 ;; esac
+  cl_mods="$TOOLS/npm/cline/node_modules"
+  rm -f -- "$cl_mods/cline/bin/.cline"
+  python3 -I "$CLINE_CODE_PATCH" "$cl_mods/@cline/cli-linux-$cl_arch/bin/cline"
+}
+# The change is part of cline's identity, so a volume that holds cline as released gets this one.
+cline_ident() { echo "$(npm_ident cline "$CLINE_SPEC") code:$(file_sha "$CLINE_CODE_PATCH")"; }
+# Gemini CLI is installed only when it is one runner/gemini_preload.cjs was written for.
+GEMINI_LOADER_CHECK=/app/runner/patches/gemini_env_loader_check.py
+install_gemini() {
+  install_npm gemini "$GEMINI_SPEC" || return 1
+  python3 -I "$GEMINI_LOADER_CHECK" "$TOOLS/npm/gemini/node_modules/@google/gemini-cli/bundle"
+}
+# A version an operator chose carries the check in its identity, so one installed before there was a check is asked too.
+gemini_ident() {
+  if npm_is_locked gemini "$GEMINI_SPEC"; then npm_ident gemini "$GEMINI_SPEC"
+  else echo "$(npm_ident gemini "$GEMINI_SPEC") loader:$(file_sha "$GEMINI_LOADER_CHECK")"; fi
+}
 install_pi() {
   if npm_is_locked pi "$PI_SPEC"; then npm_locked pi || return 1
   else npm_unlocked pi --ignore-scripts "$PI_SPEC" || return 1; fi
@@ -2282,6 +2337,8 @@ install_dsh() {
   # dsh-ready exists ONLY after the import check proved the runtime executable resolves — a venv
   # whose pip half-failed must not report the backend as available.
   iu "$TOOLS/dsh-venv/bin/python" -c 'import deepseek_harness, deepseek_harness_runtime, yaml; deepseek_harness_runtime.bundled_runtime_path()' || return 1
+  # The driver knows the runtime's built-in loader rows by name (BUILTIN_ROWS).
+  iu "$TOOLS/dsh-venv/bin/python" -I /app/runner/patches/dsh_builtin_rows_check.py /app/runner/dsh_driver.py || return 1
   printf '#!/bin/sh\necho %s\n' "$DSH_PIN" > "$TOOLS/dsh-venv/bin/dsh-ready" && chmod 755 "$TOOLS/dsh-venv/bin/dsh-ready"
 }
 
@@ -2442,13 +2499,13 @@ install_backends() {
     echo "[harnessrouter] installing Qwen Code $QWEN_PIN (Apache-2.0)…"
     install_base qwen "Qwen Code" install_npm qwen "$QWEN_SPEC" || true
   fi
-  if wanted gemini && ! current gemini "$(npm_ident gemini "$GEMINI_SPEC")"; then
+  if wanted gemini && ! current gemini "$(gemini_ident)"; then
     echo "[harnessrouter] installing Gemini CLI $GEMINI_PIN (Apache-2.0)…"
-    install_base gemini "Gemini CLI" install_npm gemini "$GEMINI_SPEC" || true
+    install_base gemini "Gemini CLI" install_gemini || true
   fi
-  if wanted cline && ! current cline "$(npm_ident cline "$CLINE_SPEC")"; then
+  if wanted cline && ! current cline "$(cline_ident)"; then
     echo "[harnessrouter] installing Cline $CLINE_PIN (Apache-2.0)…"
-    install_base cline "Cline" install_npm cline "$CLINE_SPEC" || true
+    install_base cline "Cline" install_cline || true
   fi
   if wanted codex && ! current codex "$(npm_ident codex "$CODEX_SPEC")"; then
     echo "[harnessrouter] installing Codex $CODEX_PIN (Apache-2.0)…"
@@ -2458,7 +2515,7 @@ install_backends() {
     echo "[harnessrouter] installing Pi $PI_PIN and pi-mcp-adapter $PI_MCP_PIN (MIT)…"
     install_base pi "Pi" install_pi || true
   fi
-  if wanted omp && ! current omp "$(ident "$OMP_PIN" "$OMP_SHA")"; then
+  if wanted omp && ! current omp "$(ident "$OMP_PIN" "$OMP_SHA") patch:$(file_sha "$OMP_TOOLS_PATCH")"; then
     echo "[harnessrouter] installing Oh My Pi $OMP_PIN (MIT)…"
     install_base omp "Oh My Pi" install_omp || true
   fi
@@ -2607,7 +2664,7 @@ install_backends() {
   [ -x "$(backend_bin zeroclaw)" ] && export HR_ZEROCLAW_BIN="$(backend_bin zeroclaw)"
   # The pin names the desktop package the CLI came out of (4.2.0); the CLI inside it is 0.18.4, and
   # install_zcode fails unless doctor says so.
-  if wanted zcode && ! current zcode "$(ident "$ZCODE_PIN" "$ZCODE_SHA")"; then
+  if wanted zcode && ! current zcode "$(zcode_ident)"; then
     echo "[harnessrouter] installing Z Code $ZCODE_PIN, CLI $ZCODE_CLI_PIN (Apache-2.0)…"
     install_base zcode "Z Code" install_zcode || true
   fi
