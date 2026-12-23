@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 jest.mock('@/lib/harness', () => ({
-  modelStorageNote: () => '',
+  modelStorageNote: () => '', modelRunsOn: (b: string, m: string) => mockRunsOn(b, m), modelRunsOnAll: (bs: string[], m: string) => mockRunsOnAll(bs, m),
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: { transport: 'websocket' } }),
   createCustom: jest.fn(), listCustom: jest.fn(async () => []),
   offeredOob: () => [{ id: 'realtime', name: 'Realtime Harness' }],
@@ -17,8 +17,9 @@ jest.mock('@/lib/harness', () => ({
   useBasesRead: () => ({ value: { 'claude-code': { takesSkills: true, backend: 'claude' }, qoder: {} }, failed: false, retry: () => {} }),
   useModelCatalogRead: () => ({ value: { models: ['gpt-realtime-2.1'] }, failed: false, retry: () => {} }),
 }));
-const mockConnectionFor = jest.fn((_model: string, _backend?: string) => null);
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: mockConnectionFor, state: 'ready' }) }));
+const mockRunsOn = jest.fn((_backend: string, _model: string) => '');
+const mockRunsOnAll = jest.fn((_backends: string[], _model: string) => '');
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '', useModelProviders: () => ({ state: 'ready' }) }));
 jest.mock('@/components/HarnessLogo', () => ({ harnessLogoSrc: () => '' }));
 jest.mock('./Sheet', () => ({ Sheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 jest.mock('./toast', () => ({ toast: jest.fn() }));

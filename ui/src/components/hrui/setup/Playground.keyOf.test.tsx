@@ -25,11 +25,11 @@ jest.mock('@/lib/harness', () => ({
   ...jest.requireActual('@/lib/harness'),
   useModelCatalogRead: () => mockCat.read,
   oobModels: () => (mockCat.read.value ? mockCat.read.value.hermes.models : []),
+  modelRunsOn: (b: string, m: string) => (b === 'hermes' && ['glm-5.3', 'gpt-5.4'].includes(m) ? 'zai' : ''),
   oobDefaultModel: () => (mockCat.read.value ? mockCat.read.value.hermes.default : ''),
   modelAvailability: (_b: string, m: string) => (!mockCat.read.value ? 'unknown' : mockCat.read.value.hermes.unavailable.includes(m) ? 'no' : 'yes'),
 }));
-const mockConnectionFor = jest.fn((_m: string, _b?: string): null | { name: string; provider: string } => null);
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: mockConnectionFor }) }));
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '' }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Skel', () => ({ Skel: () => null, SkLine: () => null, SkThread: () => null }));
 jest.mock('../start/prompts', () => ({ API_BASE: 'https://box.example/api/harness' }));
@@ -72,21 +72,18 @@ const run = () => el.querySelector('button.run') as HTMLButtonElement;
 
 beforeEach(() => {
   mockCat.read = { value: CAT(), failed: false, retry: jest.fn() };
-  mockConnectionFor.mockReset();
-  mockConnectionFor.mockImplementation((m: string, b?: string) => (m === 'glm-5.3' && b === 'hermes' ? { name: 'Mine', provider: 'zai' } : null));
   el = document.createElement('div');
   document.body.appendChild(el);
   root = createRoot(el);
 });
 afterEach(() => { act(() => root.unmount()); el.remove(); });
 
-test('the model menu asks for each model\'s key with the harness\'s own base, and names that key', async () => {
-  await open(H());
+test('the model menu names the key a task on this harness runs each model through, on the default model\'s row too', async () => {
+  await open(H({ defaultModel: 'gpt-5.4' }));
   await act(async () => { pill().click(); });
   await flush();
-  expect(mockConnectionFor).toHaveBeenCalledWith('glm-5.3', 'hermes');
-  expect(mockConnectionFor.mock.calls.every(([, b]) => b === 'hermes')).toBe(true);
   const opts = Array.from(document.querySelectorAll('[role="option"]')).map((o) => o.textContent || '');
   expect(opts.find((t) => t.includes('glm-5.3'))).toContain('your zai key');
   expect(opts.find((t) => t.includes('kimi-k3'))).not.toContain('your');
+  expect(opts.find((t) => t.startsWith('gpt-5.4'))).toContain('default · your zai key');
 });

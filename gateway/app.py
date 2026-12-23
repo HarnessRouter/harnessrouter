@@ -2216,6 +2216,15 @@ def _integration_driving(integrations: list[dict], backend: str, canonical: str,
     return None
 
 
+def _integration_running(integrations: list[dict], model_map: dict[str, str], backend: str, canonical: str) -> dict | None:
+    """The integration a turn on `backend` for `canonical` runs through, or None when none does. The turn
+    (_mapped_integration_conn) and the model lists' `runs_on` both ask here, so a list never names another key
+    than the one that runs."""
+    mapped = model_map.get(canonical) or model_map.get(canonical.lower())
+    integ = _integration_driving(integrations, backend, canonical, mapped) if mapped else None
+    return integ if integ and _INTEGRATION_WIRING.get(((integ.get("provider") or "").lower(), backend)) else None
+
+
 async def _mapped_integration_conn(backend: str, canonical: str) -> dict | None:
     """The synthetic connection for a model→integration mapping, or None when unmapped /
     unusable by this backend. Shaped exactly like a vault connection so the turn loop treats
@@ -2223,17 +2232,11 @@ async def _mapped_integration_conn(backend: str, canonical: str) -> dict | None:
     canon = (canonical or "").strip()
     if not canon:
         return None
-    mm = await _effective_model_map()
-    iname = mm.get(canon) or mm.get(canon.lower())
-    if not iname:
-        return None
-    integ = _integration_driving(await _integrations_doc(), backend, canon, iname)
+    integ = _integration_running(await _integrations_doc(), await _effective_model_map(), backend, canon)
     if not integ:
         return None
     iname = str(integ.get("name") or "")
-    provider = _INTEGRATION_WIRING.get(((integ.get("provider") or "").lower(), backend))
-    if not provider:
-        return None
+    provider = _INTEGRATION_WIRING[((integ.get("provider") or "").lower(), backend)]
     models = _integration_models(integ)
     pid = models.get(canon) or models.get(canon.lower()) or ""
     conn = {"name": f"integration:{iname}", "backend": backend, "provider": provider,
@@ -12699,6 +12702,11 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
                           "available": ok(default), "default": True, **_model_voices(backend, default)})
     for m in models:
         m.update(_model_storage(m["id"]))
+        # the kind of key a turn on it runs through; nothing for one no key here runs, or that runs without a key
+        if m["available"] and not (backend == realtime_plane.KIND and realtime_plane.is_gemini(m["id"]) and realtime_plane.vertex_on()):
+            integ = _integration_running(list(integrations.values()), eff_map, backend, m["id"])
+            if integ:
+                m["runs_on"] = {"provider": str(integ.get("provider") or "").lower()}
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 

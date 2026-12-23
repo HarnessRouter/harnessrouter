@@ -21,7 +21,7 @@ jest.mock('@/lib/harness', () => ({
 jest.mock('@/lib/plugs', () => ({ listPlugs: jest.fn(async () => ({ workspace: 'ws', plugs: [] })), plugAttachments: jest.fn() }));
 jest.mock('@/lib/cloud-upload', () => ({ statusOne: jest.fn(async () => ({ uploaded: false })), listTargets: jest.fn(), addTarget: jest.fn(), uploadOne: jest.fn() }));
 jest.mock('@/lib/environments', () => ({ listEnvironments: jest.fn(async () => []) }));
-jest.mock('@/lib/providers', () => ({ useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '' }));
 jest.mock('@/lib/workspace', () => ({
   ...jest.requireActual('@/lib/workspace'),
   useWorkspace: () => ({ current: { id: 'ws' }, defaultId: 'ws', loading: false }),

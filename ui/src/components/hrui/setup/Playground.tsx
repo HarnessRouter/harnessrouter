@@ -54,8 +54,8 @@ import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHar
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
 import { NeedsKeyRows, needsKeyLine } from '../NeedsKey';
-import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelsNeeding, modelStorageNote, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
-import { providerById, providerName, useModelProviders } from '@/lib/providers';
+import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelRunsOn, modelsNeeding, modelStorageNote, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { providerName } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
 import type { SetupRow } from '../setups';
@@ -782,7 +782,6 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   ) : card;
   const catalog = useModelCatalogRead();   // the server's model list: the picker offers nothing else
   const cat = catalog.value;
-  const providers = useModelProviders();
   const oob = oobById(r.h.base);
   // a Realtime setup's task is called, not written to: the same picker chooses each call's model
   const voice = isVoiceBase(r.h.base);
@@ -859,7 +858,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   }, []);
 
   // the key a task on this harness runs through, not the instance's for the model (#696)
-  const keyOf = (m: string) => { const c = providers.connectionFor(m, oob?.backend ?? undefined); return c ? (providerById(c.provider)?.name || c.provider) : ''; };
+  const keyOf = (m: string) => providerName(modelRunsOn(oob?.backend, m));
   // what the pill and the list call a model; '' is the setup's default, or a past task's own last model
   const nameOf = (m: string) => m || (slot.resume ? 'Same model' : `Harness default${harnessDefault ? ` (${harnessDefault})` : ''}`);
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
@@ -963,11 +962,11 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
             {shown.length ? shown.map((m) => {
               const no = codexBlocked(oob?.backend, seen, m);
               return (
-                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : m && keyOf(m) ? ' two' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
                   title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : modelStorageNote(oob?.backend, m) || undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
                   <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
-                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
+                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default{keyOf(m) ? ` · your ${keyOf(m)} key` : ''}</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
               );
             }) : (voices.length && shownVoices.length) || modelsNeeding(oob?.backend).length ? null

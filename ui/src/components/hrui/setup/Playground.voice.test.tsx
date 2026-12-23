@@ -28,7 +28,7 @@ jest.mock('@/lib/harness', () => ({
   useModelCatalogRead: () => ({ value: { hermes: { default: 'gpt-5.4', models: ['gpt-5.4'], unavailable: [] } }, failed: false, retry: jest.fn() }),
   modelAvailability: () => 'yes',
 }));
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '' }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Skel', () => ({ Skel: () => null, SkLine: () => null, SkThread: () => null }));
 jest.mock('../start/prompts', () => ({ API_BASE: 'https://box.example/api/harness' }));
