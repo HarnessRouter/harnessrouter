@@ -104,8 +104,8 @@ def assistant(response):
     return json.loads(text[start:])
 
 
-@pytest.mark.asyncio
-async def test_three_real_turns_branch_from_one_and_continue_after_gateway_memory_reset(monkeypatch, runner_url):
+async def synthetic_harness(monkeypatch, runner_url) -> str:
+    """A harness on the real runner, with only the principal and the provider's configuration made up."""
     suffix = uuid.uuid4().hex
     org, hid = "org.e2e." + suffix, "chrn_" + suffix
 
@@ -144,6 +144,12 @@ async def test_three_real_turns_branch_from_one_and_continue_after_gateway_memor
     monkeypatch.setattr(gw, "_relay_client", lambda: RunnerHTTP())
     await gw.BACKING.graph.upsert("Harness", hid, {"org": org, "name": hid, "base": "claude-code",
                                                   "custom": "1", "deleted": "0", "workspace": ""})
+    return hid
+
+
+@pytest.mark.asyncio
+async def test_three_real_turns_branch_from_one_and_continue_after_gateway_memory_reset(monkeypatch, runner_url):
+    hid = await synthetic_harness(monkeypatch, runner_url)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gw.app), base_url="http://gateway") as client:
         previous = None
         turns = []

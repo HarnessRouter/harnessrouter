@@ -63,7 +63,7 @@ export function CloudUploadSheet({ id, name, status, onClose, onDone }: {
     try {
       const r = await uploadOne(id, choice);
       if (!r.ok) { toast(plain(new Error(r.error || ''), `${name} could not be deployed. Try again.`)); return; }
-      toast(r.action === 'create' ? `${name} is deployed to that workspace.` : `${name}’s copy in that workspace is replaced.`);
+      toast([r.action === 'create' ? `${name} is deployed to that workspace.` : `${name}’s copy in that workspace is replaced.`, r.note].filter(Boolean).join(' '));
       onDone();
       onClose();
     } catch (e) { toast(plain(e, `${name} could not be deployed. Try again.`)); }

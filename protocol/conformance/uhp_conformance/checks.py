@@ -12,11 +12,17 @@ and shared by every check that inspects them.
 from __future__ import annotations
 
 import base64
+import contextlib
+import hashlib
+import hmac
 import json
 import os
 import re
+import threading
 import time
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 from .context import ValidatorUnavailable
 from .registry import Skip, check
@@ -2012,6 +2018,164 @@ def t17(ctx):
         return f"askUser false kept, and the task told to ask ended {d.get('status')!r} without a question"
     finally:
         ctx.client.delete(f"/v1/harnesses/{hid}")
+
+
+# Full — webhooks (Tasks §9, capability webhooks)
+# ══════════════════════════════════════════════════════════════════════════════════════
+def _webhooks_capable(ctx) -> None:
+    caps = (ctx.state.get("discovery") or {}).get("capabilities") or {}
+    if not caps.get("webhooks"):
+        raise Skip("this server does not report the webhooks capability")
+
+
+def _webhook_secret(ctx) -> str:
+    r = ctx.client.get("/v1/webhooks/secret")
+    assert r.status == 200, f"GET /v1/webhooks/secret returned HTTP {r.status}: {r.body[:200]!r}"
+    ctx.validate(r.json, "WebhookSecret")
+    return r.json["secret"]
+
+
+@check("T-18", "A webhook address is kept, reported when unused, and refused when it cannot be called", "full",
+       f"{SPEC}/tasks.md#91-setting-the-address")
+def t18(ctx):
+    """An address that is not http(s), or that carries a password, is `400 invalid_input` naming
+    `webhook_url`, on a task and on a harness; a harness keeps the one it is given; a task that is not
+    `background` names the field in `metadata.ignored_fields`; and the workspace's signing secret reads
+    the same twice. The secret is not rotated: a real receiver may hold it."""
+    _webhooks_capable(ctx)
+    h = _harness(ctx)
+    task = {"input": PROMPT, "metadata": {"harness_id": h["id"]}, "stream": False}
+    if ctx.model:
+        task["model"] = ctx.model
+    config = {"name": "uhp-conformance-webhook", "base": h.get("base")}
+    if h.get("defaultModel"):
+        config["default_model"] = h["defaultModel"]
+    caps = (ctx.state.get("discovery") or {}).get("capabilities") or {}
+    manages = bool(caps.get("harness_management"))
+    for bad in ("ftp://example.com/hook", "https://user:password@example.com/hook"):
+        tries = [("/v1/responses", {**task, "background": True, "webhook_url": bad})]
+        if manages:
+            tries.append(("/v1/harnesses", {**config, "webhook_url": bad}))
+        for path, body in tries:
+            r = ctx.client.post(path, body=body)
+            made = str((r.json or {}).get("id") or "")
+            if r.status in (200, 201) and made:      # accepted what it must refuse: leave nothing behind
+                (ctx.client.delete(f"/v1/harnesses/{made}") if path == "/v1/harnesses"
+                 else ctx.client.post(f"/v1/responses/{made}/cancel"))
+            err = (r.json or {}).get("error") or {}
+            assert r.status == 400 and _error_code(r) == "invalid_input" and err.get("param") == "webhook_url", (
+                f"POST {path} with webhook_url {bad!r} returned HTTP {r.status} {_error_code(r)!r}, param "
+                f"{err.get('param')!r}; §9.1 requires 400 invalid_input naming webhook_url")
+    if manages:
+        url = "https://example.com/uhp-conformance"
+        made = ctx.client.post("/v1/harnesses", body={**config, "webhook_url": url})
+        assert made.status in (200, 201), (
+            f"making a harness with a webhook address returned HTTP {made.status}: {made.body[:200]!r}")
+        hid = str((made.json or {}).get("id") or "")
+        try:
+            kept = (ctx.client.get(f"/v1/harnesses/{hid}").json or {}).get("webhookUrl")
+            assert kept == url, f"a harness made with webhook_url {url!r} reads back webhookUrl {kept!r}"
+        finally:
+            ctx.client.delete(f"/v1/harnesses/{hid}")
+    assert _webhook_secret(ctx) == _webhook_secret(ctx), "the signing secret changed between two reads"
+    r = ctx.client.post("/v1/responses", body={**task, "webhook_url": "https://example.com/uhp-conformance"})
+    assert r.status == 200, f"a blocking task carrying webhook_url returned HTTP {r.status}: {r.body[:200]!r}"
+    ignored = ((r.json or {}).get("metadata") or {}).get("ignored_fields") or []
+    assert "webhook_url" in ignored, (
+        f"a blocking task's webhook_url is not acted on, and metadata.ignored_fields is {ignored}; §9.1 "
+        "requires it to be named there")
+    return "refused what it cannot call, kept what it can, and named the field where it is not used"
+
+
+@contextlib.contextmanager
+def _webhook_receiver(url: str):
+    """An HTTP receiver on the port of `url`: the calls it got, as (path, headers, body). It refuses the
+    first call of each path, so a retry is there to be seen."""
+    calls: list[tuple[str, dict, bytes]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("content-length") or 0))
+            first = not any(p == self.path for p, _, _ in calls)
+            calls.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+            self.send_response(500 if first else 204)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+    try:
+        srv = ThreadingHTTPServer(("", urlsplit(url).port or 80), Handler)
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"cannot listen for {url}: {e}") from e
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield calls
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@check("T-19", "A background task's end is called, signed, and retried under one id", "full",
+       f"{SPEC}/tasks.md#92-the-event")
+def t19(ctx):
+    """The suite listens, refuses the first call with a 500 and accepts the next. Each call must verify
+    under the workspace's secret, and carry the event §9.2 describes and nothing of the result; the retry
+    must have the same id and body. A server chooses its own delays, so a retry that does not come within
+    two minutes is not a failure."""
+    _webhooks_capable(ctx)
+    base = ctx.webhook_receiver_url.rstrip("/")
+    if not base:
+        raise Skip("pass --webhook-receiver-url, an address at which the server reaches this machine")
+    secret = _webhook_secret(ctx)
+    path = f"/uhp-{uuid.uuid4().hex}"
+    word = f"UHP{uuid.uuid4().hex[:10]}"
+    body = {"input": f"Reply with exactly: {word}", "background": True, "webhook_url": base + path,
+            "metadata": {"harness_id": _harness(ctx)["id"]}}
+    if ctx.model:
+        body["model"] = ctx.model
+    with _webhook_receiver(base) as calls:
+        def got() -> list:
+            return [(h, b) for p, h, b in calls if p.endswith(path)]
+
+        def wait(n: int, seconds: float) -> bool:
+            end = time.time() + seconds
+            while len(got()) < n and time.time() < end:
+                time.sleep(0.2)
+            return len(got()) >= n
+
+        r = ctx.client.post("/v1/responses", body=body)
+        rid = str((r.json or {}).get("id") or "")
+        assert r.status == 200 and rid, f"the background task returned HTTP {r.status}: {r.body[:200]!r}"
+        assert wait(1, ctx.task_timeout), f"no call reached {base} within {ctx.task_timeout:.0f}s of the task's start"
+        final = ctx.client.get(f"/v1/responses/{rid}").json or {}
+        retried = wait(2, 120)
+        if retried:
+            time.sleep(3)           # a call after the accepted one would be a repeat nothing asked for
+        seen = got()
+
+    for headers, raw in seen:
+        event = json.loads(raw)
+        ctx.validate(event, "WebhookEvent")
+        did, ts = headers.get("webhook-id") or "", headers.get("webhook-timestamp") or ""
+        assert did and did == event["id"], f"webhook-id is {did!r} and the event's id {event['id']!r}"
+        assert ts.isdigit() and abs(time.time() - int(ts)) < 300, f"webhook-timestamp {ts!r} is not the attempt's time"
+        key = base64.b64decode(secret.removeprefix("whsec_"))
+        want = "v1," + base64.b64encode(hmac.new(key, f"{did}.{ts}.".encode() + raw, hashlib.sha256).digest()).decode()
+        assert want in (headers.get("webhook-signature") or "").split(), (
+            "webhook-signature does not verify under the workspace's secret (§9.3)")
+        data = event["data"]
+        assert data["response_id"] == rid, f"the event names {data['response_id']!r}, not the task's {rid!r}"
+        assert data["status"] == final.get("status") and event["type"] == f"response.{data['status']}", (
+            f"the event says {event['type']!r} with status {data['status']!r}; the response reads {final.get('status')!r}")
+        assert word.encode() not in raw, "the event carries the response's output; §9.2 forbids it"
+    if not retried:
+        raise Skip("the first call was correct; no retry of the refused one came within two minutes to be measured")
+    assert len({h["webhook-id"] for h, _ in seen}) == 1 and len({b for _, b in seen}) == 1, (
+        "the retry has another webhook-id or body than the first attempt; §9.4 requires the same")
+    assert len(seen) == 2, f"the second call was accepted, and {len(seen)} arrived"
+    return f"{event['type']} signed and verified, refused once, retried under the same id"
 
 
 # Full — session sharing

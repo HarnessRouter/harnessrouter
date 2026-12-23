@@ -39,6 +39,10 @@ def main(argv=None) -> int:
                    help="A reachable streamable-HTTP MCP server the plugin checks point a plugin at "
                         "(default: the public copy of uhp-conformance-fixture, or UHP_PLUGIN_MCP_URL). "
                         "Run `uhp-conformance-fixture` to host your own.")
+    p.add_argument("--webhook-receiver-url", default=os.environ.get("UHP_WEBHOOK_RECEIVER_URL", ""),
+                   help="An http address at which the server under test reaches this machine, e.g. "
+                        "http://127.0.0.1:9555. The suite listens on its port for the webhook "
+                        "delivery check (T-19), which skips without it.")
     p.add_argument("--label", default="",
                    help="How the report names the implementation measured, e.g. 'SuperQode 2.3.1'")
     a = p.parse_args(argv)
@@ -52,7 +56,8 @@ def main(argv=None) -> int:
         extra[name.strip()] = value.strip()
 
     ctx = Context(client=Client(a.base_url, a.api_key, headers=extra), harness_id=a.harness_id,
-                  model=a.model, task_timeout=a.task_timeout, plugin_mcp_url=a.plugin_mcp_url)
+                  model=a.model, task_timeout=a.task_timeout, plugin_mcp_url=a.plugin_mcp_url,
+                  webhook_receiver_url=a.webhook_receiver_url)
 
     # The harness the tasks run on is resolved BEFORE the first task, and named. A --harness-id
     # that matches nothing (a harness name given for an id, a typo) once fell back silently to

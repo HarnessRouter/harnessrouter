@@ -30,6 +30,8 @@ class Context:
     task_timeout: float = 300.0
     # A reachable MCP server for the plugin checks (see DEFAULT_PLUGIN_MCP_URL).
     plugin_mcp_url: str = DEFAULT_PLUGIN_MCP_URL
+    # Where the server under test reaches this machine, for the webhook check (T-19); "" skips it.
+    webhook_receiver_url: str = ""
     state: dict = field(default_factory=dict)
     _schema: dict | None = None
 

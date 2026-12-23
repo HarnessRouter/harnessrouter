@@ -1473,6 +1473,34 @@ paths:
               schema: { $ref: '#/components/schemas/Response' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /v1/webhooks/secret:
+    get:
+      tags: [Tasks]
+      operationId: getWebhookSecret
+      summary: The workspace's webhook signing secret
+      description: Made the first time it is asked for. Served with the `webhooks` capability. See Tasks §9.3.
+      responses:
+        '200':
+          description: The secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookSecret' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /v1/webhooks/secret/rotate:
+    post:
+      tags: [Tasks]
+      operationId: rotateWebhookSecret
+      summary: Replace the workspace's webhook signing secret
+      description: Every later attempt is signed with the new secret, retries of earlier events included. See Tasks §9.3.
+      responses:
+        '200':
+          description: The new secret
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookSecret' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /v1/sessions:
     get:
       tags: [Sessions]
@@ -1905,6 +1933,11 @@ components:
             A `resume` item in `input`, chained on a response the server itself cut short (`failed`,
             `error.detail.reason` `interrupted`), continues the session and tells the harness it was
             cut off. See Tasks §3.3. Optional at every class.
+        webhooks:
+          type: boolean
+          description: |
+            A background task's `webhook_url`, its own or its harness's, is called once, signed, when the
+            response reaches a final state. See Tasks §9. Optional at every class.
         plugins:
           type: boolean
           description: |
@@ -1971,6 +2004,11 @@ components:
             Whether this harness's tasks may stop and ask the person (Tasks §3.2). `false`: autonomous;
             its agent never waits for the person. Absent on a harness made before it: `true`.
             Requires `input_request_forms`.
+        webhookUrl:
+          type: [string, 'null']
+          description: |
+            Called once when a background task of this harness ends (Tasks §9). A request's own
+            `webhook_url` wins. Requires `webhooks`.
         createdAt: { type: integer, description: Unix milliseconds }
       additionalProperties: true
 
@@ -2270,6 +2308,12 @@ components:
           description: |
             `false` makes the harness autonomous (`Harness.askUser`). Left out of an update, the stored
             value stays. Requires `input_request_forms`.
+        webhook_url:
+          type: [string, 'null']
+          maxLength: 2048
+          description: |
+            `Harness.webhookUrl`. Left out of an update, the stored value stays; null or empty removes
+            it. An address the server will not call is `400 invalid_input`. Requires `webhooks`.
       additionalProperties: true
 
     ModelCatalog:
@@ -2564,6 +2608,51 @@ components:
             `metadata.ignored_fields` on the response. No values are enumerated, so any string a
             server recognised would be one it named itself. Tasks §1.4.
         background: { type: boolean, default: false }
+        webhook_url:
+          type: [string, 'null']
+          maxLength: 2048
+          description: |
+            Called once when this `background` task ends, instead of the harness's `webhookUrl`; empty
+            calls none. Without `background` it is reported in `metadata.ignored_fields`. An address the
+            server will not call is `400 invalid_input`. Requires `webhooks`. Tasks §9.
+      additionalProperties: true
+
+    WebhookSecret:
+      type: object
+      required: [object, secret, previous_expires_at]
+      properties:
+        object: { type: string, const: webhook.secret }
+        secret:
+          type: string
+          pattern: '^whsec_[A-Za-z0-9+/]+=*$'
+          description: The HMAC key is the bytes the base64 text after `whsec_` decodes to. Tasks §9.3.
+        previous_expires_at:
+          type: [integer, 'null']
+          description: >-
+            When the secret a rotation replaced stops signing, Unix seconds; null when none does. The
+            earlier secret itself is never returned. Tasks §9.3.
+      additionalProperties: true
+
+    WebhookEvent:
+      type: object
+      required: [type, id, created_at, data]
+      description: The body of a webhook call, sent by the server to the client's address (Tasks §9.2).
+      properties:
+        type: { type: string, enum: [response.completed, response.failed, response.cancelled, response.incomplete] }
+        id: { type: string, description: "The same as the `webhook-id` header, on every attempt." }
+        created_at: { type: integer, description: "When the response ended, in Unix seconds." }
+        data:
+          type: object
+          required: [response_id, status, incomplete_details]
+          properties:
+            response_id: { type: string }
+            status: { type: string, enum: [completed, failed, cancelled, incomplete] }
+            incomplete_details:
+              type: [object, 'null']
+              properties:
+                reason: { type: string }
+            url: { type: string, format: uri, description: Where the result is read. }
+          additionalProperties: true
       additionalProperties: true
 
     Response:

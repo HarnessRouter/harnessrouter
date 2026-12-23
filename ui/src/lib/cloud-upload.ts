@@ -7,7 +7,8 @@ import { gw } from '@/lib/harness';
 export interface CloudTarget { id: string; base_url: string; key_hint: string; member: string; workspace_name: string; revoked: boolean; label: string }
 /** `open_url`: where the copy opens in HarnessRouter Cloud's console ('' when the destination is another address). */
 export interface CloudStatus { uploaded: boolean; uploaded_at?: number; target?: string; changed?: boolean; open_url?: string }
-export interface UploadRow { id: string; ok: boolean; action: 'create' | 'replace' | 'skip'; name?: string; remote_id?: string; error?: string; open_url?: string; target_name?: string }
+/** `note`: what of the setup did not travel, in words, when something was left out. */
+export interface UploadRow { id: string; ok: boolean; action: 'create' | 'replace' | 'skip'; name?: string; remote_id?: string; error?: string; open_url?: string; target_name?: string; note?: string }
 
 export const listTargets = () => gw<{ targets: CloudTarget[]; last: string }>('GET', '/v1/cloud-upload/targets');
 export const addTarget = (api_key: string) => gw<CloudTarget>('POST', '/v1/cloud-upload/targets', { api_key });

@@ -81,6 +81,7 @@ import memory_relay      # memory vendors' servers call the model relay with a s
 import memory_choice     # which memory engine an agent gets, from what it is for
 import control_store  # durable transactional control state (idempotency / lease / monotonic cancel)
 from harness_tag import routes as harness_tag_routes   # Harness Tag: a harness as its own bot in a chat app
+import webhook_plane         # a background response's webhook: its event, its signature, its retry times
 import setup_compose         # New setup: the rules every built configuration is held to
 import setup_builder         # New setup: the built-in builder, saving into the person's workspace
 
@@ -439,8 +440,8 @@ RESP_HOLD_S = float(os.environ.get("HARNESS_RESP_HOLD_S", "3"))
 
 class _Every:
     """A turn's loop no longer turns once per RESP_POLL_S: it turns when the runner has something.
-    Duties that ran every N polls (the lease, the heartbeat, the durable cancel check) run every N
-    poll intervals of the clock instead. `at_once` names the duties whose first run is immediate;
+    Duties that ran every N polls (the lease, the durable cancel check) run every N poll intervals
+    of the clock instead. `at_once` names the duties whose first run is immediate;
     the others first run one interval after `t0`."""
 
     def __init__(self, t0: float, at_once: tuple[str, ...] = ()) -> None:
@@ -702,6 +703,7 @@ def _req_hash(body: "CreateResponseBody") -> str:
              "max_step": body.max_step, "metadata": meta,
              **({"reasoning": body.reasoning} if body.reasoning else {}),
              **({"user": body.user} if body.user else {}),
+             **({"webhook_url": body.webhook_url} if body.webhook_url is not None else {}),
              **({"branch": True} if body.branch is True else {})}
     return hashlib.sha256(json.dumps(canon, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -713,7 +715,7 @@ def _harness_req_hash(body: "HarnessBody") -> str:
     large bundle to a blob and _plugins_prepare replaces files with a handle. Hashed afterwards, a
     retry would look like a different request and be refused 409 instead of replayed."""
     d = body.model_dump()
-    for k in ("memory", "memory_hint"):
+    for k in ("memory", "memory_hint", "webhook_url"):
         if d.get(k) is None:
             d.pop(k, None)
     return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
@@ -951,22 +953,25 @@ def _relay_checked_client(fresh: bool = False) -> httpx.AsyncClient:
     return c
 
 
-def _org_endpoint_problem(url: str) -> str | None:
+def _org_endpoint_problem(url: str, *, query_ok: bool = False) -> str | None:
     """What makes an address an organization typed for its own connection unusable here before any
     socket opens, or None: not http(s), no host, a user name or password in it, or a query or a
     fragment. With "?" at its end, the path this relay appends would turn into a query string, and a
-    call would reach any path of the host. Where the address points is classified when the socket
-    opens (_relay_checked_client)."""
+    call would reach any path of the host. `query_ok` is for an address called exactly as written, a
+    webhook's, where the query is commonly the receiver's token. Where the address points is
+    classified when the socket opens (_relay_checked_client)."""
     try:
         u = urllib.parse.urlsplit(str(url or "").strip())
     except ValueError:
         return "it is not a valid address"
     if u.scheme not in ("http", "https"):
-        return "it must start with https://"
+        return "it must start with http:// or https://"
     if not u.hostname:
         return "it has no host"
     if u.username or u.password or "@" in u.netloc:
         return "it must not contain a user name or password"
+    if query_ok:
+        return "it must not contain #" if "#" in str(url) else None
     if u.query or u.fragment or "?" in str(url) or "#" in str(url):
         return "it must not contain ? or #"
     return None
@@ -976,21 +981,35 @@ def _tenant_sem(t: str) -> asyncio.Semaphore:
     return _tenant_sems.setdefault(t or "_", asyncio.Semaphore(_conc_limit("tenant")))
 
 
-# Set once a turn's runner turn is on record (the vertex carries runner_turn_id): from then the poll
-# loop renews the heartbeat itself, and _turn_slot's own beat stops. One per session, while its slot is held.
-_RUNNER_TURN_ON: "dict[str, asyncio.Event]" = {}
+@contextlib.asynccontextmanager
+async def _heartbeat(sid: str, renew=None):
+    """The session's heartbeat, kept fresh until the block is left: whoever holds it is this process, alive
+    and still to write the turn's end. A process that dies stops beating, and its turn goes stale.
 
+    `renew`, when given, is called with every beat, for the lease its caller holds."""
+    # inside the sweep's stale window, and the lease's life, with room for missed beats
+    every_s = max(1, min(_RECONCILE_STALE_S // 4, LEASE_TTL_S // 3))
 
-def _runner_turn_recorded(sid: str) -> None:
-    ev = _RUNNER_TURN_ON.get(sid)
-    if ev is not None:
-        ev.set()
+    async def beat():
+        while True:
+            await asyncio.sleep(every_s)
+            with contextlib.suppress(Exception):     # a missed beat is retried on the next one
+                await _vertex_upsert(sid, {"heartbeat": str(time.time())})
+            if renew is not None:
+                with contextlib.suppress(Exception):
+                    await renew()
+
+    t = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        t.cancel()
 
 
 @contextlib.asynccontextmanager
 async def _turn_slot(org: str, sid: str, *, heartbeat: bool = True):
-    """Both concurrency gates, held for the turn, with the session's heartbeat kept fresh while the
-    turn WAITS for them. The one place the gates are taken.
+    """Both concurrency gates, held for the turn, with the session's heartbeat kept fresh from the
+    wait for them until the slot is released. The one place the gates are taken.
 
     A turn is marked `starting` when it is accepted, and on one container the gates admit as many
     turns as the box has cores, so a busy box queues the rest. A queued turn is alive, but it has no
@@ -1000,43 +1019,19 @@ async def _turn_slot(org: str, sid: str, *, heartbeat: bool = True):
     flight: a background poller read `failed` (error null) four seconds in, for the 28 seconds the
     turn waited, and `completed` at 55 s. The newborn trap of 0.23.2, one stage later.
 
-    The beat goes on past the gates, through every phase before the runner turn is on record (the
-    lease, the workspace restore, plugins, the runner's /turn start and its retries): until then the
-    sweep has neither a runner turn to ask nor a heartbeat from the poll loop, and "no runner turn on
-    record" read a live turn restoring a large workspace as gone (CAT, 2026-10-21; restores past the
-    120 s stale window were measured on the hosted service). It stops when the poll loop takes over
-    (_runner_turn_recorded) or the slot is released.
+    The beat goes on through the restore, the run and the whole finish. Before the runner turn is on
+    record the sweep has nothing to ask, and it read a live turn restoring a large workspace as gone
+    (CAT, 2026-10-21; restores past the 120 s stale window were measured on the hosted service).
+    After it, the session already reads terminal while the files are collected and the checkpoint and
+    the trace are written; a finish longer than the stale window, with no beat, was settled
+    `incomplete` by _reconcile_response, and a webhook told so, before the turn wrote `completed`.
 
     `heartbeat=False` is a branch's preparation (_branch_prepare): the same capacity, taken before
     its new session exists. Nothing sweeps a session that is not there yet, and a beat would write
     the vertex of one that is not published, and never may be."""
-    beat_s = max(1, _RECONCILE_STALE_S // 4)
-    on_record = asyncio.Event()
-    if heartbeat:
-        _RUNNER_TURN_ON[sid] = on_record
-
-    async def beat():
-        while True:
-            try:
-                await asyncio.wait_for(on_record.wait(), timeout=beat_s)
-                return
-            except asyncio.TimeoutError:
-                pass
-            try:
-                await _vertex_upsert(sid, {"heartbeat": str(time.time())})
-            except Exception:  # noqa: BLE001 — a missed beat is retried on the next one
-                pass
-
-    t = asyncio.create_task(beat()) if heartbeat else None
-    try:
+    async with _heartbeat(sid) if heartbeat else contextlib.nullcontext():
         async with _global_sem(), _tenant_sem(org):
             yield
-    finally:
-        on_record.set()
-        if t is not None:
-            t.cancel()
-        if _RUNNER_TURN_ON.get(sid) is on_record:
-            _RUNNER_TURN_ON.pop(sid, None)
 
 
 def _pool_is_local() -> bool:
@@ -2353,6 +2348,31 @@ async def _sandbox_json(path: str, sid: str, method: str = "POST", body: dict | 
     raise RuntimeError(f"sandbox {path} failed after {i + 1} of {attempts} tries ({last})")
 
 
+# The longest one question to a running turn's runner may take, its retries included. The shared client waits an hour
+# for an answer, and a turn's heartbeat does not stop meanwhile (_heartbeat): without a limit, a runner that accepts
+# the request and says nothing would keep a dead turn `running` for hours.
+_RUNNER_ASK_S = 90
+_RUNNER_SILENT_MESSAGE = ("The sandbox running this task stopped answering, so the task was ended. Some of its work may "
+                          "already be done: check before you send it again.")
+
+
+async def _runner_ask(path: str, sid: str, method: str, **kw) -> dict:
+    """_sandbox_json for a turn's poll loop: a poll or a cancel, given up after _RUNNER_ASK_S. A poll names the event it
+    reads from, so asking again loses nothing."""
+    try:
+        return await asyncio.wait_for(_sandbox_json(path, sid, method, **kw), _RUNNER_ASK_S)
+    except asyncio.TimeoutError:
+        raise RuntimeError(f"sandbox {path} gave no answer in {_RUNNER_ASK_S} s") from None
+
+
+# The longest a runner may say nothing to one request of a turn's finish: its produced files, their collection, its
+# checkpoint. Far above _RUNNER_ASK_S, because a checkpoint cut short is not saved and a live one is silent while the
+# workspace is committed and packed: 57 s for each GB that does not compress, on one core (2026-12-23), so about 15 GB
+# fit. Low enough that a turn whose every step goes silent (the collection, a mid-turn checkpoint, the last one) still
+# ends inside an hour. Silence, not length: a checkpoint that keeps arriving is never cut.
+_RUNNER_FINISH_S = 900
+
+
 # ── durable session workspace (git checkpoint tarball in the blob store) ──
 def _ws_blob(sid: str) -> str:
     return f"sessions/{sid}/workspace.tgz"
@@ -2438,14 +2458,16 @@ async def _checkpoint_relay(sid: str, commit: bool = True) -> tuple[bool, int, s
     raise → the PUT body generator raises → put() raises (never a 2xx) → the caller's except leaves
     ws_sha unadvanced. VG streams the body into STAGED blocks and commits them only after the full
     stream (Azure Put Block List last) — an aborted stream never commits, so a truncated PUT never
-    overwrites the existing good blob. Uses the DEDICATED relay pool so nested GET+PUT can't starve SSE."""
+    overwrites the existing good blob. Uses the DEDICATED relay pool so nested GET+PUT can't starve SSE.
+    A runner that goes silent is a short read too (_RUNNER_FINISH_S)."""
+    timeout = httpx.Timeout(connect=30, read=_RUNNER_FINISH_S, write=600, pool=60)
     if not _blob_streaming():
         # Local backing (no HTTP blob surface): buffer the tar, then hand it to the store. A
         # laptop workspace is not the GB-scale tarball the streaming path exists for.
         try:
             rc0 = _relay_client()
             r0 = await rc0.get(f"{POOL_ENDPOINT}/checkpoint", params=_ckpt_params(sid, commit),
-                               headers=_pool_headers())
+                               headers=_pool_headers(), timeout=timeout)
             if r0.status_code >= 400 or not r0.content:
                 return False, 0, "", "", ""
             ok0 = await BACKING.blob.put(BLOB_KB, _ws_blob(sid), r0.content)
@@ -2461,7 +2483,7 @@ async def _checkpoint_relay(sid: str, commit: bool = True) -> tuple[bool, int, s
     async def _pipe():
         nonlocal nbytes, git_head, git_commit
         req = rc.build_request("GET", f"{POOL_ENDPOINT}/checkpoint", params=_ckpt_params(sid, commit),
-                               headers=_pool_headers())
+                               headers=_pool_headers(), timeout=timeout)
         resp = await rc.send(req, stream=True)
         try:
             resp.raise_for_status()
@@ -3577,6 +3599,28 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         return False                          # a fresh owner still holds it — not orphaned after all
     fence = adm.get("fence", 0)
     print(f"[adopt] resuming orphaned turn sid={sid} rt={rt} resp={resp_id} fence={fence}", flush=True)
+    # Ours from here: the beat the dead owner left is stale, and a turn that ends before our first one
+    # would read as an orphan's during its finish. Then OUR lease and the heartbeat stay fresh through
+    # the harvest and the finish, so no sweep re-adopts the turn or settles it under us.
+    with contextlib.suppress(Exception):
+        await _vertex_upsert(sid, {"heartbeat": str(time.time())})
+    async with _heartbeat(sid, renew=lambda: control_store.lease_renew(org, sid, resp_id, fence, LEASE_TTL_S)):
+        status = await _harvest_orphan_turn(sid, org, v, rt, resp_id, base, fence)
+    if status is None:
+        return False                          # still running / adoption interrupted — later sweep retries
+    if fence:
+        try:
+            await control_store.lease_release(org, sid, resp_id, fence)
+        except Exception:  # noqa: BLE001
+            pass
+    print(f"[adopt] settled orphaned turn sid={sid} status={status}", flush=True)
+    return True
+
+
+async def _harvest_orphan_turn(sid: str, org: str, v: dict, rt: str, resp_id: str, base: str,
+                               fence: int) -> str | None:
+    """The adopted turn, from its resume cursor to its stored record, under _adopt_orphan_turn's lease
+    and heartbeat. Returns the status it settled as, or None when it could not be followed to its end."""
     # This turn's OWN start time (persisted by the original owner at accept) — NOT time.time() here,
     # which is only when THIS replica adopted it. Needed at settle to scope the full-trace replay to
     # this turn's own chunks (pre- AND post-adoption), not prior turns sharing the same session trace.
@@ -3625,21 +3669,13 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     while True:
         await asyncio.sleep(RESP_POLL_S)
         polls += 1
-        # Keep OUR lease + the vertex heartbeat fresh so a later sweep sees this turn as live again
-        # (owned by us now) instead of trying to re-adopt it.
-        if polls % LEASE_RENEW_EVERY == 0:
-            try:
-                await control_store.lease_renew(org, sid, resp_id, fence, LEASE_TTL_S)
-                await _vertex_upsert(sid, {"heartbeat": str(time.time())})
-            except Exception:  # noqa: BLE001
-                pass
         if await _turn_cancelled(sid, org, resp_id, check_store=(polls % 10 == 0)):
             try:
-                await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                await _runner_ask(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
             except Exception:  # noqa: BLE001
                 terminal = "cancelled"; break
         try:
-            s = await _sandbox_json(f"/turn/{rt}", sid, "GET", params={"since": cursor}, attempts=3, base=2.0)
+            s = await _runner_ask(f"/turn/{rt}", sid, "GET", params={"since": cursor}, attempts=3, base=2.0)
             poll_fails = 0
         except Exception:  # noqa: BLE001
             poll_fails += 1
@@ -3685,9 +3721,9 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
                 terminal = "cancelled"        # an answered cancel wins over the runner's end (_resp_execute)
             break
     if terminal is None:
-        return False                          # still running / adoption interrupted — later sweep retries
+        return None
     # Settle exactly like the primary loop's tail: finalize the trace + persist the response record
-    # + drop the lease. The fence guards against a resurrected original double-finalizing.
+    # (the caller drops the lease). The fence guards against a resurrected original double-finalizing.
     rec["status"] = "done" if terminal == "completed" else terminal
     if translator.usage:
         rec["usage"] = translator.usage
@@ -3712,6 +3748,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     # Saved before the answer completes, as on the primary path: whether a file too large to
     # attach is in the task's files is known only once the save has landed (_too_large_saved).
     translator.ended_checkpoint(await _checkpoint(sid, rec, response_id=resp_id))
+    await _cancelled_at_end(sid, org, resp_id, rec)
     try:
         _too_large_saved(produced, rec)
         # Translate for the wire, the same way the persist just below does: `rec["status"]` holds
@@ -3733,6 +3770,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
         stored = {**translator._response_obj(_status), "_session_id": sid, "_org": org,
                   "_member": member, "_input": (_orig_rec or {}).get("_input") or [],
                   "_backend": (_orig_rec or {}).get("_backend") or rec.get("backend") or "",
+                  "_webhook_url": (_orig_rec or {}).get("_webhook_url") or "",
                   **translator.branch_mark()}
         if _status == "incomplete" and translator.input_request:
             # the question the turn ended on, for the answer to be checked against (§3.2)
@@ -3751,13 +3789,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
                         _status, (_orig_rec or {}).get("created_at") or translator.created_at, True)
     except Exception:  # noqa: BLE001
         pass
-    if fence:
-        try:
-            await control_store.lease_release(org, sid, resp_id, fence)
-        except Exception:  # noqa: BLE001
-            pass
-    print(f"[adopt] settled orphaned turn sid={sid} status={rec['status']}", flush=True)
-    return True
+    return rec["status"]
 
 
 def _sweep_seen(v: dict) -> float:
@@ -3784,7 +3816,7 @@ async def _reconcile_session(v: dict) -> bool:
         return False                       # no time on record at all: an unknown age is past no cap
     age = time.time() - seen
     # The hard cap runs from the TURN's start (turn_at, stamped at accept), never from the heartbeat:
-    # _turn_slot beats until the runner turn is on record, and a beat that goes on while a restore
+    # _turn_slot beats for as long as the turn holds its slot, and a beat that goes on while a restore
     # hangs must not keep the turn alive forever (CAT, 2026-10-21). Past the cap with no runner turn
     # on record, a fresh beat is the slot's and not proof of progress, so it does not protect the
     # turn. Once a runner turn exists the poll loop holds its own wall-clock cap.
@@ -3831,7 +3863,7 @@ async def _reconcile_session(v: dict) -> bool:
             # this turn is gone and it can never finish. Settle it NOW: failed, its error saying a
             # restart cut it (#505, _interrupted_error), so a follow-up continues it. A runner turn
             # never on record says the same: the turn never reached the runner, and the process that
-            # owned it stopped beating (_turn_slot beats until the runner turn is on record).
+            # owned it stopped beating (_turn_slot beats until the turn's end is written).
             # Without this the single-container deployment showed "Working" for the full six-hour cap after any
             # restart: adoption below is gated on the control store, which self-hosted does not
             # have, so nothing else could ever settle the record. Seen live: a SIGKILLed container
@@ -4018,7 +4050,7 @@ async def _reconcile_response(rid: str, rec: dict) -> dict:
             rec = fresh
     except Exception:  # noqa: BLE001
         pass
-    rec["status"] = settled
+    unsettled, rec = rec, {**rec, "status": settled}
     if settled == "failed" and vs == "failed" and proven:
         # the sweep proved why (a restart lost the turn, or the hard cap) and wrote it on the session
         rec["error"] = (_interrupted_error(_interrupted_workspace(v)) if v["end_reason"] == "interrupted"
@@ -4026,12 +4058,9 @@ async def _reconcile_response(rid: str, rec: dict) -> dict:
     elif settled == "failed" and capped and not rec.get("error"):
         rec["error"] = _cap_error()                # the reconciler's own hard cap: never a bare failed
     try:
-        _resp_cache_forget(rid)
-        await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-        await _vg_upsert("HarnessResponse", rid, {"status": settled})
+        return await _resp_settle(rid, rec)
     except Exception:  # noqa: BLE001
-        pass
-    return rec
+        return unsettled                 # nothing was stored: the next read settles it
 
 
 async def _reconcile_sweep() -> int:
@@ -6679,6 +6708,10 @@ UHP_CAPABILITIES = {
     # (_split_resume, _resume_prompt). A continuation like any other, so every base has it; the
     # base's own resume applies where it has one.
     "resume": True,
+    # Tasks (#952): a background task's `webhook_url`, its own or its harness's, is called once when the
+    # response reaches a final state: signed with the workspace's secret (GET /v1/webhooks/secret), retried,
+    # and kept across a restart (_webhook_loop).
+    "webhooks": True,
 }
 UHP_CONFORMANCE_CLASS = "full"
 # The bases the runner serves `ask_user` to and ends a turn at its call (Tasks §3.2, #476, #944):
@@ -7183,11 +7216,13 @@ async def session_detail(sid: str, request: Request) -> dict:
     return out
 
 
-async def _turn_cancelled(sid: str, org: str, resp_id: str, *, check_store: bool = True) -> bool:
+async def _turn_cancelled(sid: str, org: str, resp_id: str, *, check_store: bool = True,
+                          flag: bool = True) -> bool:
     """THE cancellation check for a running turn — one signal, two tiers, no graph read:
       • `_cancel_req[sid]`   in-process flag — instant for a same-replica Stop.
       • per-response latch   durable + cross-replica; gated by `check_store` so the poll loop can
                              bound store reads (it only consults the store every Nth poll).
+    `flag=False` reads the latch alone, for a turn that may no longer be the session's (_cancelled_at_end).
     _stop_session sets BOTH for every cancel (session- or response-level), resolving the running
     resp_id from the vertex (stamped at accept), so a cancel on ANY replica lands here without a
     per-poll vertex read.
@@ -7198,11 +7233,24 @@ async def _turn_cancelled(sid: str, org: str, resp_id: str, *, check_store: bool
     store is HA + surfaced on /readyz, and the alternative (keeping a redundant graph-status read)
     is the exact divergent second mechanism this consolidation removes. Mid-turn with the store
     healthy, cross-replica cancels still land two independent ways (direct sandbox kill + the latch)."""
-    if sid in _cancel_req:
+    if flag and sid in _cancel_req:
         return True
     if check_store and control_store.enabled() and await control_store.resp_is_cancelled(org, resp_id):
         return True
     return False
+
+
+async def _cancelled_at_end(sid: str, org: str, resp_id: str, rec: dict) -> bool:
+    """The last look for a cancel, once the end-of-turn checkpoint is saved and before the turn says how it ended: one
+    that came while it was finishing ends the session, its card and the closing event cancelled, as it did the record.
+    The latch alone, never `_cancel_req`: that flag is the session's, and a Stop of the next turn, which may be accepted
+    by now, sets it too. For the same reason the session is marked only while it is still this turn's."""
+    if rec.get("status") == "cancelled" or not await _turn_cancelled(sid, org, resp_id, flag=False):
+        return False
+    rec["status"] = "cancelled"
+    if str((await _vertex_get(sid) or {}).get("running_response_id") or resp_id) == resp_id:
+        await _vertex_upsert(sid, {"status": "cancelled", "turn_status": "cancelled"})
+    return True
 
 
 class SessionPatch(BaseModel):
@@ -7312,9 +7360,7 @@ async def _stop_session(org: str, sid: str, v: dict, rid_hint: str = "") -> tupl
             if rec and str(rec.get("status") or "") in ("running", "in_progress", "queued", "starting"):
                 rec["status"] = "cancelled"
                 rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
-                _resp_cache_forget(rid)
-                await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-                await _vg_upsert("HarnessResponse", rid, {"status": "cancelled"})
+                await _resp_settle(rid, rec)
         except Exception:  # noqa: BLE001
             pass
     _bus_publish(org, str(v.get("harness_id") or ""), str(v.get("member_id") or ""), sid, rid,
@@ -12766,8 +12812,60 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
 _TURN_LIVE = frozenset({"running", "in_progress", "queued", "starting"})
 
 
+# A response's end is written once: the first of its turn's own end and a cancel to be stored wins, decided by a re-read
+# and a write under this lock. In this process only: another replica's cancel is seen by its latch (_cancelled_at_end),
+# except one that lands between that re-read and the write, whose webhook can then say cancelled of a completed record.
+# Closing it means deciding the end on the latch itself, whose compare-and-swap every replica shares
+# (control_store.resp_mark_terminal): the turn claims its end there first, and a cancel that lost writes nothing.
+_RESP_END_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
 async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None,
-                    status: str, created_at: float, store: bool) -> None:
+                    status: str, created_at: float, store: bool) -> str:
+    """Write a turn's own record. Returns the status it was stored with: `cancelled` for an end that came after a
+    stored cancel, which keeps the turn's output, usage and files. Any other final status already stored is the
+    reconciler's guess about an orphan (_reconcile_response), and the turn's own record replaces it."""
+    if status in _TURN_LIVE:
+        await _resp_write(rid, stored, org, sid, prev, status, created_at, store)
+        return status
+    async with backing.keyed_lock(_RESP_END_LOCKS, rid):
+        had = None
+        for attempt in (1, 2):
+            try:
+                had = await _resp_stored(rid, strict=True)
+                break
+            except Exception as e:  # noqa: BLE001
+                if attempt == 1:
+                    await asyncio.sleep(0.3)
+                    continue
+                # The end is stored all the same: a turn's output is not lost to a failed read. Every cancel sets its
+                # latch before it stores anything, so the latch says whether there was one.
+                if await _turn_cancelled(sid, org, rid, flag=False):
+                    had = {"status": "cancelled"}
+                print(f"[turns] the turn's stored record could not be read at its end resp={rid} "
+                      f"cancelled={had is not None}: {type(e).__name__}", flush=True)
+        if had and had.get("status") == "cancelled":
+            status = "cancelled"
+            stored = {**stored, "status": status, "error": None, "incomplete_details": None,
+                      "_completed_at": had.get("_completed_at") or time.time()}
+            stored.pop("_pending_input", None)
+        await _resp_write(rid, stored, org, sid, prev, status, created_at, store)
+        _resp_cache_forget(rid)          # a read during the write kept the record this one replaced
+    return status
+
+
+async def _resp_stored(rid: str, *, strict: bool = False) -> dict | None:
+    """The record as the store has it now, past the cache; None when there is none to read. strict: as _resp_get."""
+    b = await (_blob_get_or_raise if strict else _blob_get)(f"responses/{rid}.json", kb=RESP_BLOB_KB)
+    try:
+        rec = json.loads(b) if b else None
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+async def _resp_write(rid: str, stored: dict, org: str, sid: str, prev: str | None,
+                      status: str, created_at: float, store: bool) -> None:
     if status not in _TURN_LIVE and "_completed_at" not in stored:
         # when the turn ended, for the turns feed's completed_at; stripped from the response object
         stored = {**stored, "_completed_at": time.time()}
@@ -12782,10 +12880,12 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
     # (_session_turns_data). A blob put answers False for a write the store refused, as well as
     # raising for one it never reached; both are a failed write.
     body = json.dumps(stored, default=str).encode()
+    written = False
     for attempt in (1, 2):
         try:
             _resp_cache_forget(rid)
             if await _blob_put(f"responses/{rid}.json", body, kb=RESP_BLOB_KB):
+                written = True
                 break
             err = "refused"
         except Exception as e:  # noqa: BLE001
@@ -12807,6 +12907,25 @@ async def _resp_put(rid: str, stored: dict, org: str, sid: str, prev: str | None
                 print(f"[turns] the turn's index entry could not be written resp={rid}: {type(e).__name__}", flush=True)
             else:
                 await asyncio.sleep(0.3)
+    if written:                          # never said to be over while its record says it runs: the sweep finds it later
+        await _webhook_settled(rid, stored)
+
+
+async def _resp_settle(rid: str, rec: dict) -> dict:
+    """Write a record whose status something other than its own turn made final: the reconciler, a cancel. Returns the
+    record as stored: one that had already ended is left as it is, and nothing is called for it. Raises when the store
+    can't say whether it had."""
+    async with backing.keyed_lock(_RESP_END_LOCKS, rid):
+        had = await _resp_stored(rid, strict=True)
+        if had and had.get("status") in _RESP_TERMINAL | _IDEM_TERMINAL:
+            return had
+        _resp_cache_forget(rid)
+        written = await _blob_put(f"responses/{rid}.json", json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
+        if not written:
+            return had or rec
+        await _vg_upsert("HarnessResponse", rid, {"status": rec["status"]})
+        await _webhook_settled(rid, rec)
+        return rec
 
 
 # A response record is written while its turn runs and once more when it ends; after that it is
@@ -12955,7 +13074,7 @@ _PRODUCED_CONCURRENCY = 4
 async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[dict]:
     exclude = exclude or set()
     try:
-        r = await _sandbox("/produced", sid, "GET")
+        r = await asyncio.wait_for(_sandbox("/produced", sid, "GET"), _RUNNER_FINISH_S)
         if r.status_code >= 400:
             return []
         items = (r.json() or {}).get("files") or []
@@ -12985,8 +13104,10 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
             wanted.append((it, rel))
     selected = wanted[:RESP_MAX_FILES]
     sem = asyncio.Semaphore(max(1, _PRODUCED_CONCURRENCY))
+    silent = False                 # the runner stopped answering: no other file is asked for
 
     async def _capture(it: dict, rel: str) -> dict | None:
+        nonlocal silent
         path = it["path"]
         try:
             # Its size before any byte of it: the runner's listing says it (a runner from before the
@@ -12999,7 +13120,10 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
                 print(f"[produced] sid={sid} file_too_big {listed or f'over {RESP_MAX_FILE_BYTES}'}", flush=True)
                 return {"filename": rel, "bytes": listed, "too_large": True}
             async with sem:
-                status, data, media, size = await _sandbox_file(sid, path, RESP_MAX_FILE_BYTES)
+                if silent:
+                    return None
+                status, data, media, size = await asyncio.wait_for(
+                    _sandbox_file(sid, path, RESP_MAX_FILE_BYTES), _RUNNER_FINISH_S)
                 if status >= 400:
                     return None
                 if data is None:
@@ -13020,6 +13144,9 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
                                                 "written_at": time.time()}).encode(), kb=RESP_BLOB_KB)
                     return {"container_id": sid, "file_id": cfile, "filename": rel, "bytes": nbytes}
                 return None
+        except asyncio.TimeoutError:
+            silent = True
+            return None
         except Exception:  # noqa: BLE001
             return None
 
@@ -13035,13 +13162,15 @@ async def _collect_produced(sid: str, exclude: set[str] | None = None) -> list[d
                     t.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
         out = [item for item in results if item is not None]
+    if silent:
+        return out                 # not acknowledged: the next collection lists the files this one could not read
     # Advance the runner's collection cursor ONLY now that the files are captured to blobs. This is
     # the other half of the stranded-artifact fix: /produced lists everything since the last ack,
     # so a turn that died before this line leaves the cursor untouched and the next collection
     # simply picks its files up. A skipped file (size cap, internal) is a decision, not a failure,
     # so it is acked too rather than re-offered forever.
     try:
-        await _sandbox("/produced/ack", sid, "POST")
+        await asyncio.wait_for(_sandbox("/produced/ack", sid, "POST"), _RUNNER_FINISH_S)
     except Exception:  # noqa: BLE001 — cursor stays behind; the next collection re-lists, harmless
         pass
     return out
@@ -13874,14 +14003,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # had landed (0.35.7-rc.1, a cancel sent as a background task started, 2026-10-19).
         if await _turn_cancelled(sid, org, translator.resp_id):
             try:
-                await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                await _runner_ask(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
             except Exception:  # noqa: BLE001
                 pass
             await _vertex_upsert(sid, {"last_connection": name, "runner_turn_id": rt or ""})
         else:
             await _vertex_upsert(sid, {"status": "running", "turn_status": "running",
                                        "last_connection": name, "runner_turn_id": rt or ""})
-        _runner_turn_recorded(sid)          # the runner turn is on record; the poll loop beats from here
         # cursor = how far the durable trace has been written; fed_upto = how far events have been
         # fed to the translator and emitted. Events are asked for from fed_upto, so nothing comes
         # twice, and what is fed and not yet written waits in `pending`.
@@ -13895,20 +14023,12 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         while True:
             if not held:
                 await asyncio.sleep(RESP_POLL_S)
-            renew = every("renew", LEASE_RENEW_EVERY)
             # Heartbeat-renew the session lease so a long turn's lease never expires and gets
             # stolen by a follow-up (which would wipe this live workspace). Best-effort.
-            if rec.get("lease_fence") and control_store.enabled() and renew:
+            if every("renew", LEASE_RENEW_EVERY) and rec.get("lease_fence") and control_store.enabled():
                 try:
                     await control_store.lease_renew(org, sid, translator.resp_id,
                                                     rec["lease_fence"], LEASE_TTL_S)
-                except Exception:  # noqa: BLE001
-                    pass
-            # Renew the vertex heartbeat too, so the reconcile sweep sees a long turn as live (its
-            # fresh-heartbeat fast path applies) instead of re-scanning trace chunks every cycle.
-            if renew:
-                try:
-                    await _vertex_upsert(sid, {"heartbeat": str(time.time())})
                 except Exception:  # noqa: BLE001
                     pass
             # Stop observed mid-turn (bypasses cancel_session's own sandbox call when that raced
@@ -13918,7 +14038,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                                         check_store=every("cancel", 10)):
                 kill_sent = True
                 try:
-                    await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                    await _runner_ask(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
                 except Exception:  # noqa: BLE001
                     terminal = "cancelled"   # sandbox unreachable — settle the turn terminally anyway
                     break
@@ -13930,7 +14050,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                                                           check_store=every("refusal", 3)))):
                 kill_sent = True
                 try:
-                    await _sandbox_json(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
+                    await _runner_ask(f"/turn/{rt}/cancel", sid, "POST", attempts=2)
                 except Exception:  # noqa: BLE001 — the turn ends failed on the refusal whether or not the agent heard
                     pass
                 rec["relay_refusal"] = ref
@@ -13939,8 +14059,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                       f"kind={ref.get('kind')}", flush=True)
                 break                        # terminal stays None: the turn fails, with the refusal as its reason
             try:
-                s = await _sandbox_json(f"/turn/{rt}", sid, "GET", attempts=3, base=2.0,
-                                        params={"since": fed_upto, **({"wait": RESP_HOLD_S} if RESP_HOLD_S > 0 else {})})
+                s = await _runner_ask(f"/turn/{rt}", sid, "GET", attempts=3, base=2.0,
+                                      params={"since": fed_upto, **({"wait": RESP_HOLD_S} if RESP_HOLD_S > 0 else {})})
                 poll_fails = 0
             except Exception as e:  # noqa: BLE001
                 # a transient poll hiccup must not abort a live turn — only give up after a run
@@ -14069,6 +14189,13 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
             break
+        if not terminal and poll_fails >= 5:
+            # The runner stopped answering, and every connection runs on it: the next one would wait on the same
+            # silence, or, once it answers again, start a second agent on a task the first may still be doing.
+            rec["error_message"] = _RUNNER_SILENT_MESSAGE
+            status = rec["status"] = "failed"
+            await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
+            break
         if terminal:
             status = terminal
             rec["status"] = "done" if terminal == "completed" else terminal
@@ -14096,6 +14223,8 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # and the only ordering at which a hosted write survives.
     if sid in _media_project_due:
         await _media_project(sid)
+    if await _cancelled_at_end(sid, org, translator.resp_id, rec):
+        status = "cancelled"
     await _trace_finalize(sid, rec)
     # Release the session lease so a follow-up turn admits immediately (no TTL wait). Best-effort.
     if rec.get("lease_fence") and control_store.enabled():
@@ -14273,11 +14402,21 @@ async def _owned_org(request: Request, org: str) -> dict:
     fix is to resolve the FULL principal (which verifies the login JWT under HR_IDENTITY_MODE=
     enforce, or an API key) and require the path org to equal the principal's own org. The path
     org is never trusted for identity — only for addressing your own resources."""
+    p = await _org_admin(request)
+    if org != p.get("org"):
+        raise HTTPException(403, "not your organization")
+    return p
+
+
+async def _org_admin(request: Request) -> dict:
+    """The caller of a route that manages its own organization's credentials: its API keys (_owned_org) and its
+    webhook signing secret. A key held to a workspace reaches that workspace alone (_key_scope), which each route
+    applies. A calibration credential is a running agent's, and never manages either."""
     p = await _principal(request)
     if not p.get("org"):
         raise HTTPException(401, "no organization in session")
-    if org != p.get("org"):
-        raise HTTPException(403, "not your organization")
+    if p.get("calibration"):
+        raise uhp_error(403, "forbidden", "A running agent's credential does not manage its organization's credentials.")
     return p
 
 
@@ -14795,6 +14934,8 @@ class CreateResponseBody(BaseModel):
     # Who the task is for, as the integrator names them (the Responses API's field): opaque, kept as given. An agent
     # that keeps each person's memory apart keeps this person's here (memory_plane.end_user_node).
     user: str | None = Field(default=None, max_length=256)
+    # Called once when this background task ends, instead of the harness's own; "" calls none for this task.
+    webhook_url: str | None = None
 
 
 # Request fields the gateway accepts and does not act on, so a request that carries one is told so in
@@ -14809,7 +14950,9 @@ def _ignored_request_fields(body: "CreateResponseBody") -> list[str]:
     """The fields of this request the gateway will not act on, in a stable order; `None` means the
     client did not send the field, so it is not named."""
     # `branch` is never in this list: it is acted on, or the request is refused (create_response).
-    return [f for f in _UNAPPLIED_REQUEST_FIELDS if getattr(body, f, None) is not None]
+    # A webhook is a background task's: any other caller is holding the connection its result comes on.
+    unused = () if getattr(body, "background", False) else ("webhook_url",)
+    return [f for f in (*_UNAPPLIED_REQUEST_FIELDS, *unused) if getattr(body, f, None) is not None]
 
 
 def _trace_context(traceparent: str | None, tracestate: str | None) -> dict:
@@ -15007,6 +15150,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # allocates nothing. (The caller-pays-the-builder's-price / platform-fee / revenue-split is a
     # SEPARATE Stripe Connect flow — a different fund system, not this credit gate.)
     funding_org = (str(hv.get("org") or "") if hv else "") or org
+    webhook_url, webhook_ws = await _webhook_for_turn(org, body, hv, principal, request)
     await _credit_gate(funding_org)
     branch_info = await _branch_source(body.previous_response_id, org, harness_id, principal) if branching else None
     # Caller-selected model: the top-level OpenAI `model` field (what the console + API users send),
@@ -15382,28 +15526,32 @@ async def create_response(body: CreateResponseBody, request: Request):
             stored = {**tr._response_obj(status), "_session_id": sid, "_org": org,
                       "_member": member, "_input": input_items, "_backend": backend,
                       **({"_pending_input": pending} if pending else {}), **tr.branch_mark(),
+                      **({"_webhook_url": webhook_url} if webhook_url else {}),
                       **{"_" + k: v for k, v in trace_ctx.items()}}
-            await _resp_put(resp_id, stored, org, sid, body.previous_response_id, status, created_at, body.store)
-            if pending and control_store.enabled():
+            kept = await _resp_put(resp_id, stored, org, sid, body.previous_response_id, status, created_at, body.store)
+            if pending and kept == status and control_store.enabled():
                 # ...and the claim record the answer is decided on, across replicas. Best-effort:
                 # the stored record says the question is pending, and an answer creates the
                 # claim record where none was written.
                 with contextlib.suppress(Exception):
                     await control_store.resp_set_pending_input(org, resp_id, pending["id"], _INPUT_REQUEST_TTL_S)
 
-        if history and not branching:
-            # the task's first turns, the conversation it was started with, written before this
-            # turn's own record: the thread reads whole from its first read, and a write that fails
-            # refuses the turn here (the guard below releases what it holds)
-            try:
+        try:
+            if history and not branching:
+                # the task's first turns, the conversation it was started with, written before this
+                # turn's own record: the thread reads whole from its first read, and a write that fails
+                # refuses the turn here (the guard below releases what it holds)
                 await _imported_turns_put(history, sid=sid, org=org, member=member, backend=backend,
                                           before=created_at, store=body.store)
-            except Exception:
-                # nothing ran and nothing will: the task ends failed now, not running until the sweep
-                with contextlib.suppress(Exception):
-                    await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed",
-                                               "running_response_id": "", "heartbeat": str(time.time())})
-                raise
+            if webhook_url:
+                # before the running record as well: a task that promised a call has the row that makes it
+                await _webhook_arm(resp_id, org, webhook_ws, webhook_url)
+        except Exception:
+            # nothing ran and nothing will: the task ends failed now, not running until the sweep
+            with contextlib.suppress(Exception):
+                await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed",
+                                           "running_response_id": "", "heartbeat": str(time.time())})
+            raise
         # Persist the turn as 'running' NOW so GET /v1/sessions/{sid}/turns surfaces the in-flight
         # turn to any fetch (fresh panel, refresh, different replica, restart). Best-effort: even
         # if it fails, execution proceeds and a terminal record is persisted at the end.
@@ -16457,10 +16605,7 @@ async def cancel_response(response_id: str, request: Request):
             rec["status"] = "cancelled"
             rec.setdefault("_completed_at", time.time())     # the turns feed's completed_at
             try:
-                _resp_cache_forget(response_id)
-                await _blob_put(f"responses/{response_id}.json",
-                                json.dumps(rec, default=str).encode(), kb=RESP_BLOB_KB)
-                await _vg_upsert("HarnessResponse", response_id, {"status": "cancelled"})
+                await _resp_settle(response_id, rec)
             except Exception:  # noqa: BLE001
                 pass
     rec = await _resp_get(response_id) or rec
@@ -18350,6 +18495,291 @@ async def delete_mcp_secret_public(ref: str, request: Request) -> dict:
 async def test_mcp_public(body: McpTestBody, request: Request) -> dict:
     org, p = await _pub_org_principal(request)
     return await _mcp_test(org, body, request, p)
+
+
+# ── response webhooks (#952) ─────────────────────────────────────────────────────────────────────
+# A background response with a webhook URL has one record here from the moment it is accepted, and none once its call
+# is made or given up on. waiting (the task runs) -> pending (it ended: the body is fixed) -> deleted. A second writer
+# of the response's end finds the row not waiting, or gone, and does nothing: that is what makes it one call.
+#
+# NOTE FOR A HOSTED DEPLOYMENT: `HarnessWebhookDelivery` has to be registered in the graph, as `MediaJob` does. Without
+# it a task with a webhook is refused, and the log names the label (_webhook_arm).
+_WEBHOOK_LABEL = "HarnessWebhookDelivery"
+_WEBHOOK_URL_MAX = 2048
+_WEBHOOK_TIMEOUT_S = 15       # one whole attempt
+_WEBHOOK_LEASE_S = 60         # a claimed attempt is its claimant's this long, past the timeout: then it counts as failed
+_WEBHOOK_SECRET_UNREADABLE = (
+    "This workspace's webhook signing secret can't be read, so a background task with a webhook is refused. "
+    "HR_SECRET_KEY is missing, or is not the one the secret was stored under. Set it back and restart, or set a new one "
+    "and replace the secret with POST /v1/webhooks/secret/rotate, then give the new secret to your receivers. "
+    'A task sent with "webhook_url": "" runs without a webhook.')
+_webhook_settle_lock = asyncio.Lock()
+_webhook_secret_lock = asyncio.Lock()
+_webhook_wake: asyncio.Event | None = None         # the running loop's: a row became due
+_webhook_sending: dict[str, asyncio.Task] = {}     # the attempts this process has under way, by delivery
+
+
+def _webhook_ws(request: Request, p: dict) -> str:
+    """The workspace a caller's webhooks are signed for: its own, else the one it names (_mcp_caller_ws), else the
+    default. One rule for the task and for the secret's routes, so a caller reads the secret its tasks are signed with."""
+    return str(p.get("workspace") or "") or _mcp_caller_ws(request, p)[0]
+
+
+async def _webhook_secret(org: str, ws, *, rotate: bool = False) -> dict:
+    """A workspace's signing secrets (webhook_plane.rotated), made the first time they are asked for. One that is
+    stored and can't be read raises (501 secrets_not_configured) and is never replaced here: receivers hold it. Only
+    `rotate` replaces, and keeps the secret it replaces signing for a day."""
+    tenant = _org_tenant(org) or GLOBAL_TENANT
+    # a digest: a vault name takes [a-z0-9-] only, and two workspaces that differ in punctuation never share one
+    name = "harness-webhook-" + hashlib.sha256(_mcp_ws(org, ws).encode()).hexdigest()[:32]
+    async with _webhook_secret_lock:
+        try:
+            have = await BACKING.secrets.get(tenant, name)
+        except backing.SecretsNotConfigured:
+            if not rotate:
+                # said in the log too: a chat app's turn is refused with nobody reading the answer
+                print(f"[webhook] {_WEBHOOK_SECRET_UNREADABLE}", flush=True)
+                raise backing.SecretsNotConfigured(_WEBHOOK_SECRET_UNREADABLE) from None
+            have = None                                         # unreadable: a rotation is how it is replaced
+        if have and not rotate:
+            return json.loads(have)
+        made = webhook_plane.rotated(json.loads(have) if have else None, time.time())
+        await BACKING.secrets.put(tenant, name, json.dumps(made), require_encryption=True)
+        have = await BACKING.secrets.get(tenant, name)          # what is stored, if another replica wrote it too
+        if not have:
+            raise HTTPException(502, "the webhook signing secret could not be stored")
+        return json.loads(have)
+
+
+def _webhook_secret_out(have: dict) -> dict:
+    """What the secret's routes answer: never the rotated-out secret, only until when it still signs."""
+    return {"object": "webhook.secret", "secret": have["current"],
+            "previous_expires_at": webhook_plane.previous_expires_at(have, time.time())}
+
+
+@app.get("/v1/webhooks/secret")
+async def webhook_secret(request: Request) -> dict:
+    """The secret the caller's workspace verifies its webhooks with."""
+    p = await _org_admin(request)
+    return _webhook_secret_out(await _webhook_secret(p["org"], _webhook_ws(request, p)))
+
+
+@app.post("/v1/webhooks/secret/rotate")
+async def rotate_webhook_secret(request: Request) -> dict:
+    """Replace the secret. Every later attempt is signed with the new one, and for a day with the old one too."""
+    p = await _org_admin(request)
+    return _webhook_secret_out(await _webhook_secret(p["org"], _webhook_ws(request, p), rotate=True))
+
+
+async def _webhook_url_problem(url: str) -> str | None:
+    """Why this server will not call an address, or None. Where it points is checked again on the socket itself
+    (_checked_http), so this is the early word on it and not the guard."""
+    if len(url) > _WEBHOOK_URL_MAX:
+        return f"it is longer than {_WEBHOOK_URL_MAX} characters"
+    why = _org_endpoint_problem(url, query_ok=True)
+    if why:
+        return why
+    try:
+        port = urllib.parse.urlsplit(url).port     # judged only when it is read
+        u = httpx.URL(url)                         # as the call will read it
+    except (ValueError, httpx.InvalidURL):
+        return "it is not a valid address"
+    return None if _pool_is_local() else await _internal_target(u.host, port or (443 if u.scheme == "https" else 80))
+
+
+async def _webhook_url_accept(org: str, ws, url: str | None, previous: str | None = "") -> str:
+    """A webhook URL being saved or sent, as it is kept; "" for none. One this server won't call is refused now (400
+    naming webhook_url), and so is any on an install that can't keep a secret to sign with (501). One a write leaves
+    as it was is not checked again (as _brain_model_check), so an unrelated edit still saves."""
+    url = str(url or "").strip()
+    if not url or url == str(previous or ""):
+        return url
+    why = await _webhook_url_problem(url)
+    if why:
+        raise uhp_error(400, "invalid_input", f"That webhook URL can't be used: {why}.", "webhook_url")
+    await _webhook_secret(org, ws)
+    return url
+
+
+async def _webhook_for_turn(org: str, body: "CreateResponseBody", hv: dict | None, principal: dict,
+                            request: Request) -> tuple[str, str]:
+    """(the URL called when this task ends, "" for none; the workspace whose secret signs it: whoever set the URL).
+    The harness's own URL is not resolved again here: the send checks it, and a DNS blip is no reason to refuse a task."""
+    if not body.background:
+        return "", ""
+    if body.webhook_url is not None:
+        ws = _webhook_ws(request, principal)
+        return await _webhook_url_accept(org, ws, body.webhook_url), ws
+    url, ws = str((hv or {}).get("webhook_url") or ""), str((hv or {}).get("workspace") or "")
+    if url:
+        await _webhook_secret(org, ws)
+    return url, ws
+
+
+async def _webhook_arm(rid: str, org: str, ws: str, url: str) -> None:
+    """The row that makes the call, read back: a graph the label is not registered in can drop the write in silence
+    (_vg_upsert), and the task would run with nobody told of its end."""
+    did = webhook_plane.delivery_id(rid)
+    with contextlib.suppress(HTTPException):       # a refused write is a missing row too
+        await _vg_upsert(_WEBHOOK_LABEL, did,
+                         {"org": org, "workspace": ws, "response_id": rid, "url": url, "status": "waiting",
+                          "attempt": 0, "next_at": 0, "body": "", "created_at": time.time()}, raise_on_fail=True)
+    if not await BACKING.graph.get(did, label=_WEBHOOK_LABEL):
+        print(f"[webhook] {did} resp={rid} not recorded, so its task is refused: the graph must be up and have the "
+              f"label {_WEBHOOK_LABEL} registered", flush=True)
+        raise HTTPException(502, "the task was not started: its webhook could not be recorded")
+
+
+async def _webhook_settled(rid: str, rec: dict) -> None:
+    """Every write of a response's end comes through here: the first one makes its webhook due. Never raises, since a
+    webhook is no reason for a turn to fail; what is missed here the sweep finds."""
+    status = _UHP_STATUS.get(str(rec.get("status") or ""), "in_progress")
+    if not rec.get("_webhook_url") or status == "in_progress":
+        return
+    did = webhook_plane.delivery_id(rid)
+    try:
+        async with _webhook_settle_lock:
+            row = await BACKING.graph.get(did, label=_WEBHOOK_LABEL)
+            if not row or row.get("status") != "waiting":
+                return
+            await _vg_upsert(_WEBHOOK_LABEL, did, {
+                "status": "pending", "next_at": time.time(),
+                "body": webhook_plane.event_body(rid, status, int(rec.get("_completed_at") or time.time()),
+                                                 rec.get("incomplete_details"), PUBLIC_BASE_URL)}, raise_on_fail=True)
+        if _webhook_wake is not None:
+            _webhook_wake.set()
+    except Exception as e:  # noqa: BLE001
+        print(f"[webhook] {did} resp={rid} not queued yet: {_error_shape(e)}", flush=True)
+
+
+async def _webhook_sweep() -> None:
+    """Settle what nobody else will. A background task whose process died is settled only when someone reads it, and a
+    caller with a webhook is one who does not: its waiting row is what says to look."""
+    for row in await BACKING.graph.find_strict(_WEBHOOK_LABEL, {"status": "waiting"}):
+        rid = str(row.get("response_id") or "")
+        try:
+            rec = await _resp_get(rid, strict=True)
+            if rec is None:
+                # not written yet, or deleted; past any turn's length, it is not coming
+                if time.time() - float(row.get("created_at") or 0) > _sweep_cap_s():
+                    await BACKING.graph.delete(row["id"], _WEBHOOK_LABEL)
+                continue
+            # the row's own URL: a record settled from a lost or unreadable original does not carry it
+            rec = {**rec, "_webhook_url": row.get("url")}
+            if _UHP_STATUS.get(str(rec.get("status") or "")) == "in_progress":
+                await _reconcile_response(rid, rec)
+            else:
+                await _webhook_settled(rid, rec)
+        except Exception as e:  # noqa: BLE001 — one unreadable record never holds up the others
+            print(f"[webhook] {row['id']} resp={rid} not settled: {_error_shape(e)}", flush=True)
+
+
+def _webhook_http() -> httpx.AsyncClient:
+    """The client a webhook is called with. The checked one takes no proxy, which would resolve the name in its place.
+    A self-hosted instance has no address to refuse (_CheckedNetwork), so there it is one that reads the environment's
+    proxy settings."""
+    if not _pool_is_local():
+        return _checked_http()
+    c = _checked_clients.get("webhook")
+    if c is None:
+        c = _checked_clients["webhook"] = httpx.AsyncClient(follow_redirects=False, timeout=_WEBHOOK_TIMEOUT_S)
+    return c
+
+
+async def _webhook_send(did: str) -> bool:
+    """One attempt of a pending delivery. False: it could not be claimed, so nothing was sent and it is still due."""
+    row = await BACKING.graph.get(did, label=_WEBHOOK_LABEL)
+    if not row or row.get("status") != "pending" or float(row.get("next_at") or 0) > time.time():
+        return True                                # made, or taken, since the loop read it
+    rid, attempt = str(row.get("response_id") or ""), int(row.get("attempt") or 0)
+    if attempt >= len(webhook_plane.RETRY_DELAYS_S) or not row.get("url"):
+        # the process ended during the last attempt; or another replica's late write of a delivery already made
+        print(f"[webhook] {did} resp={rid} dropped after {attempt} attempt(s)", flush=True)
+        await BACKING.graph.delete(did, _WEBHOOK_LABEL)
+        return True
+    if control_store.enabled():
+        try:
+            if not await control_store.try_lock(f"webhook:{did}:{attempt}", _WEBHOOK_LEASE_S):
+                return False
+        except Exception:  # noqa: BLE001 — store down: send; a receiver drops a repeat by its webhook-id
+            pass
+    # Claimed on the row before the call: a crash during it costs this attempt, never an endless first one.
+    attempt += 1
+    try:
+        await _vg_upsert(_WEBHOOK_LABEL, did, {"attempt": attempt, "next_at": time.time() + _WEBHOOK_LEASE_S},
+                         raise_on_fail=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[webhook] {did} resp={rid} attempt={attempt} not claimed: {_error_shape(e)}", flush=True)
+        return False
+
+    async def post() -> int:
+        body, ts = str(row.get("body") or "").encode(), int(time.time())
+        valid = webhook_plane.valid_secrets(await _webhook_secret(str(row.get("org") or ""), row.get("workspace")), ts)
+        # the answer's body is never read: the status is the whole answer
+        async with _webhook_http().stream("POST", str(row["url"]), content=body, headers={
+                "content-type": "application/json", "user-agent": "HarnessRouter-Webhooks", "webhook-id": did,
+                "webhook-timestamp": str(ts), "webhook-signature": webhook_plane.sign(valid, did, ts, body)}) as r:
+            return r.status_code
+    try:
+        code = await asyncio.wait_for(post(), _WEBHOOK_TIMEOUT_S)
+        said, made = f"status={code}", 200 <= code < 300
+    except Exception as e:  # noqa: BLE001
+        said, made = _error_shape(e), False
+    last = attempt >= len(webhook_plane.RETRY_DELAYS_S)
+    # never the URL in a line: its query can be the receiver's token
+    print(f"[webhook] {did} resp={rid} attempt={attempt} "
+          f"{'delivered' if made else 'failed, given up' if last else 'failed'} {said}", flush=True)
+    if made or last:
+        await BACKING.graph.delete(did, _WEBHOOK_LABEL)
+    else:
+        await _vg_upsert(_WEBHOOK_LABEL, did, {"next_at": time.time() + webhook_plane.RETRY_DELAYS_S[attempt]})
+    return True
+
+
+async def _webhook_loop() -> None:
+    """Send what is due, each delivery on its own task so a slow receiver delays no other, and sleep until the next."""
+    global _webhook_wake
+    wake = _webhook_wake = asyncio.Event()
+    slots = asyncio.Semaphore(16)
+
+    async def attempt(did: str) -> None:
+        claimed = False
+        try:
+            async with slots:
+                claimed = await _webhook_send(did)
+        except Exception as e:  # noqa: BLE001
+            print(f"[webhook] {did} attempt stopped: {_error_shape(e)}", flush=True)
+        if not claimed:
+            await asyncio.sleep(1)                 # still due: not again at once
+        _webhook_sending.pop(did, None)
+        wake.set()                                 # its next time is on its row now
+
+    swept = float("-inf")
+    while True:
+        wake.clear()
+        wait = float(_RECONCILE_EVERY_S)
+        try:
+            if time.monotonic() - swept >= _RECONCILE_EVERY_S:
+                swept = time.monotonic()
+                await _webhook_sweep()
+            for row in await BACKING.graph.find_strict(_WEBHOOK_LABEL, {"status": "pending"}):
+                held = _webhook_sending.get(row["id"])
+                if held is not None and not held.done():     # done and still here: cancelled, maybe before it began
+                    continue
+                due = float(row.get("next_at") or 0) - time.time()
+                if due > 0:
+                    wait = min(wait, due)
+                else:
+                    _webhook_sending[row["id"]] = asyncio.create_task(attempt(row["id"]))
+        except Exception as e:  # noqa: BLE001 — an unreadable store is read again, never the end of the loop
+            print(f"[webhook] deliveries not read: {_error_shape(e)}", flush=True)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(wake.wait(), wait)
+
+
+@app.on_event("startup")
+async def _start_webhooks() -> None:
+    _spawn_forever("webhooks", _webhook_loop)
 
 
 # ── The database, an ordinary MCP server ──────────────────────────────────────────────────────
@@ -26056,6 +26486,9 @@ class HarnessBody(BaseModel):
     # one of the brain models GET /v1/models lists under the voice model (`brains`). Left out of a write: the stored one
     # stays; null or "" removes it. Any other base: 422.
     brain_model: str | None = _either("brain_model")
+    # Called once when a background task of this harness ends (a request's own webhook_url wins). Left out of a
+    # write: the stored one stays; null or "" removes it.
+    webhook_url: str | None = _either("webhook_url")
     # What a harness on the realtime base has its model do when the conversation fills the model's window (the voice
     # service's own setting): exactly "end_call" or "drop_oldest". null removes it (then nothing is sent, and the voice
     # service's default, end_call, holds). Kept when a write leaves it out; any other value, or any other base: 422.
@@ -26209,6 +26642,8 @@ def _harness_out(v: dict, grants: dict[tuple[str, str], int] | None = None) -> d
             "askUser": _harness_asks(v),
             # the model a GPT-Live call of it thinks with (realtime base); null for none
             "brainModel": realtime_plane.brain_of(v) or None,
+            # what is called when a background task of it ends; null for nothing
+            "webhookUrl": str(v.get("webhook_url") or "") or None,
             # what its model does when the conversation fills the model's window, and the sizes that is read by
             # (whenContextIsFull, contextWindowTokens, ...), on the realtime base only; null for each it does not give
             **({"whenContextIsFull": realtime_plane.context_full_of(v) or None,
@@ -26303,7 +26738,7 @@ def _harness_source_prop(body: HarnessBody) -> dict:
 _HARNESS_VERSIONED = ("name", "base", "base_label", "default_model", "system_prompt", "mcp_servers", "skills",
                       "plugins", "disabled_tools", "additional_headers", "env", "calibrates", "environment",
                       "max_step", "timeout_seconds", "reasoning_effort", "voice", "ask_user", "brain_model",
-                      "when_context_is_full", *realtime_plane.CONTEXT_SIZES)
+                      "webhook_url", "when_context_is_full", *realtime_plane.CONTEXT_SIZES)
 _HARNESS_CHANGED = "This harness changed since you read it. Read it again and retry."
 
 
@@ -26358,6 +26793,7 @@ def _harness_props(body: HarnessBody, previous: dict | None = None) -> dict:
             # written only when the body says (HarnessBody.ask_user): a write that leaves it out keeps it
             **({"ask_user": "true" if body.ask_user else "false"} if body.ask_user is not None else {}),
             **_harness_brain_prop(body, base),
+            **({"webhook_url": str(body.webhook_url or "").strip()} if "webhook_url" in body.model_fields_set else {}),
             **_harness_context_full_prop(body, base),
             **_harness_context_sizes_prop(body, base, previous)}
 
@@ -29199,6 +29635,7 @@ async def create_harness(org: str, body: HarnessBody, request: Request) -> dict:
     await _require_offered_model(org, body.base, body.default_model)
     await _brain_model_check(body, body.base)
     _harness_context_check(body)
+    await _webhook_url_accept(org, workspace, body.webhook_url)
     memory_ws = _plug_workspace(request, p)
     memory_ask = _memory_ask(body.memory)
     await _memory_ask_check(org, memory_ws, memory_ask, {**p, "member": member})
@@ -29314,6 +29751,7 @@ async def update_harness(org: str, hid: str, body: HarnessBody, request: Request
     await _require_offered_model(org, body.base, body.default_model, str(cur.get("default_model") or ""))
     await _brain_model_check(body, body.base, str(cur.get("brain_model") or ""))
     _harness_context_check(body, cur)
+    await _webhook_url_accept(org, cur.get("workspace"), body.webhook_url, cur.get("webhook_url"))
     # coalesce-upsert: created_at/org are untouched (only the provided props are set)
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, cur, p=_caller, ws=cur.get("workspace"),
@@ -29697,6 +30135,7 @@ async def _harness_create_as(p: dict, body: HarnessBody, hid: str | None = None,
     await _require_offered_model(org, body.base, body.default_model)
     await _brain_model_check(body, body.base)
     _harness_context_check(body)
+    await _webhook_url_accept(org, p.get("workspace"), body.webhook_url)
     # what the agent remembers: "auto" when the request says nothing, an engine or a memory checked before anything is made
     memory_ws = ws or _memory_ws_of(p)
     memory_ask = _memory_ask(body.memory)
@@ -30785,10 +31224,17 @@ async def _cloud_me(base_url: str, api_key: str) -> dict:
     return me
 
 
+# Left out of what travels, and said. Its address can carry the receiver's token, which is not this deploy's to hand
+# over; the cloud signs with another secret, so the receiver would refuse its calls; and one on this server's own network
+# would have the cloud refuse the whole deploy. A deploy sends no webhook_url at all, so one set on the copy stays.
+_CLOUD_NO_WEBHOOK = "Its webhook was not copied. To be called for the copy's tasks, set webhook_url on the copy in Cloud."
+
+
 async def _cloud_harness_body(org: str, hid: str, v: dict, plugins_ok: bool = False) -> dict:
     """What travels: the harness config, with every skill's files inlined (a bundle the local
     instance offloaded to a blob is a local detail; the hosted side gets the files). Never:
-    provider keys (not part of a harness), sessions, produced files, the local workspace.
+    provider keys (not part of a harness), sessions, produced files, the local workspace, the
+    webhook (_CLOUD_NO_WEBHOOK).
 
     Installed plugins travel whole, with their files, when the hosted side reports the plugins
     capability. When it does not (a hosted side still on 2026-08-11), each enabled plugin travels
@@ -30917,7 +31363,8 @@ async def _cloud_upload_one(org: str, hid: str, target: dict, records: dict, p: 
         # compares the setup now against that same form
         per[tkey] = {"fingerprint": fp, "uploaded_at": int(time.time() * 1000),
                      "remote_id": remote_id, "target": _cloud_label(target), "plugins_ok": plugins_ok}
-        return {"id": hid, "ok": True, "action": action, "name": body["name"], "remote_id": remote_id}
+        return {"id": hid, "ok": True, "action": action, "name": body["name"], "remote_id": remote_id,
+                **({"note": _CLOUD_NO_WEBHOOK} if v.get("webhook_url") else {})}
     if r.status_code == 401:
         # the destination's key, refused: said as that, and the destination is marked so the next deploy
         # asks to sign in again with the reason, instead of failing the same way or pairing in silence
@@ -31223,7 +31670,7 @@ async def get_harness_public(hid: str, request: Request,
 # upload, workspaces) and every route behind the internal key stay out. Served on the same host as the API, and once per process.
 _OPENAPI_PUBLIC_PREFIXES = ("/v1/responses", "/v1/files", "/v1/sessions", "/v1/harnesses", "/v1/bases",
                             "/v1/models", "/v1/mcp-secrets", "/v1/mcp-test", "/v1/containers", "/v1/traces",
-                            "/v1/plugs", "/v1/uhp", "/v1/openapi.json")
+                            "/v1/plugs", "/v1/uhp", "/v1/webhooks", "/v1/openapi.json")
 _openapi_doc: dict | None = None
 
 
@@ -31462,6 +31909,10 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
     _p = await _principal(request)
     if _p.get("calibration") and str(body.calibrates or "") != str(v.get("calibrates") or ""):
         raise uhp_error(403, "forbidden", "A calibration credential cannot grant calibration.", "calibrates")
+    # nor say who is called when the harness's tasks end: that is whoever manages it. Left out, or as it was, it saves.
+    if (_p.get("calibration") and "webhook_url" in body.model_fields_set
+            and str(body.webhook_url or "").strip() != str(v.get("webhook_url") or "")):
+        raise uhp_error(403, "forbidden", "A calibration credential cannot change its harness's webhook.", "webhook_url")
     v = await _mcp_migrate(org, hid, v)
     _harness_if_match(request, v)   # before anything in the body is looked at; see update_harness
     if body.base and body.base != str(v.get("base") or ""):   # Harnesses §5.2, as in update_harness
@@ -31472,6 +31923,7 @@ async def update_harness_public(hid: str, body: HarnessBody, request: Request,
     await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
     await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
     _harness_context_check(body, v)
+    await _webhook_url_accept(org, v.get("workspace"), body.webhook_url, v.get("webhook_url"))
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
     body.skills = await _skills_prepare(body.skills)

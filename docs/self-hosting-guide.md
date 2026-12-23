@@ -1501,6 +1501,43 @@ back at once with the task's id and `status: in_progress`, and `GET /v1/response
 it until it ends. Attached files land in the task's working directory under the name you give;
 a relative path in `filename` (`inputs/report.pdf`) puts the file in that folder.
 
+**A webhook when a background task ends.** Instead of asking, a background task can call you once when
+it completes, fails, is cancelled, or stops to ask a question:
+
+```bash
+curl -sS "$HR/api/harness/v1/responses" -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"input": "...", "background": true, "webhook_url": "https://app.example.com/hooks/harness",
+       "metadata": {"harness_id": "hrn_..."}}'
+```
+
+- `webhook_url` on a harness is called for every background task it runs. A request's own wins, and an
+  empty one calls nothing. Anyone who can read the harness sees its `webhookUrl`, query included, so a token you
+  put in the URL is visible to them.
+- Each message a chat app (Telegram, Slack or WhatsApp) hands to the harness runs as a background task, so
+  the harness's webhook is called for every one of them too. To keep them apart, leave the harness's empty
+  and send `webhook_url` on your own requests.
+- The call says which response ended and how. It never carries the result, which you read with
+  `GET /v1/responses/{id}`. It has a `url` for that when `HARNESS_PUBLIC_BASE_URL` is set.
+- It is signed in the [Standard Webhooks](https://www.standardwebhooks.com/) format, so one of its
+  libraries verifies it. `GET /v1/webhooks/secret` answers your workspace's secret, and
+  `POST /v1/webhooks/secret/rotate` replaces it. The old secret keeps signing beside the new one for 24
+  hours, so update your receiver within a day. Only a caller that can manage the workspace's API keys
+  reaches either route, never an agent while it runs. Read the secret again after rotating: if two callers rotate
+  at once, one is left with a secret that no longer signs.
+- The secret is stored under `HR_SECRET_KEY`. While that key is missing or another, the secret can't be
+  read, and every background task with a webhook is refused with `501 secrets_not_configured`, chat apps'
+  included, rather than run without its call. Set the key back, or rotate the secret and update your
+  receiver.
+- Answer with any `2xx`. Anything else, a redirect included, is tried again after 10 seconds, 1 minute,
+  5 minutes, 30 minutes and 2 hours, and then dropped. A call can repeat: drop one whose `webhook-id`
+  you have already handled.
+- The gateway makes the call, so from the container `localhost` is the container itself. For a receiver
+  on the Docker host, use `host.docker.internal`.
+- The call goes through the proxy that `HTTP_PROXY` and `HTTPS_PROXY` name, when the container has them.
+  List a receiver the gateway reaches directly in `NO_PROXY`.
+
+The format is in the [UHP specification](../protocol/versions/2026-10-19/tasks.md#9-webhooks).
+
 **How much the model thinks.** A task can say it, with the Responses API's own field:
 
 ```bash
@@ -1543,6 +1580,7 @@ All paths below are relative to the API base above and use the same Bearer key.
 | Upload inputs or retrieve outputs | `POST /v1/files`; `GET /v1/sessions/{session_id}/files` |
 | Read or change one workspace file between turns | `GET`, `PUT` or `DELETE /v1/sessions/{session_id}/files/{path}` (`PUT` takes `{"content": "..."}` or `{"content_b64": "..."}`; `DELETE` removes a folder with everything in it); `POST /v1/sessions/{session_id}/files/{path}:mkdir` makes a folder and its parents (`created: false` when it was already there); `POST /v1/sessions/{session_id}/files/{path}:move` with `{"to": "<path>"}` renames a file or folder and never overwrites (409 `file_exists`). The next turn sees each change. All but `GET` answer 409 `session_busy` while a turn runs, and every one refuses a path that leaves the workspace; `DELETE`, `:mkdir` and `:move` also refuse the agent's own files (`.git`, `.harness`, a base's skills and memory) A path with any segment that starts with a dot is refused on all of these, and so is a link that lands on one: those hold the runner's and the agent's own state. |
 | Cancel work | `POST /v1/responses/{response_id}/cancel` |
+| Read or replace the webhook signing secret | `GET /v1/webhooks/secret`, `POST /v1/webhooks/secret/rotate` |
 | Delete | `DELETE /v1/sessions/{session_id}`, `DELETE /v1/responses/{response_id}`, `DELETE /v1/harnesses/{harness_id}`, `DELETE /v1/files/{file_id}`, `DELETE /v1/mcp-secrets/{ref}`; what each removes and when is in [What a delete removes, and when](#what-a-delete-removes-and-when) |
 | Describe the API | `GET /v1/openapi.json`, the surface above as an OpenAPI document, readable without a login |
 | Inspect execution | `GET /v1/sessions/{session_id}/turns` for the turns; `GET /v1/traces/{session_id}/all` for the stored event stream of the harness as newline-delimited JSON, one event per line (`content-type: application/x-ndjson`; assistant, tool and result events as the CLI emitted them); `/v1/traces/{session_id}/events?chunk=N` reads one stored chunk. Provider-call spans (the model requests behind a turn) are part of the hosted service's observability, not of this edition |
@@ -1747,7 +1785,9 @@ cannot be uploaded directly; create a custom harness first.
 
 The upload copies the harness configuration, including its skills and MCP configuration. It does
 not transfer provider keys, sessions, generated files, or the local workspace. Configure the
-required model providers in the destination separately.
+required model providers in the destination separately. A harness's `webhook_url` stays on this
+instance too, and the upload says so: the address can hold your receiver's token, and Cloud signs its
+calls with a secret of its own. Set one on the hosted copy instead. Later uploads leave it as it is.
 
 Update your application's base URL, authentication, and harness ID to use the destination.
 The shared API contract does not mean that local credentials or endpoint URLs work unchanged in

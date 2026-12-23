@@ -127,6 +127,10 @@
           "type": "boolean",
           "description": "A `resume` item in `input`, chained on a response the server itself cut short (`failed`,\n`error.detail.reason` `interrupted`), continues the session and tells the harness it was\ncut off. See Tasks §3.3. Optional at every class.\n"
         },
+        "webhooks": {
+          "type": "boolean",
+          "description": "A background task's `webhook_url`, its own or its harness's, is called once, signed, when the\nresponse reaches a final state. See Tasks §9. Optional at every class.\n"
+        },
         "plugins": {
           "type": "boolean",
           "description": "The server installs Agent Plugins packages into harnesses, serves their files, and exports\na harness as a package. Optional at every class.\n"
@@ -233,6 +237,13 @@
         "askUser": {
           "type": "boolean",
           "description": "Whether this harness's tasks may stop and ask the person (Tasks §3.2). `false`: autonomous;\nits agent never waits for the person. Absent on a harness made before it: `true`.\nRequires `input_request_forms`.\n"
+        },
+        "webhookUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Called once when a background task of this harness ends (Tasks §9). A request's own\n`webhook_url` wins. Requires `webhooks`.\n"
         },
         "createdAt": {
           "type": "integer",
@@ -718,6 +729,14 @@
         "ask_user": {
           "type": "boolean",
           "description": "`false` makes the harness autonomous (`Harness.askUser`). Left out of an update, the stored\nvalue stays. Requires `input_request_forms`.\n"
+        },
+        "webhook_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048,
+          "description": "`Harness.webhookUrl`. Left out of an update, the stored value stays; null or empty removes\nit. An address the server will not call is `400 invalid_input`. Requires `webhooks`.\n"
         }
       },
       "additionalProperties": true
@@ -1286,6 +1305,110 @@
         "background": {
           "type": "boolean",
           "default": false
+        },
+        "webhook_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2048,
+          "description": "Called once when this `background` task ends, instead of the harness's `webhookUrl`; empty\ncalls none. Without `background` it is reported in `metadata.ignored_fields`. An address the\nserver will not call is `400 invalid_input`. Requires `webhooks`. Tasks §9.\n"
+        }
+      },
+      "additionalProperties": true
+    },
+    "WebhookSecret": {
+      "type": "object",
+      "required": [
+        "object",
+        "secret",
+        "previous_expires_at"
+      ],
+      "properties": {
+        "object": {
+          "type": "string",
+          "const": "webhook.secret"
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^whsec_[A-Za-z0-9+/]+=*$",
+          "description": "The HMAC key is the bytes the base64 text after `whsec_` decodes to. Tasks §9.3."
+        },
+        "previous_expires_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the secret a rotation replaced stops signing, Unix seconds; null when none does. The earlier secret itself is never returned. Tasks §9.3."
+        }
+      },
+      "additionalProperties": true
+    },
+    "WebhookEvent": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "created_at",
+        "data"
+      ],
+      "description": "The body of a webhook call, sent by the server to the client's address (Tasks §9.2).",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "response.completed",
+            "response.failed",
+            "response.cancelled",
+            "response.incomplete"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "The same as the `webhook-id` header, on every attempt."
+        },
+        "created_at": {
+          "type": "integer",
+          "description": "When the response ended, in Unix seconds."
+        },
+        "data": {
+          "type": "object",
+          "required": [
+            "response_id",
+            "status",
+            "incomplete_details"
+          ],
+          "properties": {
+            "response_id": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "completed",
+                "failed",
+                "cancelled",
+                "incomplete"
+              ]
+            },
+            "incomplete_details": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              }
+            },
+            "url": {
+              "type": "string",
+              "format": "uri",
+              "description": "Where the result is read."
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true

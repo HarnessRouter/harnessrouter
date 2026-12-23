@@ -102,6 +102,16 @@ describe('Deploy to Cloud', () => {
     expect(label()).toBe('In Cloud');
   });
 
+  test('a deploy that left something out says what', async () => {
+    lib.statusOne.mockResolvedValue({ uploaded: false });
+    lib.listTargets.mockResolvedValue({ targets: [TARGET], last: 't1' });
+    lib.uploadOne.mockResolvedValue({ ok: true, action: 'create', note: 'Its webhook was not copied.', status: { uploaded: true, changed: false } });
+    await show();
+    await act(async () => { btn().click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('Weekly feedback summary is deployed to HarnessRouter Cloud. Its webhook was not copied.');
+  });
+
   test('In Cloud: its menu opens the copy in Cloud, deploys again, or deploys to another workspace', async () => {
     lib.statusOne.mockResolvedValue({ uploaded: true, changed: false, open_url: 'https://app.harnessrouter.ai/studio/chrn_a' });
     lib.listTargets.mockResolvedValue({ targets: [TARGET], last: 't1' });
