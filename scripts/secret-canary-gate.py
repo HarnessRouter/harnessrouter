@@ -35,6 +35,7 @@ import io
 import json
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import tarfile
@@ -61,7 +62,14 @@ MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 
 # The provider a base's connection needs, where it isn't an OpenAI-compatible endpoint.
 PROVIDER = {"claude": "anthropic", "gemini": "google", "codex": "openai", "systemone": "openrouter",
-            "dsh": "tokenrouter", "kimi": "tokenrouter", "minimax": "tokenrouter", "grok": "tokenrouter", "qwen": "tokenrouter"}
+            "dsh": "tokenrouter", "kimi": "tokenrouter", "minimax": "tokenrouter", "grok": "tokenrouter", "qwen": "tokenrouter",
+            "realtime": "azure-foundry"}
+# Realtime takes a model at an Azure address only, over https, so its stand-in is a name of that kind which this
+# container alone resolves, to a port here (stand_in_azure). It never answers TLS: the turn has its session, its
+# variables and its tools by then, and it waits there to be scanned. The key is the relay's to send, so the turn
+# then fails as it does for a provider that can't be reached.
+AZURE_STAND = "canary-gate-stand-in.openai.azure.com"
+BASE_URL = {"realtime": f"https://{AZURE_STAND}/openai/v1"}
 # Bases with no way to take a remote MCP server, so no relay address is expected in their session. A
 # base not named here that shows no address fails as BLIND: it may simply have dropped the server.
 NO_MCP: dict[str, str] = {}
@@ -361,6 +369,35 @@ class StandHandler(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = do_HEAD = _handle  # noqa: N815
 
 
+def stand_in_azure(backend: str = "realtime", port: int = 443, hosts: str = "/etc/hosts") -> int:
+    """A port that takes a connection and says nothing: the first is held HOLD_S, as a base's first model call is, and
+    any later one is closed at once. The name is added to this container's own hosts file. -> the port."""
+    with open(hosts, "a", encoding="utf-8") as fh:
+        fh.write(f"\n127.0.0.1 {AZURE_STAND}\n")
+    srv = socket.create_server(("127.0.0.1", port))
+
+    def hold(conn: socket.socket) -> None:
+        with conn:
+            with Stand.lock:
+                first = backend not in Stand.held
+                Stand.held.add(backend)
+                Stand.model_reached.add(backend)
+            if first:
+                t = time.time()
+                Stand.look()
+                time.sleep(max(0.0, HOLD_S - (time.time() - t)))
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=hold, args=(conn,), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return srv.getsockname()[1]
+
+
 # ── the run ───────────────────────────────────────────────────────────────────────────────────
 
 def instance_secrets() -> dict[str, str]:
@@ -414,7 +451,7 @@ def run_base(x: dict, stand: str, table: Table, internal: dict, api: dict, seen:
     model = (marked or [(models[0].get("id") if isinstance(models[0], dict) else models[0])] if models else ["stand-in"])[0]
     code, _ = call("PUT", f"/v1/orgs/global/connections/{conn}", internal,
                    {"backend": backend, "provider": PROVIDER.get(backend, "openai-api"), "api_key": c["conn"],
-                    "base_url": f"{stand}/{backend}/v1", "model": model})
+                    "base_url": BASE_URL.get(backend) or f"{stand}/{backend}/v1", "model": model})
     if code != 200:
         row["error"] = f"connection {code}"
         return row
@@ -518,6 +555,8 @@ def main() -> int:
         print("BLIND: no base to run")
         return 1
 
+    if any((x.get("backend") or x.get("id")) == "realtime" for x in run):
+        stand_in_azure()
     stop = threading.Event()
     seen: dict = {}
     procs = {"n": 0}
