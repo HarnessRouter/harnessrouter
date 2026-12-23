@@ -322,6 +322,18 @@ def test_only_system_packages_the_image_has_and_a_readme_make_no_environment(wor
     assert not again["created"] and not _envs(store) and not runner.builds()
 
 
+def test_the_question_is_asked_on_every_add_so_an_image_that_later_lacks_the_package_gets_it_built(world):
+    store, _, runner, _ = world
+    out = _launch("film")
+    assert not _envs(store)
+    runner.installed = {}                       # the runner's image changed: ffmpeg is no longer in it
+    again = _launch("film")
+    (eid, _env), = _envs(store).items()
+    assert not again["created"] and again["harnessId"] == out["harnessId"]
+    assert runner.asked == ["ffmpeg", "ffmpeg"] and runner.builds(eid) == 1
+    assert again["environment"] == {"id": eid, "status": "building"} and store[out["harnessId"]]["environment"] == eid
+
+
 def test_one_package_the_image_lacks_and_it_is_built(world):
     store, _, runner, _ = world
     runner.installed = {}
