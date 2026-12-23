@@ -548,7 +548,8 @@ class FileSecretStore:
         except InvalidTag:
             raise SecretsNotConfigured(
                 "This secret was stored under a different HR_SECRET_KEY. Set HR_SECRET_KEY back to the "
-                "passphrase used when it was stored, or enter the credential again.") from None
+                "value used when it was stored. If that value is lost, see \"A lost HR_SECRET_KEY\" in the "
+                "self-hosting guide.") from None
 
     @staticmethod
     def _write(p: Path, body: str) -> None:
