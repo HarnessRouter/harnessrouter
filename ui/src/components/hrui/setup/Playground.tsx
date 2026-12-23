@@ -956,7 +956,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         <Skel label="Reading the models"><div className="pg-msk">{[60, 72, 54, 66].map((w, i) => <SkLine key={i} w={`${w}%`} h={12} style={{ margin: '10px 8px' }} />)}</div></Skel>
       ) : (
         <>
-          <div className="dd-s"><input className="dd-q" autoFocus placeholder={voices.length ? 'Search models and voices' : `Search ${models.filter(Boolean).length} models on ${r.baseName}`}
+          <div className="dd-s"><input className="dd-q" autoFocus placeholder={voices.length ? 'Search models and voices' : `Search ${models.filter(Boolean).length} models`}
             autoComplete="off" spellCheck={false} aria-label={voices.length ? 'Search models and voices' : 'Search models'}
             value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
               const f = shown.find((m) => !codexBlocked(oob?.backend, seen, m));
