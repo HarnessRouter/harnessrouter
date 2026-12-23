@@ -22,7 +22,7 @@ export interface Kit {
   /** present when the kit reads a database: declaring it is the requirement */
   database?: { engines: string[] };
 }
-export interface Base { id: string; label: string; models: { id: string; available: boolean }[] }
+export interface Base { id: string; label: string; models: { id: string; available: boolean; storage_note?: string }[] }
 
 export async function fetchKits(): Promise<Kit[]> {
   const r = await harnessFetch('/api/harness/v1/kits', { headers: authHeaders(), cache: 'no-store' });

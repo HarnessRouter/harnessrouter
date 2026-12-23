@@ -346416,5 +346416,6798 @@
   "unlabelled": 0,
   "reconstructed": "from the column's log lines (2026-12-15, three runs, the same shape each time): the column stops at a failed turn and writes no record",
   "note": "Google's capacity, not the base: 5 of 5 through Vercel, OpenRouter and the HarnessRouter API (notes)"
+ },
+ "claude-5.6-vercel|claude-code|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "claude-code",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:37:35Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|dsh|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "dsh",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:37:49Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|opencode|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "opencode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:09Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|kimi|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "kimi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:23Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|hermes|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "hermes",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:25Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|aider|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "aider",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:29Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-vercel|grok|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "grok",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:42Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|minimax|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "minimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:50Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|cheetahclaws|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "cheetahclaws",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:38:58Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|cline|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "cline",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:39:37Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|qwen|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "qwen",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:39:38Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|agentzero|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "agentzero",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:40:08Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|pi|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "pi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:40:22Z",
+  "first": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|openhands|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "openhands",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:40:30Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 33,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|omp|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "omp",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:40:31Z",
+  "first": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|jcode|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "jcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:40:50Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|mimo|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "mimo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:41:29Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|nanobot|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "nanobot",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:41:31Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|zeroclaw|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "zeroclaw",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:41:47Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|docker-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "docker-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:42:10Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|opensquilla|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "opensquilla",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:42:11Z",
+  "first": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|kilo|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "kilo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:42:15Z",
+  "first": {
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|vibe|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "vibe",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:42:29Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|fast-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "fast-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:43:17Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|zcode|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "zcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:43:20Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|fx|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "fx",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:43:33Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|dcode|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "dcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:43:49Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|claude-code|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "claude-code",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:43:56Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|vimax|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "vimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:44:02Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|dsh|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "dsh",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:44:32Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|opencode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "opencode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:44:58Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|jiuwenswarm|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:45:02Z",
+  "first": {
+   "ok": true,
+   "s": 35,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 33,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 31,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|hermes|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "hermes",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:04Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|grok|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "grok",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:21Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|aider|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "aider",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:24Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-vercel|kimi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "kimi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:27Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|minimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "minimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:39Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|cheetahclaws|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "cheetahclaws",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:45:50Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|qwen|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "qwen",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:29:19Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "first_try": {
+   "first": {
+    "ok": true,
+    "s": 7,
+    "why": ""
+   },
+   "followup": {
+    "ok": false,
+    "s": 12,
+    "why": "the model said its shell returned no output"
+   },
+   "switch": {
+    "to": "claude-sonnet-5.5",
+    "ok": true,
+    "s": 8,
+    "why": ""
+   },
+   "artifact": {
+    "ok": true,
+    "s": 9,
+    "why": ""
+   },
+   "recycle": {
+    "ok": true,
+    "s": 6,
+    "why": ""
+   }
+  },
+  "note": "the repeat passed 2 of 2; the first try's cause is not known"
+ },
+ "claude-5.6-vercel|cline|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "cline",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:46:25Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|agentzero|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "agentzero",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:46:36Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|pi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "pi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:46:59Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|omp|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "omp",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:47:08Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|openhands|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "openhands",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:47:17Z",
+  "first": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|jcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "jcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:47:24Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|nanobot|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "nanobot",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:03Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|mimo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "mimo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:04Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|zeroclaw|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "zeroclaw",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:16Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|docker-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "docker-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:36Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|kilo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "kilo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:42Z",
+  "first": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|vibe|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "vibe",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:57Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|opensquilla|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "opensquilla",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:48:58Z",
+  "first": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|fast-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "fast-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:49:36Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|fx|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "fx",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:49:50Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|zcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "zcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:30:13Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "first_try": {
+   "first": {
+    "ok": true,
+    "s": 12,
+    "why": ""
+   },
+   "followup": {
+    "ok": false,
+    "s": 13,
+    "why": "the model said its shell returned no output"
+   },
+   "switch": {
+    "to": "claude-sonnet-5.5",
+    "ok": true,
+    "s": 11,
+    "why": ""
+   },
+   "artifact": {
+    "ok": true,
+    "s": 12,
+    "why": ""
+   },
+   "recycle": {
+    "ok": true,
+    "s": 10,
+    "why": ""
+   }
+  },
+  "note": "the repeat passed 2 of 2; the first try's cause is not known"
+ },
+ "claude-5.6-vercel|dcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "dcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:50:15Z",
+  "first": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|goose|claude-opus-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "goose",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:50:17Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|vimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "vimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:50:27Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|goose|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "goose",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:50:29Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-vercel|jiuwenswarm|claude-sonnet-5.6": {
+  "provider": "claude-5.6-vercel",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T08:51:03Z",
+  "first": {
+   "ok": true,
+   "s": 34,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:Vercel AI Gateway",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|claude-code|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "claude-code",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:58:50Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|dsh|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "dsh",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:03Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|opencode|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "opencode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:21Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|kimi|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "kimi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:37Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|hermes|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "hermes",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:37Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|aider|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "aider",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:44Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-openrouter|grok|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "grok",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T08:59:56Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|minimax|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "minimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:00:04Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|cheetahclaws|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "cheetahclaws",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:00:14Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|qwen|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "qwen",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:00:51Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|cline|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "cline",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:00:53Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|agentzero|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "agentzero",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:01:14Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|pi|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "pi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:01:29Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|openhands|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "openhands",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:01:30Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|omp|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "omp",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:01:35Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|jcode|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "jcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:01:48Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|nanobot|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "nanobot",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:02:29Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|mimo|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "mimo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:02:36Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|zeroclaw|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "zeroclaw",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:02:47Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|docker-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "docker-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:03:08Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|kilo|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "kilo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:03:19Z",
+  "first": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|opensquilla|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "opensquilla",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:03:20Z",
+  "first": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|vibe|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "vibe",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:03:33Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|fast-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "fast-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:04:11Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|zcode|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "zcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:04:22Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|fx|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "fx",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:04:27Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|claude-code|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "claude-code",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:04:48Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|dcode|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "dcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:04:54Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|vimax|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "vimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:05:04Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|dsh|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "dsh",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:05:30Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|hermes|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "hermes",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:02Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|opencode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "opencode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:02Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|jiuwenswarm|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:06:06Z",
+  "first": {
+   "ok": true,
+   "s": 34,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 33,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 28,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|aider|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "aider",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:23Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-openrouter|grok|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "grok",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:24Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|kimi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "kimi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:30Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|minimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "minimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:40Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|cheetahclaws|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "cheetahclaws",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:06:53Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|qwen|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "qwen",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:07:24Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|cline|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "cline",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:07:28Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|agentzero|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "agentzero",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:07:45Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|pi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "pi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:07:58Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|omp|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "omp",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:08:12Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|openhands|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "openhands",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:08:16Z",
+  "first": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|jcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "jcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:08:30Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|nanobot|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "nanobot",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:09:09Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|mimo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "mimo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:09:12Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|zeroclaw|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "zeroclaw",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:09:24Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|docker-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "docker-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:09:42Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|kilo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "kilo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:09:46Z",
+  "first": {
+   "ok": true,
+   "s": 28,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|opensquilla|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "opensquilla",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:10:00Z",
+  "first": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|vibe|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "vibe",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:10:05Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|fast-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "fast-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:10:44Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|fx|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "fx",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:10:57Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|zcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "zcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:10:59Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|dcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "dcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:11:14Z",
+  "first": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|goose|claude-opus-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "goose",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:11:24Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-opus-5.6",
+   "anthropic/claude-sonnet-5.5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|goose|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "goose",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:11:28Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|vimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "vimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:11:32Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-openrouter|jiuwenswarm|claude-sonnet-5.6": {
+  "provider": "claude-5.6-openrouter",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:12:09Z",
+  "first": {
+   "ok": true,
+   "s": 34,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 30,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:OpenRouter",
+  "served": [
+   "anthropic/claude-sonnet-5.5",
+   "anthropic/claude-sonnet-5.6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|claude-code|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "claude-code",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:14:44Z",
+  "first": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|dsh|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "dsh",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:14:57Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|opencode|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "opencode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:17Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|kimi|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "kimi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:31Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|hermes|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "hermes",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:36Z",
+  "first": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|aider|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "aider",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:38Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-anthropic|grok|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "grok",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:51Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|minimax|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "minimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:15:54Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|qwen|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "qwen",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:16:38Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|cline|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "cline",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:16:45Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|agentzero|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "agentzero",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:17:08Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|openhands|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "openhands",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:17:14Z",
+  "first": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|pi|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "pi",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:17:16Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|omp|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "omp",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:17:25Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|nanobot|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "nanobot",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:18:08Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|mimo|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "mimo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:18:21Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|zeroclaw|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "zeroclaw",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:18:26Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|docker-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "docker-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:18:46Z",
+  "first": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|opensquilla|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "opensquilla",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:19:05Z",
+  "first": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 17,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|kilo|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "kilo",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:19:13Z",
+  "first": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 28,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 24,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|vibe|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "vibe",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:19:17Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|fast-agent|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "fast-agent",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:19:46Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|fx|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "fx",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:20:01Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|zcode|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "zcode",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:20:15Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|claude-code|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "claude-code",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:20:36Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|vimax|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "vimax",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:20:44Z",
+  "first": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|dsh|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "dsh",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:21:16Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|opencode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "opencode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:21:39Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|jiuwenswarm|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:21:52Z",
+  "first": {
+   "ok": true,
+   "s": 34,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 35,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 32,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|hermes|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "hermes",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:21:53Z",
+  "first": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|kimi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "kimi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:22:08Z",
+  "first": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|aider|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "aider",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:22:08Z",
+  "first": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "no tool of its own: no tool step"
+ },
+ "claude-5.6-anthropic|grok|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "grok",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:22:09Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|agentzero|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "agentzero",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:32:33Z",
+  "first": {
+   "ok": false,
+   "s": 10,
+   "why": "the provider declined the request (finish_reason content_filter)"
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0,
+  "note": "declined 4 of 4 and not offered there; claude-sonnet-5.5 passed 2 of 2"
+ },
+ "claude-5.6-anthropic|minimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "minimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:22:30Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|cline|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "cline",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:23:07Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "-"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|qwen|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "qwen",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:23:10Z",
+  "first": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|pi|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "pi",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:23:15Z",
+  "first": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|omp|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "omp",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:23:53Z",
+  "first": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|openhands|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "openhands",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:24:08Z",
+  "first": {
+   "ok": true,
+   "s": 21,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|mimo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "mimo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:24:22Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 15,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|zeroclaw|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "zeroclaw",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:24:35Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|nanobot|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "nanobot",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:24:47Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 8,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 6,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|docker-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "docker-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:25:04Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|kilo|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "kilo",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:25:18Z",
+  "first": {
+   "ok": true,
+   "s": 29,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 27,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 23,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|vibe|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "vibe",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:25:31Z",
+  "first": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|opensquilla|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "opensquilla",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:25:33Z",
+  "first": {
+   "ok": true,
+   "s": 26,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 20,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 16,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|fast-agent|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "fast-agent",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:26:04Z",
+  "first": {
+   "ok": true,
+   "s": 14,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|fx|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "fx",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:26:17Z",
+  "first": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|zcode|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "zcode",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:26:33Z",
+  "first": {
+   "ok": true,
+   "s": 13,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 11,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 12,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 10,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|goose|claude-opus-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "goose",
+  "model": "claude-opus-5.6",
+  "at": "2026-12-23T09:26:48Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-opus-5-6",
+   "anthropic/claude-sonnet-5-5"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|vimax|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "vimax",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:26:55Z",
+  "first": {
+   "ok": true,
+   "s": 9,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 7,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 5,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|goose|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "goose",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:27:02Z",
+  "first": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 4,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 1,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 3,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 2,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
+ },
+ "claude-5.6-anthropic|jiuwenswarm|claude-sonnet-5.6": {
+  "provider": "claude-5.6-anthropic",
+  "harness": "jiuwenswarm",
+  "model": "claude-sonnet-5.6",
+  "at": "2026-12-23T09:27:35Z",
+  "first": {
+   "ok": true,
+   "s": 35,
+   "why": ""
+  },
+  "followup": {
+   "ok": true,
+   "s": 25,
+   "why": ""
+  },
+  "switch": {
+   "to": "claude-sonnet-5.5",
+   "ok": true,
+   "s": 22,
+   "why": ""
+  },
+  "artifact": {
+   "ok": true,
+   "s": 19,
+   "why": ""
+  },
+  "recycle": {
+   "ok": true,
+   "s": 18,
+   "why": ""
+  },
+  "connection": "integration:Anthropic",
+  "served": [
+   "anthropic/claude-sonnet-5-5",
+   "anthropic/claude-sonnet-5-6"
+  ],
+  "substituted": [],
+  "unlabelled": 0
  }
 }

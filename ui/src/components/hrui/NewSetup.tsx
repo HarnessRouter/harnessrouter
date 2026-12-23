@@ -30,7 +30,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
 import { NeedsKeyRows } from './NeedsKey';
-import { isVoiceBase, modelBrains, modelsNeeding, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { isVoiceBase, modelBrains, modelsNeeding, modelStorageNote, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
 import { providerById, providerName, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
@@ -259,6 +259,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     if (e.key === 'Enter') { e.preventDefault(); first?.click(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); first?.focus(); }
   };
+  const keeps = mAuto ? '' : modelStorageNote(hAuto ? null : oobById(h)?.backend, m);
   const autoRow = (on: boolean, choose: () => void) => (!ql ? (
     <button type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={choose}>
       <span className="chk">{on ? CHECK : null}</span><b>Auto</b><small>picked for the job</small>
@@ -298,7 +299,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
           {ms.map((x) => {
             const on = x === m, kp = keyOf(x);
             return (
-              <button key={x} type="button" className={`nw-opt dd-o${x !== def && kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseM(x)}>
+              <button key={x} type="button" className={`nw-opt dd-o${x !== def && kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} title={modelStorageNote(hAuto ? null : oobById(h)?.backend, x) || undefined} onClick={() => chooseM(x)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="mono">{x}</b>
                 {x === def ? <small>default</small> : kp ? <small>your {kp} key</small> : null}
               </button>
@@ -306,6 +307,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
           })}
           {isVoiceBase(h) ? <NeedsKeyRows backend={oobById(h)?.backend} q={q} /> : null}
           {ms.length || (isVoiceBase(h) && modelsNeeding(oobById(h)?.backend).length) ? null : <p className="dd-none">{!catalog ? 'Checking providers…' : models.length ? 'No model matches.' : 'No model can run here yet.'}</p>}
+          {keeps ? <p className="dd-foot">{keeps}</p> : null}
         </>
       )}
     </div>

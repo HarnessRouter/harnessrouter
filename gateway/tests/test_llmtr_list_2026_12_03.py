@@ -98,7 +98,8 @@ def test_the_written_list_is_the_part_of_the_read_the_table_draws_from():
 
 
 # Rows added after that day, each from a later read of the same list (named by the day it was read).
-LATER = {"qwen4-35b-a3b": ("qwen/qwen4-35b-a3b", "2026-12-05")}
+LATER = {"qwen4-35b-a3b": ("qwen/qwen4-35b-a3b", "2026-12-05"),
+         "claude-opus-5.6": ("anthropic/claude-opus-5.6", "2026-12-23"), "claude-sonnet-5.6": ("anthropic/claude-sonnet-5.6", "2026-12-23")}
 
 
 def test_llmtr_names_only_ids_its_2026_12_03_list_carried():

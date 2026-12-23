@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 jest.mock('@/lib/harness', () => ({
+  modelStorageNote: () => '',
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: { transport: 'websocket' } }),
   createCustom: jest.fn(), listCustom: jest.fn(async () => []),
   offeredOob: () => [{ id: 'realtime', name: 'Realtime Harness' }],

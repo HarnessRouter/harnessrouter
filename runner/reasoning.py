@@ -38,6 +38,9 @@ _MODEL_LEVELS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Anthropic. fable-5.1 refuses both of the API's ways of turning thinking off (fable-5 is taken
     # to be the same; it was not measured).
     (r"^claude-fable-5", ("low", "medium", "high", "xhigh")),
+    # opus-5.6 and sonnet-5.6 (2026-12-23, Anthropic's migration guides): thinking is always on, and the API refuses
+    # every way of turning it off (disabled, between_tools).
+    (r"^claude-(opus|sonnet)-5[.-]6", ("low", "medium", "high", "xhigh")),
     # haiku-5.5 (2026-10-07, Vercel and OpenRouter, chat and Messages): every level accepted, off included
     # (unlike the larger 5.5 models, OpenRouter lets it be turned off); high and xhigh think more.
     (r"^claude-(haiku-[45][.-]5|sonnet-4[.-]6|opus-4[.-][78]|sonnet-5|opus-5)", ("none", "low", "medium", "high", "xhigh")),
