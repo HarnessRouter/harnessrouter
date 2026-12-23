@@ -166,7 +166,7 @@ class _Store:
         return None
 
 
-def _adopt(monkeypatch, events, status="done"):
+def _adopt(monkeypatch, events, status="done", session=None, stored=None):
     polls = iter([{"done": False, "events": [], "n_total": 0},                  # the probe: still running
                   {"done": True, "status": status, "events": events, "n_total": len(events)}])
     finalized: list[dict] = []
@@ -189,6 +189,9 @@ def _adopt(monkeypatch, events, status="done"):
     async def trace_flush(tr, s):
         return True
 
+    async def resp_put(_rid, rec, *a, **k):
+        (stored if stored is not None else []).append(rec)
+
     async def trace_finalize(sid, rec):
         finalized.append(dict(rec))
 
@@ -198,11 +201,11 @@ def _adopt(monkeypatch, events, status="done"):
     monkeypatch.setattr(gw, "_prefix_from_vertex", lambda sid, v: "traces/hsessT")
     for name, fn in (("_sandbox_json", sandbox_json), ("_turn_cancelled", false), ("_resp_get", resp_get),
                      ("_vertex_upsert", nothing), ("_browser_close", nothing), ("_collect_produced", empty),
-                     ("_checkpoint", nothing), ("_replay_output_from_trace", empty), ("_resp_put", nothing),
+                     ("_checkpoint", nothing), ("_replay_output_from_trace", empty), ("_resp_put", resp_put),
                      ("_trace_flush", trace_flush), ("_trace_finalize", trace_finalize)):
         monkeypatch.setattr(gw, name, fn)
     monkeypatch.setattr(gw, "_bus_publish", lambda *a: None)
-    v = {"runner_turn_id": "rt1", "running_response_id": "resp_adopt", "member_id": "m", "harness_id": "h"}
+    v = {"runner_turn_id": "rt1", "running_response_id": "resp_adopt", "member_id": "m", "harness_id": "h", **(session or {})}
     assert asyncio.run(gw._adopt_orphan_turn("hsessT", "org.a", v)) is True
     assert len(finalized) == 1
     return finalized[0]
@@ -223,6 +226,20 @@ def test_an_adopted_turn_with_no_usage_still_gets_a_reason(monkeypatch):
     rec = _adopt(monkeypatch, [_result(model=None, usage=None, text="boom", error=True)], status="failed")
     assert "usage" not in rec
     assert rec["served_model"] is None and rec["served_model_reason"] == "unconfirmed"
+
+
+def test_an_adopted_turn_names_the_provider_of_the_key_it_was_started_on(monkeypatch):
+    async def keys():
+        return [{"name": "one", "provider": "vercel"}, {"name": "two", "provider": "openrouter"}]
+
+    async def down():
+        raise RuntimeError("the store is down")
+    for read, name, want in ((keys, "integration:two", {"provider": "openrouter"}), (keys, "integration:gone", None),
+                             (keys, "", None), (down, "integration:two", None)):         # not known: not said, and the turn still settles
+        stored: list = []
+        monkeypatch.setattr(gw, "_integrations_doc", read)
+        _adopt(monkeypatch, [_result(model="m")], session={"last_connection": name}, stored=stored)
+        assert stored and stored[-1].get("ran_on") == want, name
 
 
 # ── what is stored: the card `_trace_finalize` writes from that record ────────────────────────────────────────

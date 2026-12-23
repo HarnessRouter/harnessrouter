@@ -21,6 +21,7 @@ import { LOCAL_MEMBER, LOCAL_ORG, SELF_HOSTED } from '@/lib/edition';
 import { AUTH_DISABLED, SESSION_COOKIE, sessionValid } from '@/lib/selfhost-auth';
 import { relayContentSecurityPolicy } from '@/lib/public-artifact-response';
 import { gatewayFirstSegment, oddSegment } from '@/lib/relay-path';
+import { placesCall, withCallAddress } from '@/lib/call-address';
 import { relayUnavailable } from '@/lib/relay-unavailable';
 
 export const dynamic = 'force-dynamic';
@@ -171,6 +172,12 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
       'etag', 'cache-control', 'last-modified', 'vary', 'uhp-version']) {
       const v = res.headers.get(h);
       if (v) out[h] = v;
+    }
+    // An app's call, placed with an API key: the address its socket opens is completed in the (small) answer. The
+    // signed-in page's stays as it came, since the page connects on the address it is open at.
+    if (SELF_HOSTED && !selfhostTrusted && auth && res.status === 201 && placesCall(req.method, segs)) {
+      delete out['content-length'];
+      return new Response(withCallAddress(await res.text(), req.headers), { status: res.status, headers: out });
     }
     return new Response(res.body, { status: res.status, headers: out });
   } catch (e: unknown) {

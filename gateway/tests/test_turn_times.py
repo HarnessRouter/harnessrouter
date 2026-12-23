@@ -155,7 +155,8 @@ def test_the_share_view_carries_the_same_fields(store, monkeypatch):
     monkeypatch.setattr(A, "_share_sid", share_sid)
     (row,) = asyncio.run(A.share_turns("tok"))["turns"]
     assert row["created_at"] == SECS and type(row["completed_at"]) is int
-    assert row == _feed(sid)[0]
+    feed = _feed(sid)[0]
+    assert row == {k: feed[k] for k in A._SHARE_TURN_FIELDS if k in feed}
 
 
 def test_the_time_form():

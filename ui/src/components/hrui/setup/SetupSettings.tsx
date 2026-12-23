@@ -24,11 +24,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getCustom, saveCustom, getSkillFiles, pluginSchemas, getHarnessPlugs, setHarnessPlugs, PLUGS_ENTRY_ID,
   oobById, oobDefaultModel, oobModels, modelAvailability, availabilityNote, useBases, useModelCatalogRead, useRuntimeDefaults,
-  modelStorageNote, modelVoices, voiceFor, voiceLabel, modelBrains, modelTakesBrain, refusedParam,
+  modelRunsOn, modelStorageNote, modelVoices, voiceFor, voiceLabel, modelBrains, modelTakesBrain, refusedParam,
   type CustomHarness, type HarnessPlugin, type HarnessPlugs, type McpServer,
 } from '@/lib/harness';
 import { listEnvironments, type Environment } from '@/lib/environments';
-import { providerName, useModelProviders } from '@/lib/providers';
+import { providerName } from '@/lib/providers';
 import { needsKeyLine } from '../NeedsKey';
 import { useWorkspace } from '@/lib/workspace';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
@@ -117,7 +117,6 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
   const id = rec.id;
 
   const catalog = useModelCatalogRead();   // the server's model list: the picker offers nothing else
-  const providers = useModelProviders();
   const bases = useBases();
   const limits = useRuntimeDefaults();
   const srv = bases?.[oobById(rec.base)?.id || rec.base] || null;
@@ -440,7 +439,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
 
   // ── the model's options and thinking levels ────────────────────────────────────────────────
   // a key this harness's base can run the model through, not any key the instance has for it (#696)
-  const keyOf = (m: string) => !!providers.connectionFor(m, oob?.backend ?? undefined);
+  const keyOf = (m: string) => providerName(modelRunsOn(oob?.backend, m));
   const modelIds = oobModels(oob);
   // the models that can run now, and the one chosen (said when it has no provider); one that can't is
   // left out, never listed disabled (Richard 10-19). A setup with no model of its own has the harness
@@ -497,7 +496,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             {!rec.defaultModel || !c.model ? <option value="">{`The harness default${harnessDefault ? ` (${harnessDefault})` : ''}`}</option> : null}
             {modelList.map((m) => {
               const av = modelAvailability(oob?.backend, m), note = av === 'no' ? availabilityNote(av) : '';
-              return <option key={m} value={m}>{m}{keyOf(m) ? ' · your key' : ''}{note ? ` · ${note}` : ''}</option>;
+              return <option key={m} value={m}>{m}{keyOf(m) ? ` · your ${keyOf(m)} key` : ''}{note ? ` · ${note}` : ''}</option>;
             })}
           </select>,
           catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></>

@@ -118,14 +118,15 @@ def test_entra_failing_is_not_a_refusal_of_the_connection(monkeypatch):
 def test_a_turn_refused_on_an_entra_connection_does_not_speak_of_a_key():
     entra = "hr API error (401): Microsoft Entra refused this connection's sign-in: AADSTS7000215: Invalid client secret provided."
     role = 'hr API error (401): {"code":"PermissionDenied","message":"The principal lacks the required data action"}'
-    for err in (entra, role):
+    lacks = "hr API error (401): The principal lacks the required data action."       # the sentence, not its JSON
+    for err, words in ((entra, entra), (role, lacks)):
         assert gw._provider_refused(err)             # so the turn stops here and does not try another connection
         said = gw._refusal_message({"provider": "azure", "auth": "entra"}, err)
-        assert said == (f"Your Azure OpenAI connection was refused: {gw._as_sentence(err)} "
+        assert said == (f"Your Azure OpenAI connection was refused: {words} "
                         "Check this connection with Azure OpenAI, or replace or remove it under Bring Your Own Key.")
         assert " key " not in said
     assert gw._refusal_message({"provider": "azure"}, role) == (
-        f"Your Azure OpenAI key was refused: {role}. Check this key with Azure OpenAI, or replace or remove it under "
+        f"Your Azure OpenAI key was refused: {lacks} Check this key with Azure OpenAI, or replace or remove it under "
         "Bring Your Own Key.")
     assert gw._refusal_message({"provider": "openai"}, "") == (
         "Your OpenAI key was refused: the provider returned an error. Check this key with OpenAI, or replace or remove it "

@@ -15,7 +15,9 @@ jest.mock('@/lib/chat', () => ({ authHeaders: () => ({}) }));
 jest.mock('@/lib/analytics', () => ({ track: jest.fn() }));
 const mockWs = { workspaces: [{ id: 'ws.def' }], defaultId: 'ws.def', loading: false };
 jest.mock('@/lib/workspace', () => ({ useWorkspace: () => mockWs }));
+const mockDropCatalog = jest.fn();
 jest.mock('@/lib/harness', () => ({
+  dropModelCatalog: () => mockDropCatalog(),
   gwHeaders: () => ({}),
   OOB: [{ id: 'pi', name: 'Pi', backend: 'pi' }, { id: 'codex', name: 'Codex', backend: 'codex' }, { id: 'claude-code', name: 'Claude Code', backend: 'claude' }],
 }));
@@ -320,6 +322,7 @@ it('a custom endpoint in a format a save does not try is just saved, never said 
   await click('Create', rowOf('custom'));
   expect(lastPut()).toBeDefined();
   expect(toast).toHaveBeenLastCalledWith('Custom key saved.');
+  expect(mockDropCatalog).toHaveBeenCalled();                    // what runs here follows the keys: read again
 });
 
 it('a route change the server refused says why', async () => {
@@ -337,6 +340,8 @@ it('a route change the server refused says why', async () => {
   await open();
   const select = document.querySelector('#pvRoutes select[aria-label="Which key serves claude-sonnet"]');
   expect(select).not.toBeNull();
+  mockDropCatalog.mockClear();
   await choose(select, 'an');
+  expect(mockDropCatalog).not.toHaveBeenCalled();
   expect(toast).toHaveBeenCalledWith('Anthropic refused claude-sonnet for this key when we tried it (the key itself was accepted): 404.');
 });

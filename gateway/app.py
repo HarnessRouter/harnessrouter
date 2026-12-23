@@ -14,6 +14,7 @@ service is replaceable.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import hmac
 import logging
@@ -2216,6 +2217,15 @@ def _integration_driving(integrations: list[dict], backend: str, canonical: str,
     return None
 
 
+def _integration_running(integrations: list[dict], model_map: dict[str, str], backend: str, canonical: str) -> dict | None:
+    """The integration a turn on `backend` for `canonical` runs through, or None when none does. The turn
+    (_mapped_integration_conn) and the model lists' `runs_on` both ask here, so a list never names another key
+    than the one that runs."""
+    mapped = model_map.get(canonical) or model_map.get(canonical.lower())
+    integ = _integration_driving(integrations, backend, canonical, mapped) if mapped else None
+    return integ if integ and _INTEGRATION_WIRING.get(((integ.get("provider") or "").lower(), backend)) else None
+
+
 async def _mapped_integration_conn(backend: str, canonical: str) -> dict | None:
     """The synthetic connection for a model→integration mapping, or None when unmapped /
     unusable by this backend. Shaped exactly like a vault connection so the turn loop treats
@@ -2223,17 +2233,11 @@ async def _mapped_integration_conn(backend: str, canonical: str) -> dict | None:
     canon = (canonical or "").strip()
     if not canon:
         return None
-    mm = await _effective_model_map()
-    iname = mm.get(canon) or mm.get(canon.lower())
-    if not iname:
-        return None
-    integ = _integration_driving(await _integrations_doc(), backend, canon, iname)
+    integ = _integration_running(await _integrations_doc(), await _effective_model_map(), backend, canon)
     if not integ:
         return None
     iname = str(integ.get("name") or "")
-    provider = _INTEGRATION_WIRING.get(((integ.get("provider") or "").lower(), backend))
-    if not provider:
-        return None
+    provider = _INTEGRATION_WIRING[((integ.get("provider") or "").lower(), backend)]
     models = _integration_models(integ)
     pid = models.get(canon) or models.get(canon.lower()) or ""
     conn = {"name": f"integration:{iname}", "backend": backend, "provider": provider,
@@ -3611,6 +3615,7 @@ async def _adopt_orphan_turn(sid: str, org: str, v: dict) -> bool:
     rec = {"sid": sid, "tenant": org, "backend": str(v.get("backend") or ""), "model": model,
            "started": time.time(), "status": "running", "tried": [], "lease_fence": fence,
            "connection": str(v.get("last_connection") or ""), "runner_turn_id": rt}
+    translator.ran_on = await _key_provider_named(rec["connection"])      # the key it was started on, as the session kept it
 
     def _emit(ev):
         _bus_publish(org, harness_id, member, sid, resp_id, ev)
@@ -5819,6 +5824,21 @@ def _history_refusal(rec: dict, reason: str) -> str:
             f"produced under another route). Start a new task for {model}{keep}.")
 
 
+def _key_provider(conn: dict | None) -> str:
+    """The provider of a connection's key, by its id, as the model lists' `runs_on` says it: the vendor the operator
+    connected, else the provider it carries. Never the connection's own name."""
+    return str((conn or {}).get("_vendor") or (conn or {}).get("provider") or "").strip().lower()
+
+
+async def _key_provider_named(name: str) -> str:
+    """The provider of the integration a session's `last_connection` names (integration:<name>), "" when it is not there
+    any more or could not be read: a label, which stops nothing."""
+    try:
+        return next((_key_provider(i) for i in await _integrations_doc() if name == f"integration:{i.get('name') or ''}"), "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _conn_vendor_label(conn: dict | None) -> str:
     """The provider a person knows a connection by. The vendor the operator connected, not the name the runner speaks it
     as: an integration's connection carries the runner's wiring (`provider`, e.g. "tokenrouter" for any OpenAI-format
@@ -5845,6 +5865,37 @@ def _needs_storage_failure(p: str, what: str) -> str:
             f"Change that setting with {p}, or choose another model.")
 
 
+_ANSWER_MESSAGE_RE = re.compile(r"""["'](?:message|Message|detail)["']\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
+
+
+def _plain_answer(err: str) -> str:
+    """The runner's line without the provider's JSON: '403 {"error": {"message": "…"}}' reads "403: …", the sentence the
+    provider wrote for a person (_provider_error_said) after what stood before it. An answer written as Python prints one
+    or cut before its end gives its first message; one with no message in it stays as it is."""
+    text = str(err or "")
+    at = text.find("{")
+    if at < 0:
+        return text
+    try:
+        doc, _end = json.JSONDecoder().raw_decode(text[at:])
+        said = _provider_error_said(json.dumps(doc).encode())
+        if said.startswith("{"):                          # no words in it
+            return text
+    except ValueError:
+        m = _ANSWER_MESSAGE_RE.search(text, at)
+        said = (m[1] or m[2] or "") if m else ""
+        try:          # its escapes read as the writer meant them (\u00e9, \n), JSON's own or Python's
+            said = json.loads(f'"{said}"', strict=False) if m and m[1] else str(ast.literal_eval(f"'{said}'"))
+        except (ValueError, SyntaxError):
+            pass
+        said = " ".join(said.split())
+    said = said.encode("utf-8", "replace").decode()       # half of a \ud83d\ude42 pair could be neither stored nor sent
+    if not said:
+        return text
+    before = " ".join(text[:at].split()).rstrip(" -:[(")
+    return f"{before}: {said}" if before and not said.startswith(before) else said
+
+
 def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     """What a turn says when the provider refused the org's own connection. A connection that signs
     in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
@@ -5854,7 +5905,8 @@ def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     own reading of the provider's answer (_relay_refusal_kind) when it saw one."""
     p = _provider_brand(_conn_vendor_label(conn))
     what = "connection" if str((conn or {}).get("auth") or "").strip().lower() == "entra" else "key"
-    said = _as_sentence(err or "the provider returned an error")
+    # taken out again: reading the JSON can put together a key its escapes had broken up
+    said = _as_sentence(_error_words(_plain_answer(err), str((conn or {}).get("api_key") or "")) or "the provider returned an error")
     kind = kind or _provider_failure_kind(err)
     if kind == "rate_limit":
         wait = _provider_retry_after(err)
@@ -5865,7 +5917,7 @@ def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     if kind == "quota":
         return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
                 f"or replace or remove this {what} under Bring Your Own Key.")
-    if kind == "model" and _PROVIDER_NEEDS_STORAGE_RE.search(said):
+    if kind == "model" and _PROVIDER_NEEDS_STORAGE_RE.search(err or ""):
         return _needs_storage_failure(p, what)
     if kind == "model":
         return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
@@ -9075,6 +9127,7 @@ class _RespTranslator:
         # last_connection carried it before, one value per session; the turns feed and the support
         # matrix read it per turn (a report that said "every turn record" was reading the session).
         self.connection = ""
+        self.ran_on = ""            # the provider of the key the turn ran through (_key_provider); "" = not known
         # True only for the response a request is running now (_responses_create), where `connection` is stamped at
         # dispatch: with it, an empty `connection` is evidence the turn ended before it reached a harness. A response
         # rebuilt from a trace or a record has no such evidence.
@@ -9149,6 +9202,7 @@ class _RespTranslator:
                 "previous_response_id": self.prev, "model": self.model,
                 "output": self.output, "store": self.store, "usage": self.usage,
                 "connection": self.connection,
+                **({"ran_on": {"provider": self.ran_on}} if self.ran_on else {}),
                 "served_model": self.served_model or None,
                 "served_model_reason": self.served_model_reason(status),
                 "reasoning": self.reasoning,
@@ -12699,6 +12753,11 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
                           "available": ok(default), "default": True, **_model_voices(backend, default)})
     for m in models:
         m.update(_model_storage(m["id"]))
+        # the kind of key a turn on it runs through; nothing for one no key here runs, or that runs without a key
+        if m["available"] and not (backend == realtime_plane.KIND and realtime_plane.is_gemini(m["id"]) and realtime_plane.vertex_on()):
+            integ = _integration_running(list(integrations.values()), eff_map, backend, m["id"])
+            if integ:
+                m["runs_on"] = {"provider": str(integ.get("provider") or "").lower()}
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
@@ -13462,10 +13521,11 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # and a stale id from the last turn would make cancel_session block on a dead handle. The
     # Stop flag is NOT cleared here — the POST handler already cleared stale ones at accept
     # time, so any flag present now targets THIS turn and must survive to the checkpoints.
-    # running_response_id is stamped once at accept (create_response) — it lets a cross-replica
-    # cancel_session resolve THIS turn's resp_id and latch the per-response cancel (the ONE cancel
-    # mechanism), so the turn loop needs no per-poll vertex status read (HR-INF-010). Not re-written
-    # here: accept already set it to this same resp_id and nothing clears it.
+    # running_response_id is stamped at accept (create_response): it lets a cross-replica cancel_session
+    # resolve THIS turn's resp_id and latch the per-response cancel (the ONE cancel mechanism), so the turn
+    # loop needs no per-poll vertex status read (HR-INF-010). That write can fail and the turn runs on, so the
+    # stamp below says it again: left out, the session would name its previous turn, and the orphan sweep
+    # would read this one by that turn's record.
     # Session execution lease (HR-INF-012), acquired BEFORE hydrate — hydrate wipes /workspace, so
     # an overlapping turn is the real corruption risk. observe mode only LOGS a conflict; enforce
     # rejects it. rec carries the fence for heartbeat renewal + the checkpoint backstop.
@@ -13494,6 +13554,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         except Exception:  # noqa: BLE001 — lease is best-effort; never block a turn on it
             pass
     await _vertex_upsert(sid, {"status": "running", "turn_status": "starting",
+                               "running_response_id": translator.resp_id,
                                "heartbeat": str(time.time()), "runner_turn_id": "", "end_reason": "",
                                **({"trace_blob": tr["prefix"]} if tr.get("prefix") else {})})
     # Memory, begun here and not after the restore: whose task it is (the session keeps it, for the tools and the
@@ -13805,6 +13866,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # manifest reads it) and on the translator (the stored response and the turns feed read it).
         rec["connection"] = name
         translator.connection = name
+        translator.ran_on = _key_provider(conn)
         # The durable latch too, not only the in-process flag: a cancel that landed between the check
         # before /turn and the registration above could not prove it owned the live turn, so it only
         # latched (cancel_response), and the poll loop reads the latch first one interval in. A turn
@@ -15887,6 +15949,8 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
                       "connection": rec.get("connection"),
+                      # and the provider of its key, in the model lists' `runs_on` shape; null on a record from before it
+                      "ran_on": rec.get("ran_on") or None,
                       # the model the turn asked for (a served model other than it on the SAME turn is a
                       # substitution; a switch turn asks for another model on purpose)
                       "model": rec.get("model") or None,
@@ -16259,21 +16323,38 @@ async def share_meta(token: str) -> dict:
 _SHARED_MEMORY_STEP = {"name": "memory", "arguments": ""}
 
 
+# What a turn is to anyone who holds a share link, and what stays with the people whose task it is. A field of
+# _session_turns_data in neither is in no answer to a link, and test_share_turn_fields.py fails until it is in one.
+_SHARE_TURN_FIELDS = ("id", "status", "user", "user_files", "assistant", "tools", "files", "error", "error_reason",
+                      "incomplete_reason", "input_request", "model", "reasoning", "created_at", "completed_at", "elapsed",
+                      "memory", "imported", "realtime", "voice")
+_SHARE_TURN_KEPT = ("connection", "ran_on", "served_model", "served_model_reason", "handoff", "cost_usd", "branchable")
+_SHARE_TURN_UNFINISHED = "This turn didn't finish."
+# An error that speaks to the operator of a key or an account of theirs, on a record that does not say why it failed.
+_SHARE_OWN_ERROR_RE = re.compile(r"bring your own key|\byour\b[^.:]{0,80}\b(?:key|account|connection)\b", re.I)
+
+
 def _turns_for_a_link(data: dict) -> dict:
-    """A conversation as a share link shows it, to anyone who holds the link. A memory tool's step (_MEMORY_TOOL) is the
-    person's and the operator's to read, never a link-holder's: its answer is what a recall found in the person's
-    memory and the agent's, from tasks the link was never about; its arguments are the fact a remember kept (often about
-    the person, or about someone else) or what a recall looked up about someone; and its ids are internal. So a memory
-    step is only "memory" here, with no arguments, no answer and no ids, and the turn's memory note says how many things
-    were kept or recalled, never which records in which memory. Every other tool shows as it always has."""
-    for t in data.get("turns") or []:
+    """A conversation as a share link shows it, to anyone who holds the link: _SHARE_TURN_FIELDS and nothing else. A
+    memory tool's step (_MEMORY_TOOL) is the person's and the operator's to read, never a link-holder's: its answer is
+    what a recall found in the person's memory and the agent's, from tasks the link was never about; its arguments are the
+    fact a remember kept (often about the person, or about someone else) or what a recall looked up about someone; and its
+    ids are internal. So a memory step is only "memory" here, with no arguments, no answer and no ids, and the turn's
+    memory note says how many things were kept or recalled, never which records in which memory. A turn the operator's
+    provider or key turned down says only that it didn't finish. Every other tool and error shows as it always has."""
+    turns = []
+    for full in data.get("turns") or []:
+        t = {k: full[k] for k in _SHARE_TURN_FIELDS if k in full}
         t["tools"] = [(dict(_SHARED_MEMORY_STEP) if _MEMORY_TOOL.search(str(x.get("name") or ""))
                        else {k: v for k, v in x.items() if k != "output"}) if isinstance(x, dict) else x
                       for x in t.get("tools") or []]
         note = t.get("memory")
         if isinstance(note, dict):
             t["memory"] = {k: v for k, v in note.items() if k != "records"} or None
-    return data
+        if str(t.get("error_reason") or "").startswith("provider_") or _SHARE_OWN_ERROR_RE.search(str(t.get("error") or "")):
+            t["error"], t["error_reason"] = _SHARE_TURN_UNFINISHED, None
+        turns.append(t)
+    return {**data, "turns": turns}
 
 
 @app.get("/share/{token}/turns")
@@ -31751,6 +31832,11 @@ async def _realtime_brain(rec: dict, hv: dict) -> tuple[dict, dict]:
     effort = realtime_plane.brain_effort(hv.get("reasoning_effort"))
     if effort:
         brain["reasoning_effort"] = effort
+    # the voice service sees this door's address, never the provider's: it is told where added tools can be appended
+    provider = str(integ.get("provider") or "").lower()
+    base = _provider_base_url(provider, str((integ.get("config") or {}).get("base_url") or "")) or ""
+    if realtime_plane.brain_appends_tools(provider, base, model):
+        brain["appends_tools"] = True
     return {"rt_brain_conn": conn}, brain
 
 
@@ -31955,7 +32041,7 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
     raw = await request.body()
     try:
         doc = json.loads(raw) if raw else None
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):   # not JSON, or nested past what the parser takes
         doc = None
     if not isinstance(doc, dict) or str(doc.get("model") or "") != c["model"]:
         raise _brain_refused("the request names another model", call)
@@ -31964,12 +32050,8 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
         _brain_fields["refused"] += 1
         name = re.sub(r"[^A-Za-z0-9_.-]", "?", str(more[0]))[:40]
         raise _brain_refused(f"a field the voice service does not send: {name} (refused so: {_brain_fields['refused']})", call)
-    tools = doc.get("tools")
-    if tools is not None and (not isinstance(tools, list)
-                              or any(not isinstance(t, dict) or t.get("type") != "function" for t in tools)):
-        # the call's tools are functions the voice service runs; a provider's own tools (a search, a remote server) run
-        # on this instance's account outside the call's tools
-        raise _brain_refused("a tool that is not a function", call)
+    if not realtime_plane.brain_tools_ok(doc):
+        raise _brain_refused("a tool that is not a function, or an item the voice service does not send", call)
     # the connection and the model's name there are read from the credential's model alone, never from the request
     route = await _realtime_brain_route(c["model"])
     if not route or f"integration:{str(route[0].get('name') or '')}" != c["conn"]:

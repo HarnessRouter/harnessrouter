@@ -146,10 +146,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.19, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.20, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.19 change for an operator.**
+**What 0.4.8 to 0.4.20 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -191,6 +191,9 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
 - **A brain model that fails is said on the call** (0.4.19). When its provider refuses it, the call says
   the brain model can't be used, with the provider's HTTP status. When it is slow, the caller hears that
   the work is still under way.
+- **Tools a server adds during a call can be used in that call** (0.4.20). When a tool server says its
+  tools changed, they are listed again, and the next answer has the new ones. A tool that was taken
+  away, or whose inputs changed, is refused with a plain reason.
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.
@@ -526,7 +529,7 @@ The answer, 201:
   "session_id": "hsess…",
   "call_id": "hrrt_…",
   "continued": false,
-  "connect": {"transport": "websocket", "url": "wss://<public>/v1/realtime/connect",
+  "connect": {"transport": "websocket", "url": "wss://<console>/api/harness/v1/realtime/connect",
               "token": "<one connection, within a minute>", "expires_at": "2026-11-30T18:00:00Z"},
   "model": "gpt-realtime-2.1", "voice": "marin", "max_minutes": 10, "tools": [],
   "skills": [], "skills_unavailable": [], "run_command": true,
@@ -630,7 +633,14 @@ skills and the image's built-ins.
 
 ### The device
 
-The device opens `connect.url?token=<connect.token>` as a WebSocket. Binary messages are PCM16
+The device opens `connect.url?token=<connect.token>` as a WebSocket. The address is the one set as
+`HR_REALTIME_HARNESS_PUBLIC_URL`. Without that setting, a request with an API key gets the address on
+`HARNESS_PUBLIC_BASE_URL`, else on the `https://` address it was sent to, which a proxy in front has to pass on
+(`Host` and `X-Forwarded-Proto`). Where neither is known, and for the console's own page, it is the path
+`/v1/realtime/connect` alone: put the address you call the API at in front of it, with `wss://` for `https://`.
+A client that takes both:
+`const url = connect.url.startsWith('/') ? api.replace(/^http/, 'ws') + connect.url : connect.url`, where `api` is
+for example `https://<console>/api/harness`. Binary messages are PCM16
 mono audio at 24 kHz, both ways. Text messages are JSON events; the first one the device gets is
 `realtime.session.resume_token`. The device may send four events, `realtime.input.mute`,
 `realtime.input.unmute`, `realtime.response.cancel` and `realtime.session.end`; anything else is

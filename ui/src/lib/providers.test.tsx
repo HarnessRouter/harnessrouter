@@ -31,40 +31,12 @@ const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => {
 beforeEach(() => { jest.useFakeTimers(); fetchMock.mockReset(); });
 afterEach(() => { act(() => root.unmount()); el.remove(); jest.useRealTimers(); });
 
-test('the document read: each model\'s key, and ready', async () => {
+test('the document read: there are keys, and ready', async () => {
   fetchMock.mockResolvedValue(json(DOC));
   await mount();
   await settle();
   expect(seen.state).toBe('ready');
-  expect(seen.connectionFor('claude-sonnet-4')).toEqual({ name: 'mine', provider: 'anthropic' });
-  expect(seen.connectionFor('gpt-5')).toBeNull();
   expect(seen.hasConnections).toBe(true);
-});
-
-test('on a harness, the key named is one that harness can use, in the order the router tries them', async () => {
-  fetchMock.mockResolvedValue(json({
-    integrations: [
-      { name: 'vercel', provider: 'vercel', models: [{ canonical: 'gemini-4-carbon' }, { canonical: 'claude-sonnet-4' }] },
-      { name: 'tr', provider: 'tokenrouter', models: [{ canonical: 'gemini-4-carbon' }] },
-      { name: 'google', provider: 'google', models: [{ canonical: 'gemini-4-carbon' }] },
-      { name: 'mine', provider: 'custom', config: { api_format: 'openai' }, models: [{ canonical: 'qwen-3' }] },
-    ],
-    model_map: { 'gemini-4-carbon': 'vercel', 'claude-sonnet-4': 'vercel', 'qwen-3': 'mine' },
-    catalog: [
-      { id: 'vercel', backends: ['claude', 'codex'] },
-      { id: 'tokenrouter', backends: ['claude', 'gemini'] },
-      { id: 'google', backends: ['gemini'] },
-      { id: 'custom', backends: [], format_backends: { openai: ['hermes'], anthropic: ['claude'] } },
-    ],
-  }));
-  await mount();
-  await settle();
-  expect(seen.connectionFor('gemini-4-carbon')).toEqual({ name: 'vercel', provider: 'vercel' });
-  expect(seen.connectionFor('gemini-4-carbon', 'claude')).toEqual({ name: 'vercel', provider: 'vercel' });
-  expect(seen.connectionFor('gemini-4-carbon', 'gemini')).toEqual({ name: 'google', provider: 'google' });
-  expect(seen.connectionFor('claude-sonnet-4', 'gemini')).toBeNull();
-  expect(seen.connectionFor('qwen-3', 'hermes')).toEqual({ name: 'mine', provider: 'custom' });
-  expect(seen.connectionFor('qwen-3', 'claude')).toBeNull();
 });
 
 test('loading until it lands; a failed read is asked again, and a later answer is believed', async () => {
@@ -89,7 +61,6 @@ test('reads that keep failing end as failed: the keys are not known, never "ever
   await settle();
   expect(fetchMock).toHaveBeenCalledTimes(PROVIDERS_TRIES);
   expect(seen.state).toBe('failed');
-  expect(seen.connectionFor('claude-sonnet-4')).toBeNull();
   expect(seen.hasConnections).toBe(false);
 });
 

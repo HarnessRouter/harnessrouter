@@ -30,8 +30,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
 import { NeedsKeyRows } from './NeedsKey';
-import { isVoiceBase, modelBrains, modelsNeeding, modelStorageNote, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
-import { providerById, providerName, useModelProviders } from '@/lib/providers';
+import { isVoiceBase, modelBrains, modelRunsOn, modelRunsOnAll, modelsNeeding, modelStorageNote, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { providerName, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
 import { SkLine } from './Skel';
@@ -252,7 +252,8 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
   const hs = offered.filter((o) => !ql || baseName(o.id, bases).toLowerCase().includes(ql));
   const ms = models.filter((x) => x !== AUTO && (!ql || x.toLowerCase().includes(ql)));
   const def = hAuto ? '' : oobDefaultModel(oobById(h));
-  const keyOf = (x: string) => { const c = providers.connectionFor(x, hAuto ? undefined : bases?.[h]?.backend); return c ? (providerById(c.provider)?.name || c.provider) : ''; };
+  // on Auto the harness is not known yet: a key is named only when every harness Auto may pick runs the model through the same one
+  const keyOf = (x: string) => providerName(hAuto ? modelRunsOnAll(autoBases.map((b) => bases?.[b]?.backend || ''), x) : modelRunsOn(bases?.[h]?.backend, x));
   const logo = (id: string) => { const s = harnessLogoSrc(id); return s ? <img className="h-logo" src={s} alt="" /> : null; };
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const first = pop.current?.querySelector<HTMLButtonElement>('.dd-o');
@@ -269,7 +270,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     <div ref={pop} className={`nw-pop pl-dd pl-fly${pos.side ? ' side' : ''}`} style={pos.style} role="listbox" aria-label={pick === 'h' ? 'Agent harness' : pick === 'm' ? 'Model' : 'Brain model'}>
       {pick === 'b' ? null : <div className="dd-s">
         <input ref={qIn} id="ddQ" className="dd-q" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
-          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : !models.length ? 'Search models' : hAuto ? `Search ${models.length} models` : `Search ${models.length} models on ${hName}`}
+          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : !models.length ? 'Search models' : `Search ${models.length} models`}
           aria-label={pick === 'h' ? 'Search agent harnesses' : 'Search models'} />
       </div>}
       {pick === 'b' ? brains.map((x) => {
@@ -299,9 +300,9 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
           {ms.map((x) => {
             const on = x === m, kp = keyOf(x);
             return (
-              <button key={x} type="button" className={`nw-opt dd-o${x !== def && kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} title={modelStorageNote(hAuto ? null : oobById(h)?.backend, x) || undefined} onClick={() => chooseM(x)}>
+              <button key={x} type="button" className={`nw-opt dd-o${kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} title={modelStorageNote(hAuto ? null : oobById(h)?.backend, x) || undefined} onClick={() => chooseM(x)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="mono">{x}</b>
-                {x === def ? <small>default</small> : kp ? <small>your {kp} key</small> : null}
+                {x === def ? <small>default{kp ? ` · your ${kp} key` : ''}</small> : kp ? <small>your {kp} key</small> : null}
               </button>
             );
           })}

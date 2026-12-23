@@ -8,7 +8,10 @@ and 100+ tests in those files failed on collection order alone. pytest loads con
 test module, so this is the one place the environment lives. The per-file `os.environ.update`
 blocks still run, later and harmlessly: same keys, and each keeps its own data directory."""
 import os
+import sys
 import tempfile
+
+import pytest
 
 _DATA = tempfile.mkdtemp(prefix="hr-gwtest-")
 os.environ.update({
@@ -30,3 +33,15 @@ os.environ.update({
     # here, and test_key_test.py turns it on with a fake vendor
     "HR_KEY_TEST": "off",
 })
+
+
+@pytest.fixture(autouse=True)
+def _fresh_turn_gates(monkeypatch):
+    """Every test starts with no turn gate made. The gates (app._sems, app._tenant_sems) are made at a turn's first pass
+    and keep the size of that moment, max(2, cpu_count) here: one test's gate held the next file's turns back on a
+    2-core machine, and never on a laptop."""
+    gw = sys.modules.get("app")
+    if gw is not None and hasattr(gw, "_sems") and hasattr(gw, "_tenant_sems"):
+        monkeypatch.setattr(gw, "_sems", {})
+        monkeypatch.setattr(gw, "_tenant_sems", {})
+    yield

@@ -1694,6 +1694,27 @@ console.example.com {
 The `flush_interval -1` matters: without it a proxy buffers the event stream and the console
 looks frozen until the turn ends.
 
+Any other proxy has to pass on `Host` and `X-Forwarded-Proto`, and WebSockets for voice calls. Caddy does all of it by
+itself. With nginx, the `map` goes in the `http` block and the rest in the console's `server` block:
+
+```nginx
+map $http_upgrade $connection_upgrade { default upgrade; '' ''; }
+
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_buffering off;             # agent turns stream for minutes
+    proxy_request_buffering off;
+    proxy_read_timeout 3700s;        # a turn may run for an hour
+    client_max_body_size 0;          # uploads can be large
+}
+```
+
 A harness connected to Telegram, Slack or WhatsApp (its **Publish** tab) hears from those apps at
 `/api/harness/v1/tag/hooks/…` on this address, so they need to reach it from the internet. That
 prefix is the one path the sign-in gate leaves open to callers without a session: each request is

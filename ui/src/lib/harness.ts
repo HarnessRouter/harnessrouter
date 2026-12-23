@@ -367,6 +367,8 @@ export type ModelCatalog = Record<string, {
   brains?: Record<string, Brain[]>;
   /** For each model whose provider keeps requests for a time, the server's own sentence for it. */
   storage?: Record<string, string>;
+  /** For each model one of this instance's keys runs on this backend, the provider of that key, as the turn picks it. */
+  runsOn?: Record<string, string>;
 }>;
 
 /** One voice a model that speaks can speak in (GET /v1/models, a realtime model's `voices`): `id` is what a call and a
@@ -380,10 +382,16 @@ export interface Brain { id: string; label: string; provider?: string }
 
 let _catalog: ModelCatalog | null = null;
 let _catalogInflight: Promise<ModelCatalog> | null = null;
+let _catalogRead = 0;
+
+/** A key was added, changed or removed, so what runs here did too: the next page reads the catalog again, and a read
+ *  still under way from before is not kept. */
+export function dropModelCatalog(): void { _catalogRead += 1; _catalog = null; _catalogInflight = null; }
 
 export async function fetchModelCatalog(): Promise<ModelCatalog> {
   if (_catalog) return _catalog;
   if (_catalogInflight) return _catalogInflight;
+  const read = _catalogRead;
   _catalogInflight = (async () => {
     // A few tries, not one: the first paint of a tab races this read, and one failed read used
     // to leave the placeholder standing in for the server for the life of the tab.
@@ -395,7 +403,7 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; storage_note?: unknown }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; storage_note?: unknown; runs_on?: { provider?: unknown } }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
@@ -406,6 +414,8 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
             .map((m) => [String(m.id), String(m.needs)]));
           const storage = Object.fromEntries(rows.filter((m) => typeof m.storage_note === 'string' && m.storage_note)
             .map((m) => [String(m.id), String(m.storage_note)]));
+          const runsOn = Object.fromEntries(rows.filter((m) => typeof m.runs_on?.provider === 'string' && m.runs_on.provider)
+            .map((m) => [String(m.id), String(m.runs_on?.provider)]));
           out[backend] = {
             default: String(c?.default || ''),
             models: rows.map((m) => String(m.id)),
@@ -414,13 +424,16 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
             ...(Object.keys(voices).length ? { voices } : {}),
             ...(Object.keys(brains).length ? { brains } : {}),
             ...(Object.keys(storage).length ? { storage } : {}),
+            ...(Object.keys(runsOn).length ? { runsOn } : {}),
           };
         }
+        if (read !== _catalogRead) return fetchModelCatalog();
         if (Object.keys(out).length) { _catalog = out; break; }
       } catch {
         // try again; the placeholder keeps painting meanwhile, with nothing offered as runnable
       }
     }
+    if (read !== _catalogRead) return fetchModelCatalog();
     _catalogInflight = null;
     return _catalog || {};
   })();
@@ -453,6 +466,14 @@ export function modelAvailability(backend: string | null | undefined, id: string
   const entry = backend ? _catalog?.[backend] : undefined;
   if (!entry) return 'unknown';
   return entry.unavailable.includes(id) ? 'no' : 'yes';
+}
+/** The provider of the key a turn on this backend runs this model through; '' when none does or it is not read yet. */
+export const modelRunsOn = (backend: string | null | undefined, id: string): string =>
+  (backend && _catalog?.[backend]?.runsOn?.[id]) || '';
+/** The one provider whose key runs this model on every one of these backends that can run it; '' when they differ. */
+export function modelRunsOnAll(backends: string[], id: string): string {
+  const on = new Set(backends.filter((b) => modelAvailable(b, id)).map((b) => modelRunsOn(b, id)));
+  return on.size === 1 ? [...on][0] : '';
 }
 /** The voice models that need a connection this instance does not have, with the kind each needs. */
 export function modelsNeeding(backend: string | null | undefined): { id: string; provider: string }[] {

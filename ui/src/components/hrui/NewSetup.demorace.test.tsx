@@ -18,7 +18,7 @@ jest.mock('@/lib/harness', () => ({
   useBasesRead: () => ({ value: mockBases.value, failed: false, retry: () => {} }),
   useModelCatalogRead: () => ({ value: { models: ['claude-sonnet'] }, failed: false, retry: () => {} }),
 }));
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: () => null, state: 'ready' }) }));
+jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ state: 'ready' }) }));
 jest.mock('@/components/HarnessLogo', () => ({ harnessLogoSrc: () => '' }));
 jest.mock('./Sheet', () => ({ Sheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 jest.mock('./toast', () => ({ toast: jest.fn() }));

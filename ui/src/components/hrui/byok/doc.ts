@@ -18,6 +18,7 @@
 //   except what the person changed.
 // - Video, speech and music are not routed by a map: each capability is an ordered chain, and the
 //   first candidate whose provider is connected wins (media_chains, media_policy).
+import { dropModelCatalog } from '@/lib/harness';
 import { providerById, type Provider } from '@/lib/providers';
 import { harnessFetch } from '@/lib/hfetch';
 import { authHeaders } from '@/lib/chat';
@@ -146,6 +147,7 @@ export async function putDoc(body: PutBody): Promise<{ ok: true; tests: KeyTest[
   try {
     const r = await harnessFetch('/api/harness/v1/admin/integrations', { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) });
     if (r.ok) {
+      dropModelCatalog();   // what runs here follows the keys
       const d = await r.json().catch(() => null) as { key_tests?: unknown } | null;
       return { ok: true, tests: Array.isArray(d?.key_tests) ? d.key_tests as KeyTest[] : [] };
     }

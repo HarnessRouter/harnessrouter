@@ -54,8 +54,8 @@ import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHar
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
 import { NeedsKeyRows, needsKeyLine } from '../NeedsKey';
-import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelsNeeding, modelStorageNote, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
-import { providerById, providerName, useModelProviders } from '@/lib/providers';
+import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelRunsOn, modelsNeeding, modelStorageNote, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { providerName } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
 import type { SetupRow } from '../setups';
@@ -99,6 +99,8 @@ function voiceOfTurns(turns: unknown[]): string {
 /** What memory did in each turn, as the turns' records say: what it kept (or that keeping it failed), and how many
  *  things the platform recalled for it as it began. */
 interface TurnMemory { kept: Remembered | null; atStart: number }
+/** The provider of the key each turn ran through, as its record says; '' where it doesn't. */
+const ranOnOfTurns = (turns: unknown[]): string[] => turns.map((t) => String((t as { ran_on?: { provider?: string } | null }).ran_on?.provider || ''));
 const memoryOfTurns = (turns: unknown[]): TurnMemory[] => turns.map((t) => ({ kept: rememberedOf(t), atStart: recalledAtStartOf(t) }));
 const ACCEPT = 'image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,application/json,.md,.csv,.txt,.json,.pdf';
 
@@ -199,6 +201,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   const [turnIds, setTurnIds] = useState<string[]>([]);
   // what each turn remembered, as its record says once the task's memory has kept it (0.40: `memory` on the turn)
   const [turnMem, setTurnMem] = useState<TurnMemory[]>([]);
+  const [turnRanOn, setTurnRanOn] = useState<string[]>([]);
   // which turns a new task can be branched from, as the record says (the server's own test)
   const [turnBranch, setTurnBranch] = useState<boolean[]>([]);
   const seenRef = useRef(onSeen);
@@ -218,6 +221,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
       setTurnModels(turns.map(turnModelOf));
       setTurnIds(turns.map((x) => String(x.id || '')));
       setTurnMem(memoryOfTurns(turns));
+      setTurnRanOn(ranOnOfTurns(turns));
       setTurnBranch(branchableTurns(turns));
     }).catch(() => { if (alive) t = setTimeout(() => void read(n + 1), Math.min(30_000, 2000 * 2 ** n)); });
     void read(0);
@@ -329,7 +333,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
     // only once they are kept: while its reply can't be, it is read again, twice at most.
     const read = (n: number, again: number) => loadSessionTurns(live).then(({ turns }) => {
       if (!alive) return;
-      setTurnIds(turns.map((x) => String(x.id || ''))); setTurnMem(memoryOfTurns(turns));
+      setTurnIds(turns.map((x) => String(x.id || ''))); setTurnMem(memoryOfTurns(turns)); setTurnRanOn(ranOnOfTurns(turns));
       const can = branchableTurns(turns);
       setTurnBranch(can);
       const last = turns[turns.length - 1];
@@ -612,6 +616,9 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
     const bits: React.ReactNode[] = [];
     if (rec0) bits.push(<span key="rec" className="replay-tag">Recorded</span>);
     if (note) bits.push(<span key="m">{r.baseName} · <span className="mono">{note}</span></span>);
+    // the key it ran through, when that is not the one the model list names for it
+    const listed = tm ? modelRunsOn(oob?.backend, tm) : '';
+    if (listed && turnRanOn[t] && turnRanOn[t] !== listed) bits.push(<span key="k">Ran on your {providerName(turnRanOn[t])} key</span>);
     if (end) bits.push(<span key="e">{end}</span>);
     // what this turn recalled: what its memory searches found, read from the searches themselves (memorySteps.ts), and
     // what the platform recalled for it as it began, which its record counts (there is no step for that)
@@ -782,7 +789,6 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   ) : card;
   const catalog = useModelCatalogRead();   // the server's model list: the picker offers nothing else
   const cat = catalog.value;
-  const providers = useModelProviders();
   const oob = oobById(r.h.base);
   // a Realtime setup's task is called, not written to: the same picker chooses each call's model
   const voice = isVoiceBase(r.h.base);
@@ -859,7 +865,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
   }, []);
 
   // the key a task on this harness runs through, not the instance's for the model (#696)
-  const keyOf = (m: string) => { const c = providers.connectionFor(m, oob?.backend ?? undefined); return c ? (providerById(c.provider)?.name || c.provider) : ''; };
+  const keyOf = (m: string) => providerName(modelRunsOn(oob?.backend, m));
   // what the pill and the list call a model; '' is the setup's default, or a past task's own last model
   const nameOf = (m: string) => m || (slot.resume ? 'Same model' : `Harness default${harnessDefault ? ` (${harnessDefault})` : ''}`);
   const cantRun = !!model && modelAvailability(oob?.backend, model) === 'no';
@@ -950,7 +956,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
         <Skel label="Reading the models"><div className="pg-msk">{[60, 72, 54, 66].map((w, i) => <SkLine key={i} w={`${w}%`} h={12} style={{ margin: '10px 8px' }} />)}</div></Skel>
       ) : (
         <>
-          <div className="dd-s"><input className="dd-q" autoFocus placeholder={voices.length ? 'Search models and voices' : `Search ${models.filter(Boolean).length} models on ${r.baseName}`}
+          <div className="dd-s"><input className="dd-q" autoFocus placeholder={voices.length ? 'Search models and voices' : `Search ${models.filter(Boolean).length} models`}
             autoComplete="off" spellCheck={false} aria-label={voices.length ? 'Search models and voices' : 'Search models'}
             value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
               const f = shown.find((m) => !codexBlocked(oob?.backend, seen, m));
@@ -963,11 +969,11 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
             {shown.length ? shown.map((m) => {
               const no = codexBlocked(oob?.backend, seen, m);
               return (
-                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
+                <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : m && keyOf(m) ? ' two' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
                   title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : modelStorageNote(oob?.backend, m) || undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
                   <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
-                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
+                  {no ? <small>new task only</small> : m && m === defaultModel ? <small>default{keyOf(m) ? ` · your ${keyOf(m)} key` : ''}</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
               );
             }) : (voices.length && shownVoices.length) || modelsNeeding(oob?.backend).length ? null
