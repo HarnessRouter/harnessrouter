@@ -106,6 +106,29 @@ test('Telegram: its secret token header arrives as sent', async () => {
   expect(Array.from(sent[0].body!)).toEqual(Array.from(raw));
 });
 
+test('control-plane MCP forwards browser and protocol headers without adding a session header', async () => {
+  global.fetch = jest.fn(async (url: string, init: { method: string; headers: Record<string, string>; body?: unknown }) => {
+    sent.push({ url: String(url), method: init.method, headers: init.headers, body: await bytesOf(init.body) });
+    return new Response('{"jsonrpc":"2.0","id":1,"result":{}}', {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+  const raw = enc('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}');
+  const res = await hook('POST', 'v1/mcp', {
+    'content-type': 'application/json', accept: 'application/json, text/event-stream',
+    origin: 'http://box.example.test', authorization: 'Bearer public-test',
+    'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/list',
+  }, raw);
+  expect(res.status).toBe(200);
+  expect(sent[0].headers.accept).toBe('application/json, text/event-stream');
+  expect(sent[0].headers.origin).toBe('http://box.example.test');
+  expect(sent[0].headers['mcp-protocol-version']).toBe('2026-07-28');
+  expect(sent[0].headers['mcp-method']).toBe('tools/list');
+  expect(await res.text()).toContain('"jsonrpc":"2.0"');
+  expect(res.headers.get('mcp-session-id')).toBeNull();
+});
+
 test('a caller cannot hand itself the trust key through a hook', async () => {
   await hook('POST', 'v1/tag/hooks/telegram/tacc_1', { 'content-type': 'application/json', 'x-harness-internal': 'guess' }, enc('{}'));
   expect(sent[0].headers['x-harness-internal']).toBeUndefined();

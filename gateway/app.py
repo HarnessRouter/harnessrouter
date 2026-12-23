@@ -65,6 +65,8 @@ import plugs_plane           # the plugs surface: the vendor tools behind the ho
 import realtime_plane        # voice calls on a harness: the provider's session mint, the tool bridge and the meter
 import call_skills           # a Realtime setup's skills in a voice call: the list, load_skill and what is left out
 import call_shell            # run_command in a voice call: one shell command in the sandbox of the call's task
+from mcp_control import MCPRegistry
+from mcp_dispatch import dispatch as dispatch_public_mcp
 from public_artifacts import public_artifact_headers
 import browser_plane         # the browser surface: a cloud browser over CDP behind the browser plug
 import sql_plane             # the read-only SQL data plane (gate, row cap, introspection)
@@ -537,6 +539,54 @@ TRACE_TS_MAX = 99999999999999  # 14 digits; epoch-ms inversion pivot (past year 
 # the public nginx (which only proxies /v1 /a /w /share), but api. going straight to this ACA app
 # (HR-INF-016) would otherwise publish them — keep the surface to the intended routes only.
 app = FastAPI(title="harness-gateway", docs_url=None, redoc_url=None, openapi_url=None)
+
+# Public MCP control-plane registry. Business modules register static definitions at startup;
+# request identity and workspace authorization stay on the current Request.
+_PUBLIC_MCP = MCPRegistry()
+
+
+def _origin_from_url(value: str) -> str | None:
+    if not isinstance(value, str) or value != value.strip():
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password
+            or parsed.path or parsed.query or parsed.fragment):
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.hostname.lower()}" + (f":{port}" if port else "")
+
+
+def _mcp_origin_allowed(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+    actual = _origin_from_url(origin)
+    if actual is None or len(request.headers.getlist("origin")) != 1:
+        return False
+    allowed = set()
+    for item in _own_origins():
+        try:
+            parsed = urllib.parse.urlsplit(item)
+            configured = f"{parsed.scheme.lower()}://{parsed.hostname.lower()}" + (f":{parsed.port}" if parsed.port else "")
+        except (AttributeError, TypeError, ValueError):
+            continue
+        allowed.add(configured)
+    return actual in allowed
+
+
+@app.post("/v1/mcp", include_in_schema=False)
+async def public_mcp(request: Request):
+    if not _mcp_origin_allowed(request):
+        raise HTTPException(403, "Origin is not allowed")
+    principal = await _pub_principal(request)
+    request.state.hr_principal = principal
+    return await dispatch_public_mcp(_PUBLIC_MCP, request)
 
 # Serve the public per-harness API shape NATIVELY, so a deployment does not need a front proxy
 # rewriting {harness_id}/v1/* -> /v1/* and setting X-Harness-Id. Handling it here lets the public
