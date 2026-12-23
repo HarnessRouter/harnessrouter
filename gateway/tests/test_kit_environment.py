@@ -460,3 +460,200 @@ def test_a_voice_call_never_waits_for_a_build_and_a_typed_task_is_the_caller_tha
     import inspect
     src = inspect.getsource(gw)
     assert src.count("_environment_for_turn(org, _task_environment_ref(body, hv), wait=True)") == 1
+
+
+# ── a kit that already works, two adds at once, a deleted environment ────────────────────────
+
+def _before(kid, kit):
+    """The kit as it was added before it declared an environment: its setup exists and names none."""
+    plain = {**kit, "harness": {k: v for k, v in kit["harness"].items() if k != "environment"}}
+    gw._kits = lambda: {kid: plain}
+    hid = _launch(kid)["harnessId"]
+    gw._kits = lambda: {kid: kit}
+    return hid
+
+
+def test_a_working_kit_still_opens_when_the_runner_is_away(world):
+    _, _, runner, _ = world
+    _before("film", FILM)
+    runner.down = True
+    assert _launch("film")["created"] is False
+
+
+def test_an_unclear_answer_changes_nothing_for_a_kit_that_works(world, monkeypatch):
+    store, _, runner, _ = world
+    hid = _before("film", FILM)
+    real = runner.__call__
+
+    async def odd(method, path, env_id, **kw):
+        if path.endswith("/installed"):
+            return _Resp(200, {"installed": None})
+        return await real(method, path, env_id, **kw)
+    monkeypatch.setattr(gw, "_env_runner", odd)
+    _launch("film")
+    assert not store[hid].get("environment")
+
+
+def test_two_adds_at_once_make_one(world, monkeypatch):
+    store, _, runner, _ = world
+    real = runner.__call__
+
+    async def slow(method, path, env_id, **kw):
+        await asyncio.sleep(0.01)
+        return await real(method, path, env_id, **kw)
+    monkeypatch.setattr(gw, "_env_runner", slow)
+
+    async def go():
+        return await asyncio.gather(gw.launch_kit("cad", _Req(), None), gw.launch_kit("cad", _Req(), None))
+    asyncio.run(go())
+    assert len(_envs(store)) == 1 and runner.builds() == 1
+
+
+def test_a_deleted_kit_environment_comes_back_on_the_next_add(world):
+    store, _, runner, _ = world
+    out = _launch("cad")
+    eid = out["environment"]["id"]
+    runner.finish(eid)
+    store[eid]["deleted"] = "1"
+    _launch("cad")
+    ref = store[out["harnessId"]]["environment"]
+    assert store[ref].get("deleted") != "1"
+
+
+def test_a_kit_whose_own_environment_never_built_still_opens_when_the_runner_is_away(world):
+    store, _, runner, _ = world
+    out = _launch("cad")
+    eid = out["environment"]["id"]
+    runner.finish(eid, ok=False)
+    runner.down = True
+    again = _launch("cad")
+    assert again["created"] is False and store[out["harnessId"]]["environment"] == eid and runner.builds(eid) == 1
+
+
+def test_a_deleted_kit_environment_that_cannot_be_made_anew_leaves_the_kit_opening(world):
+    store, _, runner, _ = world
+    out = _launch("cad")
+    eid = out["environment"]["id"]
+    runner.finish(eid)
+    store[eid]["deleted"] = "1"
+    runner.down = True
+    again = _launch("cad")
+    assert again["created"] is False and store[out["harnessId"]]["environment"] == eid and not _envs(store)
+    runner.down = False                         # and the add after that makes it
+    _launch("cad")
+    (new, _env), = _envs(store).items()
+    assert new != eid and store[out["harnessId"]]["environment"] == new and runner.builds(new) == 1
+
+
+def test_a_deleted_environment_the_person_chose_is_not_replaced_by_the_kits(world):
+    store, who, runner, _ = world
+    hid = _before("cad", CAD)
+    mine = "henv_" + "b" * 32
+    store[mine] = {"org": who["org"], "workspace": who["workspace"], "slug": "mine", "status": "ready",
+                   "active_version": "1", "deleted": "1"}
+    store[hid]["environment"] = mine
+    _launch("cad")
+    assert store[hid]["environment"] == mine and not _envs(store) and not runner.builds()
+
+
+def test_a_deleted_kit_environment_the_image_now_holds_leaves_the_setup_naming_none(world):
+    store, _, runner, _ = world
+    runner.installed = {}
+    out = _launch("film")                       # built, because the image lacked ffmpeg then
+    eid = out["environment"]["id"]
+    runner.finish(eid)
+    store[eid]["deleted"] = "1"
+    runner.installed = {"ffmpeg": True}
+    again = _launch("film")
+    assert store[out["harnessId"]]["environment"] == "" and "environment" not in again and not _envs(store)
+
+
+def test_a_new_setup_is_still_built_on_an_unclear_answer_and_still_fails_when_the_runner_is_away(world):
+    store, _, runner, _ = world
+    runner.no_field = True
+    out = _launch("film")
+    assert out["environment"]["status"] == "building" and len(_envs(store)) == 1
+    runner.down = True
+    with pytest.raises(HTTPException) as e:
+        _launch("cad")
+    assert e.value.status_code == 502 and not [k for k, v in store.items() if v.get("kit") == "cad"]
+
+
+def test_adds_of_two_kits_at_once_do_not_wait_on_each_other_and_each_makes_its_own(world, monkeypatch):
+    store, _, runner, _ = world
+    runner.installed = {}
+    real = runner.__call__
+
+    async def slow(method, path, env_id, **kw):
+        await asyncio.sleep(0.01)
+        return await real(method, path, env_id, **kw)
+    monkeypatch.setattr(gw, "_env_runner", slow)
+
+    async def go():
+        return await asyncio.gather(gw.launch_kit("cad", _Req(), None), gw.launch_kit("film", _Req(), None),
+                                    gw.launch_kit("film", _Req(), None))
+    a, b, c = asyncio.run(go())
+    assert b["harnessId"] == c["harnessId"] != a["harnessId"] and sorted([b["created"], c["created"]]) == [False, True]
+    assert len(_envs(store)) == 2 and runner.builds() == 2 and not gw._KIT_LAUNCH_LOCKS
+
+
+def test_what_is_left_out_of_a_kits_environment_is_named_in_the_log(world, monkeypatch, capsys):
+    _, _, runner, tmp = world
+    root = tmp / "cad" / "environment"
+    (root / "big.bin").write_bytes(b"x" * 64)
+    for i in range(3):
+        (root / f"z{i}.txt").write_bytes(b"x")
+    monkeypatch.setattr(gw, "_ENV_FILE_MAX", 32)
+    monkeypatch.setattr(gw, "_KIT_ENV_FILES_MAX", 3)
+    odd = {**CAD, "harness": {**CAD["harness"], "environment": {**CAD["harness"]["environment"],
+           "packages": {"pip": ["uv==0.13.17", "not a spec; rm -rf"], "apt": ["libgl1"]}}}}
+    monkeypatch.setattr(gw, "_kits", lambda: {"cad": odd})
+    eid = _launch("cad")["environment"]["id"]
+    log = capsys.readouterr().out
+    assert sorted(runner.files[eid]) == ["README.md", "requirements.txt", "z0.txt"]
+    assert "pip package 'not a spec; rm -rf' is left out" in log and "uv==0.13.17" not in log and "libgl1" not in log
+    assert "file 'big.bin' is left out of the environment: larger than" in log
+    assert "file 'z1.txt' is left out of the environment: past 3 files" in log and "'z2.txt'" in log
+    assert "'z0.txt'" not in log and "'README.md'" not in log
+
+
+QODER = {"id": "far", "title": "Far", "harness": {"name": "Far", "mcp_servers": [], "environment": CAD["harness"]["environment"],
+         "recommended": [{"base": "qoder", "model": ""}, {"base": "hermes", "model": "deepseek-v4-pro"}]}}
+
+
+def test_a_base_that_mounts_no_environment_is_not_offered_or_picked_for_a_kit_that_declares_one(world, monkeypatch):
+    store, _, _, tmp = world
+    assert gw._BASE_CATALOG["qoder"]["environments"] is False
+    (tmp / "far" / "environment").mkdir(parents=True)
+    plain = {**QODER, "harness": {k: v for k, v in QODER["harness"].items() if k != "environment"}}
+    monkeypatch.setattr(gw, "_kits", lambda: {"far": plain})
+    assert [b for b, _ in gw._kit_preference(plain)] == ["qoder", "hermes"]      # without one, as before
+    monkeypatch.setattr(gw, "_kits", lambda: {"far": QODER})
+    assert [b for b, _ in gw._kit_preference(QODER)] == ["hermes"]
+    row = next(k for k in asyncio.run(gw.list_kits(_Req()))["kits"] if k["id"] == "far")
+    assert [c["base"] for c in row["choices"]] == ["hermes"]
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(gw.launch_kit("far", _Req(), gw.KitLaunchBody(base="qoder")))
+    assert e.value.status_code == 400 and e.value.detail["code"] == "environment_unsupported" and not store
+    out = _launch("far")
+    assert store[out["harnessId"]]["base"] == "hermes" and out["environment"]["status"] == "building"
+
+
+def test_a_kit_that_names_only_a_base_that_mounts_none_falls_to_the_default_order_without_it(world, monkeypatch):
+    only = {**QODER, "harness": {**QODER["harness"], "recommended": [{"base": "qoder", "model": ""}]}}
+    monkeypatch.setattr(gw, "_KIT_BASE_PREFERENCE", (("qoder", ""), ("hermes", "deepseek-v4-pro")))
+    assert gw._kit_preference(only) == [("hermes", "deepseek-v4-pro")]
+    assert gw._kit_preference({"id": "x", "harness": {}}) == [("qoder", ""), ("hermes", "deepseek-v4-pro")]
+
+
+def test_a_deleted_kit_environment_is_made_anew_on_an_unclear_answer_too(world):
+    store, _, runner, _ = world
+    runner.installed = {}
+    out = _launch("film")
+    eid = out["environment"]["id"]
+    runner.finish(eid)
+    store[eid]["deleted"] = "1"
+    runner.no_field = True                      # the setup does not work as it is: nothing to protect
+    _launch("film")
+    (new, _env), = _envs(store).items()
+    assert new != eid and store[out["harnessId"]]["environment"] == new
