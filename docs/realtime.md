@@ -146,10 +146,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.19, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.20, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.19 change for an operator.**
+**What 0.4.8 to 0.4.20 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -191,6 +191,9 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
 - **A brain model that fails is said on the call** (0.4.19). When its provider refuses it, the call says
   the brain model can't be used, with the provider's HTTP status. When it is slow, the caller hears that
   the work is still under way.
+- **Tools a server adds during a call can be used in that call** (0.4.20). When a tool server says its
+  tools changed, they are listed again, and the next answer has the new ones. A tool that was taken
+  away, or whose inputs changed, is refused with a plain reason.
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.

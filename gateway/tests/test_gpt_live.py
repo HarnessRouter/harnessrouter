@@ -542,6 +542,27 @@ def test_a_brain_credential_whose_connection_is_no_longer_the_brain_connection_i
     assert _brain_post(client, body["brain"]["api_key"]).status_code == 401 and lw.sent == []
 
 
+@pytest.mark.parametrize("provider,base,model,appends", [
+    ("azure-foundry", "https://acct.openai.azure.com/openai/v1", "gpt-6.1-sol", True),
+    ("azure-foundry", "https://acct.services.ai.azure.com/openai/v1", "gpt-6-luna", True),
+    ("openai", "https://api.openai.com/v1", "gpt-6.1-sol", True),
+    ("openai", "https://api.openai.com.evil.example/v1", "gpt-6.1-sol", False),
+    ("openai", "https://proxy.example/v1", "gpt-6.1-sol", False),                   # an endpoint that only speaks its API
+    ("openai", "", "gpt-6.1-sol", False),
+    ("azure-foundry", "https://proxy.example/v1", "gpt-6.1-sol", False),
+    ("azure-foundry", "https://acct.services.ai.azure.com/openai/v1", "deepseek-v4-pro", False),      # another maker's
+    ("vercel", "https://ai-gateway.vercel.sh/v1", "gpt-6.1-sol", False),
+    ("openrouter", "https://openrouter.ai/api/v1", "gpt-6.1-sol", False),
+    ("tokenrouter", "https://api.openai.com/v1", "gpt-6.1-sol", False)])
+def test_added_tools_are_appended_only_for_an_openai_model_on_azure_or_openai(provider, base, model, appends):
+    assert rp.brain_appends_tools(provider, base, model) is appends
+
+
+def test_a_call_tells_the_voice_service_where_added_tools_can_be_appended(lw):
+    _, body = _place(lw)
+    assert body["brain"]["appends_tools"] is True                             # this brain runs on Azure OpenAI
+
+
 # ── brain models of other makers, on the instance's own connections ──
 OTHER = "claude-sonnet-5.5"
 OTHER_KEY = "SENTINEL-aggregator-key"
@@ -585,8 +606,69 @@ def test_a_measured_brain_is_offered_only_with_its_kind_of_connection_and_unless
     assert run(gw._realtime_brains()) == [OTHER] and run(gw._realtime_live_ready())   # no Azure brain needed
 
 
+def _added(*tools) -> dict:
+    return {"type": "additional_tools", "role": "developer", "tools": list(tools)}
+
+
+FUNCTION = {"type": "function", "name": "lookup", "parameters": {"type": "object"}}
+
+
+def test_tools_added_during_a_call_reach_the_provider_as_they_were_sent(client, lw):
+    _, body = _place(lw)
+    named = {**FUNCTION, "name": "pick", "parameters": {"type": "object", "properties": {"tools": {"type": "array"}}}}
+    said = [{"role": "user", "content": "Hi"}, _added(FUNCTION, named),
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Hello."}]},
+            {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "x"},
+            {"type": "function_call", "call_id": "c1", "name": "lookup", "arguments": '{"tools": ["a"]}'},
+            {"type": "function_call_output", "call_id": "c1", "output": "done"}]
+    assert _brain_post(client, body["brain"]["api_key"], body={"model": BRAIN, "input": said}).status_code == 200
+    assert json.loads(lw.sent[-1].content)["input"] == said
+
+
+@pytest.mark.parametrize("item", [
+    _added({"type": "web_search"}), _added(FUNCTION, {"type": "mcp", "server_url": "https://other.example"}),
+    _added("lookup"), {"type": "additional_tools", "tools": {"type": "web_search"}}, {"type": "additional_tools"},
+    {"type": "another_item", "tools": [FUNCTION]}, {"type": "another_item"}, {"type": None, "role": "user"}, {"content": "Hi"},
+    {"type": "message", "role": "user", "content": "Hi", "tools": [FUNCTION]},
+    {"role": "user", "content": [{"type": "input_text", "text": "Hi", "more": {"tools": [{"type": "web_search"}]}}]},
+    {**_added(FUNCTION), "more": [{"tools": []}]}, [_added({"type": "web_search"})], "Hi", {"type": ["message"], "role": "user"}])
+def test_an_added_tool_that_is_not_a_function_is_refused_as_one_in_tools_is(client, lw, item):
+    _, body = _place(lw)
+    r = _brain_post(client, body["brain"]["api_key"], body={"model": BRAIN, "input": [{"role": "user", "content": "Hi"}, item]})
+    assert r.status_code == 401 and lw.sent == []
+
+
+@pytest.mark.parametrize("levels", [900, 200_000])
+@pytest.mark.parametrize("where", ["said", "more", "tools"])
+def test_a_request_nested_past_any_real_one_is_refused_and_never_an_error(client, lw, levels, where):
+    _, body = _place(lw)
+    deep = '{"a":' * levels + "1" + "}" * levels
+    said = {"said": '[{"role":"user","content":%s}]', "more": '[{"type":"message","role":"user","content":"Hi","more":[%s]}]',
+            "tools": '[{"type":"additional_tools","tools":[{"type":"function","name":"f","parameters":%s}]}]'}[where] % deep
+    r = client.post("/v1/llm/responses", content='{"model":"%s","input":%s}' % (BRAIN, said),
+                    headers={"authorization": f"Bearer {body['brain']['api_key']}", "content-type": "application/json"})
+    assert r.status_code == 401 and lw.sent == []
+
+
+def test_a_tool_with_inputs_as_deep_as_real_ones_get_goes_through(client, lw):
+    _, body = _place(lw)
+    inputs = {"type": "string"}
+    for _ in range(40):
+        inputs = {"type": "object", "properties": {"in": inputs}}
+    said = [{"role": "user", "content": "Hi"}, _added({**FUNCTION, "parameters": inputs})]
+    assert _brain_post(client, body["brain"]["api_key"], body={"model": BRAIN, "input": said}).status_code == 200
+    assert json.loads(lw.sent[-1].content)["input"] == said
+
+
+def test_an_input_that_is_neither_words_nor_a_list_is_refused(client, lw):
+    _, body = _place(lw)
+    assert _brain_post(client, body["brain"]["api_key"], body={"model": BRAIN, "input": _added(FUNCTION)}).status_code == 401
+    assert lw.sent == []
+
+
 def test_the_door_sends_a_measured_brain_to_its_own_connection_under_its_own_key_and_nowhere_else(client, other):
     out, body = _place(other)
+    assert "appends_tools" not in body["brain"]                               # a gateway to many makers
     tok = body["brain"]["api_key"]
     assert gw._verify_brain_cred(tok)["conn"] == "integration:My Vercel" and OTHER_KEY not in json.dumps(body)
     assert _brain_post(client, tok, body={"model": OTHER, "input": "x"}).status_code == 200

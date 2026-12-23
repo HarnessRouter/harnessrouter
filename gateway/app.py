@@ -31554,6 +31554,11 @@ async def _realtime_brain(rec: dict, hv: dict) -> tuple[dict, dict]:
     effort = realtime_plane.brain_effort(hv.get("reasoning_effort"))
     if effort:
         brain["reasoning_effort"] = effort
+    # the voice service sees this door's address, never the provider's: it is told where added tools can be appended
+    provider = str(integ.get("provider") or "").lower()
+    base = _provider_base_url(provider, str((integ.get("config") or {}).get("base_url") or "")) or ""
+    if realtime_plane.brain_appends_tools(provider, base, model):
+        brain["appends_tools"] = True
     return {"rt_brain_conn": conn}, brain
 
 
@@ -31758,7 +31763,7 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
     raw = await request.body()
     try:
         doc = json.loads(raw) if raw else None
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):   # not JSON, or nested past what the parser takes
         doc = None
     if not isinstance(doc, dict) or str(doc.get("model") or "") != c["model"]:
         raise _brain_refused("the request names another model", call)
@@ -31767,12 +31772,8 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
         _brain_fields["refused"] += 1
         name = re.sub(r"[^A-Za-z0-9_.-]", "?", str(more[0]))[:40]
         raise _brain_refused(f"a field the voice service does not send: {name} (refused so: {_brain_fields['refused']})", call)
-    tools = doc.get("tools")
-    if tools is not None and (not isinstance(tools, list)
-                              or any(not isinstance(t, dict) or t.get("type") != "function" for t in tools)):
-        # the call's tools are functions the voice service runs; a provider's own tools (a search, a remote server) run
-        # on this instance's account outside the call's tools
-        raise _brain_refused("a tool that is not a function", call)
+    if not realtime_plane.brain_tools_ok(doc):
+        raise _brain_refused("a tool that is not a function, or an item the voice service does not send", call)
     # the connection and the model's name there are read from the credential's model alone, never from the request
     route = await _realtime_brain_route(c["model"])
     if not route or f"integration:{str(route[0].get('name') or '')}" != c["conn"]:

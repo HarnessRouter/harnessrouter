@@ -452,6 +452,84 @@ def brain_effort(level) -> str:
     return e if e in BRAIN_EFFORTS else ""
 
 
+def brain_appends_tools(provider: str, base_url: str, model: str) -> bool:
+    """Whether a brain is given the tools its servers add during a call at the end of what it already has (the voice
+    service's appends_tools): an OpenAI model on Azure OpenAI or on OpenAI itself, which take them so. Any other maker or
+    gateway might pass over such an item without a word, so there the whole list is sent again."""
+    if not str(model or "").lower().startswith("gpt-"):
+        return False
+    kind = str(provider or "").lower()
+    if kind.startswith("azure"):
+        return bool(azure_host(base_url))
+    try:
+        u = urllib.parse.urlsplit(base_url or "")
+    except ValueError:
+        return False
+    return kind == "openai" and u.scheme == "https" and (u.hostname or "").lower() == "api.openai.com"
+
+
+# the kinds of item the voice service puts in an answer's `input`: what was said, a call of a tool and its result, the
+# model's own reasoning handed back, and the tools added during the call. A message may come without a type.
+BRAIN_ITEMS = frozenset({"message", "function_call", "function_call_output", "reasoning", "additional_tools"})
+
+
+# how deep a brain's request may be nested. A tool's inputs are its deepest part, and no real one comes near this.
+BRAIN_DEPTH = 100
+
+
+def brain_depth_ok(doc) -> bool:
+    """Whether a request is nested no deeper than BRAIN_DEPTH. Read level by level, not by a function calling itself: a
+    body nested past what the interpreter allows is refused like any other the voice service does not send."""
+    level, depth = [doc], 0
+    while level:
+        if depth > BRAIN_DEPTH:
+            return False
+        level = [v for part in level for v in (part.values() if isinstance(part, dict) else part)
+                 if isinstance(v, (dict, list))]
+        depth += 1
+    return True
+
+
+def _functions(tools) -> bool:
+    return isinstance(tools, list) and all(isinstance(t, dict) and t.get("type") == "function" for t in tools)
+
+
+def _names_tools(part) -> bool:
+    """Whether `tools` stands anywhere in a part of an item (one brain_depth_ok let through)."""
+    if isinstance(part, dict):
+        return "tools" in part or any(_names_tools(v) for v in part.values())
+    return isinstance(part, list) and any(_names_tools(v) for v in part)
+
+
+def brain_tools_ok(doc: dict) -> bool:
+    """Whether an answer's request holds only what the voice service sends: items of its own kinds (BRAIN_ITEMS), and
+    functions as the only tools, in `tools` and in the items that add some during the call. A provider's own tools (a
+    search, a remote server) would run on this instance's account outside the call's tools."""
+    if not brain_depth_ok(doc):
+        return False
+    if doc.get("tools") is not None and not _functions(doc["tools"]):
+        return False
+    said = doc.get("input")
+    if said is None or isinstance(said, str):
+        return True
+    if not isinstance(said, list):
+        return False
+    for item in said:
+        if not isinstance(item, dict):
+            return False
+        kind = item.get("type", "message" if "role" in item else None)
+        if not isinstance(kind, str) or kind not in BRAIN_ITEMS:
+            return False
+        rest = item
+        if kind == "additional_tools":
+            if not _functions(item.get("tools")):
+                return False
+            rest = {k: v for k, v in item.items() if k != "tools"}
+        if _names_tools(rest):
+            return False
+    return True
+
+
 def brain_unavailable(model: str) -> str:
     """What a setup or a call naming a brain model this instance does not offer is told (422 model_unavailable)."""
     return (f"Model '{model[:80]}' is not available as a brain model here. GET /v1/models lists the brain models each of "
