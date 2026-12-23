@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 const mockVoice: { doc: unknown } = { doc: null };
 jest.mock('@/lib/harness', () => ({
-  modelStorageNote: () => '',
+  modelStorageNote: () => '', modelRunsOn: (b: string, m: string) => mockRunsOn(b, m), modelRunsOnAll: (bs: string[], m: string) => mockRunsOnAll(bs, m),
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: mockVoice.doc }),
   createCustom: jest.fn(), listCustom: jest.fn(async () => []),
   offeredOob: () => [{ id: 'claude-code', name: 'Claude Code' }, { id: 'qoder', name: 'Qoder Cloud Agent' }, { id: 'realtime', name: 'Realtime Harness' }],
@@ -18,8 +18,9 @@ jest.mock('@/lib/harness', () => ({
   useBasesRead: () => ({ value: { 'claude-code': { takesSkills: true, backend: 'claude' }, qoder: {} }, failed: false, retry: () => {} }),
   useModelCatalogRead: () => ({ value: { models: ['claude-sonnet'] }, failed: false, retry: () => {} }),
 }));
-const mockConnectionFor = jest.fn((_model: string, _backend?: string) => null);
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: mockConnectionFor, state: 'ready' }) }));
+const mockRunsOn = jest.fn((_backend: string, _model: string) => '');
+const mockRunsOnAll = jest.fn((_backends: string[], _model: string) => '');
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '', useModelProviders: () => ({ state: 'ready' }) }));
 jest.mock('@/components/HarnessLogo', () => ({ harnessLogoSrc: () => '' }));
 jest.mock('./Sheet', () => ({ Sheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 jest.mock('./toast', () => ({ toast: jest.fn() }));
@@ -70,12 +71,29 @@ test('the model menu asks which key serves each model on the harness chosen, not
   const cc = Array.from(document.querySelectorAll('[role="listbox"] [role="option"]')).find((o) => o.textContent?.includes('Claude Code')) as HTMLButtonElement;
   await act(async () => { cc.click(); });
   await flush();
-  mockConnectionFor.mockClear();
+  mockRunsOn.mockClear();
   const mOpener = Array.from(el.querySelectorAll('button[aria-haspopup="listbox"]'))[1] as HTMLButtonElement;
   await act(async () => { mOpener.click(); });
   await flush();
   expect(document.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('Model');
-  expect(mockConnectionFor).toHaveBeenCalledWith('claude-sonnet', 'claude');
+  expect(mockRunsOn).toHaveBeenCalledWith('claude', 'claude-sonnet');
+});
+
+test('on Auto a model names a key only when every harness Auto may pick runs it through the same one', async () => {
+  const row = async () => {
+    const opener = Array.from(el.querySelectorAll('button[aria-haspopup="listbox"]'))[1] as HTMLButtonElement;
+    await act(async () => { opener.click(); });
+    await flush();
+    const text = Array.from(document.querySelectorAll('[role="listbox"] [role="option"]')).find((o) => o.textContent?.includes('claude-sonnet'))?.textContent;
+    await act(async () => { opener.click(); });
+    return text;
+  };
+  mockRunsOn.mockReturnValue('zai');            // what one harness alone runs it through is not the answer on Auto
+  expect(await row()).toBe('claude-sonnet');
+  expect(mockRunsOnAll.mock.calls[0][0]).toContain('claude');
+  mockRunsOnAll.mockReturnValue('vercel');
+  expect(await row()).toContain('your vercel key');
+  mockRunsOn.mockReturnValue(''); mockRunsOnAll.mockReturnValue('');
 });
 
 test('the voice base is offered only where this instance takes calls, saying what it is for', async () => {

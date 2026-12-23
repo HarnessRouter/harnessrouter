@@ -30,7 +30,7 @@ jest.mock('@/lib/harness', () => ({
   oobDefaultModel: () => (mockCat.read.value ? mockCat.read.value.hermes.default : ''),
   modelAvailability: (_b: string, m: string) => (!mockCat.read.value ? 'unknown' : mockCat.read.value.hermes.unavailable.includes(m) ? 'no' : 'yes'),
 }));
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '' }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Skel', () => ({ Skel: () => null, SkLine: () => null, SkThread: () => null }));
 jest.mock('../start/prompts', () => ({ API_BASE: 'https://box.example/api/harness' }));

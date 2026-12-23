@@ -24,7 +24,7 @@ jest.mock('@/lib/harness', () => ({
   oobDefaultModel: () => 'gpt-5.4',
   modelAvailability: () => 'yes',
 }));
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: (id?: string) => id || '' }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('../Skel', () => ({
   Skel: ({ label }: { label: string }) => <div className="skel" aria-label={label} />, SkLine: () => null, SkThread: () => null,
