@@ -9,7 +9,7 @@ import type { Kit } from './shop/kits';
 
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href, className }: { children: React.ReactNode; href: string; className?: string }) => <a className={className} href={href}>{children}</a> }));
 jest.mock('@/lib/workspace', () => ({ useWorkspace: () => ({ current: { id: 'ws1', name: 'Default' }, loading: false }) }));
-jest.mock('./shop/parts', () => ({ HLogo: () => null, KitIc: () => null, Pieces: () => null }));
+jest.mock('./shop/parts', () => ({ ...jest.requireActual('./shop/parts'), HLogo: () => null, KitIc: () => null, Pieces: () => null }));
 jest.mock('./shop/kits', () => ({ ...jest.requireActual('./shop/kits'), fetchKits: jest.fn() }));
 
 import { fetchKits } from './shop/kits';
@@ -80,4 +80,62 @@ it('a search that matches a kit shows only it', async () => {
   expect(el.textContent).toContain('Video');
   expect(el.textContent).not.toContain('Dashboard');
   expect(noMatch()).toBe(false);
+});
+
+it('a launched kit whose environment is still being made says so on its card; a failed one links to where the reason is', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([
+    { ...KIT, id: 'cad', title: 'CAD', launched: true, harnessId: 'chrn_1', environment: { id: 'henv_1', status: 'building' } },
+    { ...KIT, id: 'film', title: 'Film', launched: true, harnessId: 'chrn_2', environment: { id: 'henv_2', status: 'failed' } },
+    { ...KIT, id: 'done', title: 'Done', launched: true, harnessId: 'chrn_3', environment: { id: 'henv_3', status: 'ready' } },
+    KIT,
+  ]);
+  await open();
+  const lines = Array.from(el.querySelectorAll('p.kc-env')).map((p) => (p.textContent || '').trim());
+  expect(lines).toEqual(['Preparing what this agent needs.', 'Setting up failed. See why']);
+  expect(el.querySelector('p.kc-env.bad a')?.getAttribute('href')).toBe('/extensions?tab=envs');
+});
+
+describe('a card whose environment is being made', () => {
+  const CAD = (status: string) => ({ ...KIT, id: 'cad', title: 'CAD', launched: true, harnessId: 'chrn_1', environment: { id: 'henv_1', status } });
+  const tick = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  const line = () => (el.querySelector('p.kc-env')?.textContent || '').trim();
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('changes by itself when the build ends, and the reading stops then', async () => {
+    (fetchKits as jest.Mock).mockResolvedValueOnce([CAD('building')]).mockResolvedValueOnce([CAD('building')]).mockResolvedValue([CAD('ready')]);
+    await act(async () => { root.render(<ShopPage />); });
+    await tick(0);
+    expect(line()).toBe('Preparing what this agent needs.');
+    expect(fetchKits).toHaveBeenCalledTimes(1);
+    await tick(4999);
+    expect(fetchKits).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(fetchKits).toHaveBeenCalledTimes(2);
+    expect(line()).toBe('Preparing what this agent needs.');
+    expect(el.querySelector('[aria-label="Loading the starter kits"]')).toBeNull();      // quietly: no skeleton
+    await tick(5000);
+    expect(line()).toBe('');
+    await tick(20000);
+    expect(fetchKits).toHaveBeenCalledTimes(3);
+  });
+
+  it('says it failed when the build did, and a read that fails in between changes nothing', async () => {
+    (fetchKits as jest.Mock).mockResolvedValueOnce([CAD('building')]).mockRejectedValueOnce(new Error('503')).mockResolvedValue([CAD('failed')]);
+    await act(async () => { root.render(<ShopPage />); });
+    await tick(0);
+    await tick(5000);
+    expect(line()).toBe('Preparing what this agent needs.');
+    expect(alerts()).toEqual([]);
+    await tick(5000);
+    expect(line()).toBe('Setting up failed. See why');
+  });
+
+  it('nothing is read again when no kit is waiting on one', async () => {
+    (fetchKits as jest.Mock).mockResolvedValue([CAD('ready'), KIT]);
+    await act(async () => { root.render(<ShopPage />); });
+    await tick(0);
+    await tick(30000);
+    expect(fetchKits).toHaveBeenCalledTimes(1);
+  });
 });

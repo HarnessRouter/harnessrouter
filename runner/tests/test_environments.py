@@ -809,6 +809,56 @@ def test_a_package_check_asks_the_registry_and_refuses_what_is_not_there(monkeyp
     assert E.check_package("apt", "nope")["exists"] is False
 
 
+def test_whether_the_box_already_has_a_system_package_is_dpkgs_answer_and_asks_no_registry(monkeypatch):
+    """A kit that declares only what the image holds needs no environment built (gateway
+    _kit_environment_in_image), so the question must be answered on a box with no network: dpkg alone,
+    never apt's lists. Unclear is None, and the gateway then builds."""
+    asked = []
+
+    def fake_run(cmd, **kw):
+        asked.append(cmd)
+        class R:
+            stdout = ""
+            returncode = 0
+        out = R()
+        name = cmd[-1]
+        if name == "ffmpeg":
+            out.stdout = "installed\t7:5.1.6-0+deb12u1\n"
+        elif name == "libc6":                       # two architectures of one package
+            out.stdout = "installed\t2.36-9\ninstalled\t2.36-9\n"
+        elif name == "removed-once":                # known to dpkg, not installed: its configuration is all that is left
+            out.stdout = "config-files\t1.0\n"
+        elif name == "jq":
+            out.returncode = 1                      # dpkg-query: no packages found matching jq
+        else:
+            out.returncode = 2                      # dpkg itself failed
+        return out
+    monkeypatch.setattr(E.subprocess, "run", fake_run)
+    monkeypatch.setattr(E, "_tool_env", lambda: {})
+    monkeypatch.setattr(E, "_apt_lists", lambda: (_ for _ in ()).throw(AssertionError("the registry was asked")))
+    have = E.apt_installed("ffmpeg")
+    assert have == {"manager": "apt", "name": "ffmpeg", "spec": "ffmpeg", "installed": True, "version": "7:5.1.6-0+deb12u1"}
+    assert asked[0][:2] == ["dpkg-query", "-W"] and asked[0][-1] == "ffmpeg"
+    assert E.apt_installed("libc6")["installed"] is True
+    assert E.apt_installed("jq")["installed"] is False
+    assert E.apt_installed("removed-once")["installed"] is False
+    assert E.apt_installed("broken")["installed"] is None
+    # a pin is installed only at that version, in either spelling of the operator
+    assert E.apt_installed("ffmpeg=7:5.1.6-0+deb12u1")["installed"] is True
+    assert E.apt_installed("ffmpeg==7:5.1.6-0+deb12u1")["installed"] is True
+    assert E.apt_installed("ffmpeg=7:6.0-1")["installed"] is False
+    # a range is one a build refuses, so it is never "already here", and dpkg is not asked
+    n = len(asked)
+    assert E.apt_installed("ffmpeg>=5")["installed"] is False and len(asked) == n
+    with pytest.raises(HTTPException):
+        E.apt_installed("not a spec !!")
+
+    def gone(cmd, **kw):
+        raise FileNotFoundError("dpkg-query")
+    monkeypatch.setattr(E.subprocess, "run", gone)
+    assert E.apt_installed("ffmpeg")["installed"] is None
+
+
 def _apt_install_argv(monkeypatch, tmp_path, names):
     """The `apt-get install` command line `_apt_into_layer` hands the box for these declared specs,
     with `_run` stubbed: no apt, no network, no image, and the same argv a build would get."""

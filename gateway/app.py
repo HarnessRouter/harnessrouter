@@ -14985,7 +14985,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # failed turn.
     if (getattr(body, "metadata", None) or {}).get("environment"):     # a harness's own was checked when it was set
         await _environment_in_reach(org, _task_environment_ref(body, hv), principal)
-    environment = await _environment_for_turn(org, _task_environment_ref(body, hv))
+    environment = await _environment_for_turn(org, _task_environment_ref(body, hv), wait=True)
     if environment and not _backend_takes_environments(_backend_of_harness(hv) or _backend_of_builtin(harness_id or "")):
         # The layer is mounted in THIS sandbox; a remote runtime sees none of it. Refused in words
         # rather than run without the project the task named.
@@ -24572,17 +24572,241 @@ def _kit_launch_database(kit: dict) -> dict | None:
             "id": str(d.get("id") or "mcp.database")}
 
 
+def _kit_launch_environment(kit: dict) -> dict | None:
+    """The environment this kit's harness runs in, when it declares one (harness.environment): a name, the
+    packages to install, and the folder of the kit whose files are the environment's source. Adding the kit
+    makes it in the workspace (_kit_environment). The field names are kit.json's own (HarnessRouter/starter-kit)."""
+    d = (kit.get("harness") or {}).get("environment")
+    if not isinstance(d, dict) or not str(d.get("name") or "").strip():
+        return None
+    files = str(d.get("files") or "").strip()
+    if files and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", files):
+        return None                       # one folder of the kit, by its plain name: never a path out of it
+    return {"name": str(d["name"]).strip()[:80], "description": str(d.get("description") or "").strip()[:500],
+            "packages": d.get("packages") if isinstance(d.get("packages"), dict) else {}, "files": files}
+
+
+_KIT_ENV_FILES_MAX = 200
+
+
+def _kit_environment_root(kit_id: str, decl: dict) -> pathlib.Path | None:
+    root = (pathlib.Path(_KITS_DIR) / kit_id / decl["files"]) if decl.get("files") else None
+    return root if root and root.is_dir() and not root.is_symlink() else None
+
+
+async def _kit_environment_in_image(kit_id: str, decl: dict) -> bool | None:
+    """Whether the runner's own image already holds everything this kit's environment declares, so none
+    needs building. Kits are baked into the image so a launch is instant and works on a box with no network
+    (docker/install-kits.sh); a kit that asks only for a system package the image ships (Love Story asks for
+    ffmpeg) would otherwise download and build it again, and be refused its tasks where that download cannot
+    happen. All three must hold: only apt packages are declared; the runner says each is installed on its
+    box, which is the box tasks run on (/environments/packages/installed); and the kit's folder holds
+    nothing to mount, a README aside.
+
+    True: none is needed. False: one is, and that is certain (something other than a system package, a file
+    to mount, or the runner's plain no). None: the runner did not say (it did not answer, or answered
+    without a yes or a no). What an unclear answer means is the caller's to decide: for a new setup the
+    environment is built, so the mistake is a build that was not needed and never a missing tool; a setup
+    that already works is left as it is and asked about again on the next add (_kit_environment)."""
+    declared = decl.get("packages") or {}
+    if any(declared.get(m) for m in _ENV_MANAGERS if m != "apt"):
+        return False
+    raw = [str(x or "").strip() for x in (declared.get("apt") or [])]
+    apt = _env_specs({"apt": raw})["apt"]
+    if len(apt) != len([x for x in raw if x]):
+        return False                      # a spec the pattern refuses: let the build treat it as it does by hand
+    root = _kit_environment_root(kit_id, decl)
+    if decl.get("files") and not root:
+        return False
+    if root and any((f.is_symlink() or f.is_file()) and f.relative_to(root).as_posix() != "README.md"
+                    for f in root.rglob("*")):
+        return False
+    unclear = False
+    for spec in apt:
+        said = None
+        try:
+            r = await _env_runner("GET", "/environments/packages/installed", "packages", params={"spec": spec}, timeout=30.0)
+            if r.status_code == 200:
+                said = (r.json() or {}).get("installed")
+        except (HTTPException, ValueError):
+            pass
+        if said is False:
+            return False
+        unclear = unclear or said is not True
+    return None if unclear else True
+
+
+def _kit_environment_slug(ws: str, kit_id: str) -> str:
+    """Where a kit's environment is mounted: the kit's id and eight characters of the workspace, so each
+    workspace that adds the kit has its own."""
+    return _env_slug(f"{kit_id}-{hashlib.sha256((ws or 'default').encode()).hexdigest()[:8]}")
+
+
+async def _kit_environment(p: dict, org: str, kit_id: str, decl: dict, *, works: bool = False) -> str | None:
+    """The workspace's own copy of the kit's environment, and its id for the harness: found by its slug (one
+    per kit per workspace), or made from the kit's files and packages and built. A copy whose build never
+    succeeded is built again; one that is built or building is left alone, so adding a kit twice (the console
+    adds it again each time the kit is opened) builds once. "" when the image already holds all of it
+    (_kit_environment_in_image): the harness then names no environment, as before this existed.
+
+    `works` says the kit's setup already exists and runs without this environment. Then an unclear answer
+    about the image is None, "change nothing": putting that setup on an environment that is not built yet
+    would refuse its tasks until it is, and for good on a box with no network. The next add asks again.
+
+    Made through the same record, the same package check (_env_specs), the same file route and the same build
+    start as an environment a person makes by hand, so a kit's list runs under the same limits."""
+    ws = str(p.get("workspace") or "")
+    slug = _kit_environment_slug(ws, kit_id)
+    if not slug:
+        raise uhp_error(422, "environment_invalid", f"The '{kit_id}' kit's environment has no usable name.", "environment")
+    held = [r for r in await BACKING.graph.find("Environment", {"slug": slug}) if str(r.get("deleted") or "0") != "1"]
+    have = next((r for r in held if str(r.get("org") or "") == org and str(r.get("workspace") or "") == ws), None)
+    if held and not have:              # the mount path is one per instance: never adopt someone else's environment
+        raise uhp_error(409, "environment_exists",
+                        f"An environment is already mounted at /env/{slug}; rename it to add this kit.", "environment")
+    if have:
+        eid = str(have["id"])
+        v = await _environment_refresh(have)
+        if not str(v.get("active_version") or "") and str(v.get("status") or "") != "building":
+            await _environment_build_start(eid, v)
+        return eid
+    in_image = await _kit_environment_in_image(kit_id, decl)
+    if in_image:
+        return ""
+    if in_image is None and works:
+        print(f"[kits] {kit_id}: the runner did not say whether its image holds this kit's packages; "
+              f"the setup is left as it is and asked about again on the next add", flush=True)
+        return None
+    eid = _rid("henv")
+    now = str(int(time.time() * 1000))
+    specs = _env_specs(decl.get("packages"))
+    for m in _ENV_MANAGERS:
+        # Left out is said, never silent: the build would otherwise read ready without them.
+        for x in dict.fromkeys(str(x or "").strip() for x in ((decl.get("packages") or {}).get(m) or [])):
+            if x and x not in specs[m]:
+                print(f"[kits] {kit_id}: {m} package {x[:120]!r} is left out of the environment: "
+                      f"not a package spec, or past 200 for one manager", flush=True)
+    props = {"org": org, "member": str(p.get("member") or ""), "workspace": ws, "name": decl["name"], "slug": slug,
+             "description": decl["description"], "entry": "", "status": "empty", "active_version": "", "latest_version": "",
+             "files_count": "0", "files_bytes": "0", "versions": "[]", "packages": "[]",
+             "pkg_pip": json.dumps(specs["pip"]), "pkg_npm": json.dumps(specs["npm"]), "pkg_apt": json.dumps(specs["apt"]),
+             "rt_python": "", "created_at": now, "updated_at": now, "deleted": "0"}
+    await _vg_upsert("Environment", eid, props)
+    try:
+        root = _kit_environment_root(kit_id, decl)
+        n = 0
+        for f in sorted(root.rglob("*")) if root else []:
+            # Regular files of the kit's own folder only: a link could name anything on the box.
+            rel = f.relative_to(root).as_posix()
+            why = ""
+            if f.is_symlink() or any(x.is_symlink() for x in f.parents if x != root and root in x.parents):
+                why = "it is a link, or under one"
+            elif not f.is_file():
+                continue                   # a directory: its files are what is written
+            elif n >= _KIT_ENV_FILES_MAX:
+                why = f"past {_KIT_ENV_FILES_MAX} files"
+            elif f.stat().st_size > _ENV_FILE_MAX:
+                why = f"larger than {_ENV_FILE_MAX // (1024 * 1024)} MiB"
+            if why:
+                print(f"[kits] {kit_id}: file {rel[:200]!r} is left out of the environment: {why}", flush=True)
+                continue
+            await _kit_environment_put(eid, rel, f.read_bytes())
+            n += 1
+        if not n:                          # a build needs a file: the environment says what it is for
+            await _kit_environment_put(eid, "README.md", f"# {decl['name']}\n\n{decl['description']}\n".encode())
+        await _environment_build_start(eid, {"id": eid, **props})
+    except BaseException:
+        # Nothing half-made is left behind: the next add starts from nothing, not from a record with some
+        # of its files and no build.
+        with contextlib.suppress(Exception):
+            await _vg_upsert("Environment", eid, {"deleted": "1", "deleted_at": str(_now_ms()), "updated_at": str(_now_ms())})
+        raise
+    print(f"[kits] {kit_id}: environment {eid} made at /env/{slug}, building", flush=True)
+    return eid
+
+
+async def _kit_environment_for_setup(p: dict, org: str, kit_id: str, decl: dict, hv: dict) -> dict:
+    """A kit's setup that already exists, with the kit's environment seen to. Returns the setup as it now is.
+
+    - It names none: it gets the kit's, unless the image holds all of it or the runner did not say.
+    - It names the kit's own: one whose build never succeeded is built again.
+    - It names the kit's own and that was deleted (under Add-ons, like any other): it is made anew, since
+      the setup would otherwise name nothing that exists and every task would be refused.
+    - It names one the person chose: theirs, and it stays.
+
+    Nothing here stops the kit from opening. The console opens an added kit through launch, so a runner
+    that does not answer at that moment changes nothing and the next add tries again."""
+    hid = str(hv.get("id") or "")
+    named = str(hv.get("environment") or "")
+    slug = _kit_environment_slug(str(p.get("workspace") or ""), kit_id)
+    try:
+        if named:
+            own = await _environment_vertex(org, named)
+            if own:
+                if str(own.get("slug") or "") == slug:
+                    await _kit_environment(p, org, kit_id, decl)
+                return hv
+            gone = await BACKING.graph.get(named, label="Environment") if re.fullmatch(r"henv_[0-9a-f]{32}", named) else None
+            if not gone or str(gone.get("org") or "") != org or str(gone.get("slug") or "") != slug:
+                return hv
+        eid = await _kit_environment(p, org, kit_id, decl, works=not named)
+    except HTTPException as e:
+        d = e.detail if isinstance(e.detail, dict) else {}
+        print(f"[kits] {kit_id}: its environment could not be seen to on {hid} "
+              f"({e.status_code} {str(d.get('code') or '')[:60]}); the setup is left as it is", flush=True)
+        return hv
+    if eid is None or eid == named:
+        return hv
+    await _vg_upsert("Harness", hid, {"environment": eid, "updated_at": str(int(time.time() * 1000))})
+    if named:
+        print(f"[kits] {kit_id}: {hid} named its deleted environment {named}; now {eid or 'none, the image holds it'}", flush=True)
+    return await _vertex_get(hid) or {**hv, "environment": eid}
+
+
+async def _kit_environment_put(eid: str, rel: str, data: bytes) -> None:
+    """One file of the kit into the environment's source, as environment_put_file writes a person's."""
+    r = await _env_runner("PUT", f"/environments/{eid}/source", eid, params={"path": rel}, content=data)
+    if r.status_code != 200:
+        raise _env_runner_error(r, "the kit's files could not be written")
+
+
+async def _kit_environment_note(org: str, kit: dict, hv: dict | None) -> dict | None:
+    """What a launched kit's environment is doing, for the page that lists it: {id, status}, or None for a
+    kit that declares none or whose harness names none. Only a record that says it is still being made is
+    brought up to date with the runner, as the environments list does."""
+    eid = str((hv or {}).get("environment") or "")
+    if not eid or not _kit_launch_environment(kit):
+        return None
+    v = await _environment_vertex(org, eid)
+    if not v:
+        return None
+    if str(v.get("status") or "") in ("building", "empty"):
+        with contextlib.suppress(HTTPException):
+            v = await _environment_refresh(v)
+    return {"id": eid, "status": str(v.get("status") or "empty")}
+
+
+def _kit_base_fits(kit: dict, base: str) -> bool:
+    """Whether a kit can run on `base`: a kit that declares an environment cannot run on a base that mounts
+    none (`environments: False`), where every task of it would be refused."""
+    return not _kit_launch_environment(kit) or bool((_BASE_CATALOG.get(base) or {}).get("environments", True))
+
+
 def _kit_preference(kit: dict) -> list[tuple[str, str]]:
-    """A kit's recommended pairings, or the default order when it names none."""
+    """A kit's recommended pairings, or the default order when it names none. Neither holds a base the kit
+    cannot run on (_kit_base_fits), so it is not offered and not picked."""
     out: list[tuple[str, str]] = []
     for r in (kit.get("harness") or {}).get("recommended") or []:
         base, model = str(r.get("base") or ""), str(r.get("model") or "")
-        if base in _BASE_CATALOG:
+        if base in _BASE_CATALOG and not _kit_base_fits(kit, base):
+            print(f"[kits] {kit.get('id')}: recommended base {base!r} mounts no environment and this kit "
+                  f"declares one — not offered", flush=True)
+        elif base in _BASE_CATALOG:
             out.append((base, model))
         else:
             print(f"[kits] {kit.get('id')}: recommended base {base!r} is not a base — ignored",
                   flush=True)
-    return out or list(_KIT_BASE_PREFERENCE)
+    return out or [(b, m) for b, m in _KIT_BASE_PREFERENCE if _kit_base_fits(kit, b)]
 
 
 async def _base_serves(org: str, base: str, model: str) -> bool:
@@ -24633,6 +24857,8 @@ async def _kit_base(org: str, kit: dict) -> tuple[str, str]:
             return c["base"], c["model"]
     spec = kit.get("harness") or {}
     fallback = str(spec.get("base") or "claude-code")
+    if not _kit_base_fits(kit, fallback):
+        fallback = "claude-code"
     print(f"[kits] {kit.get('id')}: no connected provider serves a preferred model — "
           f"falling back to {fallback}", flush=True)
     return fallback, str(spec.get("default_model") or "")
@@ -27890,19 +28116,38 @@ def _task_environment_ref(body, hv: dict | None) -> str:
     return str(meta.get("environment") or (hv or {}).get("environment") or "").strip()
 
 
-async def _environment_for_turn(org: str, env_id: str) -> dict | None:
+_ENV_TURN_WAIT_S = float(os.environ.get("HR_ENV_TURN_WAIT_S", "60"))   # a task waits this long for a first build
+_ENV_TURN_POLL_S = 5.0
+
+
+async def _environment_for_turn(org: str, env_id: str, wait: bool = False) -> dict | None:
     """What a task reads, checked before the turn starts: the environment exists in this org and
-    has a built version. Returns {id, slug, entry, version, path} or None for a task with none."""
+    has a built version. Returns {id, slug, entry, version, path} or None for a task with none.
+    `wait`: hold for a first build that is still running. A typed task does; a voice call reads this
+    while someone is on the line (_call_environment) and never does."""
     if not env_id:
         return None
     v = await _environment_vertex(org, env_id)
     if not v:
         raise uhp_error(404, "environment_not_found", "No environment with that id.", "environment")
     v = await _environment_refresh(v)
+    # A first build still running (a kit just added builds its environment then): the task waits for it,
+    # up to _ENV_TURN_WAIT_S, instead of refusing the person's first message. Only a first build: once a
+    # version is active a rebuild never holds a task, which reads the active one.
+    waited = 0.0
+    while (wait and not str(v.get("active_version") or "") and str(v.get("status") or "") == "building"
+           and waited < _ENV_TURN_WAIT_S):
+        await asyncio.sleep(_ENV_TURN_POLL_S)
+        waited += _ENV_TURN_POLL_S
+        v = await _environment_refresh(await _environment_vertex(org, env_id) or v)
     if not str(v.get("active_version") or ""):   # a rebuild in progress keeps the active version serving
+        st = str(v.get("status") or "empty")
         raise uhp_error(409, "environment_not_ready",
-                        "The environment has no built version yet: build it, then run the task.", "environment",
-                        {"status": v.get("status") or "empty"})
+                        {"building": "This is still being set up. Send your message again shortly.",
+                         "failed": "Setting up this agent's environment failed. Open it under Add-ons, "
+                                   "Environments to see why, and build it again."}.get(
+                            st, "The environment has no built version yet: build it, then run the task."),
+                        "environment", {"status": st})
     slug = str(v.get("slug") or "")
     return {"id": env_id, "slug": slug, "entry": str(v.get("entry") or ""),
             "version": int(v.get("active_version")), "path": f"/env/{slug}"}
@@ -28286,6 +28531,13 @@ async def environment_build(env_id: str, request: Request) -> dict:
     v = await _environment_refresh(v)
     if str(v.get("status") or "") == "building":
         raise uhp_error(409, "environment_busy", "A build is already running.")
+    return await _environment_build_start(env_id, v)
+
+
+async def _environment_build_start(env_id: str, v: dict) -> dict:
+    """Ask the runner for the next version of this environment, from its record as it stands. The one
+    way a build starts: the route above, and a kit's own environment when the kit is added
+    (_kit_environment), so both install the same declared packages through the same checks."""
     n = int(v.get("latest_version") or 0) + 1
     spec = {m: json.loads(v.get(f"pkg_{m}") or "[]") for m in _ENV_MANAGERS}
     spec["python"] = str(v.get("rt_python") or "")
@@ -30040,6 +30292,9 @@ async def list_kits(request: Request) -> dict:
         decl = _kit_launch_database(kit)
         if decl:
             row["database"] = {"engines": decl["engines"]}
+        env_note = await _kit_environment_note(org, kit, h)
+        if env_note:
+            row["environment"] = env_note
         out.append(row)
     return {"kits": out}
 
@@ -30133,7 +30388,24 @@ async def _kit_package_restore(org: str, hid: str, v: dict, name: str) -> list:
     return await _plugin_files_of(pe2, org) if pe2 else []
 
 
+# One add of a kit at a time in a workspace. Launch looks for the kit's setup and its environment, then makes
+# what is missing; two at once would each find nothing and make two, and the second would start a build on
+# the files the first had written so far. In this process only: replicas do not share it.
+_KIT_LAUNCH_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _one_kit_launch_at_a_time(launch):
+    @functools.wraps(launch)
+    async def locked(kit_id: str, request: Request, body_in: KitLaunchBody | None = None) -> dict:
+        p = await _principal(request)
+        key = "\x00".join((str(p.get("org") or ""), str(p.get("workspace") or ""), _kit_id(kit_id)))
+        async with backing.keyed_lock(_KIT_LAUNCH_LOCKS, key):
+            return await launch(kit_id, request, body_in)
+    return locked
+
+
 @app.post("/v1/kits/{kit_id}/launch")
+@_one_kit_launch_at_a_time
 async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | None = None) -> dict:
     """Provision this kit's Harness, or hand back the one that already exists.
 
@@ -30152,6 +30424,7 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
 
     decl = _kit_launch_database(kit)
     media_decl = _kit_launch_media(kit)
+    env_decl = _kit_launch_environment(kit)
     db_in = body_in.database if body_in else None
     if db_in and not decl:
         raise uhp_error(400, "connection_not_used",
@@ -30261,11 +30534,17 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
                                                "updated_at": str(int(time.time() * 1000))})
             existing = await _vertex_get(hid0) or {**existing, "system_prompt": want_prompt}
             print(f"[kits] {kit_id}: prompt refreshed on {hid0}", flush=True)
+        if env_decl:
+            existing = await _kit_environment_for_setup(p, org, kit_id, env_decl, {**existing, "id": hid0})
         if await _plugs_ensure_required(org, hid0):
             existing = await _vertex_get(hid0) or existing
-        return {"kit": kit_id, "harnessId": hid0,
+        out0 = {"kit": kit_id, "harnessId": hid0,
                 "route": (kit.get("app") or {}).get("route") or "", "created": False,
                 "harness": _harness_out(existing)}
+        env_note = await _kit_environment_note(org, kit, existing)
+        if env_note:
+            out0["environment"] = env_note
+        return out0
 
     spec = kit.get("harness") or {}
     # An explicit choice from the launch dialog wins; no choice means take the recommendation.
@@ -30276,6 +30555,10 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
     if want_base:
         if want_base not in _BASE_CATALOG:
             raise uhp_error(400, "invalid_base", f"No base harness '{want_base}'.", "base")
+        if not _kit_base_fits(kit, want_base):
+            raise uhp_error(400, "environment_unsupported",
+                            f"The '{kit_id}' kit needs an environment, and "
+                            f"{_BASE_CATALOG[want_base].get('label') or want_base} cannot use one. Pick another base.", "base")
         if not await _base_serves(org, want_base, want_model):
             raise uhp_error(422, "model_unavailable",
                             f"Nothing you have connected can run {want_model or 'that model'} "
@@ -30301,6 +30584,10 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
     _harness_header_names_refuse(body)
     body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, p=p, ws=p.get("workspace"), env=body.env)
     body.skills = await _skills_prepare(body.skills)
+    if env_decl:
+        # Before the harness is written: it is made already naming its environment, and a kit whose
+        # environment cannot be made leaves no harness behind that could not work.
+        body.environment = await _kit_environment(p, org, kit_id, env_decl) or None
     # The hosted entries launch attaches below (a kit's database, the media server) are names a
     # plugin's own servers must not take, so they count as the harness's here.
     await _environment_check_ref(org, body.environment, p)
@@ -30328,9 +30615,13 @@ async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | Non
     if await _plugs_ensure_required(org, hid):
         v = await _vertex_get(hid) or v
     print(f"[kits] launched {kit_id} -> {hid}", flush=True)
-    return {"kit": kit_id, "harnessId": hid,
+    out1 = {"kit": kit_id, "harnessId": hid,
             "route": (kit.get("app") or {}).get("route") or "", "created": True,
             "harness": _harness_out(v)}
+    env_note = await _kit_environment_note(org, kit, v)
+    if env_note:
+        out1["environment"] = env_note
+    return out1
 
 
 @app.get("/v1/harnesses")

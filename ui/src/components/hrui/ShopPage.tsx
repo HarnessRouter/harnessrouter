@@ -6,8 +6,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspace } from '@/lib/workspace';
 import { Skel, SkLine } from './Skel';
-import { fetchKits, partsOf, runtimeOf, type Kit } from './shop/kits';
-import { HLogo, KitIc, Pieces } from './shop/parts';
+import { envPending, fetchKits, KIT_ENV_POLL_MS, partsOf, runtimeOf, type Kit } from './shop/kits';
+import { EnvLine, HLogo, KitIc, Pieces } from './shop/parts';
 
 function KitCard({ k }: { k: Kit }) {
   const rt = runtimeOf(k);
@@ -27,6 +27,7 @@ function KitCard({ k }: { k: Kit }) {
         </div>
       ) : null}
       {parts.length ? <Pieces parts={parts} /> : null}
+      <EnvLine kit={k} className="kc-env" />
       <div className="kc-act">
         <span />
         <Link className="btn small kc-launch" href={`/shop/${encodeURIComponent(k.id)}`}>Try it</Link>
@@ -81,6 +82,18 @@ export function ShopPage() {
     loadKits();
     return () => { kitsFor.current++; };
   }, [loading, current.id, loadKits]);
+  // A kit whose environment is still being made is read again until it is not, so its card changes by
+  // itself when the build ends. Quietly: the cards stay as they are while it reads, and a read that
+  // fails changes nothing and is tried again.
+  const pending = !!kits && kits.some(envPending);
+  useEffect(() => {
+    if (!pending) return;
+    const n = kitsFor.current;
+    const t = setInterval(() => {
+      fetchKits().then((k) => { if (kitsFor.current === n) setKits(k); }).catch(() => { /* the next one tries again */ });
+    }, KIT_ENV_POLL_MS);
+    return () => clearInterval(t);
+  }, [pending, current.id]);
 
   const needle = q.trim().toLowerCase();
   const allKits = kits || [];

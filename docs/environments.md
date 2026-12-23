@@ -50,6 +50,48 @@ Routes: `/v1/environments`, `…/{id}`, `…/{id}/files[/{path}]`, `…/{id}/imp
 `…/{id}/builds/{n}`, `…/{id}/versions[/{n}/activate]`, `…/{id}/harnesses`; `environment` on the
 harness object and on `POST /v1/responses`; `environment` on the session object.
 
+## A kit's environment
+
+A starter kit can declare the environment its setup runs in (`harness.environment` in its
+`kit.json`: a name, a description, `packages` per manager, and `files`, the plain name of one folder
+of the kit). Adding the kit makes that environment in the workspace, from the kit's files and
+packages, starts its build, and the kit's setup names it. It is an environment like any other from
+then on: listed under Add-ons, rebuilt and deleted there, made through the same package check and
+the same build as one made by hand.
+
+- **Once.** One per kit per workspace, mounted at `/env/<kit>-<8 characters>`. Adding the kit again
+  (the console does, each time the kit is opened) builds nothing while a build runs or once a
+  version is built, and builds again only when no build of it ever succeeded. Two adds of one kit
+  at the same moment are taken one after the other, so they make one setup and one environment.
+- **A message sent before the first build is done** waits for it, up to `HR_ENV_TURN_WAIT_S`
+  seconds (60), then is refused with `environment_not_ready` and words that say whether it is still
+  being set up or failed. This holds for every environment's first build, not only a kit's. A
+  voice call does not wait: with someone on the line, a command that needs the environment says
+  it is not ready.
+- **Nothing is built for what the image already holds.** A kit that declares apt packages only,
+  each already installed on the runner's box (the runner answers from dpkg, with no network), and
+  whose folder holds nothing but a `README.md`, gets no environment: its setup names none and its
+  tasks use the image's own copy. Love Story declares `ffmpeg`, which the image ships, so it
+  launches as it did before, on a box with no network too. Anything else is built. The runner is
+  asked on every add, not once: if its image later lacks the package, the next add builds the
+  environment. Between two adds nothing asks.
+- **A kit that is already added keeps opening.** Opening an added kit goes through the same add.
+  If the runner does not answer at that moment, or does not say whether it has a package, a setup
+  that already exists is left exactly as it is and the next add asks again. Only a kit being added
+  for the first time is built on an unclear answer, and fails to add when the runner is away.
+- **Deleted, it comes back.** The kit's environment can be deleted under Add-ons like any other.
+  The next add of the kit makes it anew and the setup names the new one. An environment you chose
+  for the kit's setup yourself is yours: it is never replaced, deleted or not.
+- **A base that cannot mount an environment is not offered.** A kit that declares one is not
+  offered, picked or launched on such a base (`takesEnvironments: false` in `GET /v1/bases`), where every
+  task of it would be refused.
+- **What is left out is in the log.** A package spec the check refuses, a link, a file over the
+  size limit and files past 200 are not part of the environment; each is named in a `[kits]` line.
+- **The answer says what it is doing.** `POST /v1/kits/{id}/launch` and a launched kit's row in
+  `GET /v1/kits` carry `environment: {id, status}` when the kit's setup runs in one. The Shop card
+  and the kit's own page say when it is being prepared or failed, and change by themselves when the
+  build ends.
+
 ## Pinning a Node or Python version
 
 A task runs on the image's Node and `python3`, unless the
