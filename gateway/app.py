@@ -6201,7 +6201,8 @@ def _memory_relay_refused(why: str, vendor: str | None) -> None:
     e = _MEMORY_RELAY_REFUSED.setdefault(why, [0.0, 0])
     e[1] += 1
     if time.time() - e[0] >= 600:
-        print(f"[memory-relay] refused credential why={why} vendor={vendor or '-'} calls={e[1]}", flush=True)
+        known = next((v for v in memory_relay.VENDORS if v == vendor), "-")
+        print(f"[memory-relay] refused credential why={why} vendor={known} calls={e[1]}", flush=True)
         e[:] = [time.time(), 0]
 
 
