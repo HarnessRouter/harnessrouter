@@ -97,6 +97,10 @@
         "harness_management": {
           "type": "boolean"
         },
+        "harness_patch": {
+          "type": "boolean",
+          "description": "Supports JSON Merge Patch at `PATCH /v1/harnesses/{id}` (Harnesses §5.2)."
+        },
         "harness_retirement": {
           "type": "boolean",
           "description": "Retiring a harness retires its sessions and responses with it, restorable until a time\nthe delete response states (`restorableUntil`) and removed after it. `false`, or absent:\nthey are kept. See Harnesses §5.3.\n"
@@ -718,6 +722,112 @@
         "ask_user": {
           "type": "boolean",
           "description": "`false` makes the harness autonomous (`Harness.askUser`). Left out of an update, the stored\nvalue stays. Requires `input_request_forms`.\n"
+        }
+      },
+      "additionalProperties": true
+    },
+    "HarnessMergePatch": {
+      "type": "object",
+      "description": "Only supplied members are edited. An empty object makes no changes. A supplied base\nmust equal the current base. The server can also declare extension members read-only.\n",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "id",
+            "object",
+            "createdAt"
+          ]
+        }
+      },
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "baseLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaultModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "systemPrompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mcpServers": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/McpServer"
+          }
+        },
+        "skills": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Skill"
+          }
+        },
+        "plugins": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/PluginWrite"
+          }
+        },
+        "disabledTools": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "maxStep": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeoutSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "voice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "askUser": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": true

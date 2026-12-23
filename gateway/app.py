@@ -55,7 +55,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
 import backing               # pluggable graph/blob/secret stores (vg | local)
@@ -1326,7 +1326,7 @@ def _calibration_route_allowed(method: str, path: str, inner: str) -> bool:
         ("POST", r"/v1/responses"), ("GET", r"/v1/responses/[^/]+"), ("POST", r"/v1/responses/[^/]+/cancel"),
         ("GET", r"/v1/sessions"), ("GET", r"/v1/sessions/[^/]+"), ("GET", r"/v1/sessions/[^/]+/turns"),
         ("GET", r"/v1/sessions/[^/]+/files(/.*)?"),
-        ("GET", rf"/v1/harnesses/{h}"), ("PUT", rf"/v1/harnesses/{h}"),
+        ("GET", rf"/v1/harnesses/{h}"), ("PUT", rf"/v1/harnesses/{h}"), ("PATCH", rf"/v1/harnesses/{h}"),
         ("GET", rf"/v1/harnesses/{h}/plugin"), ("PUT", rf"/v1/harnesses/{h}/plugin"),
         ("GET", rf"/v1/harnesses/{h}/plugins/[^/]+/files"),     # the package it calibrates, as installed
         ("POST", r"/v1/kits/[^/]+/launch"),
@@ -6646,6 +6646,7 @@ UHP_CAPABILITIES = {
     "files_output": True,
     "session_listing": True,
     "harness_management": True,
+    "harness_patch": True,
     "session_sharing": True,
     "idempotency": True,
     # Harnesses §5.1: POST /v1/harnesses honours an Idempotency-Key. A separate key from
@@ -26689,9 +26690,11 @@ async def _mcp_bind_on_start() -> None:
         _mcp_bind_task = asyncio.create_task(again())
 
 
-async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None = None, *,
-                              p: dict | None = None, ws=None, env: dict | None = None) -> list[dict]:
-    """What a write of a harness's servers stores. `cur` is the harness as it stands; a new one has none.
+async def _mcp_servers_check(org: str, incoming: list | None, cur: dict | None = None, *,
+                             p: dict | None = None, ws=None, env: dict | None = None) -> tuple[list[dict], dict]:
+    """Prepare a harness's servers and check secret bindings without writing either.
+
+    `cur` is the harness as it stands; a new one has none.
 
     The rule that a server the caller didn't send is gone has one exception, and it isn't a kept-if-omitted
     list: the entry that gives an agent its memories isn't the caller's. It follows from the agent's grants,
@@ -26709,6 +26712,12 @@ async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None 
     # every stored secret the write names, its servers and its variables (`env`, when the write sets them) together,
     # is checked before anything is stored: a refusal leaves no binding and no sealed value behind
     adds = await _mcp_refs_check(org, p, ws, prepared, env)
+    return prepared, adds
+
+
+async def _mcp_servers_stored(org: str, incoming: list | None, cur: dict | None = None, *,
+                              p: dict | None = None, ws=None, env: dict | None = None) -> list[dict]:
+    prepared, adds = await _mcp_servers_check(org, incoming, cur, p=p, ws=ws, env=env)
     sealed = await _mcp_seal_literals(org, prepared, ws=ws)
     await _mcp_refs_apply(org, adds)
     return sealed
@@ -26761,7 +26770,12 @@ async def _skill_source_fetch(source: dict, name: str) -> dict:
     return {"commit": str(body.get("commit") or ""), "files": body.get("files") or []}
 
 
-async def _skills_prepare(skills: list | None) -> list:
+async def _store_skill_bundle(sid: str, name: str, data: bytes) -> None:
+    if not await _blob_put(f"skills/{sid}.json", data, kb=BLOB_KB):
+        raise HTTPException(502, f"skill '{name}': bundle blob store failed")
+
+
+async def _skills_prepare(skills: list | None, *, pending_blobs: list[tuple[str, str, bytes]] | None = None) -> list:
     """Validate + normalize harness skills at config time (HRP-008).
 
     Invalid bundles used to persist verbatim and then vanish silently at runtime
@@ -26805,8 +26819,11 @@ async def _skills_prepare(skills: list | None) -> list:
                 raise HTTPException(400, f"skill '{name}': bundle has no SKILL.md")
             if len(json.dumps(files)) > _SKILL_INLINE_MAX:
                 sid = _rid("skb")
-                if not await _blob_put(f"skills/{sid}.json", json.dumps(files).encode(), kb=BLOB_KB):
-                    raise HTTPException(502, f"skill '{name}': bundle blob store failed")
+                data = json.dumps(files).encode()
+                if pending_blobs is None:
+                    await _store_skill_bundle(sid, str(name), data)
+                else:
+                    pending_blobs.append((sid, str(name), data))
                 sk = {k: v for k, v in sk.items() if k != "files"}
                 sk["blob"] = sid
             elif sk.get("blob"):
@@ -29085,11 +29102,15 @@ async def _plugins_prepare(body: HarnessBody, org: str, previous: list[dict] | N
             if not await _blob_put(_plugin_blob_key(org, blob), encoded.encode(), kb=BLOB_KB):
                 raise uhp_error(502, "internal_error", f"Plugin {entry['name']}: the package could not be stored.", "plugins")
         entry["blob"] = blob
-    kept_blobs = {e["blob"] for e in out}
+    await _drop_replaced_plugin_blobs(org, previous, out)
+    return out
+
+
+async def _drop_replaced_plugin_blobs(org: str, previous: list[dict] | None, current: list[dict]) -> None:
+    kept_blobs = {e.get("blob") for e in current}
     for pe in previous or []:
         if pe.get("blob") and pe["blob"] not in kept_blobs:
             await _blob_delete(_plugin_blob_key(org, str(pe["blob"])), kb=BLOB_KB)
-    return out
 
 
 async def _plugins_discard(org: str, v: dict | None) -> None:
@@ -31450,44 +31471,196 @@ async def publish_harness_plugin(hid: str, body: PluginPublishBody, request: Req
     return {"id": hid, "published": name, "plugins": out["plugins"]}
 
 
+def _harness_calibration_check(p: dict, v: dict, body: HarnessBody) -> None:
+    if p.get("calibration") and str(body.calibrates or "") != str(v.get("calibrates") or ""):
+        raise uhp_error(403, "forbidden", "A calibration credential cannot grant calibration.", "calibrates")
+
+
+def _harness_base_check(v: dict, base) -> None:
+    if base != str(v.get("base") or ""):
+        raise uhp_error(409, "harness_mismatch",
+                        "A harness's base cannot change; create a different harness for a different base.",
+                        "base", {"base": v.get("base")})
+
+
+async def _harness_public_update_out(org: str, v: dict, response: Response | None) -> dict:
+    _harness_etag(response, v)
+    return {**_harness_out(v, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, v)}
+
+
+async def _save_harness_public(hid: str, body: HarnessBody, _p: dict, v: dict, response: Response | None,
+                               *, fields: set[str] | None = None) -> dict:
+    """Validate and save the replacement or the named properties of a merged patch."""
+    org = _p["org"]
+    if body.base:   # PUT has historically treated an empty base as the current one.
+        _harness_base_check(v, body.base)
+    body.base = str(v.get("base") or body.base)
+    await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
+    await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
+    _harness_context_check(body, v)
+    _harness_header_names_refuse(body)
+    mcp_changed = fields is None or "mcp_servers" in fields
+    skills_changed = fields is None or "skills" in fields
+    plugins_changed = fields is None or "plugins" in fields
+    pending_skill_blobs: list[tuple[str, str, bytes]] | None = None
+    adds: dict = {}
+    if fields is None:
+        body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
+    else:
+        # A refused patch must leave the stored configuration and its dependencies usable.
+        # Check scalar properties, references and skill bundles before writing packages or secrets.
+        props = _harness_props(body, v)
+        pending_skill_blobs = []
+        if mcp_changed:
+            body.mcp_servers, adds = await _mcp_servers_check(
+                org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env,
+            )
+        elif "env" in fields:
+            adds = await _mcp_refs_check(org, _p, v.get("workspace"), None, body.env)
+    if skills_changed:
+        body.skills = await _skills_prepare(body.skills, pending_blobs=pending_skill_blobs)
+    if fields is None or "environment" in fields:
+        await _environment_check_ref(org, body.environment, _p)
+    previous_plugins = _plugins_of(v) if plugins_changed or mcp_changed or skills_changed else []
+    reserved_mcp: tuple[str, ...] = ()
+    if not mcp_changed and (skills_changed or plugins_changed):
+        # The public representation omits this server, but its name still occupies the namespace.
+        reserved_mcp = tuple(str(s.get("name") or "mcp") for s in _mcp_list(v) if _is_memories_entry(s))
+    if plugins_changed:
+        body.plugins = await _plugins_prepare(body, org, previous=previous_plugins if fields is None else None,
+                                              reserved_mcp=reserved_mcp)
+    elif mcp_changed or skills_changed:
+        _plugin_collisions(previous_plugins, body.mcp_servers, body.skills, reserved_mcp)
+    if fields is None:
+        props = _harness_props(body, v)
+    else:
+        if mcp_changed:
+            body.mcp_servers = await _mcp_seal_literals(org, body.mcp_servers or [], ws=v.get("workspace"))
+        await _mcp_refs_apply(org, adds)
+        for sid, name, data in pending_skill_blobs or []:
+            await _store_skill_bundle(sid, name, data)
+        props.update(mcp_servers=json.dumps(body.mcp_servers or []), skills=json.dumps(body.skills or []),
+                     plugins=json.dumps(body.plugins or []))
+        props = {k: value for k, value in props.items() if k in fields}
+    await _vg_upsert("Harness", hid, {**props, "updated_at": str(int(time.time() * 1000))}, raise_on_fail=fields is not None)
+    # AFTER the write: see update_harness.
+    if fields is not None and plugins_changed:
+        await _drop_replaced_plugin_blobs(org, previous_plugins, body.plugins or [])
+    if mcp_changed:
+        await _hosted_scrub_removed(org, hid, _mcp_list(v), body.mcp_servers or [])
+    if mcp_changed or plugins_changed:
+        await _plugs_ensure_required(org, hid)
+    # An agent that holds memories keeps the tools to reach them, whatever list of servers a
+    # client saved: its access is its grants, and a harness save is not a revocation.
+    if mcp_changed and await memory_plane.granted(org, _agent(hid), v.get("workspace")):
+        await _memories_ensure(org, hid, await _vertex_get(hid) or v)
+    saved = await _vertex_get(hid) or {"id": hid}
+    return await _harness_public_update_out(org, saved, response)
+
+
 @app.put("/v1/harnesses/{hid}")
 async def update_harness_public(hid: str, body: HarnessBody, request: Request,
                                 response: Response = None) -> dict:  # type: ignore[assignment]
     """Replace a harness's configuration (Harnesses §5.2). If-Match, optional: the ETag a read of the
     harness answered. A harness that changed since is refused 412 and nothing is written. The answer
     carries the version written. Without If-Match it replaces as it always has."""
-    _caller = await _pub_principal(request)
-    org = _caller["org"]
-    v = await _harness_in_reach(_caller, hid)
-    _p = await _principal(request)
-    if _p.get("calibration") and str(body.calibrates or "") != str(v.get("calibrates") or ""):
-        raise uhp_error(403, "forbidden", "A calibration credential cannot grant calibration.", "calibrates")
-    v = await _mcp_migrate(org, hid, v)
-    _harness_if_match(request, v)   # before anything in the body is looked at; see update_harness
-    if body.base and body.base != str(v.get("base") or ""):   # Harnesses §5.2, as in update_harness
-        raise uhp_error(409, "harness_mismatch",
-                        "A harness's base cannot change; create a different harness for a different base.",
-                        "base", {"base": v.get("base")})
-    body.base = str(v.get("base") or body.base)
-    await _require_offered_model(org, body.base, body.default_model, str(v.get("default_model") or ""))
-    await _brain_model_check(body, body.base, str(v.get("brain_model") or ""))
-    _harness_context_check(body, v)
-    _harness_header_names_refuse(body)
-    body.mcp_servers = await _mcp_servers_stored(org, body.mcp_servers, v, p=_p, ws=v.get("workspace"), env=body.env)
-    body.skills = await _skills_prepare(body.skills)
-    await _environment_check_ref(org, body.environment, _p)
-    body.plugins = await _plugins_prepare(body, org, previous=_plugins_of(v))
-    await _vg_upsert("Harness", hid, {**_harness_props(body, v), "updated_at": str(int(time.time() * 1000))})
-    # AFTER the write: see update_harness.
-    await _hosted_scrub_removed(org, hid, _mcp_list(v), body.mcp_servers)
-    await _plugs_ensure_required(org, hid)
-    # An agent that holds memories keeps the tools to reach them, whatever list of servers a
-    # client saved: its access is its grants, and a harness save is not a revocation.
-    if await memory_plane.granted(org, _agent(hid), v.get("workspace")):
-        await _memories_ensure(org, hid, await _vertex_get(hid) or v)
-    saved = await _vertex_get(hid) or {"id": hid}
-    _harness_etag(response, saved)
-    return {**_harness_out(saved, await memory_plane.grant_counts(org)), **await _harness_memory_live(org, saved)}
+    p = await _pub_principal(request)
+    v = await _harness_in_reach(p, hid)
+    _harness_calibration_check(p, v, body)
+    v = await _mcp_migrate(p["org"], hid, v)
+    _harness_if_match(request, v)
+    return await _save_harness_public(hid, body, p, v, response)
+
+
+_HARNESS_PATCH_READ_ONLY = _HARNESS_READ_ONLY | {
+    "memory", "memoryReason", "memoryHint", "source",
+}
+_HARNESS_PATCH_READ_ONLY_ALIASES = {"created_at": "createdAt", "not_loaded": "notLoaded",
+                                    "memory_reason": "memoryReason", "memory_hint": "memoryHint"}
+_HARNESS_PATCH_ALIASES = {
+    alias: (name, canonical)
+    for name, field in HarnessBody.model_fields.items()
+    if isinstance(field.validation_alias, AliasChoices)
+    for canonical in field.validation_alias.choices[-1:]  # _either puts the GET spelling last.
+    if isinstance(canonical, str)
+    for alias in field.validation_alias.choices
+    if isinstance(alias, str)
+}
+_HARNESS_PATCH_MEDIA = "application/merge-patch+json"
+
+
+def _json_merge_patch(target, patch):
+    """Apply RFC 7396, copying each object that the patch edits."""
+    if not isinstance(patch, dict):
+        return patch
+    result = dict(target) if isinstance(target, dict) else {}
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        else:
+            result[key] = _json_merge_patch(result.get(key), value)
+    return result
+
+
+@app.patch("/v1/harnesses/{hid}", openapi_extra={
+    "requestBody": {"required": True, "content": {
+        media: {"schema": {"type": "object"}} for media in (_HARNESS_PATCH_MEDIA, "application/json")
+    }},
+})
+async def patch_harness_public(hid: str, request: Request, response: Response) -> dict:
+    """Apply a JSON Merge Patch to a harness (Harnesses §5.2)."""
+    p = await _pub_principal(request)
+    v = await _harness_in_reach(p, hid)
+    # Migration preserves an existing row. The nullable return is for callers passing None.
+    v = await _mcp_migrate(p["org"], hid, v)  # type: ignore[assignment]
+    _harness_if_match(request, v)
+    try:
+        patch = await request.json()
+    except (ValueError, RecursionError):
+        patch = None
+    if not isinstance(patch, dict):
+        raise uhp_error(400, "invalid_input", "A harness patch must be a JSON object.", "body")
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media not in (_HARNESS_PATCH_MEDIA, "application/json"):
+        raise uhp_error(400, "invalid_input", "Send a JSON Merge Patch.", "body")
+    if not patch:
+        return await _harness_public_update_out(p["org"], v, response)
+
+    normalized = {}
+    fields = set()
+    for key, value in patch.items():
+        name, canonical = _HARNESS_PATCH_ALIASES.get(key, (key, key))
+        canonical = _HARNESS_PATCH_READ_ONLY_ALIASES.get(canonical, canonical)
+        if canonical in _HARNESS_PATCH_READ_ONLY:
+            raise uhp_error(400, "invalid_input", f"A harness patch cannot change {canonical}.", canonical)
+        if canonical in normalized:
+            raise uhp_error(400, "invalid_input", f"Use only one spelling of {canonical}.", canonical)
+        normalized[canonical] = value
+        fields.add(name)
+    if "base" in normalized:
+        _harness_base_check(v, normalized["base"])
+    if "name" in normalized and normalized["name"] is None:
+        raise uhp_error(400, "invalid_input", "A harness patch cannot remove name.", "name")
+
+    try:
+        merged = _json_merge_patch(_harness_out(v), normalized)
+    except RecursionError:
+        raise uhp_error(400, "invalid_input", "A harness patch has too many nested objects.", "body") from None
+    # An unknown key sent as null would disappear in the merge. Have HarnessBody reject it as
+    # it would on PUT.
+    known = _harness_field_names()
+    merged.update({k: value for k, value in normalized.items() if k not in known})
+    try:
+        body = HarnessBody.model_validate(merged)
+    except ValidationError as exc:
+        raise RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors()]) from None
+    # Some settings distinguish an omitted value from an explicit clear on a write.
+    # Merge Patch removed null members above, so carry their presence into the shared saver.
+    body.model_fields_set.update(fields)
+    if "ask_user" in fields and body.ask_user is None:
+        body.ask_user = True  # Removing askUser restores its default.
+    _harness_calibration_check(p, v, body)
+    return await _save_harness_public(hid, body, p, v, response, fields=fields)
 
 
 @app.delete("/v1/harnesses/{hid}")

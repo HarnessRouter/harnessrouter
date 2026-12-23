@@ -362,11 +362,12 @@ creates a harness.
 PUT /v1/harnesses/{harness_id}
 ```
 
-Replaces the mutable configuration. A server MUST NOT change `id`, `base`, or `createdAt`. Changing
-the base of an existing harness would silently change the behaviour of every session already
-attached to it; a client that wants a different base MUST create a different harness.
+Replaces the mutable configuration. A server MUST NOT change `id`, `object`, `base`, or
+`createdAt`. A server MUST refuse a request to change `base` with `409 harness_mismatch` and
+`param: "base"` on both PUT and PATCH. A client that wants a different base MUST create a
+different harness because existing sessions run on the base they were created on.
 
-Because an update replaces the whole configuration, a client that builds its body from a read
+Because PUT replaces the whole configuration, a client that builds its body from a read
 overwrites whatever changed between that read and its write: an edit made by a person, or by
 another client. A server MAY answer a read of a harness (`GET /v1/harnesses/{harness_id}`) and an
 update with an `ETag` header carrying the harness's version, a strong validator that changes
@@ -377,11 +378,51 @@ an update of that harness:
   answer carries the new version;
 - one that names no current version is refused with `412` and `code: "precondition_failed"`, and
   nothing is written. The client reads the harness again and redoes its change on what it reads;
-- an update without `If-Match` replaces the configuration as it always has.
+- an update without `If-Match` applies its normal replacement or merge rules.
 
 The precondition is judged after the caller's scope, so a harness outside it is still `404`, and
 before the body: a body built from a stale read is refused as stale whatever else it would have been
 refused for. A client that read no `ETag` MUST NOT assume `If-Match` is honoured.
+
+#### Partial updates
+
+```http
+PATCH /v1/harnesses/{harness_id}
+```
+
+A client MUST confirm that [`GET /v1/uhp`](lifecycle.md) reports `harness_patch: true` before sending
+PATCH. A server without the capability MAY answer `405`. A server that reports it MUST accept
+`application/merge-patch+json` and SHOULD also accept `application/json`.
+
+The body MUST be a JSON object. The server applies [JSON Merge Patch (RFC 7396)](https://www.rfc-editor.org/rfc/rfc7396)
+to the harness object returned by GET, using its camelCase member names ([§2](#2-the-harness-object)).
+Omitted members keep their values. Objects merge recursively, arrays replace as a whole, and
+`null` removes an optional member or clears its configured value. For example,
+`{"disabledTools":["web_search"]}` sets the entire disabled-tool list to that one tool, and
+`{"maxStep":null}` clears the step-budget override. For a supported object-valued member, patching
+an existing value of `{"a":{"keep":1,"remove":2}}` with `{"a":{"remove":null,"add":3}}` yields
+`{"a":{"keep":1,"add":3}}`.
+
+- The server MUST refuse a non-object body, any occurrence of `id`, `object`, `createdAt` or
+  another read-only member, and any attempt to remove a required member such as `name`, with
+  `400 invalid_input`. The error's `param` names the offending member, or the body when it is not an object.
+- Setting `base` to a different value or to `null` MUST return `409 harness_mismatch` with
+  `param: "base"`. Supplying the current `base` is allowed. The merged configuration is subject
+  to the same validation as a replacement.
+- The `ETag` and `If-Match` rules above apply unchanged. The server checks the caller's scope and
+  the precondition before processing the body. Clients patching an array SHOULD send `If-Match`
+  because each edit replaces the entire list.
+- A successful PATCH returns `200` with the harness and its resulting `ETag` when versioned.
+  An empty object `{}` returns the current harness and its current `ETag` without writing or
+  advancing the version.
+
+**Reference implementation.** The reference server also accepts known snake_case names and
+refuses both spellings of one member in the same patch with `400 invalid_input`. Its read-only
+extensions include `workspace`, `member`, `kit`, `notLoaded`, `source`, `memories`, `memory`,
+`memoryReason` and `memoryHint`. A harness's memory is managed through its own route
+(`PUT /v1/harnesses/{id}/memory`). Its `additionalHeaders` list replaces as a whole. With an
+existing `env` of `{"KEEP":"yes","OLD":"v1"}`, the patch
+`{"env":{"OLD":null,"NEW":"v2"}}` leaves `{"KEEP":"yes","NEW":"v2"}`.
 
 ### 5.3 Delete
 

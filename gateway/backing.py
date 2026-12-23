@@ -250,6 +250,9 @@ class SqliteGraphStore:
 
         def _do():
             with self._conn() as c:
+                # Hold the write transaction across the read and merge, so two partial
+                # writes to different properties cannot replace each other's changes.
+                c.execute("BEGIN IMMEDIATE")
                 row = c.execute("SELECT props FROM vertices WHERE vid=?", (vid,)).fetchone()
                 merged = json.dumps({**(json.loads(row[0]) if row else {}), **clean})
                 try:
