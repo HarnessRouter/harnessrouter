@@ -721,6 +721,12 @@ What the dialog recommends is a suggestion you can overrule, not a default you h
 
 </details>
 
+A kit can also bring the tools its agent needs: it declares an environment, and adding the kit makes
+and builds it for you (it appears under Add-ons, Environments). The Shop says so on the kit's card
+while that first build runs, and a message sent meanwhile waits for it. A kit that needs only what
+this image already has builds nothing. [Environments](environments.md#a-kits-environment) has the
+details.
+
 ### Slides
 
 A deck is one conversation. Ask for a presentation and the agent designs it: structure first, then

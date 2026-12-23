@@ -50,6 +50,35 @@ Routes: `/v1/environments`, `…/{id}`, `…/{id}/files[/{path}]`, `…/{id}/imp
 `…/{id}/builds/{n}`, `…/{id}/versions[/{n}/activate]`, `…/{id}/harnesses`; `environment` on the
 harness object and on `POST /v1/responses`; `environment` on the session object.
 
+## A kit's environment
+
+A starter kit can declare the environment its setup runs in (`harness.environment` in its
+`kit.json`: a name, a description, `packages` per manager, and `files`, the plain name of one folder
+of the kit). Adding the kit makes that environment in the workspace, from the kit's files and
+packages, starts its build, and the kit's setup names it. It is an environment like any other from
+then on: listed under Add-ons, rebuilt and deleted there, made through the same package check and
+the same build as one made by hand.
+
+- **Once.** One per kit per workspace, mounted at `/env/<kit>-<8 characters>`. Adding the kit again
+  (the console does, each time the kit is opened) builds nothing while a build runs or once a
+  version is built, and builds again only when no build of it ever succeeded.
+- **A message sent before the first build is done** waits for it, up to `HR_ENV_TURN_WAIT_S`
+  seconds (60), then is refused with `environment_not_ready` and words that say whether it is still
+  being set up or failed. This holds for every environment's first build, not only a kit's. A
+  voice call does not wait: with someone on the line, a command that needs the environment says
+  it is not ready.
+- **Nothing is built for what the image already holds.** A kit that declares apt packages only,
+  each already installed on the runner's box (the runner answers from dpkg, with no network), and
+  whose folder holds nothing but a `README.md`, gets no environment: its setup names none and its
+  tasks use the image's own copy. Love Story declares `ffmpeg`, which the image ships, so it
+  launches as it did before, on a box with no network too. Anything else is built, and so is
+  anything the runner could not answer for.
+- **The answer says what it is doing.** `POST /v1/kits/{id}/launch` and a launched kit's row in
+  `GET /v1/kits` carry `environment: {id, status}` when the kit's setup runs in one.
+
+The hosted service always makes the environment a kit declares; the rule about the image is this
+edition's, where kits are baked in so that a launch works with no network.
+
 ## Pinning a Node or Python version
 
 A task runs on the image's Node and `python3`, unless the
