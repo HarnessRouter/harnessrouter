@@ -719,6 +719,14 @@ class ToolCallBody(BaseModel):
 
 
 # ── the provider interface ───────────────────────────────────────────────────────────────────────
+MEMORIES_PATH = "/v1/mcp/memories"      # where this gateway serves a call its memory tools
+
+
+class MemoryClosed(Exception):
+    """Whom a call is for could not be written on its record, so it is given no memory: neither the section nor the tools,
+    which would otherwise reach the memory everybody shares (Ports.memory)."""
+
+
 @dataclasses.dataclass(frozen=True)
 class CallSpec:
     """What a call is: the harness's instructions, its tools as function definitions, the voice, and
@@ -2134,6 +2142,8 @@ class Service:
                     raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
                 rec.update(kept)
             memory = await self._memory(hid, sid, who, context) if relayed else ""
+            if memory is None:
+                servers = [x for x in servers if not str(x.get("url") or "").rstrip("/").endswith(MEMORIES_PATH)]
             parts = (str(hv.get("system_prompt") or ""), context, str(kit.get("catalog") or ""), now_line(body.time_zone),
                      str(shell.get("environment") or "") if shell.get("server") else "")
             spec = CallSpec(instructions(*parts, memory),
@@ -2207,13 +2217,16 @@ class Service:
                 # a GPT-Live call says the model it thinks with (its credential is the voice service's alone)
                 **({"brain_model": str(rec.get("rt_brain_model") or "")} if live_call else {})}
 
-    async def _memory(self, hid: str, call: str, who: dict | None, context: str) -> str:
-        """The Memory section of this call's instructions (ports.memory), or none: a call whose memory could not be read
-        is placed without it, and the log says so."""
+    async def _memory(self, hid: str, call: str, who: dict | None, context: str) -> str | None:
+        """The Memory section of this call's instructions (ports.memory), "" for none: a call whose section could not be
+        made is placed without it, and the log says so. None: the call must have no memory at all (MemoryClosed)."""
         if self.ports.memory is None:
             return ""
         try:
             return str(await self.ports.memory(hid, call, who, context) or "")
+        except MemoryClosed as e:
+            print(f"[realtime] a call of {hid} has no memory: whom it is for could not be written ({e})", flush=True)
+            return None
         except Exception as e:  # noqa: BLE001
             print(f"[realtime] the memory of {hid} could not be read for a call: {type(e).__name__}", flush=True)
             return ""

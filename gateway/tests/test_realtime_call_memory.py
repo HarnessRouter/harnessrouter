@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -33,14 +34,13 @@ def client():
         yield c
 
 
-def _agent(client, scope: str = "") -> str:
+def _agent(client, scope: str = "shared") -> str:
     mid = client.post("/v1/memories", headers=ADA, json={"provider": "fixture", "name": "Front desk"}).json()["id"]
     r = client.post("/v1/harnesses", headers=ADA, json={"name": "Concierge", "base": "claude-code", "memory": {"id": mid},
                                                         "system_prompt": "Help each guest."})
     assert r.status_code == 200, r.text
     hid = r.json()["id"]
-    if scope:
-        asyncio.run(gw._vg_upsert("Harness", hid, {"memory_scope": scope}))
+    asyncio.run(gw._vg_upsert("Harness", hid, {"memory_scope": scope}))      # one memory for all, or each person's apart
     return hid
 
 
@@ -137,3 +137,53 @@ def test_the_calls_instructions_carry_the_section_and_a_call_is_placed_without_i
         raise RuntimeError("the engine is away")
     monkeypatch.setattr(gw, "_realtime_memory", broken)
     assert "You are Neo." in said(w.create())
+
+
+def test_a_call_whose_person_could_not_be_written_has_no_memory_at_all_never_the_shared_one(client, monkeypatch):
+    hid = _agent(client, scope="per_user")
+    call = _record(hid)
+
+    async def refused(*a, **kw):
+        raise RuntimeError("the record was not written")
+    with monkeypatch.context() as m:
+        m.setattr(gw, "_memories_person_begin", refused)
+        with pytest.raises(rp.MemoryClosed):
+            _section(hid, call, {"org": ORG, "person": {"user": "dana@guests.example"}})
+    # its credential opens nothing, whoever holds it
+    assert _rpc(client, hid, call, "tools/list")["tools"] == []
+    kept = _rpc(client, hid, call, "tools/call", name="memory_remember", arguments={"type": "fact", "content": "Shared by mistake."})
+    assert kept.get("isError")
+
+
+def test_such_a_call_is_placed_without_the_memories_server_and_one_with_no_section_keeps_it(monkeypatch):
+    w = World(monkeypatch)
+    at = "http://gateway.internal"
+
+    async def servers(hid, sid, until):
+        return [{"name": "Notes", "url": at + rp.MEMORIES_PATH, "transport": "http", "headers": {}},
+                {"name": "files", "url": at + "/v1/mcp/files", "transport": "http", "headers": {}}]
+    monkeypatch.setattr(gw, "_realtime_servers", servers)
+    placed = lambda: json.dumps(w.harness_call(w.create())["body"])      # noqa: E731
+
+    async def closed(*a):
+        raise rp.MemoryClosed("RuntimeError")
+    monkeypatch.setattr(gw, "_realtime_memory", closed)
+    body = placed()
+    assert rp.MEMORIES_PATH not in body and "/v1/mcp/files" in body and "You are Neo." in body
+
+    async def nothing(*a):
+        return ""
+    monkeypatch.setattr(gw, "_realtime_memory", nothing)
+    assert rp.MEMORIES_PATH in placed()
+
+
+def test_an_engine_that_never_answers_holds_up_no_call(client, monkeypatch):
+    hid = _agent(client)
+
+    async def hang(self, mid, budget):
+        await asyncio.sleep(60)
+    monkeypatch.setattr(memory_fixture.FixtureProvider, "prime", hang)
+    monkeypatch.setattr(gw, "_CALL_MEMORY_S", 0.2)
+    began = time.monotonic()
+    assert _section(hid, _record(hid)) == ""
+    assert time.monotonic() - began < 5

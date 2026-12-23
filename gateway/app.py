@@ -27210,6 +27210,9 @@ async def _memories_seam(hid: str, org: str, hv: dict | None, sid: str = "", *, 
     hv = hv if hv is not None else await _harness_vertex(hid)
     if not hv:
         return None                          # no agent, no workspace: nothing it could reach
+    if (str(sv.get("kind") or "") == realtime_plane.KIND and not (person.get("node") and person.get("principal"))
+            and str(hv.get("memory_scope") or "") == memory_choice.PER_USER):
+        return None                          # a call whose record names no one: never the memory the others share
     return memory_local.Local(org, hid, await _harness_memories(hid, org, hv, sid=sid),
                               person=person if person.get("node") and person.get("principal") else None,
                               workspace=str(hv.get("workspace") or ""), counts=counts, around=around, session=sid)
@@ -32209,10 +32212,16 @@ async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
     return out
 
 
+# The longest a call's start waits for its Memory section, whatever its engine takes: a person is waiting to speak.
+_CALL_MEMORY_S = float(os.environ.get("HR_CALL_MEMORY_S", "5"))
+
+
 async def _realtime_memory(hid: str, sid: str, who: dict | None, context: str = "") -> str:
     """The Memory section of a relayed call's instructions, as a typed turn's instructions carry it (_memories_turn_start:
     the standing records, what the agent already knows, how to use the tools), or "" for a setup with no memory. The
-    tools themselves are among the call's servers already (_realtime_servers). `who` is who the call is for, worked out
+    tools themselves are among the call's servers already (_realtime_servers). Raises realtime_plane.MemoryClosed when
+    whom the call is for could not be written: the call is then given no memory at all. A section that cannot be made, or
+    takes over _CALL_MEMORY_S, is left out, and the tools stay. `who` is who the call is for, worked out
     by the route from the verified caller as a typed turn's is (_task_person): it is written on the call's own record
     first, which every memory tool call of the call reads, so where each person's memory is kept apart the call reaches
     that person's and nobody else's, and none when no person was named."""
@@ -32221,10 +32230,17 @@ async def _realtime_memory(hid: str, sid: str, who: dict | None, context: str = 
     if not v or not org or str(v.get("deleted")) in ("1", "true", "True"):
         return ""
     person = (who or {}).get("person") or {}
-    await _memories_person_begin(org, hid, v, sid, person, types.SimpleNamespace(resp_id="", memory_note=None), {})
+    try:
+        await _memories_person_begin(org, hid, v, sid, person, types.SimpleNamespace(resp_id="", memory_note=None), {})
+    except Exception as e:  # noqa: BLE001
+        raise realtime_plane.MemoryClosed(type(e).__name__) from None
     # a call has no words yet as it starts: what it goes on from, else what the setup is for
     about = str(context or "").strip() or str(v.get("system_prompt") or "").strip() or str(v.get("name") or "").strip()
-    section, _primed, _recalled = await _memories_turn_start(hid, org, v, sid, about)
+    try:
+        section, _primed, _recalled = await asyncio.wait_for(_memories_turn_start(hid, org, v, sid, about), _CALL_MEMORY_S)
+    except asyncio.TimeoutError:
+        print(f"[realtime] a call of {hid} starts without its Memory section: it took over {_CALL_MEMORY_S:g} s", flush=True)
+        return ""
     return section
 
 
