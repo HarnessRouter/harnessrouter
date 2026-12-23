@@ -37,6 +37,7 @@ import hashlib
 import ipaddress
 import math
 import mimetypes
+import types
 import pathlib
 import shutil
 import socket
@@ -27188,7 +27189,7 @@ async def memories_mcp(request: Request):
         return _jsonrpc_result(rid, _tool_text("Memory is off for this task: no person was named for it.", True))
     if method == "tools/list":
         entries, offers, settings = await asyncio.gather(seam.entries(), seam.offers(), _memories_settings(hid, org, v))
-        kept_after = (settings or {}).get("observe", True) is not False
+        kept_after = _turns_kept(settings, await _vertex_get(sid))      # what the turn's Memory section said
         return _jsonrpc_result(rid, {"tools": memory_tools.tool_list(entries, offers, kept_after)})
     text, is_error = await memory_tools.call(seam, tool, args if isinstance(args, dict) else {})
     if tool in ("memory_revise", "memory_forget") and not is_error:
@@ -27212,6 +27213,16 @@ async def _memories_seam(hid: str, org: str, hv: dict | None, sid: str = "", *, 
     return memory_local.Local(org, hid, await _harness_memories(hid, org, hv, sid=sid),
                               person=person if person.get("node") and person.get("principal") else None,
                               workspace=str(hv.get("workspace") or ""), counts=counts, around=around, session=sid)
+
+
+def _turns_kept(settings: dict | None, session: dict | None) -> bool:
+    """Whether what is said in this turn is kept in the agent's memory when it ends: what its Memory section says and
+    what memory_remember says it is for, one decision for both. The agent's setting, and a turn that is not a voice
+    call: what is said on a call is kept in its task and never sent to a memory, so a call is told nothing is kept
+    unless the agent keeps it. Told the opposite, an agent promises to remember a name and saves nothing. `session`:
+    the record the turn's credential names, a call's own for a call; none is told as not kept."""
+    return (settings or {}).get("observe", True) is not False and bool(session) \
+        and str((session or {}).get("kind") or "") != realtime_plane.KIND
 
 
 async def _memories_turn_start(hid: str, org: str, hv: dict | None, sid: str, text: str) -> tuple[str, dict, int]:
@@ -27241,8 +27252,10 @@ async def _memories_turn_start(hid: str, org: str, hv: dict | None, sid: str, te
             pass
     (known, recalled), _, settings = await asyncio.gather(_memories_known_at_start(seam, text, sid), ahead(),
                                                           _memories_settings(hid, org, hv))
+    # only a call's own id needs its record read: every other session's turns are kept by the setting alone
+    session = await _vertex_get(sid) if str(sid).startswith(realtime_plane.SID_PREFIX) else {"id": sid}
     section, primed = await memory_tools.doc_section(
-        seam, kept_after=(settings or {}).get("observe", True) is not False, person=bool(seam.person), known=known)
+        seam, kept_after=_turns_kept(settings, session), person=bool(seam.person), known=known)
     return section, primed, recalled if section else 0
 
 
@@ -31136,6 +31149,18 @@ async def _realtime_unlock(name: str) -> None:
         await control_store.unlock(name)
 
 
+def _realtime_edge(sid: str, v: dict, rec: dict, live: bool) -> None:
+    """A call's start or end on its harness's live feed, as a typed turn's: the lists follow it the moment it happens.
+    Without the end, a page that opened its feed during the call was told of the start alone (harness_events reads the
+    running cards once as it connects) and drew the task as running until that connection was renewed. `realtime` says
+    the frame is of a call: what is said in it is on the session's own events, so nothing is drawn from this one."""
+    call = str(rec.get("id") or "")
+    _bus_publish(str(v.get("tenant") or rec.get("tenant") or ""),
+                 str(v.get("harness_id") or rec.get("harness_id") or ""),
+                 str(v.get("member_id") or rec.get("member_id") or ""), sid, call,
+                 {"type": "harness.turn.started" if live else "response.completed", "realtime": True, "response_id": call})
+
+
 async def _realtime_card(sid: str, rec: dict) -> None:
     """A call's place in the lists. For a call of a session (a task), that session's card and record: running while
     the call is live, done after, under the session's own title (a new task is a "Voice call"), with what the call
@@ -31145,13 +31170,22 @@ async def _realtime_card(sid: str, rec: dict) -> None:
         await _index_manifest(str(rec.get("trace_blob") or ""), realtime_plane.card_of(sid, rec))
         return
     v = await _vertex_get(sid)
-    if not v or str(v.get("status") or "") == "deleted":
-        return
     live = str(rec.get("status") or "") in (realtime_plane.LIVE, "minting")
+    if not v or str(v.get("status") or "") == "deleted":
+        if not live:
+            _realtime_edge(sid, v or {}, rec, False)
+        return
     if not live and call and str(v.get("rt_call") or "") not in ("", call):
         return                                   # a later call holds the session now: its card is that call's
     await _vertex_upsert(sid, {"status": "live" if live else "done", "rt_call": call or str(v.get("rt_call") or ""),
                                "model": str(rec.get("model") or realtime_plane.MODEL), "updated_at": str(time.time())})
+    try:
+        await _realtime_card_write(sid, v, rec, call, live)
+    finally:
+        _realtime_edge(sid, v, rec, live)        # after the card: a list read on it finds the card as it now is
+
+
+async def _realtime_card_write(sid: str, v: dict, rec: dict, call: str, live: bool) -> None:
     base = _prefix_from_vertex(sid, v) or ""
     if not base:
         return
@@ -32175,6 +32209,25 @@ async def _realtime_servers(hid: str, sid: str, until: float) -> list[dict]:
     return out
 
 
+async def _realtime_memory(hid: str, sid: str, who: dict | None, context: str = "") -> str:
+    """The Memory section of a relayed call's instructions, as a typed turn's instructions carry it (_memories_turn_start:
+    the standing records, what the agent already knows, how to use the tools), or "" for a setup with no memory. The
+    tools themselves are among the call's servers already (_realtime_servers). `who` is who the call is for, worked out
+    by the route from the verified caller as a typed turn's is (_task_person): it is written on the call's own record
+    first, which every memory tool call of the call reads, so where each person's memory is kept apart the call reaches
+    that person's and nobody else's, and none when no person was named."""
+    v = await _harness_vertex(hid)
+    org = str((who or {}).get("org") or "")
+    if not v or not org or str(v.get("deleted")) in ("1", "true", "True"):
+        return ""
+    person = (who or {}).get("person") or {}
+    await _memories_person_begin(org, hid, v, sid, person, types.SimpleNamespace(resp_id="", memory_note=None), {})
+    # a call has no words yet as it starts: what it goes on from, else what the setup is for
+    about = str(context or "").strip() or str(v.get("system_prompt") or "").strip() or str(v.get("name") or "").strip()
+    section, _primed, _recalled = await _memories_turn_start(hid, org, v, sid, about)
+    return section
+
+
 # A setup's skills in a voice call (call_skills.py). The Realtime Harness that carries a call runs its tools on the MCP
 # servers it is handed and knows nothing of skills, so this gateway serves the two skill tools to the call itself,
 # as one more server of the call's, and puts the list of skills in the call's instructions: what a typed turn on the
@@ -32837,7 +32890,7 @@ REALTIME = realtime_plane.Service(
         servers=lambda *a: _realtime_servers(*a), turns=lambda *a: _realtime_turns(*a),
         spawn=lambda coro: _realtime_spawn(coro), skills=lambda *a, **k: _realtime_skills(*a, **k),
         shell=lambda *a: _realtime_shell(*a), workspace=lambda *a: _realtime_workspace(*a),
-        brain=lambda *a: _realtime_brain(*a)))
+        brain=lambda *a: _realtime_brain(*a), memory=lambda *a: _realtime_memory(*a)))
 _REALTIME_TASKS: set = set()            # the followers of live calls, held so none is collected while it runs
 
 
@@ -32998,7 +33051,8 @@ async def realtime_session_create(harness_id: str, request: Request,
             if {str(v.get("status") or ""), str(v.get("turn_status") or "")} & set(_TURN_RUNNING):
                 raise uhp_error(409, "session_busy", realtime_plane.TURN_BUSY, "session_id")
             context, prev = await _realtime_context(sid)
-        out = await REALTIME.create(p, harness_id, hv, body, acting_for=member[:200], session_id=sid,
+        who = {"org": org, "person": await _task_person(org, harness_id, hv, body, p)}
+        out = await REALTIME.create(p, harness_id, hv, body, acting_for=member[:200], session_id=sid, who=who,
                                     context=context, prev=prev, workspace=str(v.get("workspace") or ""))
     except BaseException:
         if fresh:

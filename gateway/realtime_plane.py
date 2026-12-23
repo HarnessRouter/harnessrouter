@@ -1742,16 +1742,18 @@ def now_line(zone: str | None = None, now: float | None = None) -> str:
     return f"Now: {_DAYS[t.weekday()]} {t.day} {_MONTHS[t.month - 1]} {t.year}, {t:%H:%M} ({zone})."
 
 
-def instructions(system_prompt: str, context: str = "", skills: str = "", now: str = "", environment: str = "") -> str:
+def instructions(system_prompt: str, context: str = "", skills: str = "", now: str = "", environment: str = "",
+                 memory: str = "") -> str:
     """The harness's instructions, the list of its skills (`skills`, call_skills.catalog: the names and what each is
     for, loaded with load_skill), what its environment is when run_command runs with one (`environment`,
-    call_shell.environment_section: a typed turn's section, in its words), the call's own line, when it starts
+    call_shell.environment_section: a typed turn's section, in its words), its memory (`memory`: a typed turn's Memory
+    section), the call's own line, when it starts
     (`now`, now_line), and for a call that continues a session what was said in it so far (`context`, the gateway's
     block of it: the session's turns, oldest first). The Realtime Harness takes a call's earlier conversation only for
     a session it holds itself, and the session is this gateway's, so it reaches the model here, where the model reads
     it before the caller says anything."""
-    base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip(), (environment or "").strip())
-                       if x)
+    base = "\n\n".join(x for x in ((system_prompt or "").strip(), (skills or "").strip(), (environment or "").strip(),
+                                    (memory or "").strip()) if x)
     out = "\n\n".join(x for x in (base, CALL_NOTE, (now or "").strip()) if x)
     ctx = (context or "").strip()
     if ctx:
@@ -2005,6 +2007,9 @@ class Ports:
     # with a credential for this call alone, good until its deadline). Raises ProviderError when none can be given.
     # None: no GPT-Live call is placed.
     brain: typing.Callable[[dict, dict], typing.Awaitable[tuple[dict, dict]]] | None = None
+    # for a provider that carries the call (runs_tools). memory(harness, call, who, context): the Memory section of the
+    # call's instructions, "" for none; `who` is whom the call is for, {"org", "person"}, as the route worked it out.
+    memory: typing.Callable[[str, str, dict | None, str], typing.Awaitable[str]] | None = None
 
 
 # The longest a call's end waits for its workspace to be kept: a command still running (at most call_shell's
@@ -2038,8 +2043,8 @@ class Service:
     # ── create ──
     async def create(self, p: dict, hid: str, hv: dict, body: SessionBody, acting_for: str = "", *,
                      session_id: str = "", context: str = "", prev: str | None = None,
-                     workspace: str | None = None) -> dict:
-        """Place a call. `session_id`: the session it belongs to, which the route has made or checked (a new task
+                     workspace: str | None = None, who: dict | None = None) -> dict:
+        """Place a call. `who`: whom it is for, as its memory needs it (ports.memory). `session_id`: the session it belongs to, which the route has made or checked (a new task
         of the setup, or one it continues); `context`, what was said in that session before, and `prev`, its last
         response, which the call's first turn follows; `workspace`, that session's (else the harness's). Without a
         session_id the call is a session of its own, under its own id (a direct call, as this plane placed them
@@ -2128,9 +2133,10 @@ class Service:
                 if not await self.ports.put(sid, kept):
                     raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
                 rec.update(kept)
-            spec = CallSpec(instructions(str(hv.get("system_prompt") or ""), context, str(kit.get("catalog") or ""),
-                                         now_line(body.time_zone),
-                                         str(shell.get("environment") or "") if shell.get("server") else ""),
+            memory = await self._memory(hid, sid, who, context) if relayed else ""
+            parts = (str(hv.get("system_prompt") or ""), context, str(kit.get("catalog") or ""), now_line(body.time_zone),
+                     str(shell.get("environment") or "") if shell.get("server") else "")
+            spec = CallSpec(instructions(*parts, memory),
                             tools + page, voice, limit, session_id=sid, harness_id=hid,
                             harness_name=str(hv.get("name") or ""), servers=tuple(servers), model=model,
                             tool_timeout_seconds=(shell.get("tool_timeout_seconds") if shell.get("server") else None),
@@ -2138,7 +2144,15 @@ class Service:
                             ask_user=str(hv.get("ask_user") or "true").strip().lower() != "false", brain=brain,
                             when_context_is_full=context_full_of(hv), context_sizes=tuple(context_sizes_of(hv).items()))
             # instructions the model can't take are refused in words (the provider would drop them whole), never cut
-            instructions_fit(spec.instructions, spec.model)
+            try:
+                instructions_fit(spec.instructions, spec.model)
+            except HTTPException:
+                # what its memory adds never costs the setup a call it had without it: the memory's tools stay
+                if not memory:
+                    raise
+                spec = dataclasses.replace(spec, instructions=instructions(*parts))
+                instructions_fit(spec.instructions, spec.model)
+                print(f"[realtime] a call of {hid} starts without its Memory section: too long with it", flush=True)
             minted = await self.provider.mint(spec)
         except ProviderError as e:
             await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
@@ -2192,6 +2206,17 @@ class Service:
                 "skills": offered, "skills_unavailable": left, "run_command": bool(shell.get("server")),
                 # a GPT-Live call says the model it thinks with (its credential is the voice service's alone)
                 **({"brain_model": str(rec.get("rt_brain_model") or "")} if live_call else {})}
+
+    async def _memory(self, hid: str, call: str, who: dict | None, context: str) -> str:
+        """The Memory section of this call's instructions (ports.memory), or none: a call whose memory could not be read
+        is placed without it, and the log says so."""
+        if self.ports.memory is None:
+            return ""
+        try:
+            return str(await self.ports.memory(hid, call, who, context) or "")
+        except Exception as e:  # noqa: BLE001
+            print(f"[realtime] the memory of {hid} could not be read for a call: {type(e).__name__}", flush=True)
+            return ""
 
     async def _skills(self, hid: str, call: str, until: float, shell: bool = False) -> dict:
         """The setup's skills as this call offers them (ports.skills), or none: a call whose skills could not be read

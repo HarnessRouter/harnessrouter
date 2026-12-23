@@ -92,6 +92,24 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
+describe('a voice call on the setup’s live feed', () => {
+  test('its start and end move the task’s state and the list, and draw nothing in the conversation', async () => {
+    const sid = sidNew(), onActivity = jest.fn();
+    mockChat.load.mockResolvedValue({ turns: [turn()], lastResponseId: 'r1' });
+    await render(<><Bus harness="h1" onActivity={onActivity} /><Conv sid={sid} /></>);
+    const drawn = C.getConvState(sid).msgs.length, prev = C.getConvState(sid).prevId;
+    const say = (type: string, replay = false) => act(async () => { mockChat.bus[0].onMsg({ session_id: sid, response_id: 'hrrt_1', replay, event: { type, realtime: true, response_id: 'hrrt_1' } } as never); });
+    // connected in the middle of the call: its start is history, and its end comes as it happens
+    await say('harness.turn.started', true);
+    expect(C.feedTurnOf(sid)?.on).toBe(true);
+    await say('response.completed');
+    expect(C.feedTurnOf(sid)?.on).toBe(false);
+    expect(onActivity).toHaveBeenCalledTimes(2);
+    expect(C.getConvState(sid).msgs).toHaveLength(drawn);
+    expect(C.getConvState(sid).prevId).toBe(prev);
+  });
+});
+
 describe('a branch (issue #477)', () => {
   test('a turn the record says was imported reads imported, both halves of it; any other does not', () => {
     const { msgs } = C.msgsFromTurns([turn({ imported: true }), turn({ id: 'r2' })]);
