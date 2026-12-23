@@ -921,3 +921,25 @@ def test_a_follower_whose_stream_broke_reads_it_again_and_handles_no_event_twice
     asyncio.run(r.svc.follow(sid))
     assert waits == [1.0] and len(keeps) == 3                           # 0 and 1 once, then 2; then the end
     assert r.records[sid]["rt_end_reason"] == "hangup"
+
+
+@pytest.mark.parametrize("run_sweep,body,advance", [(True, {"max_cost_usd": 0.0001}, 1.0),
+                                                    (False, {"max_minutes": 1}, 61.0)])
+def test_a_relayed_call_settled_or_past_deadline_during_mint_is_cancelled(r, monkeypatch, run_sweep, body, advance):
+    real_mint = r.provider.mint
+
+    async def slow_mint(spec):
+        out = await real_mint(spec)
+        r.now[0] = T0 + advance
+        if run_sweep:
+            assert await r.svc.sweep() == 0
+        return out
+
+    monkeypatch.setattr(r.provider, "mint", slow_mint)
+    with pytest.raises(HTTPException) as e:
+        r.create(**body)
+    assert e.value.status_code == 503 and "time limit passed" in str(e.value.detail)
+    assert CONNECT_TOKEN not in str(e.value.detail) and r.rth.order == ["create", "cancel"]
+    (sid, rec), = r.records.items()
+    assert rec["status"] == "failed" and rec["rt_open"] == "0" and rec["rt_end_reason"] == "not started"
+    assert r.cards == [] and r.posted == [] and asyncio.run(r.svc.sweep()) == 0

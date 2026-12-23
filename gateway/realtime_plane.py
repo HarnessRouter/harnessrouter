@@ -246,6 +246,7 @@ UPSTREAM_CLAIM_POLL_S = 0.05
 pause = asyncio.sleep                                # the pace's wait (tests pass it on their clock)
 claim_pause = asyncio.sleep                          # the wait for the claim, a little at a time
 UPSTREAM_CLAIM_S = 30            # the most a claim on a call's credential count is held, should its holder die
+MINT_CLAIM_S = 60                # the most a claim on a call's minting -> live commit is held, should its holder die
 # Dollars per million tokens, OpenAI's published Standard prices for gpt-realtime-2.1 (re-read 2026-12-02): what a
 # relayed call is billed by, from the usage the provider reports for each turn. Text in 4.00, cached 0.40, out 24.00;
 # audio in 32.00, cached 0.40, out 64.00; image in 5.00, cached 0.50. Azure's Global meters are the same figures.
@@ -2134,6 +2135,7 @@ class Service:
         sid = SID_PREFIX + uuid.uuid4().hex
         session_id = session_id or sid
         created = clock()
+        deadline = created + limit * 60
         member = str(p.get("member") or "")
         person = member if p.get("via") == "person" and member else ""
         prefix = self.ports.prefix(org, sid, created)
@@ -2146,7 +2148,7 @@ class Service:
                # the harness's owner pays, as for a turn (and a harness runs only for its own organization)
                "billing_org": str(hv.get("org") or "") or org,
                "created_at": str(created), "created_at_inv": prefix.rsplit("/", 1)[-1].split("_", 1)[0],
-               "trace_blob": prefix, "rt_max_minutes": str(minutes), "rt_deadline": str(created + limit * 60),
+               "trace_blob": prefix, "rt_max_minutes": str(minutes), "rt_deadline": str(deadline),
                "rt_usd_per_min": repr(rate), "rt_voice": voice, "spend_usd": "0.0",
                # "1" until the call is metered: what the sweep looks for, a deleted session's call included
                "rt_open": "1", "rt_provider": str(getattr(self.provider, "name", "")), "rt_relayed": "1" if relayed else "0",
@@ -2164,14 +2166,14 @@ class Service:
             if any(t["name"] == c["name"] for t in tools for c in page):
                 raise _err(422, "invalid_input", "A client tool has the name of one of the harness's tools.",
                            "client_tools")
-            servers = await self.ports.servers(hid, sid, created + limit * 60) if relayed and self.ports.servers else []
-            shell = await self._shell(hid, sid, session_id, created + limit * 60) if relayed else {}
+            servers = await self.ports.servers(hid, sid, deadline) if relayed and self.ports.servers else []
+            shell = await self._shell(hid, sid, session_id, deadline) if relayed else {}
             if shell.get("server"):
                 # said on the record before the harness is handed the call: the skills server reads it for every
                 # request, the harness's first listing of its tools included, and offers scripts by it
                 if not await self.ports.put(sid, {"rt_shell": "1"}):
                     raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
-            kit = await self._skills(hid, sid, created + limit * 60, shell=bool(shell.get("server"))) if relayed else {}
+            kit = await self._skills(hid, sid, deadline, shell=bool(shell.get("server"))) if relayed else {}
             # the skills' server, then the shell's, first, each under a name no other server of the call has: their
             # load_skill and run_command are the ones the instructions name (the harness gives a later server's tool of
             # the same name its server's prefix)
@@ -2216,33 +2218,51 @@ class Service:
                 spec = dataclasses.replace(spec, instructions=instructions(*parts))
                 instructions_fit(spec.instructions, spec.model)
                 print(f"[realtime] a call of {hid} starts without its Memory section: too long with it", flush=True)
+            if clock() >= deadline:
+                raise _err(503, "server_error", "The call's time limit passed before it could start, so it was not started.")
             minted = await self.provider.mint(spec)
         except ProviderError as e:
-            await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
+            await self._close_unstarted(sid)
             raise _err(e.status, "provider_error", e.text) from None
         except BaseException:
-            await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
+            await self._close_unstarted(sid)
             raise
         names = [t["name"] for t in tools]
         # rt_tools: the tools the tool calls route may run, the harness's alone; page tools are only listed.
         # None for a relayed call: the harness runs them, at the plugs server, and that route runs nothing.
         note = "\n\n".join(x for x in (str(kit.get("note") or ""), str(shell.get("note") or "")) if x)
-        live = {"status": LIVE, "rt_deployment": minted.deployment, "rt_voice": minted.voice,
+        # rt_open="1" stays explicit so a merged write never leaves status=live with rt_open="0".
+        live = {"status": LIVE, "rt_open": "1", "rt_deployment": minted.deployment, "rt_voice": minted.voice,
                 "rt_expires_at": str(minted.expires_at), "rt_tools": json.dumps([] if relayed else names),
                 "rt_client_tools": json.dumps([c["name"] for c in page]),
                 "rt_ref": json.dumps(minted.ref),
                 # what the call's thread opens with: the skills it left out, and why (CallStream, ports.turns)
                 **({"rt_notice": note} if note else {})}
-        if not await self.ports.put(sid, live):
-            # A call the record does not say is live would be refused its tools and its end, and metered by
-            # nothing: so it is not started. What was minted is ended where it can be (a harness hangs up; a
-            # direct call's secret is simply never handed out), and the record is closed as not started.
-            try:
-                await self.provider.end(minted.ref)
-            except Exception as e:  # noqa: BLE001 — the secret is not handed out either way
-                print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
-            await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
-            raise _err(503, "server_error", "The call could not be recorded just now, so it was not started.")
+        # Only a call still minting, open, and within its deadline becomes live; the claim orders this with settle().
+        claim, mine, recorded = f"realtime-mint::{sid}", False, False
+        try:
+            mine = await self.ports.lock(claim, MINT_CLAIM_S)
+        except Exception:  # noqa: BLE001 — claim store did not answer: cannot safely mark live
+            mine = False
+        try:
+            if mine:
+                cur = await self._read_mint(sid)
+                still_minting = bool(cur) and str(cur.get("status")) == "minting" and str(cur.get("rt_open")) == "1"
+                if still_minting and clock() < deadline:
+                    recorded = bool(await self.ports.put(sid, live))
+                if bool(cur) and str(cur.get("status")) == "minting" and not recorded:
+                    await self._put_unstarted(sid)
+        except BaseException:
+            await asyncio.shield(asyncio.create_task(self._end_minted(sid, minted.ref)))
+            raise
+        finally:
+            if mine:
+                await self._unlock_mint(sid, claim)
+        if not recorded:
+            await self._end_minted(sid, minted.ref)
+            msg = ("The call's time limit passed before it could start, so it was not started."
+                   if clock() >= deadline else "The call could not be recorded just now, so it was not started.")
+            raise _err(503, "server_error", msg)
         rec.update(live)
         await self.ports.card(session_id, {**rec, "id": sid})
         offered, left = list(kit.get("offered") or []), list(kit.get("left_out") or [])
@@ -2269,6 +2289,36 @@ class Service:
                 "skills": offered, "skills_unavailable": left, "run_command": bool(shell.get("server")),
                 # a GPT-Live call says the model it thinks with (its credential is the voice service's alone)
                 **({"brain_model": str(rec.get("rt_brain_model") or "")} if live_call else {})}
+
+    async def _end_minted(self, sid: str, ref: dict) -> None:
+        try:
+            await self.provider.end(ref)
+        except Exception as e:  # noqa: BLE001 — the secret is not handed out either way
+            print(f"[realtime] provider end failed sid={sid}: {type(e).__name__}", flush=True)
+
+    async def _read_mint(self, sid: str) -> dict | None:
+        try:
+            return await self.ports.get(sid)
+        except Exception:  # noqa: BLE001 — unread is not still minting
+            return None
+
+    async def _put_unstarted(self, sid: str) -> None:
+        try:
+            if not await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"}):
+                print(f"[realtime] unstarted call record not closed sid={sid}", flush=True)
+        except Exception as e:  # noqa: BLE001 — the sweep closes it once its deadline passes
+            print(f"[realtime] unstarted call record not closed sid={sid}: {type(e).__name__}", flush=True)
+
+    async def _close_unstarted(self, sid: str) -> None:
+        cur = await self._read_mint(sid)
+        if cur and str(cur.get("status")) in ("minting", "failed"):
+            await self._put_unstarted(sid)
+
+    async def _unlock_mint(self, sid: str, claim: str) -> None:
+        try:
+            await self.ports.unlock(claim)
+        except Exception as e:  # noqa: BLE001 — the claim lapses on its own within MINT_CLAIM_S
+            print(f"[realtime] mint claim not let go sid={sid}: {type(e).__name__}", flush=True)
 
     async def _memory(self, hid: str, call: str, who: dict | None, context: str) -> str | None:
         """The Memory section of this call's instructions (ports.memory), "" for none: a call whose section could not be
@@ -2587,8 +2637,8 @@ class Service:
         """Meter a call that is still open now, for a reason other than its caller's end: its session is being
         deleted (the delete keeps only a marker, so this is the last moment its record can be read), or the
         sweep found it. A mint that never finished is closed with nothing to bill: its secret reached nobody.
-        None when there was nothing to meter. `v` may be the session's record rather than the call's: the call it
-        names is the one settled."""
+        None when there was nothing to meter, or 409 while the call's mint commit holds its claim. `v` may be
+        the session's record rather than the call's: the call it names is the one settled."""
         if v and str(v.get("kind")) != KIND and _SID_RE.match(str(v.get("rt_call") or "")):
             call = str(v["rt_call"])
             try:
@@ -2600,8 +2650,32 @@ class Service:
             return None
         status = str(v.get("status"))
         if status in ("minting", "failed"):
-            await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
-            return None
+            claim = f"realtime-mint::{sid}"
+            try:
+                mine = await self.ports.lock(claim, MINT_CLAIM_S)
+            except Exception:  # noqa: BLE001 — unread claim: the next sweep closes it once the store answers
+                return None
+            if not mine:
+                raise _err(409, "session_ending", "This call is being started. Ask again in a moment.", "session_id")
+            try:
+                cur = await self._read_mint(sid)
+                if not cur or str(cur.get("kind")) != KIND or str(cur.get("rt_open")) != "1":
+                    return None
+                cur_status = str(cur.get("status"))
+                if cur_status in ("minting", "failed"):
+                    await self.ports.put(sid, {"status": "failed", "rt_open": "0", "rt_end_reason": "not started"})
+                    return None
+                if cur_status == "deleted":
+                    await self.ports.put(sid, {"rt_open": "0"})
+                    return None
+                if cur_status != LIVE:
+                    return None
+            finally:
+                await self._unlock_mint(sid, claim)
+            past = clock() >= _f(cur.get("rt_deadline"))
+            if not past and reason in ("minting", "failed"):
+                return None
+            return await self._finish({**cur, "id": sid}, _time_up(cur) if past else reason)
         past = clock() >= _f(v.get("rt_deadline"))
         return await self._finish({**v, "id": sid}, _time_up(v) if past else reason)
 
