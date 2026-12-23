@@ -109,3 +109,20 @@ it('a connection test that got no answer says it could not be checked, not that 
   await click('Test connection');
   expect(document.querySelector('.kl-test [role="status"]')?.textContent).toBe('Connected, x, 3 tables.');
 });
+
+it('says what a model keeps with its provider where the model is chosen, and nothing for one that keeps nothing', async () => {
+  const note = 'The sentence the server sends.';
+  const bases = [{ id: 'claude-code', label: 'Claude Code', models: [{ id: 'keeps', available: true, storage_note: note }, { id: 'plain', available: true }] }];
+  const kit = KIT([C('claude-code', 'keeps', true, true), C('claude-code', 'plain', true)]);
+  await act(async () => { root.render(<LaunchSheet kit={kit} bases={bases} mode="try" onClose={jest.fn()} onDone={jest.fn()} />); });
+  const said = () => Array.from(document.querySelectorAll('.set-help')).filter((p) => p.textContent === note).length;
+  expect(said()).toBe(1);
+  await act(async () => { (options()[1] as HTMLElement).click(); });
+  expect(said()).toBe(0);
+  await act(async () => { (Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Choose a different one') as HTMLButtonElement).click(); });
+  expect((document.getElementById('klModel') as HTMLSelectElement).value).toBe('keeps');
+  expect(said()).toBe(1);
+  const pick = document.getElementById('klModel') as HTMLSelectElement;
+  await act(async () => { pick.value = 'plain'; pick.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(said()).toBe(0);
+});

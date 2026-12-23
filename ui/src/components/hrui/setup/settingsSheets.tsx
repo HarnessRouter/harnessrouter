@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { strToU8, zipSync } from 'fflate';
 import {
-  createCustom, deleteCustom, getPluginFiles, getSkillFiles, offeredOob, oobById, oobDefaultModel, oobModels, modelAvailability, modelVoices, setHarnessPlugs, useModelCatalogRead, type BaseInfo, type CustomHarness, type HarnessPlugin, type HarnessPlugs,
+  createCustom, deleteCustom, getPluginFiles, getSkillFiles, offeredOob, oobById, oobDefaultModel, oobModels, modelAvailability, modelStorageNote, modelVoices, setHarnessPlugs, useModelCatalogRead, type BaseInfo, type CustomHarness, type HarnessPlugin, type HarnessPlugs,
 } from '@/lib/harness';
 import type { Environment } from '@/lib/environments';
 import { Sheet, SheetTop } from '../Sheet';
@@ -165,6 +165,7 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
   const models = listed.filter((m) => modelAvailability(o?.backend, m) === 'yes' || m === model);
   const cantRun = !!model && !!catalog.value && (!listed.includes(model) || modelAvailability(o?.backend, model) === 'no');
   const harnessDefault = oobDefaultModel(o);
+  const keeps = modelStorageNote(o?.backend, model || harnessDefault);
   const srv = bases?.[base] || null;
   const takesSkills = srv?.takesSkills !== false, takesEnv = srv?.takesEnvironments !== false;
   const ownSkills = (h.skills || []).filter((s) => (s.files && s.files.length) || s.blob);
@@ -226,6 +227,7 @@ export function DuplicateSheet({ h, bases, plugs, onClose, onDone }: {
         </select>
         {cantRun ? <p className="set-help warn">{`${o?.name || base} does not run ${model}. Choose a model for the copy.`}</p> : null}
         {catalog.failed ? <p className="set-help">The models could not be read just now. <button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></p> : null}
+        {!cantRun && keeps ? <p className="set-help">{keeps}</p> : null}
         {notes.length ? <p className="set-help">{notes.join(' ')}</p> : null}</div>
       <div className="sheet-actions">
         <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>

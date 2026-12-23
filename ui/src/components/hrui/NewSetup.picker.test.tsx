@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 jest.mock('next/navigation', () => ({ useRouter: () => ({ prefetch: jest.fn(), push: jest.fn(), replace: jest.fn() }) }));
 const mockVoice: { doc: unknown } = { doc: null };
 jest.mock('@/lib/harness', () => ({
+  modelStorageNote: () => '',
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: mockVoice.doc }),
   createCustom: jest.fn(), listCustom: jest.fn(async () => []),
   offeredOob: () => [{ id: 'claude-code', name: 'Claude Code' }, { id: 'qoder', name: 'Qoder Cloud Agent' }, { id: 'realtime', name: 'Realtime Harness' }],

@@ -2,6 +2,37 @@
 
 The tables in [support-matrix.md](support-matrix.md) were produced by `scripts/support-matrix` against the self-hosted test instance (a single container, owner trust, the runner beside the gateway), one provider at a time, three workers with one harness each (one worker for the free-tier key), five scenarios per harness x model pair: first turn, follow-up, model switch inside the column, artifact, recycle. A row that failed was re-run once and the first try is kept in its notes; nothing was inherited from the hosted run.
 
+## Claude Opus 5.6 and Sonnet 5.6 (2026-12-23), measured on every base that offers them, on three connections
+
+**What was read.** On 2026-12-23: Anthropic's [models overview](https://platform.claude.com/docs/en/about-claude/models/overview), [pricing](https://platform.claude.com/docs/en/about-claude/pricing) and [data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) pages, OpenAI's [models page](https://developers.openai.com/api/docs/models) and changelog, Google's [Gemini models](https://aistudio.google.com/docs/models) and pricing pages, and the lists of OpenRouter, Vercel, TokenRouter and LLMTR. Prices are list prices per million tokens, no markup.
+
+| Model | Vendor's id | Released | List price: in / out, cache read | Cache write | Carried by |
+|---|---|---|---|---|---|
+| claude-opus-5.6 | `claude-opus-5-6` | 2026-12-21 | $4 / $20, $0.20 | $5 (5 minutes), $8 (1 hour) | Anthropic, Bedrock, OpenRouter, Vercel, TokenRouter, LLMTR |
+| claude-sonnet-5.6 | `claude-sonnet-5-6` | 2026-12-21 | $2 / $10, $0.10 | $2.50 (5 minutes), $4 (1 hour) | Anthropic, Bedrock, OpenRouter, Vercel, TokenRouter, LLMTR |
+
+Both cost what their 5.5 siblings cost. Both always think: a harness set to thinking Off runs them at Low, and Settings says so. Claude Opus 5.6 needs 30-day data retention turned on in the Anthropic account behind the connection; an account without it is refused, and the turn names the setting.
+
+**Where they are offered.** On every base that offers their 5.5 siblings, just before them, and claude-opus-5.6 on goose too, which offers no earlier Opus 5. No default changed.
+
+**Live turns, 2026-12-23**, on a throwaway instance built from this change, one connection at a time, each model on its own session with claude-sonnet-5.5 as the model switched to. Five steps: a first turn, a follow-up that had to run the shell and give back a value only the shell could produce, a switch of model, a file, and a recall after the sandbox was let go. A pass needs the right answer, the connection under test and the model asked for.
+
+| Connection | Passed, all five steps | Passed, without a tool step | Failed | Not offered there | Not run |
+|---|---|---|---|---|---|
+| Vercel AI Gateway | 58 | aider x both | none | none | none |
+| OpenRouter | 58 | aider x both | none | none | none |
+| Anthropic | 51 | aider x both | agentzero x claude-sonnet-5.6, now not offered there | cheetahclaws x both, dcode x both, jcode x both | none |
+
+- aider has no shell tool of its own, so it has no tool step.
+- qwen and zcode with claude-sonnet-5.6 on Vercel failed the tool step once each (the model said its shell returned nothing), then passed 2 of 2 on the repeat, as claude-sonnet-5.5 did. The cause of the first failures is not known. Both passed on OpenRouter and Anthropic.
+- agentzero with claude-sonnet-5.6 on a direct Anthropic connection: Anthropic declined the first turn 4 of 4 (`finish_reason content_filter`), while claude-sonnet-5.5 passed 2 of 2 in the same run and claude-opus-5.6 passed. The pair is not offered on that connection. It passes on Vercel and OpenRouter.
+- jcode on a direct Anthropic connection runs only the Claude ids in its own list, and the pinned release lists neither model. cheetahclaws and dcode have no direct Anthropic connection. If you have another connection that serves the model, the turn runs there instead; the turn's record names it.
+- Not measured here: Bedrock, TokenRouter and LLMTR. Those rows follow the providers' own lists.
+
+**Not added.**
+- OpenAI: gpt-6.2-cyber and the healthcare models are for approved organizations only, and chat-latest is not recommended for the API. The current general models were already here.
+- Google: every current Gemini text model was already here. Gemini Live 1 is a voice model and needs a call test of its own.
+
 ## Versions
 
 The run started on v0.13.5 and finished on v0.13.13. Every release between them came out of a finding below and was deployed on the instance behind a live-turn gate before the next column: 0.13.5 (local blob store lists by prefix), 0.13.6 (read caches, the word "refused" is not a key refusal), 0.13.7 (a Codex history kept whole under the same account, finished turns release their process handle), 0.13.8 (a Google key can be saved, qwen drops gpt-5.3-codex, a task reopened by URL keeps its model, the broker resends a Google request without the refused field, a self-hosted sandbox reaches the broker on loopback), 0.13.9 (opencode's base carries /v1), 0.13.10 (the relay's base carries its API version), 0.13.11 (the claude CLI strips it), 0.13.12 (a checkpoint that cannot be restored aborts the turn), 0.13.13 (owner trust normalises an Azure base like the broker).

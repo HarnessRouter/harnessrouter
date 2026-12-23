@@ -54,7 +54,7 @@ import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHar
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
 import { NeedsKeyRows, needsKeyLine } from '../NeedsKey';
-import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelsNeeding, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelsNeeding, modelStorageNote, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
 import { providerById, providerName, useModelProviders } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
@@ -941,6 +941,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
       <div className="pg-hdr-f"><button type="button" className="btn small" onClick={() => { setPop(null); hdRef.current?.focus(); }}>Done</button></div>
     </div>
   ) : null;
+  const keeps = modelStorageNote(oob?.backend, callOn(model));
   const modelPop = pop === 'model' && pos ? (
     <div ref={popRef} className="nw-pop pg-pop pl-dd pl-fly pg-mpop" role="listbox" aria-label={forWhat} style={pos}>
       {models === null && catalog.failed ? (
@@ -963,7 +964,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
               const no = codexBlocked(oob?.backend, seen, m);
               return (
                 <button key={m} type="button" className={`nw-opt dd-o${m === model ? ' sel' : ''}${no ? ' pg-no' : ''}`} role="option" aria-selected={m === model} aria-disabled={no || undefined}
-                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : undefined} onClick={() => choose(m)}>
+                  title={no ? `Codex runs ${m} only in a task no other model has used. Start a new task for it.` : modelStorageNote(oob?.backend, m) || undefined} onClick={() => choose(m)}>
                   <span className="chk">{m === model ? CHECK : null}</span>
                   <b className={m ? 'mono' : undefined}>{nameOf(m)}</b>
                   {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
@@ -1000,6 +1001,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
               }) : <div className="dd-empty">No voice matches.</div>}
             </div>
           ) : null}
+          {keeps ? <p className="dd-foot">{keeps}</p> : null}
         </>
       )}
     </div>

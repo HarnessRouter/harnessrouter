@@ -5484,6 +5484,10 @@ _PROVIDER_NO_CREDIT_SPAN = 2000
 _PROVIDER_PLAN_QUOTA_RE = re.compile(r"exceeded your (?:current )?quota|check your plan and billing", re.I)
 _PROVIDER_NO_QUOTA_RE = re.compile(r"\bquota\b", re.I)
 _PROVIDER_RATE_LIMIT_RE = re.compile(r"\b429\b|rate[ _-]?limit|too many requests|throttl|resource[ _]exhausted", re.I)
+# An account that keeps no requests, asked for a model its provider serves only with them kept (_PROVIDER_STORAGE_DAYS):
+# Anthropic's 400 "In order to access this model, your organization or workspace must have data retention enabled.",
+# Bedrock's "This model is not available under data retention mode 'default'." The key is good and no retry changes it.
+_PROVIDER_NEEDS_STORAGE_RE = re.compile(r"must have data retention enabled|not available under data retention mode", re.I)
 _PROVIDER_MODEL_REFUSED_RE = re.compile(r"model_not_found|model_not_allowed|model_access_denied|"
                                         r"(?:no|not have|lacks?) access to (?:the )?model|"
                                         r"not (?:allowed|permitted|authori[sz]ed|entitled) to (?:use|access) (?:this |the )?model|"
@@ -5509,8 +5513,11 @@ def _provider_failure_kind(err: str) -> str:
     # key: OpenHands' follow-ups read "Your vercel key was refused" over the relay's "unknown relay token" (#714).
     # The runner's loopback relay for the provider says the same thing when a turn's token is not (or no longer) routed:
     # '401 {"error": "unknown relay token"}' on a 127.0.0.1 address, which is never the provider and never the key.
-    if "/hr-mcp-" in first or "unknown relay token" in first.lower() or not _PROVIDER_REFUSAL_RE.search(first):
+    if "/hr-mcp-" in first or "unknown relay token" in first.lower() or not (
+            _PROVIDER_REFUSAL_RE.search(first) or _PROVIDER_NEEDS_STORAGE_RE.search(first)):
         return ""
+    if _PROVIDER_NEEDS_STORAGE_RE.search(first):      # whatever status it came with: the model, for this account
+        return "model"
     if _PROVIDER_PAYMENT_RE.search(first) or _PROVIDER_NO_CREDIT_RE.search((err or "")[:_PROVIDER_NO_CREDIT_SPAN]):
         return "quota"                                 # a status or code that can only mean no credit
     if _PROVIDER_RETRY_AFTER_RE.search(first):        # a provider names a wait only when waiting helps
@@ -5824,6 +5831,20 @@ def _conn_vendor_label(conn: dict | None) -> str:
     return provider
 
 
+def _needs_storage_failure(p: str, what: str) -> str:
+    """What a turn says when the account behind the organization's own connection keeps no requests and the model is
+    served only with them kept (_PROVIDER_NEEDS_STORAGE_RE): the setting to change and where, or another model."""
+    if p == "Anthropic":
+        return (f"Anthropic serves this model only to accounts that keep requests for 30 days, and the workspace behind "
+                f"your {what} doesn't. Turn on data retention for that workspace in the Claude Console, or choose "
+                f"another model.")
+    if p == _provider_brand("bedrock"):
+        return ("Amazon Bedrock serves this model only when your AWS account's data retention mode allows it. Change the "
+                "mode in Amazon Bedrock, or choose another model.")
+    return (f"This model is served only where requests are kept for 30 days, and your {p} account doesn't allow that. "
+            f"Change that setting with {p}, or choose another model.")
+
+
 def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     """What a turn says when the provider refused the org's own connection. A connection that signs
     in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
@@ -5844,6 +5865,8 @@ def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     if kind == "quota":
         return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
                 f"or replace or remove this {what} under Bring Your Own Key.")
+    if kind == "model" and _PROVIDER_NEEDS_STORAGE_RE.search(said):
+        return _needs_storage_failure(p, what)
     if kind == "model":
         return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
                 f"Choose another model, or enable this one for your account with {p}.")
@@ -6287,6 +6310,8 @@ def _relay_refusal_kind(status: int, said: str) -> str:
     line = f"{status} {said}"
     if status == 402:
         return "quota"
+    if 400 <= status < 500 and _PROVIDER_NEEDS_STORAGE_RE.search(line):
+        return "model"                                     # this account keeps no requests, and the model needs them kept
     if status in (400, 404):
         if _PROVIDER_NO_CREDIT_RE.search(line):           # Anthropic answers an empty account 400 "credit balance is too low"
             return "quota"
@@ -10008,6 +10033,7 @@ _BEDROCK_CLAUDE = {
     "opus-4.6": "us.anthropic.claude-opus-4-6", "opus-4.5": "us.anthropic.claude-opus-4-5",
     "sonnet-4.6": "us.anthropic.claude-sonnet-4-6", "sonnet-4.5": "us.anthropic.claude-sonnet-4-5",
     "opus-5": "us.anthropic.claude-opus-5", "sonnet-5": "us.anthropic.claude-sonnet-5",
+    "opus-5.6": "us.anthropic.claude-opus-5-6", "sonnet-5.6": "us.anthropic.claude-sonnet-5-6",
     "opus-5.5": "us.anthropic.claude-opus-5-5", "sonnet-5.5": "us.anthropic.claude-sonnet-5-5",
     "haiku-5.5": "us.anthropic.claude-haiku-5-5",
     "haiku-4.5": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "fable-5": "us.anthropic.claude-fable-5",
@@ -10017,6 +10043,7 @@ _ANTHROPIC_CLAUDE = {
     "opus-4.8": "claude-opus-4-8", "opus-4.7": "claude-opus-4-7", "opus-4.6": "claude-opus-4-6",
     "opus-4.5": "claude-opus-4-5", "sonnet-4.6": "claude-sonnet-4-6", "sonnet-4.5": "claude-sonnet-4-5",
     "opus-5": "claude-opus-5", "sonnet-5": "claude-sonnet-5",
+    "opus-5.6": "claude-opus-5-6", "sonnet-5.6": "claude-sonnet-5-6",
     "opus-5.5": "claude-opus-5-5", "sonnet-5.5": "claude-sonnet-5-5", "haiku-5.5": "claude-haiku-5-5",
     "haiku-4.5": "claude-haiku-4-5-20251001", "fable-5": "claude-fable-5",
     "fable-5.1": "claude-fable-5-1", "fable-5.2": "claude-fable-5-2",
@@ -10038,12 +10065,14 @@ _ANTHROPIC_CLAUDE = {
 # vendor/slug forms. TokenRouter mirrors OpenRouter's slugs.
 _VENDOR_MODELS: dict[str, dict[str, str]] = {
     "anthropic": {
+        "claude-opus-5.6":   "claude-opus-5-6",
         "claude-opus-5.5":   "claude-opus-5-5",
         "claude-opus-5":     "claude-opus-5",
         "claude-fable-5":    "claude-fable-5",
         "claude-fable-5-2":   "claude-fable-5-2",
         "claude-fable-5-1":   "claude-fable-5-1",
         "claude-opus-4.8":   "claude-opus-4-8",
+        "claude-sonnet-5.6": "claude-sonnet-5-6",
         "claude-sonnet-5.5": "claude-sonnet-5-5",
         "claude-sonnet-5":   "claude-sonnet-5",
         "claude-opus-4.7":   "claude-opus-4-7",
@@ -10054,11 +10083,13 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
     "bedrock": {
         # claude-fable-5-2 is left out until a real call answers on Bedrock: none could be made on 2026-11-10 (no
         # Bedrock connection on the test instance or the hosted platform), and an id nobody called is not offered
+        "claude-opus-5.6":   "us.anthropic.claude-opus-5-6",
         "claude-opus-5.5":   "us.anthropic.claude-opus-5-5",
         "claude-opus-5":     "us.anthropic.claude-opus-5",
         "claude-fable-5":    "us.anthropic.claude-fable-5",
         "claude-fable-5-1":   "us.anthropic.claude-fable-5-1",
         "claude-opus-4.8":   "us.anthropic.claude-opus-4-8",
+        "claude-sonnet-5.6": "us.anthropic.claude-sonnet-5-6",
         "claude-sonnet-5.5": "us.anthropic.claude-sonnet-5-5",
         "claude-sonnet-5":   "us.anthropic.claude-sonnet-5",
         "claude-opus-4.7":   "us.anthropic.claude-opus-4-7",
@@ -10119,12 +10150,14 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.4-mini":       "openai/gpt-5.4-mini",
         "gpt-5.2":            "openai/gpt-5.2",
         "gpt-5.3-codex":      "openai/gpt-5.3-codex",
+        "claude-opus-5.6":    "anthropic/claude-opus-5.6",
         "claude-opus-5.5":    "anthropic/claude-opus-5.5",
         "claude-opus-5":      "anthropic/claude-opus-5",
         "claude-fable-5":     "anthropic/claude-fable-5",
         "claude-fable-5-2":    "anthropic/claude-fable-5.2",
         "claude-fable-5-1":    "anthropic/claude-fable-5.1",
         "claude-opus-4.8":    "anthropic/claude-opus-4.8",
+        "claude-sonnet-5.6":  "anthropic/claude-sonnet-5.6",
         "claude-sonnet-5.5":  "anthropic/claude-sonnet-5.5",
         "claude-sonnet-5":    "anthropic/claude-sonnet-5",
         "claude-opus-4.7":    "anthropic/claude-opus-4.7",
@@ -10331,11 +10364,13 @@ _VENDOR_MODELS: dict[str, dict[str, str]] = {
         "gpt-5.6-luna":       "openai/gpt-5.6-luna",
         "gpt-5.5":            "openai/gpt-5.5",
         "gpt-5.3-codex":      "openai/gpt-5.3-codex",
+        "claude-opus-5.6":    "anthropic/claude-opus-5.6",
         "claude-opus-5.5":    "anthropic/claude-opus-5.5",
         "claude-opus-5":      "anthropic/claude-opus-5",
         "claude-fable-5":     "anthropic/claude-fable-5",
         "claude-fable-5-1":    "anthropic/claude-fable-5.1",
         "claude-opus-4.8":    "anthropic/claude-opus-4.8",
+        "claude-sonnet-5.6":  "anthropic/claude-sonnet-5.6",
         "claude-sonnet-5.5":  "anthropic/claude-sonnet-5.5",
         "claude-sonnet-5":    "anthropic/claude-sonnet-5",
         "claude-opus-4.7":    "anthropic/claude-opus-4.7",
@@ -10750,8 +10785,8 @@ _MODEL_ORDER: tuple[str, ...] = (
     "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol",
     "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
     # Anthropic
-    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8",
-    "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
+    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.6", "claude-sonnet-5.5",
+    "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
     # Google
     "gemini-helium", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash",
     "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
@@ -11204,6 +11239,20 @@ _MODEL_CATALOG: dict[str, dict] = {
     # voice), bytedance/seedance-2.6 and klingai/kling-4.5-preview (video), not chat models; and the -fast, :batch,
     # :tee, :free and -honey serving variants of listed models.
     #
+    # The 2026-12-23 additions, read that day from Anthropic's models overview and pricing pages, AWS's model cards and the
+    # aggregators' own lists (OpenRouter's and LLMTR's /v1/models, Vercel's /v1/models, TokenRouter's /api/pricing):
+    #   claude-opus-5.6 (Anthropic, 2026-12-21): $4 in / $20 out, cache read $0.20, cache write $5 (5 minutes) or $8 (an
+    #     hour), the same as claude-opus-5.5.
+    #   claude-sonnet-5.6 (Anthropic, 2026-12-21): $2 in / $10 out, cache read $0.10, cache write $2.50 or $4, the same as
+    #     claude-sonnet-5.5.
+    #     Both: 1M-token context at one price, 128K out, thinking always on (runner/reasoning.py: no "none"), effort medium
+    #     unless asked. anthropic and bedrock by their own ids; openrouter, vercel, tokenrouter and llmtr all list them.
+    #     claude-opus-5.6 needs Anthropic's 30-day data retention: an account with none is answered 400.
+    # Each is offered where its 5.5 is and leads its line in _MODEL_ORDER. No default changed. Read and not added:
+    # openai/gpt-6.2-cyber (approved organizations only); no Gemini text model came out after gemini-helium;
+    # subquadratic/subq-savant-1.5, particle-ai/particle-1 and upstage/solar-pro-4 and solar-mini-4.5 (families not
+    # carried here), and the -batch and :batch serving variants.
+    #
     # Retiring, still served and left in place, each with its vendor's announced date and replacement
     # (read 2026-11-29):
     #   gemini-3.5-flash: deprecated on the Gemini API 2026-10-08, where Google answers it with
@@ -11252,7 +11301,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # Anthropic's models overview and AWS's own model card), so it routes directly instead of
     # falling through to the unmapped default it used at launch.
     "claude": {"default": "claude-sonnet-5.5",
-               "models": ["claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+               "models": ["claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                           "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5"]},
     # hermes (NousResearch hermes-agent) is multi-family — it runs any frontier model through
     # the matching provider connection (family-aware chain selection in _resp_execute). Friendly
@@ -11263,7 +11312,7 @@ _MODEL_CATALOG: dict[str, dict] = {
                "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                           "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
                           "gpt-5.3-codex",
-                          "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+                          "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                           "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                           # frontier US+China set, served via the TokenRouter/OpenRouter
                           # integrations (2026-07-22: each probe-verified through the hermes
@@ -11296,7 +11345,7 @@ _MODEL_CATALOG: dict[str, dict] = {
             "models": ["deepseek-v4-pro", "deepseek-v4-flash",
                        "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                        "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
-                       "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+                       "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                        "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                        "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "kimi-k2.7-code",
                        "qwen3.7-max", "qwen4-max", "qwen3.8-max",
@@ -11312,7 +11361,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     "opencode": {"default": "gpt-6.1-sol",
                  "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                             "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
-                            "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+                            "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                             "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                             "gemini-3.6-flash", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
                             "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
@@ -11346,8 +11395,8 @@ _MODEL_CATALOG: dict[str, dict] = {
     "aider": {"default": "gpt-6.1-sol",
               "models": [
                   "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
-                  "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+                  "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                  "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                   "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                   "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                   "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
@@ -11372,8 +11421,8 @@ _MODEL_CATALOG: dict[str, dict] = {
     "kimi": {"default": "kimi-k3",
              "models": [
                  "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                 "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
-                 "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+                 "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                 "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
@@ -11405,8 +11454,8 @@ _MODEL_CATALOG: dict[str, dict] = {
                 "models": [
                     "minimax-m4", "minimax-m3.1-flash", "minimax-m3",
                     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                    "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
-                    "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+                    "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                    "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                     "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                     "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                     "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
@@ -11426,8 +11475,8 @@ _MODEL_CATALOG: dict[str, dict] = {
              "models": [
                  "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3", "grok-4.20",
                  "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                 "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
-                 "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+                 "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                 "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                  "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                  "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                  "gemini-3.1-flash-lite", "gemini-3-flash-preview", "muse-wonder-1.0", "muse-spark-1.3", "muse-spark-1.2",
@@ -11448,8 +11497,8 @@ _MODEL_CATALOG: dict[str, dict] = {
     "openhands": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
                   "models": [
                       "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                      "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5",
-                      "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
+                      "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                      "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
                       "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash",
                       "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                       "gemini-3.1-flash-lite", "gemini-3-flash-preview", "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
@@ -11467,8 +11516,8 @@ _MODEL_CATALOG: dict[str, dict] = {
     "cheetahclaws": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
                      "models": [
                          "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                         "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5",
-                         "claude-opus-5", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7",
+                         "gpt-5.4-mini", "gpt-5.2", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5",
+                         "claude-opus-5", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "gemini-3.8-flash", "gemini-3.7-flash",
                          "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
                          "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview",
@@ -11500,7 +11549,7 @@ _MODEL_CATALOG: dict[str, dict] = {
              "models": ["qwen3.7-max", "qwen4-max", "qwen3.8-max",
                         "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                         "gpt-5.4", "gpt-5.4-mini", "gpt-5.2",
-                        "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+                        "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                         "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                         "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                         "kimi-k2.7-code", "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
@@ -11521,8 +11570,8 @@ _MODEL_CATALOG: dict[str, dict] = {
     # the CHANNEL decides, not the model.
     "cline": {"default": "claude-sonnet-5.5",   # _CHAT_BASE_DEFAULT (a literal: this table is read as one)
               "models": ["gpt-5.4", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-                         "gpt-5.5", "gpt-5.4-mini", "gpt-5.2", "claude-opus-5.5", "claude-opus-5",
-                         "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
+                         "gpt-5.5", "gpt-5.4-mini", "gpt-5.2", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+                         "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7",
                          "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5", "deepseek-v4-pro", "deepseek-v4-flash",
                          "kimi-k3.1-pro", "kimi-k3", "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
                          "mistral-5-flash", "mistral-5-nano", "mistral-large-4", "mistral-medium-3.5", "step-5", "step-5-preview", "step-3.7-flash", "mimo-v2.6-pro", "mimo-v2.6-flash", "seed-2.1-turbo", "seed-2.0-lite", "seed-2.0-mini", "glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash",
@@ -11532,7 +11581,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     "pi": {"default": "gpt-6.1-sol",
            "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                       "gpt-5.4", "gpt-5.4-mini", "gpt-5.2", "gpt-5.3-codex",
-                      "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.5", "claude-sonnet-5",
+                      "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8", "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5",
                       "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                       "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-3-flash-preview", "deepseek-v4-pro", "deepseek-v4-flash", "kimi-k3.1-pro", "kimi-k3",
                       "kimi-k2.7-code", "qwen3.7-max", "qwen4-max", "qwen3.8-max",
@@ -11598,12 +11647,13 @@ _MODEL_CATALOG: dict[str, dict] = {
               # goose renders as "The model returned an empty response"; the same session without the
               # switch completes the tool task. Reproduced through the relay against Anthropic directly on
               # 2026-09-12; the aggregators forward that answer unchanged, so every column showed it (0 of 8
-              # artifact/recall checks). The other Claude ids continue such a history. The Responses-only
+              # artifact/recall checks). The other Claude ids continue such a history, claude-opus-5.6 included (2026-12-23,
+              # all five scenarios on Vercel, OpenRouter and Anthropic). The Responses-only
               # ids stay out: goose is chat-only.
               "models": ["gpt-5.4", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5",
                          "gpt-5.4-mini", "gpt-5.2",
-                         "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8",
-                         "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
+                         "claude-opus-5.6", "claude-fable-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-4.8",
+                         "claude-sonnet-5.6", "claude-sonnet-5.5", "claude-sonnet-5", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-5.5", "claude-haiku-4.5",
                          "gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash",
                          "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.1-pro-preview",
                          "gemini-3-flash-preview",
@@ -11726,7 +11776,7 @@ _MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own default (see above)
     "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
     "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.2", "claude-fable-5-2",
-    "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.6", "claude-sonnet-5.5",
     "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6",
     "claude-haiku-5.5", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon",
     "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite",
@@ -12254,9 +12304,17 @@ _CHANNEL_REFUSES[("tokenrouter", "docker-agent")] |= {"claude-fable-5-1"}
 # history carries tool calls ("data did not match any variant of untagged enum ResponseInput", three
 # of three), where glm-5.3 and qwen3.8-max took the same history.
 _CHANNEL_REFUSES[("tokenrouter", "dcode")] = frozenset({"glm-5.3-flash",
-    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.5", "claude-opus-5", "claude-sonnet-5.5",
+    "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5.6", "claude-opus-5.5", "claude-opus-5",
+    "claude-sonnet-5.6", "claude-sonnet-5.5",
     "claude-sonnet-5", "claude-opus-4.8", "claude-opus-4.7", "claude-sonnet-4.6", "claude-haiku-4.5",
     "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"})
+# jcode's own Anthropic provider runs only the Claude ids its release lists, and the pinned one lists neither 5.6 model:
+# a turn on a direct Anthropic connection was refused before it started (2026-12-23, each id once; runner
+# _jcode_anthropic_model says why). Both run on jcode through OpenRouter and Vercel. A jcode that lists them takes this away.
+_CHANNEL_REFUSES[("anthropic", "jcode")] = frozenset({"claude-opus-5.6", "claude-sonnet-5.6"})
+# Anthropic ends agentzero's first claude-sonnet-5.6 turn with finish_reason content_filter (4 of 4, 2026-12-23), where
+# claude-sonnet-5.5 passes twice in the same run and claude-opus-5.6 passes. Through OpenRouter and Vercel it passes.
+_CHANNEL_REFUSES[("anthropic", "agentzero")] = frozenset({"claude-sonnet-5.6"})
 # The HarnessRouter API's Responses route reaches every family dcode is offered but Gemini's: one first turn
 # per id on 0.37.0-rc.15, every Claude, DeepSeek, GLM, Grok, Kimi, Llama, Mistral, Muse, Nemotron, Qwen and
 # Step id completed, and eight Gemini ids answered "Error code: 404" (gemini-3.7-flash completed, and stays).
@@ -12556,6 +12614,22 @@ def _model_voices(backend: str, model: str) -> dict:
     return {"voices": realtime_plane.voice_catalog(model)} if backend == realtime_plane.KIND else {}
 
 
+# Models whose provider keeps every request for a time, in days (Anthropic's Covered Models, read 2026-12-23:
+# https://platform.claude.com/docs/en/manage-claude/api-and-data-retention). The one place a model is named for it: the
+# model lists carry the days and the sentence from here, and the consoles show that sentence as it is.
+_PROVIDER_STORAGE_DAYS = {"claude-fable-5": 30, "claude-fable-5-1": 30, "claude-fable-5-2": 30, "claude-opus-5-6": 30}
+
+
+def _model_storage(model: str) -> dict:
+    """What a model's list entry says of its provider keeping requests: {} for a model with nothing to say."""
+    days = _PROVIDER_STORAGE_DAYS.get(reasoning.bare(model).replace(".", "-"))
+    if not days:
+        return {}
+    return {"provider_storage_days": days,
+            "storage_note": (f"Anthropic or the cloud provider keeps requests to this model for {days} days, in limited "
+                             "cases longer. They aren't used for training without permission.")}
+
+
 async def _harness_models_view(hv: dict | None, backend: str, servable: set[str] | None = None) -> dict:
     """The per-harness model capability view: allowed models, default, and authorized fallback.
     `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
@@ -12623,6 +12697,8 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     if default and default not in seen:
         models.insert(0, {"id": default, "label": default, "backend": backend,
                           "available": ok(default), "default": True, **_model_voices(backend, default)})
+    for m in models:
+        m.update(_model_storage(m["id"]))
     return {"backend": backend, "default": default, "fallback": default, "models": models}
 
 
@@ -30858,6 +30934,7 @@ async def list_bases(request: Request) -> dict:
             # `voices`: a model that speaks (the realtime base's), the voices a call on it takes
             "models": [{"id": m["id"], "available": m["available"], "default": m["default"],
                         "reasoning": list(reasoning.levels_for(m["id"])),
+                        **_model_storage(m["id"]),
                         **({"voices": m["voices"]} if m.get("voices") else {}),
                         # a GPT-Live model's: the brain models a harness on it may think with
                         **({"brains": m["brains"]} if "brains" in m else {})}

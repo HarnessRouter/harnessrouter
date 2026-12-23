@@ -51,6 +51,10 @@ export function LaunchSheet({ kit, bases, basesFailed = false, onRetryBases, mod
     if (!baseModels.some((m) => m.id === cModel && m.available)) setCModel(baseModels.find((m) => m.available)?.id || '');
   }, [cBase, baseModels, cModel]);
 
+  // what the model's provider keeps, in the server's own sentence: a condition of using that model
+  const [kBase, kModel] = custom ? [cBase, cModel] : [sel.slice(0, sel.indexOf('/')), sel.slice(sel.indexOf('/') + 1)];
+  const keeps = reconnect ? '' : (bases || []).find((b) => b.id === kBase)?.models.find((m) => m.id === kModel)?.storage_note || '';
+
   const nothingAvailable = !runnable.length;
   // a kit that reads a database cannot be set up the first time without one; once set up, a blank
   // field keeps what it reads today
@@ -114,6 +118,7 @@ export function LaunchSheet({ kit, bases, basesFailed = false, onRetryBases, mod
               );
             })}
           </div>
+          {keeps ? <p className="set-help">{keeps}</p> : null}
         </div>
       ) : null}
 
@@ -133,6 +138,7 @@ export function LaunchSheet({ kit, bases, basesFailed = false, onRetryBases, mod
               {baseModels.filter((m) => m.available).map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
             </select>
             {bases && !runBases.length ? <p className="set-help">Nothing you have connected can run an agent harness yet.</p> : null}
+            {keeps ? <p className="set-help">{keeps}</p> : null}
           </div>
         </>
       ) : null}

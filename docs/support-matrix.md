@@ -296,7 +296,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - vimax x claude-sonnet-5: no prompt cache reads over 46186 input tokens (every call paid full price)
 - vimax x claude-sonnet-5.5: no prompt cache reads over 53818 input tokens (every call paid full price)
 
-Not run in this column, 132 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 178 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -306,9 +306,11 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - agentzero x claude-opus-4.8: not run, not run in this column
 - agentzero x claude-opus-5: not run, not run in this column
 - agentzero x claude-opus-5.5: not run, not run in this column
+- agentzero x claude-opus-5.6: not run, not run in this column
 - agentzero x claude-sonnet-4.6: not run, not run in this column
 - agentzero x claude-sonnet-5: not run, not run in this column
 - agentzero x claude-sonnet-5.5: not run, not run in this column
+- agentzero x claude-sonnet-5.6: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - aider x claude-fable-5: not run, not run in this column
 - aider x claude-fable-5-1: not run, not run in this column
 - aider x claude-fable-5-2: not run, not run in this column
@@ -317,24 +319,38 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - aider x claude-opus-4.8: not run, not run in this column
 - aider x claude-opus-5: not run, not run in this column
 - aider x claude-opus-5.5: not run, not run in this column
+- aider x claude-opus-5.6: not run, not run in this column
 - aider x claude-sonnet-4.6: not run, not run in this column
 - aider x claude-sonnet-5: not run, not run in this column
 - aider x claude-sonnet-5.5: not run, not run in this column
+- aider x claude-sonnet-5.6: not run, not run in this column
 - claude-code x claude-fable-5-1: not run, not run in this column
 - claude-code x claude-fable-5-2: not run, not run in this column
 - claude-code x claude-opus-5.5: not run, not run in this column
+- claude-code x claude-opus-5.6: not run, not run in this column
 - claude-code x claude-sonnet-5.5: not run, not run in this column
+- claude-code x claude-sonnet-5.6: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
 - cline x claude-fable-5-2: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-5.5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - docker-agent x claude-fable-5-2: not run, not run in this column
 - docker-agent x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x claude-opus-5.6: not run, not run in this column
+- docker-agent x claude-sonnet-5.6: not run, not run in this column
 - dsh x claude-fable-5-1: not run, not run in this column
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - fast-agent x claude-fable-5-2: not run, not run in this column
+- fast-agent x claude-opus-5.6: not run, not run in this column
+- fast-agent x claude-sonnet-5.6: not run, not run in this column
+- fx x claude-opus-5.6: not run, not run in this column
+- fx x claude-sonnet-5.6: not run, not run in this column
 - goose x claude-fable-5: not run, not run in this column
 - goose x claude-fable-5-1: not run, not run in this column
 - goose x claude-fable-5-2: not run, not run in this column
@@ -343,9 +359,11 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - goose x claude-opus-4.8: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-4.6: not run, not run in this column
 - goose x claude-sonnet-5: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 - grok x claude-fable-5: not run, not run in this column
 - grok x claude-fable-5-1: not run, not run in this column
 - grok x claude-fable-5-2: not run, not run in this column
@@ -354,13 +372,19 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - grok x claude-opus-4.8: not run, not run in this column
 - grok x claude-opus-5: not run, not run in this column
 - grok x claude-opus-5.5: not run, not run in this column
+- grok x claude-opus-5.6: not run, not run in this column
 - grok x claude-sonnet-4.6: not run, not run in this column
 - grok x claude-sonnet-5: not run, not run in this column
 - grok x claude-sonnet-5.5: not run, not run in this column
+- grok x claude-sonnet-5.6: not run, not run in this column
 - hermes x claude-fable-5-1: not run, not run in this column
 - hermes x claude-fable-5-2: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
+- jiuwenswarm x claude-opus-5.6: not run, not run in this column
+- jiuwenswarm x claude-sonnet-5.6: not run, not run in this column
 - kilo x claude-fable-5: not run, not run in this column
 - kilo x claude-fable-5-1: not run, not run in this column
 - kilo x claude-fable-5-2: not run, not run in this column
@@ -369,9 +393,11 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - kilo x claude-opus-4.8: not run, not run in this column
 - kilo x claude-opus-5: not run, not run in this column
 - kilo x claude-opus-5.5: not run, not run in this column
+- kilo x claude-opus-5.6: not run, not run in this column
 - kilo x claude-sonnet-4.6: not run, not run in this column
 - kilo x claude-sonnet-5: not run, not run in this column
 - kilo x claude-sonnet-5.5: not run, not run in this column
+- kilo x claude-sonnet-5.6: not run, not run in this column
 - kimi x claude-fable-5: not run, not run in this column
 - kimi x claude-fable-5-1: not run, not run in this column
 - kimi x claude-fable-5-2: not run, not run in this column
@@ -380,9 +406,11 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - kimi x claude-opus-4.8: not run, not run in this column
 - kimi x claude-opus-5: not run, not run in this column
 - kimi x claude-opus-5.5: not run, not run in this column
+- kimi x claude-opus-5.6: not run, not run in this column
 - kimi x claude-sonnet-4.6: not run, not run in this column
 - kimi x claude-sonnet-5: not run, not run in this column
 - kimi x claude-sonnet-5.5: not run, not run in this column
+- kimi x claude-sonnet-5.6: not run, not run in this column
 - minimax x claude-fable-5: not run, not run in this column
 - minimax x claude-fable-5-1: not run, not run in this column
 - minimax x claude-fable-5-2: not run, not run in this column
@@ -391,9 +419,11 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - minimax x claude-opus-4.8: not run, not run in this column
 - minimax x claude-opus-5: not run, not run in this column
 - minimax x claude-opus-5.5: not run, not run in this column
+- minimax x claude-opus-5.6: not run, not run in this column
 - minimax x claude-sonnet-4.6: not run, not run in this column
 - minimax x claude-sonnet-5: not run, not run in this column
 - minimax x claude-sonnet-5.5: not run, not run in this column
+- minimax x claude-sonnet-5.6: not run, not run in this column
 - omp x claude-fable-5: not run, not run in this column
 - omp x claude-fable-5-1: not run, not run in this column
 - omp x claude-fable-5-2: not run, not run in this column
@@ -402,13 +432,17 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - omp x claude-opus-4.8: not run, not run in this column
 - omp x claude-opus-5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-4.6: not run, not run in this column
 - omp x claude-sonnet-5: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
 - opencode x claude-fable-5-1: not run, not run in this column
 - opencode x claude-fable-5-2: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - openhands x claude-fable-5: not run, not run in this column
 - openhands x claude-fable-5-1: not run, not run in this column
 - openhands x claude-fable-5-2: not run, not run in this column
@@ -417,19 +451,31 @@ Not run in this column, 132 pairs the provider serves that the harness did not r
 - openhands x claude-opus-4.8: not run, not run in this column
 - openhands x claude-opus-5: not run, not run in this column
 - openhands x claude-opus-5.5: not run, not run in this column
+- openhands x claude-opus-5.6: not run, not run in this column
 - openhands x claude-sonnet-4.6: not run, not run in this column
 - openhands x claude-sonnet-5: not run, not run in this column
 - openhands x claude-sonnet-5.5: not run, not run in this column
+- openhands x claude-sonnet-5.6: not run, not run in this column
 - pi x claude-fable-5-1: not run, not run in this column
 - pi x claude-fable-5-2: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - qwen x claude-fable-5-1: not run, not run in this column
 - qwen x claude-fable-5-2: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - vibe x claude-fable-5-2: not run, not run in this column
 - vibe x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x claude-opus-5.6: not run, not run in this column
+- vibe x claude-sonnet-5.6: not run, not run in this column
+- vimax x claude-opus-5.6: not run, not run in this column
+- vimax x claude-sonnet-5.6: not run, not run in this column
+- zcode x claude-opus-5.6: not run, not run in this column
+- zcode x claude-sonnet-5.6: not run, not run in this column
 
 ## Provider: azure-e2
 
@@ -614,7 +660,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - omp x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 - qwen x gpt-6.1-sol: 1 turn(s) report no served model, so rule 2 could not judge them
 
-Not run in this column, 134 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 154 pairs the provider serves that the harness did not run, with the reason:
 
 - aider x gpt-5.2: not run, not run in this column
 - aider x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -627,40 +673,48 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - aider x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - aider x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - aider x gpt-6.2-sol: not run, not run in this column
+- aider x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - cline x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - cline x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - cline x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- cline x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gpt-6.2-astra: not run, not run in this column
 - codex x gpt-6.2-sol: not run, not run in this column
+- codex x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x gpt-5.3-codex: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x gpt-6-astra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x gpt-6.2-astra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x gpt-6.2-sol: not run, not run in this column
+- dcode x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - docker-agent x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - docker-agent x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - docker-agent x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - docker-agent x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- docker-agent x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gpt-6.2-astra: not run, not run in this column
 - dsh x gpt-6.2-sol: not run, not run in this column
+- dsh x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fast-agent x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fast-agent x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - fast-agent x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fast-agent x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- fast-agent x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- fx x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x gpt-5.2: not run, not run in this column
 - goose x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -675,15 +729,18 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - goose x gpt-6-sol: not run, not run in this column
 - goose x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - goose x gpt-6.2-sol: not run, not run in this column
+- goose x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gpt-6.2-astra: not run, not run in this column
 - hermes x gpt-6.2-sol: not run, not run in this column
+- hermes x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - jiuwenswarm x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- jiuwenswarm x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x gpt-5.2: not run, not run in this column
 - kimi x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -696,6 +753,7 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - kimi x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - kimi x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - kimi x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- kimi x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x gpt-5.2: not run, not run in this column
 - omp x gpt-5.3-codex: not run, not run in this column
@@ -707,9 +765,11 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - omp x gpt-5.6-terra: not run, not run in this column
 - omp x gpt-6.2-astra: not run, not run in this column
 - omp x gpt-6.2-sol: not run, not run in this column
+- omp x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x gpt-6.2-astra: not run, not run in this column
 - opencode x gpt-6.2-sol: not run, not run in this column
+- opencode x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x gpt-5.2: not run, not run in this column
 - openhands x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -722,14 +782,17 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - openhands x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - openhands x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - openhands x gpt-6.2-sol: not run, not run in this column
+- openhands x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x gpt-6.2-astra: not run, not run in this column
 - pi x gpt-6.2-sol: not run, not run in this column
+- pi x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - qwen x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - qwen x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - qwen x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- qwen x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vibe x gpt-5.6-luna: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -737,18 +800,21 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 - vibe x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - vibe x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vibe x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vibe x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - vimax x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- vimax x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - zcode x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- zcode x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: azure-openai
@@ -813,7 +879,7 @@ Not run in this column, 134 pairs the provider serves that the harness did not r
 
 55 pairs, 267 of 271 scenario runs passed.
 
-Not run in this column, 50 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 57 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - cline x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -822,6 +888,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - cline x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - cline x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - cline x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- cline x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gpt-6-astra: not run, not run in this column
 - codex x gpt-6-luna: not run, not run in this column
@@ -829,6 +896,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - codex x gpt-6.1-sol: not run, not run in this column
 - codex x gpt-6.2-astra: not run, not run in this column
 - codex x gpt-6.2-sol: not run, not run in this column
+- codex x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gpt-6-astra: not run, not run in this column
 - dsh x gpt-6-luna: not run, not run in this column
@@ -836,6 +904,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - dsh x gpt-6.1-sol: not run, not run in this column
 - dsh x gpt-6.2-astra: not run, not run in this column
 - dsh x gpt-6.2-sol: not run, not run in this column
+- dsh x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gpt-6-astra: not run, not run in this column
 - hermes x gpt-6-luna: not run, not run in this column
@@ -843,6 +912,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - hermes x gpt-6.1-sol: not run, not run in this column
 - hermes x gpt-6.2-astra: not run, not run in this column
 - hermes x gpt-6.2-sol: not run, not run in this column
+- hermes x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x gpt-6-astra: not run, not run in this column
 - opencode x gpt-6-luna: not run, not run in this column
@@ -850,6 +920,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - opencode x gpt-6.1-sol: not run, not run in this column
 - opencode x gpt-6.2-astra: not run, not run in this column
 - opencode x gpt-6.2-sol: not run, not run in this column
+- opencode x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x gpt-6-astra: not run, not run in this column
 - pi x gpt-6-luna: not run, not run in this column
@@ -857,6 +928,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - pi x gpt-6.1-sol: not run, not run in this column
 - pi x gpt-6.2-astra: not run, not run in this column
 - pi x gpt-6.2-sol: not run, not run in this column
+- pi x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - qwen x gpt-6-luna: not run, not run in this column
@@ -864,6 +936,7 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 - qwen x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - qwen x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - qwen x gpt-6.2-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- qwen x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: cheetahclaws-tokenrouter
@@ -875,6 +948,201 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 | cheetahclaws | gpt-5.4-mini | pass | pass | pass (gpt-5.6-sol) | pass | pass | Custom OpenAI Chat, My TokenRouter | served as gpt-5.4-mini-2026-03-17 (the provider's alias of the same model) |
 
 3 pairs, 15 of 15 scenario runs passed.
+
+## Provider: claude-5.6-anthropic
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| agentzero | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| agentzero | claude-sonnet-5.6 | FAIL | n/a | n/a | n/a | n/a | Anthropic | first: the provider declined the request (finish_reason content_filter) ; declined 4 of 4 and not offered there; claude-sonnet-5.5 passed 2 of 2 |
+| aider | claude-opus-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | Anthropic | no tool of its own: no tool step |
+| aider | claude-sonnet-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | Anthropic | no tool of its own: no tool step |
+| claude-code | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| claude-code | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| cline | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| cline | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| docker-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| docker-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| dsh | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| dsh | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| fast-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| fast-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| fx | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| fx | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| goose | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| goose | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| grok | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| grok | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| hermes | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| hermes | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| jiuwenswarm | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| jiuwenswarm | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| kilo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| kilo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| kimi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| kimi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| mimo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| mimo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| minimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| minimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| nanobot | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| nanobot | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| omp | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| omp | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| opencode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| opencode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| openhands | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| openhands | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| opensquilla | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| opensquilla | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| pi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| pi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| qwen | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| qwen | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| vibe | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| vibe | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| vimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| vimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| zcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| zcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| zeroclaw | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+| zeroclaw | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Anthropic |  |
+
+54 pairs, 263 of 264 scenario runs passed.
+
+## Provider: claude-5.6-openrouter
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| agentzero | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| agentzero | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| aider | claude-opus-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | OpenRouter | no tool of its own: no tool step |
+| aider | claude-sonnet-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | OpenRouter | no tool of its own: no tool step |
+| cheetahclaws | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| cheetahclaws | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| claude-code | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| claude-code | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| cline | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| cline | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| dcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| dcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| docker-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| docker-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| dsh | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| dsh | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| fast-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| fast-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| fx | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| fx | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| goose | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| goose | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| grok | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| grok | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| hermes | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| hermes | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| jcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| jcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| jiuwenswarm | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| jiuwenswarm | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| kilo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| kilo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| kimi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| kimi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| mimo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| mimo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| minimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| minimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| nanobot | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| nanobot | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| omp | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| omp | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| opencode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| opencode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| openhands | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| openhands | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| opensquilla | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| opensquilla | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| pi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| pi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| qwen | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| qwen | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| vibe | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| vibe | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| vimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| vimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| zcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| zcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| zeroclaw | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+| zeroclaw | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | OpenRouter |  |
+
+60 pairs, 298 of 298 scenario runs passed.
+
+## Provider: claude-5.6-vercel
+
+| Harness | Model | First | Follow-up | Switch | Artifact | Recycle | Served by | Notes |
+|---|---|---|---|---|---|---|---|---|
+| agentzero | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| agentzero | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| aider | claude-opus-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway | no tool of its own: no tool step |
+| aider | claude-sonnet-5.6 | pass | n/a | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway | no tool of its own: no tool step |
+| cheetahclaws | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| cheetahclaws | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| claude-code | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| claude-code | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| cline | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| cline | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| dcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| dcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| docker-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| docker-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| dsh | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| dsh | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| fast-agent | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| fast-agent | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| fx | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| fx | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| goose | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| goose | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| grok | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| grok | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| hermes | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| hermes | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| jcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| jcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| jiuwenswarm | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| jiuwenswarm | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| kilo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| kilo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| kimi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| kimi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| mimo | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| mimo | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| minimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| minimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| nanobot | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| nanobot | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| omp | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| omp | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| opencode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| opencode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| openhands | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| openhands | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| opensquilla | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| opensquilla | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| pi | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| pi | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| qwen | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| qwen | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway | the repeat passed 2 of 2; the first try's cause is not known ; retested once; first try: followup the model said its shell returned no output |
+| vibe | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| vibe | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| vimax | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| vimax | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| zcode | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| zcode | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway | the repeat passed 2 of 2; the first try's cause is not known ; retested once; first try: followup the model said its shell returned no output |
+| zeroclaw | claude-opus-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+| zeroclaw | claude-sonnet-5.6 | pass | pass | pass (claude-sonnet-5.5) | pass | pass | Vercel AI Gateway |  |
+
+60 pairs, 298 of 298 scenario runs passed.
 
 ## Provider: codex-azure-e2
 
@@ -892,13 +1160,14 @@ Not run in this column, 50 pairs the provider serves that the harness did not ru
 
 9 pairs, 44 of 44 scenario runs passed.
 
-Not run in this column, 6 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 7 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x gpt-6-luna: not run, not run in this column
 - codex x gpt-6-sol: not run, not run in this column
 - codex x gpt-6.1-sol: not run, not run in this column
 - codex x gpt-6.2-astra: not run, not run in this column
 - codex x gpt-6.2-sol: not run, not run in this column
+- codex x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: codex-openai
@@ -943,7 +1212,7 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 
 9 pairs, 43 of 44 scenario runs passed.
 
-Not run in this column, 84 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 90 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -954,12 +1223,15 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-flash-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -971,6 +1243,7 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 - codex x gemini-4-carbon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-hydrogen: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-neon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flashx: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -994,7 +1267,6 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1003,9 +1275,12 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 - codex x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1046,7 +1321,7 @@ Not run in this column, 84 pairs the provider serves that the harness did not ru
 
 9 pairs, 44 of 44 scenario runs passed.
 
-Not run in this column, 49 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 52 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1056,11 +1331,14 @@ Not run in this column, 49 pairs the provider serves that the harness did not ru
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1114,7 +1392,7 @@ Not run in this column, 49 pairs the provider serves that the harness did not ru
 
 9 pairs, 43 of 44 scenario runs passed.
 
-Not run in this column, 80 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 87 pairs the provider serves that the harness did not run, with the reason:
 
 - codex x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1125,12 +1403,15 @@ Not run in this column, 80 pairs the provider serves that the harness did not ru
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-flash-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1142,6 +1423,7 @@ Not run in this column, 80 pairs the provider serves that the harness did not ru
 - codex x gemini-4-carbon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-hydrogen: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-neon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flashx: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1170,10 +1452,13 @@ Not run in this column, 80 pairs the provider serves that the harness did not ru
 - codex x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1244,12 +1529,14 @@ Not run in this column, 80 pairs the provider serves that the harness did not ru
 
 8 pairs, 40 of 40 scenario runs passed.
 
-Not run in this column, 4 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 6 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x claude-haiku-5.5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 
 ## Provider: dsh-azure-e2
 
@@ -1267,13 +1554,14 @@ Not run in this column, 4 pairs the provider serves that the harness did not run
 
 9 pairs, 45 of 45 scenario runs passed.
 
-Not run in this column, 6 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 7 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x gpt-6-luna: not run, not run in this column
 - dsh x gpt-6-sol: not run, not run in this column
 - dsh x gpt-6.1-sol: not run, not run in this column
 - dsh x gpt-6.2-astra: not run, not run in this column
 - dsh x gpt-6.2-sol: not run, not run in this column
+- dsh x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: dsh-google
@@ -1291,12 +1579,13 @@ Not run in this column, 6 pairs the provider serves that the harness did not run
 
 8 pairs, 40 of 40 scenario runs passed.
 
-Not run in this column, 4 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 5 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 
 ## Provider: dsh-openai
 
@@ -1392,12 +1681,16 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 
 61 pairs, 305 of 305 scenario runs passed.
 
-Not run in this column, 35 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
 - dsh x glm-5.4: not run, not run in this column
 - dsh x gpt-6.1-terra: not run, not run in this column
@@ -1410,15 +1703,17 @@ Not run in this column, 35 pairs the provider serves that the harness did not ru
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
-- dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x mimo-v2.6-flash: not run, not run in this column
 - dsh x mimo-v2.6-pro: not run, not run in this column
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x qwen3.8-2.4t-a95b: not run, not run in this column
@@ -1476,7 +1771,7 @@ Not run in this column, 35 pairs the provider serves that the harness did not ru
 
 39 pairs, 195 of 195 scenario runs passed.
 
-Not run in this column, 22 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 25 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5: not run, not run in this column
 - dsh x claude-fable-5-1: not run, not run in this column
@@ -1485,9 +1780,12 @@ Not run in this column, 22 pairs the provider serves that the harness did not ru
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
 - dsh x glm-5.4: not run, not run in this column
@@ -1566,12 +1864,16 @@ Not run in this column, 22 pairs the provider serves that the harness did not ru
 
 58 pairs, 290 of 290 scenario runs passed.
 
-Not run in this column, 34 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
 
 - dsh x claude-fable-5-2: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
 - dsh x glm-5.4: not run, not run in this column
 - dsh x gpt-6.1-terra: not run, not run in this column
@@ -1589,9 +1891,12 @@ Not run in this column, 34 pairs the provider serves that the harness did not ru
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
 - dsh x muse-ember-1.1: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x nemotron-3.5-lightning: not run, not run in this column
 - dsh x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -1672,33 +1977,39 @@ Not run in this column, 34 pairs the provider serves that the harness did not ru
 
 47 pairs, 235 of 235 scenario runs passed.
 
-Not run in this column, 25 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 31 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gemini-4-carbon: not run, not run in this column
 - cline x gemini-4-hydrogen: not run, not run in this column
 - cline x gemini-4-neon: not run, not run in this column
+- cline x gemini-helium: not run, not run in this column
 - dsh x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - hermes x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - opencode x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - pi x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - qwen x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 
 ## Provider: gemini-openrouter
 
@@ -1754,7 +2065,7 @@ Not run in this column, 25 pairs the provider serves that the harness did not ru
 
 47 pairs, 235 of 235 scenario runs passed.
 
-Not run in this column, 511 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 547 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x claude-fable-5: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
@@ -1765,16 +2076,20 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
 - cline x claude-sonnet-5.5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-flash: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
 - cline x deepseek-v4.1-flash: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gemini-4-carbon: not run, not run in this column
 - cline x gemini-4-hydrogen: not run, not run in this column
 - cline x gemini-4-neon: not run, not run in this column
+- cline x gemini-helium: not run, not run in this column
 - cline x glm-5.3: not run, not run in this column
 - cline x glm-5.3-flash: not run, not run in this column
 - cline x glm-5.3-flashx: not run, not run in this column
@@ -1807,7 +2122,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
-- cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x llama-3.3-70b: not run, not run in this column
 - cline x llama-4-maverick: not run, not run in this column
@@ -1816,9 +2130,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - cline x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x mistral-5-flash: not run, not run in this column
+- cline x mistral-5-nano: not run, not run in this column
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
+- cline x muse-glimmer-1.5: not run, not run in this column
 - cline x muse-glimmer-30b: not run, not run in this column
 - cline x muse-spark-1.1: not run, not run in this column
 - cline x muse-spark-1.2: not run, not run in this column
@@ -1851,15 +2168,19 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4-flash: not run, not run in this column
 - dsh x deepseek-v4-pro: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3: not run, not run in this column
 - dsh x glm-5.3-flash: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
@@ -1892,7 +2213,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - dsh x kimi-k2.7-code: not run, not run in this column
 - dsh x kimi-k3: not run, not run in this column
 - dsh x kimi-k3.1-pro: not run, not run in this column
-- dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
@@ -1901,9 +2221,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x mistral-medium-3.5: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -1936,15 +2259,19 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - hermes x claude-opus-4.8: not run, not run in this column
 - hermes x claude-opus-5: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-4.6: not run, not run in this column
 - hermes x claude-sonnet-5: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
 - hermes x deepseek-v4-flash: not run, not run in this column
 - hermes x deepseek-v4-pro: not run, not run in this column
 - hermes x deepseek-v4.1-flash: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - hermes x glm-5.3: not run, not run in this column
 - hermes x glm-5.3-flash: not run, not run in this column
 - hermes x glm-5.3-flashx: not run, not run in this column
@@ -1977,7 +2304,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - hermes x kimi-k2.7-code: not run, not run in this column
 - hermes x kimi-k3: not run, not run in this column
 - hermes x kimi-k3.1-pro: not run, not run in this column
-- hermes x ling-3.0-flash: not run, not run in this column
 - hermes x ling-3.2-flash: not run, not run in this column
 - hermes x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x llama-4-maverick: not run, not run in this column
@@ -1986,9 +2312,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - hermes x minimax-m3: not run, not run in this column
 - hermes x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x minimax-m4: not run, not run in this column
+- hermes x mistral-5-flash: not run, not run in this column
+- hermes x mistral-5-nano: not run, not run in this column
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x mistral-medium-3.5: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
+- hermes x muse-glimmer-1.5: not run, not run in this column
 - hermes x muse-glimmer-30b: not run, not run in this column
 - hermes x muse-spark-1.1: not run, not run in this column
 - hermes x muse-spark-1.2: not run, not run in this column
@@ -2021,15 +2350,19 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - opencode x claude-opus-4.8: not run, not run in this column
 - opencode x claude-opus-5: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-4.6: not run, not run in this column
 - opencode x claude-sonnet-5: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - opencode x deepseek-v4-flash: not run, not run in this column
 - opencode x deepseek-v4-pro: not run, not run in this column
 - opencode x deepseek-v4.1-flash: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - opencode x glm-5.3: not run, not run in this column
 - opencode x glm-5.3-flash: not run, not run in this column
 - opencode x glm-5.3-flashx: not run, not run in this column
@@ -2062,7 +2395,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - opencode x kimi-k2.7-code: not run, not run in this column
 - opencode x kimi-k3: not run, not run in this column
 - opencode x kimi-k3.1-pro: not run, not run in this column
-- opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x llama-3.3-70b: not run, not run in this column
 - opencode x llama-4-maverick: not run, not run in this column
@@ -2071,9 +2403,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - opencode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x mistral-5-flash: not run, not run in this column
+- opencode x mistral-5-nano: not run, not run in this column
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x mistral-medium-3.5: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
+- opencode x muse-glimmer-1.5: not run, not run in this column
 - opencode x muse-glimmer-30b: not run, not run in this column
 - opencode x muse-spark-1.1: not run, not run in this column
 - opencode x muse-spark-1.2: not run, not run in this column
@@ -2106,15 +2441,19 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - pi x claude-opus-4.8: not run, not run in this column
 - pi x claude-opus-5: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-4.6: not run, not run in this column
 - pi x claude-sonnet-5: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - pi x deepseek-v4-flash: not run, not run in this column
 - pi x deepseek-v4-pro: not run, not run in this column
 - pi x deepseek-v4.1-flash: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - pi x glm-5.3: not run, not run in this column
 - pi x glm-5.3-flash: not run, not run in this column
 - pi x glm-5.3-flashx: not run, not run in this column
@@ -2147,7 +2486,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - pi x kimi-k2.7-code: not run, not run in this column
 - pi x kimi-k3: not run, not run in this column
 - pi x kimi-k3.1-pro: not run, not run in this column
-- pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x llama-4-maverick: not run, not run in this column
@@ -2156,9 +2494,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - pi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x mistral-5-flash: not run, not run in this column
+- pi x mistral-5-nano: not run, not run in this column
 - pi x mistral-large-4: not run, not run in this column
 - pi x mistral-medium-3.5: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
+- pi x muse-glimmer-1.5: not run, not run in this column
 - pi x muse-glimmer-30b: not run, not run in this column
 - pi x muse-spark-1.1: not run, not run in this column
 - pi x muse-spark-1.2: not run, not run in this column
@@ -2191,15 +2532,19 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - qwen x claude-opus-4.8: not run, not run in this column
 - qwen x claude-opus-5: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-4.6: not run, not run in this column
 - qwen x claude-sonnet-5: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - qwen x deepseek-v4-flash: not run, not run in this column
 - qwen x deepseek-v4-pro: not run, not run in this column
 - qwen x deepseek-v4.1-flash: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 - qwen x glm-5.3: not run, not run in this column
 - qwen x glm-5.3-flash: not run, not run in this column
 - qwen x glm-5.3-flashx: not run, not run in this column
@@ -2232,7 +2577,6 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - qwen x kimi-k2.7-code: not run, not run in this column
 - qwen x kimi-k3: not run, not run in this column
 - qwen x kimi-k3.1-pro: not run, not run in this column
-- qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x llama-3.3-70b: not run, not run in this column
 - qwen x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -2241,9 +2585,12 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 - qwen x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x mistral-5-flash: not run, not run in this column
+- qwen x mistral-5-nano: not run, not run in this column
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x mistral-medium-3.5: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
+- qwen x muse-glimmer-1.5: not run, not run in this column
 - qwen x muse-glimmer-30b: not run, not run in this column
 - qwen x muse-spark-1.1: not run, not run in this column
 - qwen x muse-spark-1.2: not run, not run in this column
@@ -2316,7 +2663,7 @@ Not run in this column, 511 pairs the provider serves that the harness did not r
 
 41 pairs, 205 of 205 scenario runs passed.
 
-Not run in this column, 307 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 325 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x claude-fable-5: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
@@ -2326,11 +2673,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
 - cline x claude-sonnet-5.5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
 - cline x deepseek-v4.1-flash: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gemini-4-neon: not run, not run in this column
 - cline x glm-5.3: not run, not run in this column
@@ -2378,11 +2728,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4-pro: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
 - dsh x glm-5.3: not run, not run in this column
 - dsh x glm-5.3-flash: not run, not run in this column
@@ -2429,11 +2782,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - hermes x claude-opus-4.8: not run, not run in this column
 - hermes x claude-opus-5: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-4.6: not run, not run in this column
 - hermes x claude-sonnet-5: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
 - hermes x deepseek-v4-pro: not run, not run in this column
 - hermes x deepseek-v4.1-flash: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
 - hermes x glm-5.3: not run, not run in this column
 - hermes x glm-5.3-flash: not run, not run in this column
@@ -2480,11 +2836,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - opencode x claude-opus-4.8: not run, not run in this column
 - opencode x claude-opus-5: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-4.6: not run, not run in this column
 - opencode x claude-sonnet-5: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - opencode x deepseek-v4-pro: not run, not run in this column
 - opencode x deepseek-v4.1-flash: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
 - opencode x glm-5.3: not run, not run in this column
 - opencode x glm-5.3-flash: not run, not run in this column
@@ -2531,11 +2890,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - pi x claude-opus-4.8: not run, not run in this column
 - pi x claude-opus-5: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-4.6: not run, not run in this column
 - pi x claude-sonnet-5: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - pi x deepseek-v4-pro: not run, not run in this column
 - pi x deepseek-v4.1-flash: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
 - pi x glm-5.3: not run, not run in this column
 - pi x glm-5.3-flash: not run, not run in this column
@@ -2582,11 +2944,14 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 - qwen x claude-opus-4.8: not run, not run in this column
 - qwen x claude-opus-5: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-4.6: not run, not run in this column
 - qwen x claude-sonnet-5: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - qwen x deepseek-v4-pro: not run, not run in this column
 - qwen x deepseek-v4.1-flash: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
 - qwen x glm-5.3: not run, not run in this column
 - qwen x glm-5.3-flash: not run, not run in this column
@@ -2680,7 +3045,7 @@ Not run in this column, 307 pairs the provider serves that the harness did not r
 
 47 pairs, 234 of 235 scenario runs passed.
 
-Not run in this column, 487 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 529 pairs the provider serves that the harness did not run, with the reason:
 
 - cline x claude-fable-5: not run, not run in this column
 - cline x claude-fable-5-1: not run, not run in this column
@@ -2691,16 +3056,20 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
 - cline x claude-sonnet-5.5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-flash: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
 - cline x deepseek-v4.1-flash: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x gemini-4-carbon: not run, not run in this column
 - cline x gemini-4-hydrogen: not run, not run in this column
 - cline x gemini-4-neon: not run, not run in this column
+- cline x gemini-helium: not run, not run in this column
 - cline x glm-5.3: not run, not run in this column
 - cline x glm-5.3-flash: not run, not run in this column
 - cline x glm-5.3-flashx: not run, not run in this column
@@ -2738,10 +3107,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - cline x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x mistral-5-flash: not run, not run in this column
+- cline x mistral-5-nano: not run, not run in this column
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
 - cline x muse-ember-1.1: not run, not run in this column
+- cline x muse-glimmer-1.5: not run, not run in this column
 - cline x muse-glimmer-30b: not run, not run in this column
 - cline x muse-spark-1.1: not run, not run in this column
 - cline x muse-spark-1.2: not run, not run in this column
@@ -2773,15 +3145,19 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4-flash: not run, not run in this column
 - dsh x deepseek-v4-pro: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3: not run, not run in this column
 - dsh x glm-5.3-flash: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
@@ -2819,10 +3195,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x mistral-medium-3.5: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
 - dsh x muse-ember-1.1: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -2854,15 +3233,19 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - hermes x claude-opus-4.8: not run, not run in this column
 - hermes x claude-opus-5: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-4.6: not run, not run in this column
 - hermes x claude-sonnet-5: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
 - hermes x deepseek-v4-flash: not run, not run in this column
 - hermes x deepseek-v4-pro: not run, not run in this column
 - hermes x deepseek-v4.1-flash: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - hermes x glm-5.3: not run, not run in this column
 - hermes x glm-5.3-flash: not run, not run in this column
 - hermes x glm-5.3-flashx: not run, not run in this column
@@ -2900,10 +3283,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - hermes x minimax-m3: not run, not run in this column
 - hermes x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x minimax-m4: not run, not run in this column
+- hermes x mistral-5-flash: not run, not run in this column
+- hermes x mistral-5-nano: not run, not run in this column
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x mistral-medium-3.5: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
 - hermes x muse-ember-1.1: not run, not run in this column
+- hermes x muse-glimmer-1.5: not run, not run in this column
 - hermes x muse-glimmer-30b: not run, not run in this column
 - hermes x muse-spark-1.1: not run, not run in this column
 - hermes x muse-spark-1.2: not run, not run in this column
@@ -2935,15 +3321,19 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - opencode x claude-opus-4.8: not run, not run in this column
 - opencode x claude-opus-5: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-4.6: not run, not run in this column
 - opencode x claude-sonnet-5: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - opencode x deepseek-v4-flash: not run, not run in this column
 - opencode x deepseek-v4-pro: not run, not run in this column
 - opencode x deepseek-v4.1-flash: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - opencode x glm-5.3: not run, not run in this column
 - opencode x glm-5.3-flash: not run, not run in this column
 - opencode x glm-5.3-flashx: not run, not run in this column
@@ -2981,10 +3371,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - opencode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x mistral-5-flash: not run, not run in this column
+- opencode x mistral-5-nano: not run, not run in this column
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x mistral-medium-3.5: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
 - opencode x muse-ember-1.1: not run, not run in this column
+- opencode x muse-glimmer-1.5: not run, not run in this column
 - opencode x muse-glimmer-30b: not run, not run in this column
 - opencode x muse-spark-1.1: not run, not run in this column
 - opencode x muse-spark-1.2: not run, not run in this column
@@ -3016,15 +3409,19 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - pi x claude-opus-4.8: not run, not run in this column
 - pi x claude-opus-5: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-4.6: not run, not run in this column
 - pi x claude-sonnet-5: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - pi x deepseek-v4-flash: not run, not run in this column
 - pi x deepseek-v4-pro: not run, not run in this column
 - pi x deepseek-v4.1-flash: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - pi x glm-5.3: not run, not run in this column
 - pi x glm-5.3-flash: not run, not run in this column
 - pi x glm-5.3-flashx: not run, not run in this column
@@ -3062,10 +3459,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - pi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x mistral-5-flash: not run, not run in this column
+- pi x mistral-5-nano: not run, not run in this column
 - pi x mistral-large-4: not run, not run in this column
 - pi x mistral-medium-3.5: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
 - pi x muse-ember-1.1: not run, not run in this column
+- pi x muse-glimmer-1.5: not run, not run in this column
 - pi x muse-glimmer-30b: not run, not run in this column
 - pi x muse-spark-1.1: not run, not run in this column
 - pi x muse-spark-1.2: not run, not run in this column
@@ -3097,15 +3497,19 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - qwen x claude-opus-4.8: not run, not run in this column
 - qwen x claude-opus-5: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-4.6: not run, not run in this column
 - qwen x claude-sonnet-5: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - qwen x deepseek-v4-flash: not run, not run in this column
 - qwen x deepseek-v4-pro: not run, not run in this column
 - qwen x deepseek-v4.1-flash: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 - qwen x glm-5.3: not run, not run in this column
 - qwen x glm-5.3-flash: not run, not run in this column
 - qwen x glm-5.3-flashx: not run, not run in this column
@@ -3143,10 +3547,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 - qwen x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x mistral-5-flash: not run, not run in this column
+- qwen x mistral-5-nano: not run, not run in this column
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x mistral-medium-3.5: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
 - qwen x muse-ember-1.1: not run, not run in this column
+- qwen x muse-glimmer-1.5: not run, not run in this column
 - qwen x muse-glimmer-30b: not run, not run in this column
 - qwen x muse-spark-1.1: not run, not run in this column
 - qwen x muse-spark-1.2: not run, not run in this column
@@ -3240,12 +3647,13 @@ Not run in this column, 487 pairs the provider serves that the harness did not r
 
 63 pairs, 294 of 297 scenario runs passed.
 
-Not run in this column, 62 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 74 pairs the provider serves that the harness did not run, with the reason:
 
 - docker-agent x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x gemini-4-carbon: not run, not run in this column
 - docker-agent x gemini-4-hydrogen: not run, not run in this column
 - docker-agent x gemini-4-neon: not run, not run in this column
+- docker-agent x gemini-helium: not run, not run in this column
 - dsh x gemini-3-flash-preview: not run, not run in this column
 - dsh x gemini-3.1-flash-lite: not run, not run in this column
 - dsh x gemini-3.1-pro-preview: not run, not run in this column
@@ -3255,11 +3663,14 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - fast-agent x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x gemini-4-carbon: not run, not run in this column
 - fast-agent x gemini-4-hydrogen: not run, not run in this column
 - fast-agent x gemini-4-neon: not run, not run in this column
+- fast-agent x gemini-helium: not run, not run in this column
 - fx x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x gemini-helium: not run, not run in this column
 - hermes x gemini-3-flash-preview: not run, not run in this column
 - hermes x gemini-3.1-flash-lite: not run, not run in this column
 - hermes x gemini-3.1-pro-preview: not run, not run in this column
@@ -3269,7 +3680,9 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - jiuwenswarm x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x gemini-helium: not run, not run in this column
 - opencode x gemini-3-flash-preview: not run, not run in this column
 - opencode x gemini-3.1-flash-lite: not run, not run in this column
 - opencode x gemini-3.1-pro-preview: not run, not run in this column
@@ -3279,6 +3692,7 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - pi x gemini-3-flash-preview: not run, not run in this column
 - pi x gemini-3.1-flash-lite: not run, not run in this column
 - pi x gemini-3.1-pro-preview: not run, not run in this column
@@ -3288,6 +3702,7 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - qwen x gemini-3-flash-preview: not run, not run in this column
 - qwen x gemini-3.1-flash-lite: not run, not run in this column
 - qwen x gemini-3.1-pro-preview: not run, not run in this column
@@ -3297,13 +3712,17 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 - vibe x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x gemini-4-carbon: not run, not run in this column
 - vibe x gemini-4-hydrogen: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
+- vibe x gemini-helium: not run, not run in this column
 - vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x gemini-helium: not run, not run in this column
 
 ## Provider: goose-anthropic
 
@@ -3319,13 +3738,15 @@ Not run in this column, 62 pairs the provider serves that the harness did not ru
 
 7 pairs, 35 of 35 scenario runs passed.
 
-Not run in this column, 5 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 7 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 
 ## Provider: goose-azure-e2
 
@@ -3341,7 +3762,7 @@ Not run in this column, 5 pairs the provider serves that the harness did not run
 
 7 pairs, 35 of 35 scenario runs passed.
 
-Not run in this column, 8 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 9 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - goose x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -3350,6 +3771,7 @@ Not run in this column, 8 pairs the provider serves that the harness did not run
 - goose x gpt-6.1-sol: not run, not run in this column
 - goose x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - goose x gpt-6.2-sol: not run, not run in this column
+- goose x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: goose-harnessrouter
@@ -3390,13 +3812,16 @@ Not run in this column, 8 pairs the provider serves that the harness did not run
 
 31 pairs, 155 of 155 scenario runs passed.
 
-Not run in this column, 30 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 33 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 - goose x deepseek-v4.1-flash: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
 - goose x glm-5.4: not run, not run in this column
@@ -3515,16 +3940,20 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 48 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-4-carbon: not run, not run in this column
 - goose x gemini-4-hydrogen: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
+- goose x gemini-helium: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
 - goose x glm-5.4: not run, not run in this column
 - goose x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -3547,8 +3976,11 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 - goose x mimo-v2.6-pro: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x minimax-m4: not run, not run in this column
+- goose x mistral-5-flash: not run, not run in this column
+- goose x mistral-5-nano: not run, not run in this column
 - goose x mistral-large-4: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
+- goose x muse-glimmer-1.5: not run, not run in this column
 - goose x muse-wonder-1.0: not run, not run in this column
 - goose x qwen3.8-2.4t-a95b: not run, not run in this column
 - goose x qwen3.8-omni-flash: not run, not run in this column
@@ -3612,12 +4044,15 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 21 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 24 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
 - goose x glm-5.4: not run, not run in this column
@@ -3705,16 +4140,20 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - goose x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - goose x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 38 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 45 pairs the provider serves that the harness did not run, with the reason:
 
 - goose x claude-fable-5-2: not run, not run in this column
 - goose x claude-haiku-5.5: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-4-carbon: not run, not run in this column
 - goose x gemini-4-hydrogen: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
+- goose x gemini-helium: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
 - goose x glm-5.4: not run, not run in this column
 - goose x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -3734,9 +4173,12 @@ Not run in this column, 38 pairs the provider serves that the harness did not ru
 - goose x mimo-v2.6-pro: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x minimax-m4: not run, not run in this column
+- goose x mistral-5-flash: not run, not run in this column
+- goose x mistral-5-nano: not run, not run in this column
 - goose x mistral-large-4: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
 - goose x muse-ember-1.1: not run, not run in this column
+- goose x muse-glimmer-1.5: not run, not run in this column
 - goose x muse-wonder-1.0: not run, not run in this column
 - goose x qwen3.8-2.4t-a95b: not run, not run in this column
 - goose x qwen3.8-omni-flash: not run, not run in this column
@@ -4365,9 +4807,12 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 57126 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56707 input tokens (every call paid full price)
 
-Not run in this column, 128 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 152 pairs the provider serves that the harness did not run, with the reason:
 
 - dcode x claude-fable-5-2: not run, not run in this column
+- dcode x claude-opus-5.6: not run, not run in this column
+- dcode x claude-sonnet-5.6: not run, not run in this column
+- dcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - dcode x gemini-3-flash-preview: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x gemini-3.1-pro-preview: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x gemini-3.5-flash: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -4393,6 +4838,9 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - dcode x seed-2.0-mini: not run, not run in this column
 - docker-agent x claude-fable-5-2: not run, not run in this column
 - docker-agent x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x claude-opus-5.6: not run, not run in this column
+- docker-agent x claude-sonnet-5.6: not run, not run in this column
+- docker-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - docker-agent x gemini-4-neon: not run, not run in this column
 - docker-agent x glm-5.3-flashx: not run, not run in this column
 - docker-agent x glm-5.4: not run, not run in this column
@@ -4412,6 +4860,9 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - docker-agent x seed-2.0-lite: not run, not run in this column
 - docker-agent x seed-2.0-mini: not run, not run in this column
 - fast-agent x claude-fable-5-2: not run, not run in this column
+- fast-agent x claude-opus-5.6: not run, not run in this column
+- fast-agent x claude-sonnet-5.6: not run, not run in this column
+- fast-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - fast-agent x gemini-4-neon: not run, not run in this column
 - fast-agent x glm-5.3-flashx: not run, not run in this column
 - fast-agent x glm-5.4: not run, not run in this column
@@ -4431,12 +4882,18 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - fast-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x seed-2.0-lite: not run, not run in this column
 - fast-agent x seed-2.0-mini: not run, not run in this column
+- fx x claude-opus-5.6: not run, not run in this column
+- fx x claude-sonnet-5.6: not run, not run in this column
+- fx x deepseek-v4.1-flash-1214: not run, not run in this column
 - fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - fx x gpt-6.2-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x claude-opus-5.6: not run, not run in this column
+- jiuwenswarm x claude-sonnet-5.6: not run, not run in this column
+- jiuwenswarm x deepseek-v4.1-flash-1214: not run, not run in this column
 - jiuwenswarm x gemini-4-neon: not run, not run in this column
 - jiuwenswarm x glm-5.3-flashx: not run, not run in this column
 - jiuwenswarm x glm-5.4: not run, not run in this column
@@ -4453,7 +4910,10 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - jiuwenswarm x seed-2.0-mini: not run, not run in this column
 - vibe x claude-fable-5-2: not run, not run in this column
 - vibe x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x claude-opus-5.6: not run, not run in this column
+- vibe x claude-sonnet-5.6: not run, not run in this column
 - vibe x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x deepseek-v4.1-flash-1214: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
 - vibe x glm-5.3-flashx: not run, not run in this column
 - vibe x glm-5.4: not run, not run in this column
@@ -4470,6 +4930,9 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x seed-2.0-lite: not run, not run in this column
 - vibe x seed-2.0-mini: not run, not run in this column
+- vimax x claude-opus-5.6: not run, not run in this column
+- vimax x claude-sonnet-5.6: not run, not run in this column
+- vimax x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -4481,6 +4944,9 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 - vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x claude-opus-5.6: not run, not run in this column
+- zcode x claude-sonnet-5.6: not run, not run in this column
+- zcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - zcode x gemini-4-neon: not run, not run in this column
 - zcode x glm-5.3-flashx: not run, not run in this column
 - zcode x glm-5.4: not run, not run in this column
@@ -4504,7 +4970,7 @@ Not run in this column, 128 pairs the provider serves that the harness did not r
 
 1 pairs, 5 of 5 scenario runs passed.
 
-Not run in this column, 14 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 15 pairs the provider serves that the harness did not run, with the reason:
 
 - hermes x gpt-5.2: not run, not run in this column
 - hermes x gpt-5.3-codex: not run, not run in this column
@@ -4519,6 +4985,7 @@ Not run in this column, 14 pairs the provider serves that the harness did not ru
 - hermes x gpt-6.1-sol: not run, not run in this column
 - hermes x gpt-6.2-astra: not run, not run in this column
 - hermes x gpt-6.2-sol: not run, not run in this column
+- hermes x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: kilo-default
@@ -4691,12 +5158,14 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 8 pairs, 40 of 40 scenario runs passed.
 
-Not run in this column, 4 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 6 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
 
 ## Provider: omp-azure-e2
 
@@ -4713,7 +5182,7 @@ Not run in this column, 4 pairs the provider serves that the harness did not run
 
 8 pairs, 39 of 39 scenario runs passed.
 
-Not run in this column, 7 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 8 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x gpt-6-astra: not run, not run in this column
 - omp x gpt-6-luna: not run, not run in this column
@@ -4721,6 +5190,7 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 - omp x gpt-6.1-sol: not run, not run in this column
 - omp x gpt-6.2-astra: not run, not run in this column
 - omp x gpt-6.2-sol: not run, not run in this column
+- omp x gpt-live-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x gpt-realtime-2.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 
 ## Provider: omp-google
@@ -4738,12 +5208,13 @@ Not run in this column, 7 pairs the provider serves that the harness did not run
 
 8 pairs, 40 of 40 scenario runs passed.
 
-Not run in this column, 4 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 5 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x gemini-3.8-live: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x gemini-4-carbon: not run, not run in this column
 - omp x gemini-4-hydrogen: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
+- omp x gemini-helium: not run, not run in this column
 
 ## Provider: omp-openai
 
@@ -4834,15 +5305,19 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 43 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 49 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-4-carbon: not run, not run in this column
 - omp x gemini-4-hydrogen: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
+- omp x gemini-helium: not run, not run in this column
 - omp x glm-5.3-flashx: not run, not run in this column
 - omp x glm-5.4: not run, not run in this column
 - omp x gpt-6-astra: not run, not run in this column
@@ -4859,15 +5334,17 @@ Not run in this column, 43 pairs the provider serves that the harness did not ru
 - omp x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x kimi-k3.1-pro: not run, not run in this column
-- omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x mimo-v2.6-flash: not run, not run in this column
 - omp x mimo-v2.6-pro: not run, not run in this column
 - omp x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x mistral-5-flash: not run, not run in this column
+- omp x mistral-5-nano: not run, not run in this column
 - omp x mistral-large-4: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
+- omp x muse-glimmer-1.5: not run, not run in this column
 - omp x muse-wonder-1.0: not run, not run in this column
 - omp x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -4935,11 +5412,14 @@ Findings, pairs served by a connection other than the one under test or as a mod
 
 - omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 19 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 22 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
 - omp x glm-5.3-flashx: not run, not run in this column
 - omp x glm-5.4: not run, not run in this column
@@ -5023,15 +5503,19 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - omp x grok-4.1-fast: served as spacexai/grok-4.1-fast-reasoning (the CLI reports the model it ran)
 - omp x hunyuan-4-preview: served as tencent/hy4-preview (the CLI reports the model it ran)
 
-Not run in this column, 41 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 48 pairs the provider serves that the harness did not run, with the reason:
 
 - omp x claude-fable-5-2: not run, not run in this column
 - omp x claude-haiku-5.5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-4-carbon: not run, not run in this column
 - omp x gemini-4-hydrogen: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
+- omp x gemini-helium: not run, not run in this column
 - omp x glm-5.3-flashx: not run, not run in this column
 - omp x glm-5.4: not run, not run in this column
 - omp x gpt-6-astra: not run, not run in this column
@@ -5053,9 +5537,12 @@ Not run in this column, 41 pairs the provider serves that the harness did not ru
 - omp x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x mistral-5-flash: not run, not run in this column
+- omp x mistral-5-nano: not run, not run in this column
 - omp x mistral-large-4: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
 - omp x muse-ember-1.1: not run, not run in this column
+- omp x muse-glimmer-1.5: not run, not run in this column
 - omp x muse-wonder-1.0: not run, not run in this column
 - omp x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6319,7 +6806,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5: no prompt cache reads over 56812 input tokens (every call paid full price)
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56484 input tokens (every call paid full price)
 
-Not run in this column, 1986 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2167 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6329,12 +6816,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - agentzero x claude-opus-4.8: not run, not run in this column
 - agentzero x claude-opus-5: not run, not run in this column
 - agentzero x claude-opus-5.5: not run, not run in this column
+- agentzero x claude-opus-5.6: not run, not run in this column
 - agentzero x claude-sonnet-4.6: not run, not run in this column
 - agentzero x claude-sonnet-5: not run, not run in this column
 - agentzero x claude-sonnet-5.5: not run, not run in this column
+- agentzero x claude-sonnet-5.6: not run, not run in this column
 - agentzero x deepseek-v4-flash: not run, not run in this column
 - agentzero x deepseek-v4-pro: not run, not run in this column
 - agentzero x deepseek-v4.1-flash: not run, not run in this column
+- agentzero x deepseek-v4.1-flash-1214: not run, not run in this column
 - agentzero x gemini-3-flash-preview: not run, not run in this column
 - agentzero x gemini-3.1-flash-lite: not run, not run in this column
 - agentzero x gemini-3.1-pro-preview: not run, not run in this column
@@ -6346,6 +6836,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - agentzero x gemini-4-carbon: not run, not run in this column
 - agentzero x gemini-4-hydrogen: not run, not run in this column
 - agentzero x gemini-4-neon: not run, not run in this column
+- agentzero x gemini-helium: not run, not run in this column
 - agentzero x glm-5.3: not run, not run in this column
 - agentzero x glm-5.3-flash: not run, not run in this column
 - agentzero x glm-5.3-flashx: not run, not run in this column
@@ -6378,7 +6869,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - agentzero x kimi-k2.7-code: not run, not run in this column
 - agentzero x kimi-k3: not run, not run in this column
 - agentzero x kimi-k3.1-pro: not run, not run in this column
-- agentzero x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x llama-3.3-70b: not run, not run in this column
 - agentzero x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6387,9 +6877,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - agentzero x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- agentzero x mistral-5-flash: not run, not run in this column
+- agentzero x mistral-5-nano: not run, not run in this column
 - agentzero x mistral-large-4: not run, not run in this column
 - agentzero x mistral-medium-3.5: not run, not run in this column
 - agentzero x muse-ember-1.0: not run, not run in this column
+- agentzero x muse-glimmer-1.5: not run, not run in this column
 - agentzero x muse-glimmer-30b: not run, not run in this column
 - agentzero x muse-spark-1.1: not run, not run in this column
 - agentzero x muse-spark-1.2: not run, not run in this column
@@ -6420,12 +6913,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - aider x claude-opus-4.8: not run, not run in this column
 - aider x claude-opus-5: not run, not run in this column
 - aider x claude-opus-5.5: not run, not run in this column
+- aider x claude-opus-5.6: not run, not run in this column
 - aider x claude-sonnet-4.6: not run, not run in this column
 - aider x claude-sonnet-5: not run, not run in this column
 - aider x claude-sonnet-5.5: not run, not run in this column
+- aider x claude-sonnet-5.6: not run, not run in this column
 - aider x deepseek-v4-flash: not run, not run in this column
 - aider x deepseek-v4-pro: not run, not run in this column
 - aider x deepseek-v4.1-flash: not run, not run in this column
+- aider x deepseek-v4.1-flash-1214: not run, not run in this column
 - aider x gemini-3-flash-preview: not run, not run in this column
 - aider x gemini-3.1-flash-lite: not run, not run in this column
 - aider x gemini-3.1-pro-preview: not run, not run in this column
@@ -6437,6 +6933,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - aider x gemini-4-carbon: not run, not run in this column
 - aider x gemini-4-hydrogen: not run, not run in this column
 - aider x gemini-4-neon: not run, not run in this column
+- aider x gemini-helium: not run, not run in this column
 - aider x glm-5.3: not run, not run in this column
 - aider x glm-5.3-flash: not run, not run in this column
 - aider x glm-5.3-flashx: not run, not run in this column
@@ -6466,7 +6963,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - aider x kimi-k2.7-code: not run, not run in this column
 - aider x kimi-k3: not run, not run in this column
 - aider x kimi-k3.1-pro: not run, not run in this column
-- aider x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x llama-3.3-70b: not run, not run in this column
 - aider x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6475,9 +6971,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - aider x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- aider x mistral-5-flash: not run, not run in this column
+- aider x mistral-5-nano: not run, not run in this column
 - aider x mistral-large-4: not run, not run in this column
 - aider x mistral-medium-3.5: not run, not run in this column
 - aider x muse-ember-1.0: not run, not run in this column
+- aider x muse-glimmer-1.5: not run, not run in this column
 - aider x muse-glimmer-30b: not run, not run in this column
 - aider x muse-spark-1.1: not run, not run in this column
 - aider x muse-spark-1.2: not run, not run in this column
@@ -6508,12 +7007,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cheetahclaws x claude-opus-4.8: not run, not run in this column
 - cheetahclaws x claude-opus-5: not run, not run in this column
 - cheetahclaws x claude-opus-5.5: not run, not run in this column
+- cheetahclaws x claude-opus-5.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-4.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-5: not run, not run in this column
 - cheetahclaws x claude-sonnet-5.5: not run, not run in this column
+- cheetahclaws x claude-sonnet-5.6: not run, not run in this column
 - cheetahclaws x deepseek-v4-flash: not run, not run in this column
 - cheetahclaws x deepseek-v4-pro: not run, not run in this column
 - cheetahclaws x deepseek-v4.1-flash: not run, not run in this column
+- cheetahclaws x deepseek-v4.1-flash-1214: not run, not run in this column
 - cheetahclaws x gemini-3-flash-preview: not run, not run in this column
 - cheetahclaws x gemini-3.1-flash-lite: not run, not run in this column
 - cheetahclaws x gemini-3.1-pro-preview: not run, not run in this column
@@ -6525,6 +7027,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cheetahclaws x gemini-4-carbon: not run, not run in this column
 - cheetahclaws x gemini-4-hydrogen: not run, not run in this column
 - cheetahclaws x gemini-4-neon: not run, not run in this column
+- cheetahclaws x gemini-helium: not run, not run in this column
 - cheetahclaws x glm-5.3: not run, not run in this column
 - cheetahclaws x glm-5.3-flash: not run, not run in this column
 - cheetahclaws x glm-5.3-flashx: not run, not run in this column
@@ -6554,7 +7057,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cheetahclaws x kimi-k2.7-code: not run, not run in this column
 - cheetahclaws x kimi-k3: not run, not run in this column
 - cheetahclaws x kimi-k3.1-pro: not run, not run in this column
-- cheetahclaws x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x llama-3.3-70b: not run, not run in this column
 - cheetahclaws x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6563,9 +7065,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cheetahclaws x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x mistral-5-flash: not run, not run in this column
+- cheetahclaws x mistral-5-nano: not run, not run in this column
 - cheetahclaws x mistral-large-4: not run, not run in this column
 - cheetahclaws x mistral-medium-3.5: not run, not run in this column
 - cheetahclaws x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x muse-glimmer-1.5: not run, not run in this column
 - cheetahclaws x muse-glimmer-30b: not run, not run in this column
 - cheetahclaws x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6596,11 +7101,14 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
 - cline x claude-sonnet-5.5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-flash: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3-flash-preview: not run, not run in this column
 - cline x gemini-3.1-flash-lite: not run, not run in this column
 - cline x gemini-3.1-pro-preview: not run, not run in this column
@@ -6612,6 +7120,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cline x gemini-4-carbon: not run, not run in this column
 - cline x gemini-4-hydrogen: not run, not run in this column
 - cline x gemini-4-neon: not run, not run in this column
+- cline x gemini-helium: not run, not run in this column
 - cline x glm-5.3: not run, not run in this column
 - cline x glm-5.3-flash: not run, not run in this column
 - cline x glm-5.3-flashx: not run, not run in this column
@@ -6637,16 +7146,18 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - cline x kimi-k2.7-code: not run, not run in this column
 - cline x kimi-k3: not run, not run in this column
 - cline x kimi-k3.1-pro: not run, not run in this column
-- cline x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x mimo-v2.6-flash: not run, not run in this column
 - cline x mimo-v2.6-pro: not run, not run in this column
 - cline x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x mistral-5-flash: not run, not run in this column
+- cline x mistral-5-nano: not run, not run in this column
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
+- cline x muse-glimmer-1.5: not run, not run in this column
 - cline x muse-wonder-1.0: not run, not run in this column
 - cline x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6669,12 +7180,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-flash-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6686,6 +7200,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - codex x gemini-4-carbon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-hydrogen: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-neon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flashx: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6713,7 +7228,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - codex x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x kimi-k3.1-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- codex x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6722,9 +7236,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - codex x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6749,9 +7266,13 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - codex x step-3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x step-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x claude-fable-5-2: not run, not run in this column
+- dcode x claude-opus-5.6: not run, not run in this column
+- dcode x claude-sonnet-5.6: not run, not run in this column
+- dcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - dcode x gemini-4-carbon: not run, not run in this column
 - dcode x gemini-4-hydrogen: not run, not run in this column
 - dcode x gemini-4-neon: not run, not run in this column
+- dcode x gemini-helium: not run, not run in this column
 - dcode x glm-5.3-flashx: not run, not run in this column
 - dcode x glm-5.4: not run, not run in this column
 - dcode x gpt-5.3-codex: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6768,7 +7289,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x kimi-k3.1-pro: not run, not run in this column
-- dcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6777,8 +7297,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dcode x mistral-5-flash: not run, not run in this column
+- dcode x mistral-5-nano: not run, not run in this column
 - dcode x mistral-large-4: not run, not run in this column
 - dcode x muse-ember-1.0: not run, not run in this column
+- dcode x muse-glimmer-1.5: not run, not run in this column
 - dcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6793,9 +7316,13 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dcode x step-5: not run, not run in this column
 - docker-agent x claude-fable-5-2: not run, not run in this column
 - docker-agent x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x claude-opus-5.6: not run, not run in this column
+- docker-agent x claude-sonnet-5.6: not run, not run in this column
+- docker-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - docker-agent x gemini-4-carbon: not run, not run in this column
 - docker-agent x gemini-4-hydrogen: not run, not run in this column
 - docker-agent x gemini-4-neon: not run, not run in this column
+- docker-agent x gemini-helium: not run, not run in this column
 - docker-agent x glm-5.3-flashx: not run, not run in this column
 - docker-agent x glm-5.4: not run, not run in this column
 - docker-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -6812,7 +7339,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - docker-agent x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x kimi-k3.1-pro: not run, not run in this column
-- docker-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6821,8 +7347,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - docker-agent x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x mistral-5-flash: not run, not run in this column
+- docker-agent x mistral-5-nano: not run, not run in this column
 - docker-agent x mistral-large-4: not run, not run in this column
 - docker-agent x muse-ember-1.0: not run, not run in this column
+- docker-agent x muse-glimmer-1.5: not run, not run in this column
 - docker-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6836,8 +7365,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dsh x claude-fable-5-1: not run, not run in this column
 - dsh x claude-fable-5-2: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-3-flash-preview: not run, not run in this column
 - dsh x gemini-3.1-flash-lite: not run, not run in this column
 - dsh x gemini-3.1-pro-preview: not run, not run in this column
@@ -6848,6 +7380,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
 - dsh x glm-5.4: not run, not run in this column
 - dsh x gpt-6.1-terra: not run, not run in this column
@@ -6863,7 +7396,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dsh x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x kimi-k3.1-pro: not run, not run in this column
-- dsh x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x llama-3.3-70b: not run, not run in this column
 - dsh x llama-4-maverick: not run, not run in this column
@@ -6872,8 +7404,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -6894,9 +7429,13 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - dsh x seed-2.1-turbo: not run, not run in this column
 - dsh x step-5: not run, not run in this column
 - fast-agent x claude-fable-5-2: not run, not run in this column
+- fast-agent x claude-opus-5.6: not run, not run in this column
+- fast-agent x claude-sonnet-5.6: not run, not run in this column
+- fast-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - fast-agent x gemini-4-carbon: not run, not run in this column
 - fast-agent x gemini-4-hydrogen: not run, not run in this column
 - fast-agent x gemini-4-neon: not run, not run in this column
+- fast-agent x gemini-helium: not run, not run in this column
 - fast-agent x glm-5.3-flashx: not run, not run in this column
 - fast-agent x glm-5.4: not run, not run in this column
 - fast-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -6913,7 +7452,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - fast-agent x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k2.7-code: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x kimi-k3.1-pro: not run, not run in this column
-- fast-agent x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6922,8 +7460,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - fast-agent x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fast-agent x mistral-5-flash: not run, not run in this column
+- fast-agent x mistral-5-nano: not run, not run in this column
 - fast-agent x mistral-large-4: not run, not run in this column
 - fast-agent x muse-ember-1.0: not run, not run in this column
+- fast-agent x muse-glimmer-1.5: not run, not run in this column
 - fast-agent x nemotron-3-super: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -6937,6 +7478,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - fast-agent x seed-2.0-mini: not run, not run in this column
 - fast-agent x seed-2.1-turbo: not run, not run in this column
 - fast-agent x step-5: not run, not run in this column
+- fx x claude-opus-5.6: not run, not run in this column
+- fx x claude-sonnet-5.6: not run, not run in this column
+- fx x deepseek-v4.1-flash-1214: not run, not run in this column
+- fx x gemini-helium: not run, not run in this column
 - fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -6944,12 +7489,14 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - fx x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- fx x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x mistral-5-flash: not run, not run in this column
+- fx x mistral-5-nano: not run, not run in this column
+- fx x muse-glimmer-1.5: not run, not run in this column
 - fx x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-fable-5: not run, not run in this column
@@ -6960,12 +7507,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - goose x claude-opus-4.8: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-4.6: not run, not run in this column
 - goose x claude-sonnet-5: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 - goose x deepseek-v4-flash: not run, not run in this column
 - goose x deepseek-v4-pro: not run, not run in this column
 - goose x deepseek-v4.1-flash: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-3-flash-preview: not run, not run in this column
 - goose x gemini-3.1-flash-lite: not run, not run in this column
 - goose x gemini-3.1-pro-preview: not run, not run in this column
@@ -6977,6 +7527,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - goose x gemini-4-carbon: not run, not run in this column
 - goose x gemini-4-hydrogen: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
+- goose x gemini-helium: not run, not run in this column
 - goose x glm-5.3: not run, not run in this column
 - goose x glm-5.3-flash: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
@@ -7008,7 +7559,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - goose x kimi-k2.7-code: not run, not run in this column
 - goose x kimi-k3: not run, not run in this column
 - goose x kimi-k3.1-pro: not run, not run in this column
-- goose x ling-3.0-flash: not run, not run in this column
 - goose x ling-3.2-flash: not run, not run in this column
 - goose x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x llama-4-maverick: not run, not run in this column
@@ -7017,9 +7567,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - goose x minimax-m3: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x minimax-m4: not run, not run in this column
+- goose x mistral-5-flash: not run, not run in this column
+- goose x mistral-5-nano: not run, not run in this column
 - goose x mistral-large-4: not run, not run in this column
 - goose x mistral-medium-3.5: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
+- goose x muse-glimmer-1.5: not run, not run in this column
 - goose x muse-glimmer-30b: not run, not run in this column
 - goose x muse-spark-1.1: not run, not run in this column
 - goose x muse-spark-1.2: not run, not run in this column
@@ -7050,12 +7603,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - grok x claude-opus-4.8: not run, not run in this column
 - grok x claude-opus-5: not run, not run in this column
 - grok x claude-opus-5.5: not run, not run in this column
+- grok x claude-opus-5.6: not run, not run in this column
 - grok x claude-sonnet-4.6: not run, not run in this column
 - grok x claude-sonnet-5: not run, not run in this column
 - grok x claude-sonnet-5.5: not run, not run in this column
+- grok x claude-sonnet-5.6: not run, not run in this column
 - grok x deepseek-v4-flash: not run, not run in this column
 - grok x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x deepseek-v4.1-flash: not run, not run in this column
+- grok x deepseek-v4.1-flash-1214: not run, not run in this column
 - grok x gemini-3-flash-preview: not run, not run in this column
 - grok x gemini-3.1-flash-lite: not run, not run in this column
 - grok x gemini-3.1-pro-preview: not run, not run in this column
@@ -7067,6 +7623,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - grok x gemini-4-carbon: not run, not run in this column
 - grok x gemini-4-hydrogen: not run, not run in this column
 - grok x gemini-4-neon: not run, not run in this column
+- grok x gemini-helium: not run, not run in this column
 - grok x glm-5.3: not run, not run in this column
 - grok x glm-5.3-flash: not run, not run in this column
 - grok x glm-5.3-flashx: not run, not run in this column
@@ -7099,7 +7656,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - grok x kimi-k2.7-code: not run, not run in this column
 - grok x kimi-k3: not run, not run in this column
 - grok x kimi-k3.1-pro: not run, not run in this column
-- grok x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x llama-3.3-70b: not run, not run in this column
 - grok x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7108,9 +7664,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - grok x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- grok x mistral-5-flash: not run, not run in this column
+- grok x mistral-5-nano: not run, not run in this column
 - grok x mistral-large-4: not run, not run in this column
 - grok x mistral-medium-3.5: not run, not run in this column
 - grok x muse-ember-1.0: not run, not run in this column
+- grok x muse-glimmer-1.5: not run, not run in this column
 - grok x muse-glimmer-30b: not run, not run in this column
 - grok x muse-spark-1.1: not run, not run in this column
 - grok x muse-spark-1.2: not run, not run in this column
@@ -7136,7 +7695,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - hermes x claude-fable-5-1: not run, not run in this column
 - hermes x claude-fable-5-2: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-3-flash-preview: not run, not run in this column
 - hermes x gemini-3.1-flash-lite: not run, not run in this column
 - hermes x gemini-3.1-pro-preview: not run, not run in this column
@@ -7147,6 +7709,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - hermes x glm-5.3-flashx: not run, not run in this column
 - hermes x glm-5.4: not run, not run in this column
 - hermes x gpt-6.1-terra: not run, not run in this column
@@ -7163,8 +7726,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - hermes x mimo-v2.6-pro: not run, not run in this column
 - hermes x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x minimax-m4: not run, not run in this column
+- hermes x mistral-5-flash: not run, not run in this column
+- hermes x mistral-5-nano: not run, not run in this column
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
+- hermes x muse-glimmer-1.5: not run, not run in this column
 - hermes x muse-wonder-1.0: not run, not run in this column
 - hermes x qwen3.8-2.4t-a95b: not run, not run in this column
 - hermes x qwen3.8-omni-flash: not run, not run in this column
@@ -7182,12 +7748,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jcode x claude-opus-4.8: not run, not run in this column
 - jcode x claude-opus-5: not run, not run in this column
 - jcode x claude-opus-5.5: not run, not run in this column
+- jcode x claude-opus-5.6: not run, not run in this column
 - jcode x claude-sonnet-4.6: not run, not run in this column
 - jcode x claude-sonnet-5: not run, not run in this column
 - jcode x claude-sonnet-5.5: not run, not run in this column
+- jcode x claude-sonnet-5.6: not run, not run in this column
 - jcode x deepseek-v4-flash: not run, not run in this column
 - jcode x deepseek-v4-pro: not run, not run in this column
 - jcode x deepseek-v4.1-flash: not run, not run in this column
+- jcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - jcode x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x gemini-3.1-flash-lite: not run, not run in this column
 - jcode x gemini-3.1-pro-preview: not run, not run in this column
@@ -7199,6 +7768,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jcode x gemini-4-carbon: not run, not run in this column
 - jcode x gemini-4-hydrogen: not run, not run in this column
 - jcode x gemini-4-neon: not run, not run in this column
+- jcode x gemini-helium: not run, not run in this column
 - jcode x glm-5.3: not run, not run in this column
 - jcode x glm-5.3-flash: not run, not run in this column
 - jcode x glm-5.3-flashx: not run, not run in this column
@@ -7231,7 +7801,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jcode x kimi-k2.7-code: not run, not run in this column
 - jcode x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x kimi-k3.1-pro: not run, not run in this column
-- jcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7240,9 +7809,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jcode x mistral-5-flash: not run, not run in this column
+- jcode x mistral-5-nano: not run, not run in this column
 - jcode x mistral-large-4: not run, not run in this column
 - jcode x mistral-medium-3.5: not run, not run in this column
 - jcode x muse-ember-1.0: not run, not run in this column
+- jcode x muse-glimmer-1.5: not run, not run in this column
 - jcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.2: not run, not run in this column
@@ -7265,6 +7837,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jcode x seed-2.1-turbo: not run, not run in this column
 - jcode x step-3.7-flash: not run, not run in this column
 - jcode x step-5: not run, not run in this column
+- jiuwenswarm x claude-opus-5.6: not run, not run in this column
+- jiuwenswarm x claude-sonnet-5.6: not run, not run in this column
+- jiuwenswarm x deepseek-v4.1-flash-1214: not run, not run in this column
+- jiuwenswarm x gemini-helium: not run, not run in this column
 - jiuwenswarm x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -7272,12 +7848,14 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - jiuwenswarm x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- jiuwenswarm x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x mistral-5-flash: not run, not run in this column
+- jiuwenswarm x mistral-5-nano: not run, not run in this column
+- jiuwenswarm x muse-glimmer-1.5: not run, not run in this column
 - jiuwenswarm x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x claude-fable-5: not run, not run in this column
@@ -7288,12 +7866,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kilo x claude-opus-4.8: not run, not run in this column
 - kilo x claude-opus-5: not run, not run in this column
 - kilo x claude-opus-5.5: not run, not run in this column
+- kilo x claude-opus-5.6: not run, not run in this column
 - kilo x claude-sonnet-4.6: not run, not run in this column
 - kilo x claude-sonnet-5: not run, not run in this column
 - kilo x claude-sonnet-5.5: not run, not run in this column
+- kilo x claude-sonnet-5.6: not run, not run in this column
 - kilo x deepseek-v4-flash: not run, not run in this column
 - kilo x deepseek-v4-pro: not run, not run in this column
 - kilo x deepseek-v4.1-flash: not run, not run in this column
+- kilo x deepseek-v4.1-flash-1214: not run, not run in this column
 - kilo x gemini-3-flash-preview: not run, not run in this column
 - kilo x gemini-3.1-flash-lite: not run, not run in this column
 - kilo x gemini-3.1-pro-preview: not run, not run in this column
@@ -7305,6 +7886,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kilo x gemini-4-carbon: not run, not run in this column
 - kilo x gemini-4-hydrogen: not run, not run in this column
 - kilo x gemini-4-neon: not run, not run in this column
+- kilo x gemini-helium: not run, not run in this column
 - kilo x glm-5.3: not run, not run in this column
 - kilo x glm-5.3-flash: not run, not run in this column
 - kilo x glm-5.3-flashx: not run, not run in this column
@@ -7336,7 +7918,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kilo x kimi-k2.7-code: not run, not run in this column
 - kilo x kimi-k3: not run, not run in this column
 - kilo x kimi-k3.1-pro: not run, not run in this column
-- kilo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x llama-4-maverick: not run, not run in this column
@@ -7345,9 +7926,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kilo x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kilo x mistral-5-flash: not run, not run in this column
+- kilo x mistral-5-nano: not run, not run in this column
 - kilo x mistral-large-4: not run, not run in this column
 - kilo x mistral-medium-3.5: not run, not run in this column
 - kilo x muse-ember-1.0: not run, not run in this column
+- kilo x muse-glimmer-1.5: not run, not run in this column
 - kilo x muse-glimmer-30b: not run, not run in this column
 - kilo x muse-spark-1.1: not run, not run in this column
 - kilo x muse-spark-1.2: not run, not run in this column
@@ -7378,12 +7962,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kimi x claude-opus-4.8: not run, not run in this column
 - kimi x claude-opus-5: not run, not run in this column
 - kimi x claude-opus-5.5: not run, not run in this column
+- kimi x claude-opus-5.6: not run, not run in this column
 - kimi x claude-sonnet-4.6: not run, not run in this column
 - kimi x claude-sonnet-5: not run, not run in this column
 - kimi x claude-sonnet-5.5: not run, not run in this column
+- kimi x claude-sonnet-5.6: not run, not run in this column
 - kimi x deepseek-v4-flash: not run, not run in this column
 - kimi x deepseek-v4-pro: not run, not run in this column
 - kimi x deepseek-v4.1-flash: not run, not run in this column
+- kimi x deepseek-v4.1-flash-1214: not run, not run in this column
 - kimi x gemini-3-flash-preview: not run, not run in this column
 - kimi x gemini-3.1-flash-lite: not run, not run in this column
 - kimi x gemini-3.1-pro-preview: not run, not run in this column
@@ -7395,6 +7982,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kimi x gemini-4-carbon: not run, not run in this column
 - kimi x gemini-4-hydrogen: not run, not run in this column
 - kimi x gemini-4-neon: not run, not run in this column
+- kimi x gemini-helium: not run, not run in this column
 - kimi x glm-5.3: not run, not run in this column
 - kimi x glm-5.3-flash: not run, not run in this column
 - kimi x glm-5.3-flashx: not run, not run in this column
@@ -7424,7 +8012,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kimi x kimi-k2.7-code: not run, not run in this column
 - kimi x kimi-k3: not run, not run in this column
 - kimi x kimi-k3.1-pro: not run, not run in this column
-- kimi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x llama-3.3-70b: not run, not run in this column
 - kimi x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7433,9 +8020,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - kimi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kimi x mistral-5-flash: not run, not run in this column
+- kimi x mistral-5-nano: not run, not run in this column
 - kimi x mistral-large-4: not run, not run in this column
 - kimi x mistral-medium-3.5: not run, not run in this column
 - kimi x muse-ember-1.0: not run, not run in this column
+- kimi x muse-glimmer-1.5: not run, not run in this column
 - kimi x muse-glimmer-30b: not run, not run in this column
 - kimi x muse-spark-1.1: not run, not run in this column
 - kimi x muse-spark-1.2: not run, not run in this column
@@ -7467,12 +8057,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - mimo x claude-opus-4.8: not run, not run in this column
 - mimo x claude-opus-5: not run, not run in this column
 - mimo x claude-opus-5.5: not run, not run in this column
+- mimo x claude-opus-5.6: not run, not run in this column
 - mimo x claude-sonnet-4.6: not run, not run in this column
 - mimo x claude-sonnet-5: not run, not run in this column
 - mimo x claude-sonnet-5.5: not run, not run in this column
+- mimo x claude-sonnet-5.6: not run, not run in this column
 - mimo x deepseek-v4-flash: not run, not run in this column
 - mimo x deepseek-v4-pro: not run, not run in this column
 - mimo x deepseek-v4.1-flash: not run, not run in this column
+- mimo x deepseek-v4.1-flash-1214: not run, not run in this column
 - mimo x gemini-3-flash-preview: not run, not run in this column
 - mimo x gemini-3.1-flash-lite: not run, not run in this column
 - mimo x gemini-3.1-pro-preview: not run, not run in this column
@@ -7484,6 +8077,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - mimo x gemini-4-carbon: not run, not run in this column
 - mimo x gemini-4-hydrogen: not run, not run in this column
 - mimo x gemini-4-neon: not run, not run in this column
+- mimo x gemini-helium: not run, not run in this column
 - mimo x glm-5.3: not run, not run in this column
 - mimo x glm-5.3-flash: not run, not run in this column
 - mimo x glm-5.3-flashx: not run, not run in this column
@@ -7515,7 +8109,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - mimo x kimi-k2.7-code: not run, not run in this column
 - mimo x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x kimi-k3.1-pro: not run, not run in this column
-- mimo x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7524,9 +8117,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - mimo x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- mimo x mistral-5-flash: not run, not run in this column
+- mimo x mistral-5-nano: not run, not run in this column
 - mimo x mistral-large-4: not run, not run in this column
 - mimo x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x muse-ember-1.0: not run, not run in this column
+- mimo x muse-glimmer-1.5: not run, not run in this column
 - mimo x muse-glimmer-30b: not run, not run in this column
 - mimo x muse-spark-1.1: not run, not run in this column
 - mimo x muse-spark-1.2: not run, not run in this column
@@ -7557,12 +8153,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - minimax x claude-opus-4.8: not run, not run in this column
 - minimax x claude-opus-5: not run, not run in this column
 - minimax x claude-opus-5.5: not run, not run in this column
+- minimax x claude-opus-5.6: not run, not run in this column
 - minimax x claude-sonnet-4.6: not run, not run in this column
 - minimax x claude-sonnet-5: not run, not run in this column
 - minimax x claude-sonnet-5.5: not run, not run in this column
+- minimax x claude-sonnet-5.6: not run, not run in this column
 - minimax x deepseek-v4-flash: not run, not run in this column
 - minimax x deepseek-v4-pro: not run, not run in this column
 - minimax x deepseek-v4.1-flash: not run, not run in this column
+- minimax x deepseek-v4.1-flash-1214: not run, not run in this column
 - minimax x gemini-3-flash-preview: not run, not run in this column
 - minimax x gemini-3.1-flash-lite: not run, not run in this column
 - minimax x gemini-3.1-pro-preview: not run, not run in this column
@@ -7574,6 +8173,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - minimax x gemini-4-carbon: not run, not run in this column
 - minimax x gemini-4-hydrogen: not run, not run in this column
 - minimax x gemini-4-neon: not run, not run in this column
+- minimax x gemini-helium: not run, not run in this column
 - minimax x glm-5.3: not run, not run in this column
 - minimax x glm-5.3-flash: not run, not run in this column
 - minimax x glm-5.3-flashx: not run, not run in this column
@@ -7606,7 +8206,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - minimax x kimi-k2.7-code: not run, not run in this column
 - minimax x kimi-k3: not run, not run in this column
 - minimax x kimi-k3.1-pro: not run, not run in this column
-- minimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - minimax x llama-3.3-70b: not run, not run in this column
 - minimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7614,9 +8213,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - minimax x mimo-v2.6-pro: not run, not run in this column
 - minimax x minimax-m3: not run, not run in this column
 - minimax x minimax-m4: not run, not run in this column
+- minimax x mistral-5-flash: not run, not run in this column
+- minimax x mistral-5-nano: not run, not run in this column
 - minimax x mistral-large-4: not run, not run in this column
 - minimax x mistral-medium-3.5: not run, not run in this column
 - minimax x muse-ember-1.0: not run, not run in this column
+- minimax x muse-glimmer-1.5: not run, not run in this column
 - minimax x muse-glimmer-30b: not run, not run in this column
 - minimax x muse-spark-1.1: not run, not run in this column
 - minimax x muse-spark-1.2: not run, not run in this column
@@ -7648,12 +8250,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - nanobot x claude-opus-4.8: not run, not run in this column
 - nanobot x claude-opus-5: not run, not run in this column
 - nanobot x claude-opus-5.5: not run, not run in this column
+- nanobot x claude-opus-5.6: not run, not run in this column
 - nanobot x claude-sonnet-4.6: not run, not run in this column
 - nanobot x claude-sonnet-5: not run, not run in this column
 - nanobot x claude-sonnet-5.5: not run, not run in this column
+- nanobot x claude-sonnet-5.6: not run, not run in this column
 - nanobot x deepseek-v4-flash: not run, not run in this column
 - nanobot x deepseek-v4-pro: not run, not run in this column
 - nanobot x deepseek-v4.1-flash: not run, not run in this column
+- nanobot x deepseek-v4.1-flash-1214: not run, not run in this column
 - nanobot x gemini-3-flash-preview: not run, not run in this column
 - nanobot x gemini-3.1-flash-lite: not run, not run in this column
 - nanobot x gemini-3.1-pro-preview: not run, not run in this column
@@ -7665,6 +8270,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - nanobot x gemini-4-carbon: not run, not run in this column
 - nanobot x gemini-4-hydrogen: not run, not run in this column
 - nanobot x gemini-4-neon: not run, not run in this column
+- nanobot x gemini-helium: not run, not run in this column
 - nanobot x glm-5.3: not run, not run in this column
 - nanobot x glm-5.3-flash: not run, not run in this column
 - nanobot x glm-5.3-flashx: not run, not run in this column
@@ -7697,7 +8303,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - nanobot x kimi-k2.7-code: not run, not run in this column
 - nanobot x kimi-k3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x kimi-k3.1-pro: not run, not run in this column
-- nanobot x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7706,9 +8311,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - nanobot x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- nanobot x mistral-5-flash: not run, not run in this column
+- nanobot x mistral-5-nano: not run, not run in this column
 - nanobot x mistral-large-4: not run, not run in this column
 - nanobot x mistral-medium-3.5: not run, not run in this column
 - nanobot x muse-ember-1.0: not run, not run in this column
+- nanobot x muse-glimmer-1.5: not run, not run in this column
 - nanobot x muse-glimmer-30b: not run, not run in this column
 - nanobot x muse-spark-1.1: not run, not run in this column
 - nanobot x muse-spark-1.2: not run, not run in this column
@@ -7739,12 +8347,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - omp x claude-opus-4.8: not run, not run in this column
 - omp x claude-opus-5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-4.6: not run, not run in this column
 - omp x claude-sonnet-5: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
 - omp x deepseek-v4-flash: not run, not run in this column
 - omp x deepseek-v4-pro: not run, not run in this column
 - omp x deepseek-v4.1-flash: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-3-flash-preview: not run, not run in this column
 - omp x gemini-3.1-flash-lite: not run, not run in this column
 - omp x gemini-3.1-pro-preview: not run, not run in this column
@@ -7756,6 +8367,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - omp x gemini-4-carbon: not run, not run in this column
 - omp x gemini-4-hydrogen: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
+- omp x gemini-helium: not run, not run in this column
 - omp x glm-5.3: not run, not run in this column
 - omp x glm-5.3-flash: not run, not run in this column
 - omp x glm-5.3-flashx: not run, not run in this column
@@ -7783,7 +8395,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - omp x kimi-k2.7-code: not run, not run in this column
 - omp x kimi-k3: not run, not run in this column
 - omp x kimi-k3.1-pro: not run, not run in this column
-- omp x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x llama-3.3-70b: not run, not run in this column
 - omp x llama-4-maverick: not run, not run in this column
@@ -7792,9 +8403,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - omp x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x mistral-5-flash: not run, not run in this column
+- omp x mistral-5-nano: not run, not run in this column
 - omp x mistral-large-4: not run, not run in this column
 - omp x mistral-medium-3.5: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
+- omp x muse-glimmer-1.5: not run, not run in this column
 - omp x muse-glimmer-30b: not run, not run in this column
 - omp x muse-spark-1.1: not run, not run in this column
 - omp x muse-spark-1.2: not run, not run in this column
@@ -7820,7 +8434,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opencode x claude-fable-5-1: not run, not run in this column
 - opencode x claude-fable-5-2: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-3-flash-preview: not run, not run in this column
 - opencode x gemini-3.1-flash-lite: not run, not run in this column
 - opencode x gemini-3.1-pro-preview: not run, not run in this column
@@ -7831,6 +8448,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - opencode x glm-5.3-flashx: not run, not run in this column
 - opencode x glm-5.4: not run, not run in this column
 - opencode x gpt-6.1-terra: not run, not run in this column
@@ -7842,15 +8460,17 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opencode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x kimi-k3.1-pro: not run, not run in this column
-- opencode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x mimo-v2.6-flash: not run, not run in this column
 - opencode x mimo-v2.6-pro: not run, not run in this column
 - opencode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x mistral-5-flash: not run, not run in this column
+- opencode x mistral-5-nano: not run, not run in this column
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
+- opencode x muse-glimmer-1.5: not run, not run in this column
 - opencode x muse-wonder-1.0: not run, not run in this column
 - opencode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7869,12 +8489,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - openhands x claude-opus-4.8: not run, not run in this column
 - openhands x claude-opus-5: not run, not run in this column
 - openhands x claude-opus-5.5: not run, not run in this column
+- openhands x claude-opus-5.6: not run, not run in this column
 - openhands x claude-sonnet-4.6: not run, not run in this column
 - openhands x claude-sonnet-5: not run, not run in this column
 - openhands x claude-sonnet-5.5: not run, not run in this column
+- openhands x claude-sonnet-5.6: not run, not run in this column
 - openhands x deepseek-v4-flash: not run, not run in this column
 - openhands x deepseek-v4-pro: not run, not run in this column
 - openhands x deepseek-v4.1-flash: not run, not run in this column
+- openhands x deepseek-v4.1-flash-1214: not run, not run in this column
 - openhands x gemini-3-flash-preview: not run, not run in this column
 - openhands x gemini-3.1-flash-lite: not run, not run in this column
 - openhands x gemini-3.1-pro-preview: not run, not run in this column
@@ -7886,6 +8509,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - openhands x gemini-4-carbon: not run, not run in this column
 - openhands x gemini-4-hydrogen: not run, not run in this column
 - openhands x gemini-4-neon: not run, not run in this column
+- openhands x gemini-helium: not run, not run in this column
 - openhands x glm-5.3: not run, not run in this column
 - openhands x glm-5.3-flash: not run, not run in this column
 - openhands x glm-5.3-flashx: not run, not run in this column
@@ -7915,7 +8539,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - openhands x kimi-k2.7-code: not run, not run in this column
 - openhands x kimi-k3: not run, not run in this column
 - openhands x kimi-k3.1-pro: not run, not run in this column
-- openhands x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x llama-3.3-70b: not run, not run in this column
 - openhands x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -7924,9 +8547,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - openhands x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- openhands x mistral-5-flash: not run, not run in this column
+- openhands x mistral-5-nano: not run, not run in this column
 - openhands x mistral-large-4: not run, not run in this column
 - openhands x mistral-medium-3.5: not run, not run in this column
 - openhands x muse-ember-1.0: not run, not run in this column
+- openhands x muse-glimmer-1.5: not run, not run in this column
 - openhands x muse-glimmer-30b: not run, not run in this column
 - openhands x muse-spark-1.1: not run, not run in this column
 - openhands x muse-spark-1.2: not run, not run in this column
@@ -7958,12 +8584,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opensquilla x claude-opus-4.8: not run, not run in this column
 - opensquilla x claude-opus-5: not run, not run in this column
 - opensquilla x claude-opus-5.5: not run, not run in this column
+- opensquilla x claude-opus-5.6: not run, not run in this column
 - opensquilla x claude-sonnet-4.6: not run, not run in this column
 - opensquilla x claude-sonnet-5: not run, not run in this column
 - opensquilla x claude-sonnet-5.5: not run, not run in this column
+- opensquilla x claude-sonnet-5.6: not run, not run in this column
 - opensquilla x deepseek-v4-flash: not run, not run in this column
 - opensquilla x deepseek-v4-pro: not run, not run in this column
 - opensquilla x deepseek-v4.1-flash: not run, not run in this column
+- opensquilla x deepseek-v4.1-flash-1214: not run, not run in this column
 - opensquilla x gemini-3-flash-preview: not run, not run in this column
 - opensquilla x gemini-3.1-flash-lite: not run, not run in this column
 - opensquilla x gemini-3.1-pro-preview: not run, not run in this column
@@ -7975,6 +8604,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opensquilla x gemini-4-carbon: not run, not run in this column
 - opensquilla x gemini-4-hydrogen: not run, not run in this column
 - opensquilla x gemini-4-neon: not run, not run in this column
+- opensquilla x gemini-helium: not run, not run in this column
 - opensquilla x glm-5.3: not run, not run in this column
 - opensquilla x glm-5.3-flash: not run, not run in this column
 - opensquilla x glm-5.3-flashx: not run, not run in this column
@@ -8007,7 +8637,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opensquilla x kimi-k2.7-code: not run, not run in this column
 - opensquilla x kimi-k3: not run, not run in this column
 - opensquilla x kimi-k3.1-pro: not run, not run in this column
-- opensquilla x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8016,9 +8645,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - opensquilla x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opensquilla x mistral-5-flash: not run, not run in this column
+- opensquilla x mistral-5-nano: not run, not run in this column
 - opensquilla x mistral-large-4: not run, not run in this column
 - opensquilla x mistral-medium-3.5: not run, not run in this column
 - opensquilla x muse-ember-1.0: not run, not run in this column
+- opensquilla x muse-glimmer-1.5: not run, not run in this column
 - opensquilla x muse-glimmer-30b: not run, not run in this column
 - opensquilla x muse-spark-1.1: not run, not run in this column
 - opensquilla x muse-spark-1.2: not run, not run in this column
@@ -8044,7 +8676,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - pi x claude-fable-5-1: not run, not run in this column
 - pi x claude-fable-5-2: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-3-flash-preview: not run, not run in this column
 - pi x gemini-3.1-flash-lite: not run, not run in this column
 - pi x gemini-3.1-pro-preview: not run, not run in this column
@@ -8055,6 +8690,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - pi x glm-5.3-flashx: not run, not run in this column
 - pi x glm-5.4: not run, not run in this column
 - pi x gpt-6.1-terra: not run, not run in this column
@@ -8066,15 +8702,17 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - pi x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x kimi-k3.1-pro: not run, not run in this column
-- pi x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x mimo-v2.6-flash: not run, not run in this column
 - pi x mimo-v2.6-pro: not run, not run in this column
 - pi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x mistral-5-flash: not run, not run in this column
+- pi x mistral-5-nano: not run, not run in this column
 - pi x mistral-large-4: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
+- pi x muse-glimmer-1.5: not run, not run in this column
 - pi x muse-wonder-1.0: not run, not run in this column
 - pi x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8088,7 +8726,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - qwen x claude-fable-5-1: not run, not run in this column
 - qwen x claude-fable-5-2: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-3-flash-preview: not run, not run in this column
 - qwen x gemini-3.1-flash-lite: not run, not run in this column
 - qwen x gemini-3.1-pro-preview: not run, not run in this column
@@ -8099,6 +8740,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 - qwen x glm-5.3-flashx: not run, not run in this column
 - qwen x glm-5.4: not run, not run in this column
 - qwen x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -8113,15 +8755,17 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - qwen x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x kimi-k3.1-pro: not run, not run in this column
-- qwen x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x mimo-v2.6-flash: not run, not run in this column
 - qwen x mimo-v2.6-pro: not run, not run in this column
 - qwen x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x mistral-5-flash: not run, not run in this column
+- qwen x mistral-5-nano: not run, not run in this column
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
+- qwen x muse-glimmer-1.5: not run, not run in this column
 - qwen x muse-wonder-1.0: not run, not run in this column
 - qwen x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8134,10 +8778,14 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - qwen x step-5: not run, not run in this column
 - vibe x claude-fable-5-2: not run, not run in this column
 - vibe x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x claude-opus-5.6: not run, not run in this column
+- vibe x claude-sonnet-5.6: not run, not run in this column
 - vibe x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x deepseek-v4.1-flash-1214: not run, not run in this column
 - vibe x gemini-4-carbon: not run, not run in this column
 - vibe x gemini-4-hydrogen: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
+- vibe x gemini-helium: not run, not run in this column
 - vibe x glm-5.3-flashx: not run, not run in this column
 - vibe x glm-5.4: not run, not run in this column
 - vibe x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -8153,7 +8801,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vibe x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x kimi-k3.1-pro: not run, not run in this column
-- vibe x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8162,8 +8809,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vibe x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x mistral-5-flash: not run, not run in this column
+- vibe x mistral-5-nano: not run, not run in this column
 - vibe x mistral-large-4: not run, not run in this column
 - vibe x muse-ember-1.0: not run, not run in this column
+- vibe x muse-glimmer-1.5: not run, not run in this column
 - vibe x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x qwen3.8-2.4t-a95b: not run, not run in this column
@@ -8173,7 +8823,11 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vibe x seed-2.0-mini: not run, not run in this column
 - vibe x seed-2.1-turbo: not run, not run in this column
 - vibe x step-5: not run, not run in this column
+- vimax x claude-opus-5.6: not run, not run in this column
+- vimax x claude-sonnet-5.6: not run, not run in this column
+- vimax x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -8182,7 +8836,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vimax x grok-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- vimax x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8190,7 +8843,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8200,6 +8856,10 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - vimax x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x claude-opus-5.6: not run, not run in this column
+- zcode x claude-sonnet-5.6: not run, not run in this column
+- zcode x deepseek-v4.1-flash-1214: not run, not run in this column
+- zcode x gemini-helium: not run, not run in this column
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -8207,12 +8867,14 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - zcode x gpt-6.3-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x jev-1.13: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x jev-latest: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
-- zcode x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x mistral-5-flash: not run, not run in this column
+- zcode x mistral-5-nano: not run, not run in this column
+- zcode x muse-glimmer-1.5: not run, not run in this column
 - zcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x claude-fable-5: not run, not run in this column
@@ -8224,12 +8886,15 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - zeroclaw x claude-opus-4.8: not run, not run in this column
 - zeroclaw x claude-opus-5: not run, not run in this column
 - zeroclaw x claude-opus-5.5: not run, not run in this column
+- zeroclaw x claude-opus-5.6: not run, not run in this column
 - zeroclaw x claude-sonnet-4.6: not run, not run in this column
 - zeroclaw x claude-sonnet-5: not run, not run in this column
 - zeroclaw x claude-sonnet-5.5: not run, not run in this column
+- zeroclaw x claude-sonnet-5.6: not run, not run in this column
 - zeroclaw x deepseek-v4-flash: not run, not run in this column
 - zeroclaw x deepseek-v4-pro: not run, not run in this column
 - zeroclaw x deepseek-v4.1-flash: not run, not run in this column
+- zeroclaw x deepseek-v4.1-flash-1214: not run, not run in this column
 - zeroclaw x gemini-3-flash-preview: not run, not run in this column
 - zeroclaw x gemini-3.1-flash-lite: not run, not run in this column
 - zeroclaw x gemini-3.1-pro-preview: not run, not run in this column
@@ -8241,6 +8906,7 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - zeroclaw x gemini-4-carbon: not run, not run in this column
 - zeroclaw x gemini-4-hydrogen: not run, not run in this column
 - zeroclaw x gemini-4-neon: not run, not run in this column
+- zeroclaw x gemini-helium: not run, not run in this column
 - zeroclaw x glm-5.3: not run, not run in this column
 - zeroclaw x glm-5.3-flash: not run, not run in this column
 - zeroclaw x glm-5.3-flashx: not run, not run in this column
@@ -8273,7 +8939,6 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - zeroclaw x kimi-k2.7-code: not run, not run in this column
 - zeroclaw x kimi-k3: not run, not run in this column
 - zeroclaw x kimi-k3.1-pro: not run, not run in this column
-- zeroclaw x ling-3.0-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x ling-3.2-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-3.3-70b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x llama-4-maverick: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -8282,9 +8947,12 @@ Not run in this column, 1986 pairs the provider serves that the harness did not 
 - zeroclaw x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zeroclaw x mistral-5-flash: not run, not run in this column
+- zeroclaw x mistral-5-nano: not run, not run in this column
 - zeroclaw x mistral-large-4: not run, not run in this column
 - zeroclaw x mistral-medium-3.5: not run, not run in this column
 - zeroclaw x muse-ember-1.0: not run, not run in this column
+- zeroclaw x muse-glimmer-1.5: not run, not run in this column
 - zeroclaw x muse-glimmer-30b: not run, not run in this column
 - zeroclaw x muse-spark-1.1: not run, not run in this column
 - zeroclaw x muse-spark-1.2: not run, not run in this column
@@ -8870,7 +9538,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56616 input tokens (every call paid full price)
 - zcode x qwen3.8-max: served as qwen3.8-max-vl (the CLI reports the model it ran)
 
-Not run in this column, 829 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 895 pairs the provider serves that the harness did not run, with the reason:
 
 - aider x claude-fable-5: not run, not run in this column
 - aider x claude-fable-5-1: not run, not run in this column
@@ -8880,10 +9548,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - aider x claude-opus-4.8: not run, not run in this column
 - aider x claude-opus-5: not run, not run in this column
 - aider x claude-opus-5.5: not run, not run in this column
+- aider x claude-opus-5.6: not run, not run in this column
 - aider x claude-sonnet-4.6: not run, not run in this column
 - aider x claude-sonnet-5: not run, not run in this column
+- aider x claude-sonnet-5.6: not run, not run in this column
 - aider x deepseek-v4-pro: not run, not run in this column
 - aider x deepseek-v4.1-flash: not run, not run in this column
+- aider x deepseek-v4.1-flash-1214: not run, not run in this column
 - aider x gemini-3-flash-preview: not run, not run in this column
 - aider x gemini-3.1-pro-preview: not run, not run in this column
 - aider x gemini-3.5-flash: not run, not run in this column
@@ -8934,10 +9605,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - cheetahclaws x claude-opus-4.8: not run, not run in this column
 - cheetahclaws x claude-opus-5: not run, not run in this column
 - cheetahclaws x claude-opus-5.5: not run, not run in this column
+- cheetahclaws x claude-opus-5.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-4.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-5: not run, not run in this column
+- cheetahclaws x claude-sonnet-5.6: not run, not run in this column
 - cheetahclaws x deepseek-v4-pro: not run, not run in this column
 - cheetahclaws x deepseek-v4.1-flash: not run, not run in this column
+- cheetahclaws x deepseek-v4.1-flash-1214: not run, not run in this column
 - cheetahclaws x gemini-3-flash-preview: not run, not run in this column
 - cheetahclaws x gemini-3.1-pro-preview: not run, not run in this column
 - cheetahclaws x gemini-3.5-flash: not run, not run in this column
@@ -8988,9 +9662,12 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - claude-code x claude-opus-4.8: not run, not run in this column
 - claude-code x claude-opus-5: not run, not run in this column
 - claude-code x claude-opus-5.5: not run, not run in this column
+- claude-code x claude-opus-5.6: not run, not run in this column
 - claude-code x claude-sonnet-5: not run, not run in this column
+- claude-code x claude-sonnet-5.6: not run, not run in this column
 - claude-code x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3.5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9044,8 +9721,11 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3-flash-preview: not run, not run in this column
 - cline x gemini-3.1-pro-preview: not run, not run in this column
 - cline x gemini-3.5-flash: not run, not run in this column
@@ -9087,11 +9767,14 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -9141,9 +9824,12 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - dcode x claude-opus-4.8: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x claude-opus-5: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x claude-opus-5.5: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- dcode x claude-opus-5.6: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x claude-sonnet-4.6: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x claude-sonnet-5: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x claude-sonnet-5.5: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- dcode x claude-sonnet-5.6: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
+- dcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - dcode x gemini-3.5-flash: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x gemini-3.5-flash-lite: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - dcode x gemini-3.6-flash: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -9170,6 +9856,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - docker-agent x claude-fable-5-1: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
 - docker-agent x claude-fable-5-2: not run, not run in this column
 - docker-agent x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x claude-opus-5.6: not run, not run in this column
+- docker-agent x claude-sonnet-5.6: not run, not run in this column
+- docker-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - docker-agent x gemini-4-neon: not run, not run in this column
 - docker-agent x glm-5.3-flashx: not run, not run in this column
 - docker-agent x glm-5.4: not run, not run in this column
@@ -9196,10 +9885,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4-pro: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-3-flash-preview: not run, not run in this column
 - dsh x gemini-3.1-pro-preview: not run, not run in this column
 - dsh x gemini-3.5-flash: not run, not run in this column
@@ -9242,6 +9934,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - dsh x seed-2.0-mini: not run, not run in this column
 - dsh x step-3.7-flash: not run, not run in this column
 - fast-agent x claude-fable-5-2: not run, not run in this column
+- fast-agent x claude-opus-5.6: not run, not run in this column
+- fast-agent x claude-sonnet-5.6: not run, not run in this column
+- fast-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - fast-agent x gemini-4-neon: not run, not run in this column
 - fast-agent x glm-5.3-flashx: not run, not run in this column
 - fast-agent x glm-5.4: not run, not run in this column
@@ -9261,6 +9956,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - fast-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x seed-2.0-lite: not run, not run in this column
 - fast-agent x seed-2.0-mini: not run, not run in this column
+- fx x claude-opus-5.6: not run, not run in this column
+- fx x claude-sonnet-5.6: not run, not run in this column
+- fx x deepseek-v4.1-flash-1214: not run, not run in this column
 - fx x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -9278,10 +9976,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - goose x claude-opus-4.8: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-4.6: not run, not run in this column
 - goose x claude-sonnet-5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 - goose x deepseek-v4-pro: not run, not run in this column
 - goose x deepseek-v4.1-flash: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-3-flash-preview: not run, not run in this column
 - goose x gemini-3.1-pro-preview: not run, not run in this column
 - goose x gemini-3.5-flash: not run, not run in this column
@@ -9334,8 +10035,11 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - hermes x claude-opus-4.8: not run, not run in this column
 - hermes x claude-opus-5: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
 - hermes x deepseek-v4-pro: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-3-flash-preview: not run, not run in this column
 - hermes x gemini-3.1-pro-preview: not run, not run in this column
 - hermes x gemini-3.5-flash: not run, not run in this column
@@ -9368,6 +10072,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - hermes x seed-2.0-lite: not run, not run in this column
 - hermes x seed-2.0-mini: not run, not run in this column
 - hermes x step-3.7-flash: not run, not run in this column
+- jiuwenswarm x claude-opus-5.6: not run, not run in this column
+- jiuwenswarm x claude-sonnet-5.6: not run, not run in this column
+- jiuwenswarm x deepseek-v4.1-flash-1214: not run, not run in this column
 - jiuwenswarm x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -9383,10 +10090,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - kimi x claude-opus-4.8: not run, not run in this column
 - kimi x claude-opus-5: not run, not run in this column
 - kimi x claude-opus-5.5: not run, not run in this column
+- kimi x claude-opus-5.6: not run, not run in this column
 - kimi x claude-sonnet-4.6: not run, not run in this column
 - kimi x claude-sonnet-5: not run, not run in this column
+- kimi x claude-sonnet-5.6: not run, not run in this column
 - kimi x deepseek-v4-pro: not run, not run in this column
 - kimi x deepseek-v4.1-flash: not run, not run in this column
+- kimi x deepseek-v4.1-flash-1214: not run, not run in this column
 - kimi x gemini-3-flash-preview: not run, not run in this column
 - kimi x gemini-3.1-pro-preview: not run, not run in this column
 - kimi x gemini-3.5-flash: not run, not run in this column
@@ -9437,10 +10147,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - omp x claude-opus-4.8: not run, not run in this column
 - omp x claude-opus-5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-4.6: not run, not run in this column
 - omp x claude-sonnet-5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
 - omp x deepseek-v4-pro: not run, not run in this column
 - omp x deepseek-v4.1-flash: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-3-flash-preview: not run, not run in this column
 - omp x gemini-3.1-pro-preview: not run, not run in this column
 - omp x gemini-3.5-flash: not run, not run in this column
@@ -9490,8 +10203,11 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - opencode x claude-opus-4.8: not run, not run in this column
 - opencode x claude-opus-5: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - opencode x deepseek-v4-pro: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-3-flash-preview: not run, not run in this column
 - opencode x gemini-3.1-pro-preview: not run, not run in this column
 - opencode x gemini-3.5-flash: not run, not run in this column
@@ -9532,10 +10248,13 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - openhands x claude-opus-4.8: not run, not run in this column
 - openhands x claude-opus-5: not run, not run in this column
 - openhands x claude-opus-5.5: not run, not run in this column
+- openhands x claude-opus-5.6: not run, not run in this column
 - openhands x claude-sonnet-4.6: not run, not run in this column
 - openhands x claude-sonnet-5: not run, not run in this column
+- openhands x claude-sonnet-5.6: not run, not run in this column
 - openhands x deepseek-v4-pro: not run, not run in this column
 - openhands x deepseek-v4.1-flash: not run, not run in this column
+- openhands x deepseek-v4.1-flash-1214: not run, not run in this column
 - openhands x gemini-3-flash-preview: not run, not run in this column
 - openhands x gemini-3.1-pro-preview: not run, not run in this column
 - openhands x gemini-3.5-flash: not run, not run in this column
@@ -9586,8 +10305,11 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - pi x claude-opus-4.8: not run, not run in this column
 - pi x claude-opus-5: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - pi x deepseek-v4-pro: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-3-flash-preview: not run, not run in this column
 - pi x gemini-3.1-pro-preview: not run, not run in this column
 - pi x gemini-3.5-flash: not run, not run in this column
@@ -9628,8 +10350,11 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - qwen x claude-opus-4.8: not run, not run in this column
 - qwen x claude-opus-5: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - qwen x deepseek-v4-pro: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-3-flash-preview: not run, not run in this column
 - qwen x gemini-3.1-pro-preview: not run, not run in this column
 - qwen x gemini-3.5-flash: not run, not run in this column
@@ -9665,7 +10390,10 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - qwen x step-3.7-flash: not run, not run in this column
 - vibe x claude-fable-5-2: not run, not run in this column
 - vibe x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x claude-opus-5.6: not run, not run in this column
+- vibe x claude-sonnet-5.6: not run, not run in this column
 - vibe x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x deepseek-v4.1-flash-1214: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
 - vibe x glm-5.3-flashx: not run, not run in this column
 - vibe x glm-5.4: not run, not run in this column
@@ -9682,6 +10410,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x seed-2.0-lite: not run, not run in this column
 - vibe x seed-2.0-mini: not run, not run in this column
+- vimax x claude-opus-5.6: not run, not run in this column
+- vimax x claude-sonnet-5.6: not run, not run in this column
+- vimax x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -9694,6 +10425,9 @@ Not run in this column, 829 pairs the provider serves that the harness did not r
 - vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x seed-2.0-mini: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x claude-opus-5.6: not run, not run in this column
+- zcode x claude-sonnet-5.6: not run, not run in this column
+- zcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-sol: not run, this provider's connection refuses the pair for this harness (the gateway's channel rules)
@@ -10512,7 +11246,7 @@ Findings, pairs served by a connection other than the one under test or as a mod
 - zcode x claude-sonnet-5.5: no prompt cache reads over 56377 input tokens (every call paid full price)
 - zeroclaw x claude-sonnet-5.5: no prompt cache reads over 172396 input tokens (every call paid full price)
 
-Not run in this column, 2056 pairs the provider serves that the harness did not run, with the reason:
+Not run in this column, 2273 pairs the provider serves that the harness did not run, with the reason:
 
 - agentzero x claude-fable-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x claude-fable-5-1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10522,12 +11256,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - agentzero x claude-opus-4.8: not run, not run in this column
 - agentzero x claude-opus-5: not run, not run in this column
 - agentzero x claude-opus-5.5: not run, not run in this column
+- agentzero x claude-opus-5.6: not run, not run in this column
 - agentzero x claude-sonnet-4.6: not run, not run in this column
 - agentzero x claude-sonnet-5: not run, not run in this column
 - agentzero x claude-sonnet-5.5: not run, not run in this column
+- agentzero x claude-sonnet-5.6: not run, not run in this column
 - agentzero x deepseek-v4-flash: not run, not run in this column
 - agentzero x deepseek-v4-pro: not run, not run in this column
 - agentzero x deepseek-v4.1-flash: not run, not run in this column
+- agentzero x deepseek-v4.1-flash-1214: not run, not run in this column
 - agentzero x gemini-3-flash-preview: not run, not run in this column
 - agentzero x gemini-3.1-flash-lite: not run, not run in this column
 - agentzero x gemini-3.1-pro-preview: not run, not run in this column
@@ -10539,6 +11276,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - agentzero x gemini-4-carbon: not run, not run in this column
 - agentzero x gemini-4-hydrogen: not run, not run in this column
 - agentzero x gemini-4-neon: not run, not run in this column
+- agentzero x gemini-helium: not run, not run in this column
 - agentzero x glm-5.3: not run, not run in this column
 - agentzero x glm-5.3-flash: not run, not run in this column
 - agentzero x glm-5.3-flashx: not run, not run in this column
@@ -10575,10 +11313,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - agentzero x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - agentzero x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- agentzero x mistral-5-flash: not run, not run in this column
+- agentzero x mistral-5-nano: not run, not run in this column
 - agentzero x mistral-large-4: not run, not run in this column
 - agentzero x mistral-medium-3.5: not run, not run in this column
 - agentzero x muse-ember-1.0: not run, not run in this column
 - agentzero x muse-ember-1.1: not run, not run in this column
+- agentzero x muse-glimmer-1.5: not run, not run in this column
 - agentzero x muse-glimmer-30b: not run, not run in this column
 - agentzero x muse-spark-1.1: not run, not run in this column
 - agentzero x muse-spark-1.2: not run, not run in this column
@@ -10608,12 +11349,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - aider x claude-opus-4.8: not run, not run in this column
 - aider x claude-opus-5: not run, not run in this column
 - aider x claude-opus-5.5: not run, not run in this column
+- aider x claude-opus-5.6: not run, not run in this column
 - aider x claude-sonnet-4.6: not run, not run in this column
 - aider x claude-sonnet-5: not run, not run in this column
 - aider x claude-sonnet-5.5: not run, not run in this column
+- aider x claude-sonnet-5.6: not run, not run in this column
 - aider x deepseek-v4-flash: not run, not run in this column
 - aider x deepseek-v4-pro: not run, not run in this column
 - aider x deepseek-v4.1-flash: not run, not run in this column
+- aider x deepseek-v4.1-flash-1214: not run, not run in this column
 - aider x gemini-3-flash-preview: not run, not run in this column
 - aider x gemini-3.1-flash-lite: not run, not run in this column
 - aider x gemini-3.1-pro-preview: not run, not run in this column
@@ -10625,6 +11369,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - aider x gemini-4-carbon: not run, not run in this column
 - aider x gemini-4-hydrogen: not run, not run in this column
 - aider x gemini-4-neon: not run, not run in this column
+- aider x gemini-helium: not run, not run in this column
 - aider x glm-5.3: not run, not run in this column
 - aider x glm-5.3-flash: not run, not run in this column
 - aider x glm-5.3-flashx: not run, not run in this column
@@ -10658,10 +11403,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - aider x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - aider x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- aider x mistral-5-flash: not run, not run in this column
+- aider x mistral-5-nano: not run, not run in this column
 - aider x mistral-large-4: not run, not run in this column
 - aider x mistral-medium-3.5: not run, not run in this column
 - aider x muse-ember-1.0: not run, not run in this column
 - aider x muse-ember-1.1: not run, not run in this column
+- aider x muse-glimmer-1.5: not run, not run in this column
 - aider x muse-glimmer-30b: not run, not run in this column
 - aider x muse-spark-1.1: not run, not run in this column
 - aider x muse-spark-1.2: not run, not run in this column
@@ -10691,11 +11439,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cheetahclaws x claude-opus-4.8: not run, not run in this column
 - cheetahclaws x claude-opus-5: not run, not run in this column
 - cheetahclaws x claude-opus-5.5: not run, not run in this column
+- cheetahclaws x claude-opus-5.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-4.6: not run, not run in this column
 - cheetahclaws x claude-sonnet-5: not run, not run in this column
+- cheetahclaws x claude-sonnet-5.6: not run, not run in this column
 - cheetahclaws x deepseek-v4-flash: not run, not run in this column
 - cheetahclaws x deepseek-v4-pro: not run, not run in this column
 - cheetahclaws x deepseek-v4.1-flash: not run, not run in this column
+- cheetahclaws x deepseek-v4.1-flash-1214: not run, not run in this column
 - cheetahclaws x gemini-3-flash-preview: not run, not run in this column
 - cheetahclaws x gemini-3.1-flash-lite: not run, not run in this column
 - cheetahclaws x gemini-3.1-pro-preview: not run, not run in this column
@@ -10707,6 +11458,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cheetahclaws x gemini-4-carbon: not run, not run in this column
 - cheetahclaws x gemini-4-hydrogen: not run, not run in this column
 - cheetahclaws x gemini-4-neon: not run, not run in this column
+- cheetahclaws x gemini-helium: not run, not run in this column
 - cheetahclaws x glm-5.3: not run, not run in this column
 - cheetahclaws x glm-5.3-flash: not run, not run in this column
 - cheetahclaws x glm-5.3-flashx: not run, not run in this column
@@ -10740,10 +11492,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cheetahclaws x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x mistral-5-flash: not run, not run in this column
+- cheetahclaws x mistral-5-nano: not run, not run in this column
 - cheetahclaws x mistral-large-4: not run, not run in this column
 - cheetahclaws x mistral-medium-3.5: not run, not run in this column
 - cheetahclaws x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cheetahclaws x muse-glimmer-1.5: not run, not run in this column
 - cheetahclaws x muse-glimmer-30b: not run, not run in this column
 - cheetahclaws x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cheetahclaws x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10773,12 +11528,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - claude-code x claude-opus-4.8: not run, not run in this column
 - claude-code x claude-opus-5: not run, not run in this column
 - claude-code x claude-opus-5.5: not run, not run in this column
+- claude-code x claude-opus-5.6: not run, not run in this column
 - claude-code x claude-sonnet-4.6: not run, not run in this column
 - claude-code x claude-sonnet-5: not run, not run in this column
 - claude-code x claude-sonnet-5.5: not run, not run in this column
+- claude-code x claude-sonnet-5.6: not run, not run in this column
 - claude-code x deepseek-v4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3.1-flash-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10790,6 +11548,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - claude-code x gemini-4-carbon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-4-hydrogen: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x gemini-4-neon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x glm-5.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x glm-5.3-flashx: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10827,10 +11586,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - claude-code x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- claude-code x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - claude-code x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10861,10 +11623,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cline x claude-opus-4.8: not run, not run in this column
 - cline x claude-opus-5: not run, not run in this column
 - cline x claude-opus-5.5: not run, not run in this column
+- cline x claude-opus-5.6: not run, not run in this column
 - cline x claude-sonnet-4.6: not run, not run in this column
 - cline x claude-sonnet-5: not run, not run in this column
+- cline x claude-sonnet-5.6: not run, not run in this column
 - cline x deepseek-v4-flash: not run, not run in this column
 - cline x deepseek-v4-pro: not run, not run in this column
+- cline x deepseek-v4.1-flash-1214: not run, not run in this column
 - cline x gemini-3-flash-preview: not run, not run in this column
 - cline x gemini-3.1-flash-lite: not run, not run in this column
 - cline x gemini-3.1-pro-preview: not run, not run in this column
@@ -10876,6 +11641,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cline x gemini-4-carbon: not run, not run in this column
 - cline x gemini-4-hydrogen: not run, not run in this column
 - cline x gemini-4-neon: not run, not run in this column
+- cline x gemini-helium: not run, not run in this column
 - cline x glm-5.3: not run, not run in this column
 - cline x glm-5.3-flash: not run, not run in this column
 - cline x glm-5.3-flashx: not run, not run in this column
@@ -10905,10 +11671,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - cline x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- cline x mistral-5-flash: not run, not run in this column
+- cline x mistral-5-nano: not run, not run in this column
 - cline x mistral-large-4: not run, not run in this column
 - cline x mistral-medium-3.5: not run, not run in this column
 - cline x muse-ember-1.0: not run, not run in this column
 - cline x muse-ember-1.1: not run, not run in this column
+- cline x muse-glimmer-1.5: not run, not run in this column
 - cline x muse-wonder-1.0: not run, not run in this column
 - cline x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - cline x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10930,12 +11699,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - codex x claude-opus-4.8: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-opus-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-4.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x claude-sonnet-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x claude-sonnet-5.6: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-flash-lite: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-3.1-pro-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10947,6 +11719,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - codex x gemini-4-carbon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-hydrogen: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x gemini-4-neon: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x glm-5.3-flashx: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -10977,10 +11750,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - codex x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-large-4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- codex x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11004,9 +11780,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - codex x step-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - codex x step-5-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x claude-fable-5-2: not run, not run in this column
+- dcode x claude-opus-5.6: not run, not run in this column
+- dcode x claude-sonnet-5.6: not run, not run in this column
+- dcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - dcode x gemini-4-carbon: not run, not run in this column
 - dcode x gemini-4-hydrogen: not run, not run in this column
 - dcode x gemini-4-neon: not run, not run in this column
+- dcode x gemini-helium: not run, not run in this column
 - dcode x glm-5.3-flashx: not run, not run in this column
 - dcode x glm-5.4: not run, not run in this column
 - dcode x gpt-5.3-codex: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11027,9 +11807,12 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dcode x mistral-5-flash: not run, not run in this column
+- dcode x mistral-5-nano: not run, not run in this column
 - dcode x mistral-large-4: not run, not run in this column
 - dcode x muse-ember-1.0: not run, not run in this column
 - dcode x muse-ember-1.1: not run, not run in this column
+- dcode x muse-glimmer-1.5: not run, not run in this column
 - dcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11043,9 +11826,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dcode x step-5-preview: not run, not run in this column
 - docker-agent x claude-fable-5-2: not run, not run in this column
 - docker-agent x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x claude-opus-5.6: not run, not run in this column
+- docker-agent x claude-sonnet-5.6: not run, not run in this column
+- docker-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - docker-agent x gemini-4-carbon: not run, not run in this column
 - docker-agent x gemini-4-hydrogen: not run, not run in this column
 - docker-agent x gemini-4-neon: not run, not run in this column
+- docker-agent x gemini-helium: not run, not run in this column
 - docker-agent x glm-5.3-flashx: not run, not run in this column
 - docker-agent x glm-5.4: not run, not run in this column
 - docker-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -11066,9 +11853,12 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - docker-agent x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- docker-agent x mistral-5-flash: not run, not run in this column
+- docker-agent x mistral-5-nano: not run, not run in this column
 - docker-agent x mistral-large-4: not run, not run in this column
 - docker-agent x muse-ember-1.0: not run, not run in this column
 - docker-agent x muse-ember-1.1: not run, not run in this column
+- docker-agent x muse-glimmer-1.5: not run, not run in this column
 - docker-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - docker-agent x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11086,12 +11876,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dsh x claude-opus-4.8: not run, not run in this column
 - dsh x claude-opus-5: not run, not run in this column
 - dsh x claude-opus-5.5: not run, not run in this column
+- dsh x claude-opus-5.6: not run, not run in this column
 - dsh x claude-sonnet-4.6: not run, not run in this column
 - dsh x claude-sonnet-5: not run, not run in this column
 - dsh x claude-sonnet-5.5: not run, not run in this column
+- dsh x claude-sonnet-5.6: not run, not run in this column
 - dsh x deepseek-v4-flash: not run, not run in this column
 - dsh x deepseek-v4-pro: not run, not run in this column
 - dsh x deepseek-v4.1-flash: not run, not run in this column
+- dsh x deepseek-v4.1-flash-1214: not run, not run in this column
 - dsh x gemini-3-flash-preview: not run, not run in this column
 - dsh x gemini-3.1-flash-lite: not run, not run in this column
 - dsh x gemini-3.1-pro-preview: not run, not run in this column
@@ -11103,6 +11896,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dsh x gemini-4-carbon: not run, not run in this column
 - dsh x gemini-4-hydrogen: not run, not run in this column
 - dsh x gemini-4-neon: not run, not run in this column
+- dsh x gemini-helium: not run, not run in this column
 - dsh x glm-5.3: not run, not run in this column
 - dsh x glm-5.3-flash: not run, not run in this column
 - dsh x glm-5.3-flashx: not run, not run in this column
@@ -11133,10 +11927,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dsh x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - dsh x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- dsh x mistral-5-flash: not run, not run in this column
+- dsh x mistral-5-nano: not run, not run in this column
 - dsh x mistral-large-4: not run, not run in this column
 - dsh x mistral-medium-3.5: not run, not run in this column
 - dsh x muse-ember-1.0: not run, not run in this column
 - dsh x muse-ember-1.1: not run, not run in this column
+- dsh x muse-glimmer-1.5: not run, not run in this column
 - dsh x muse-glimmer-30b: not run, not run in this column
 - dsh x muse-spark-1.1: not run, not run in this column
 - dsh x muse-spark-1.2: not run, not run in this column
@@ -11159,9 +11956,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - dsh x step-5: not run, not run in this column
 - dsh x step-5-preview: not run, not run in this column
 - fast-agent x claude-fable-5-2: not run, not run in this column
+- fast-agent x claude-opus-5.6: not run, not run in this column
+- fast-agent x claude-sonnet-5.6: not run, not run in this column
+- fast-agent x deepseek-v4.1-flash-1214: not run, not run in this column
 - fast-agent x gemini-4-carbon: not run, not run in this column
 - fast-agent x gemini-4-hydrogen: not run, not run in this column
 - fast-agent x gemini-4-neon: not run, not run in this column
+- fast-agent x gemini-helium: not run, not run in this column
 - fast-agent x glm-5.3-flashx: not run, not run in this column
 - fast-agent x glm-5.4: not run, not run in this column
 - fast-agent x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -11182,9 +11983,12 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - fast-agent x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fast-agent x mistral-5-flash: not run, not run in this column
+- fast-agent x mistral-5-nano: not run, not run in this column
 - fast-agent x mistral-large-4: not run, not run in this column
 - fast-agent x muse-ember-1.0: not run, not run in this column
 - fast-agent x muse-ember-1.1: not run, not run in this column
+- fast-agent x muse-glimmer-1.5: not run, not run in this column
 - fast-agent x nemotron-3-super: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fast-agent x nemotron-3.5-lightning: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -11197,6 +12001,10 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - fast-agent x seed-2.1-turbo: not run, not run in this column
 - fast-agent x step-5: not run, not run in this column
 - fast-agent x step-5-preview: not run, not run in this column
+- fx x claude-opus-5.6: not run, not run in this column
+- fx x claude-sonnet-5.6: not run, not run in this column
+- fx x deepseek-v4.1-flash-1214: not run, not run in this column
+- fx x gemini-helium: not run, not run in this column
 - fx x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - fx x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -11207,6 +12015,9 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - fx x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- fx x mistral-5-flash: not run, not run in this column
+- fx x mistral-5-nano: not run, not run in this column
+- fx x muse-glimmer-1.5: not run, not run in this column
 - fx x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - fx x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-fable-5: not run, not run in this column
@@ -11217,12 +12028,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - goose x claude-opus-4.8: not run, not run in this column
 - goose x claude-opus-5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x claude-opus-5.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- goose x claude-opus-5.6: not run, not run in this column
 - goose x claude-sonnet-4.6: not run, not run in this column
 - goose x claude-sonnet-5: not run, not run in this column
 - goose x claude-sonnet-5.5: not run, not run in this column
+- goose x claude-sonnet-5.6: not run, not run in this column
 - goose x deepseek-v4-flash: not run, not run in this column
 - goose x deepseek-v4-pro: not run, not run in this column
 - goose x deepseek-v4.1-flash: not run, not run in this column
+- goose x deepseek-v4.1-flash-1214: not run, not run in this column
 - goose x gemini-3-flash-preview: not run, not run in this column
 - goose x gemini-3.1-flash-lite: not run, not run in this column
 - goose x gemini-3.1-pro-preview: not run, not run in this column
@@ -11234,6 +12048,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - goose x gemini-4-carbon: not run, not run in this column
 - goose x gemini-4-hydrogen: not run, not run in this column
 - goose x gemini-4-neon: not run, not run in this column
+- goose x gemini-helium: not run, not run in this column
 - goose x glm-5.3: not run, not run in this column
 - goose x glm-5.3-flash: not run, not run in this column
 - goose x glm-5.3-flashx: not run, not run in this column
@@ -11269,10 +12084,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - goose x minimax-m3: not run, not run in this column
 - goose x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - goose x minimax-m4: not run, not run in this column
+- goose x mistral-5-flash: not run, not run in this column
+- goose x mistral-5-nano: not run, not run in this column
 - goose x mistral-large-4: not run, not run in this column
 - goose x mistral-medium-3.5: not run, not run in this column
 - goose x muse-ember-1.0: not run, not run in this column
 - goose x muse-ember-1.1: not run, not run in this column
+- goose x muse-glimmer-1.5: not run, not run in this column
 - goose x muse-glimmer-30b: not run, not run in this column
 - goose x muse-spark-1.1: not run, not run in this column
 - goose x muse-spark-1.2: not run, not run in this column
@@ -11302,12 +12120,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - grok x claude-opus-4.8: not run, not run in this column
 - grok x claude-opus-5: not run, not run in this column
 - grok x claude-opus-5.5: not run, not run in this column
+- grok x claude-opus-5.6: not run, not run in this column
 - grok x claude-sonnet-4.6: not run, not run in this column
 - grok x claude-sonnet-5: not run, not run in this column
 - grok x claude-sonnet-5.5: not run, not run in this column
+- grok x claude-sonnet-5.6: not run, not run in this column
 - grok x deepseek-v4-flash: not run, not run in this column
 - grok x deepseek-v4-pro: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x deepseek-v4.1-flash: not run, not run in this column
+- grok x deepseek-v4.1-flash-1214: not run, not run in this column
 - grok x gemini-3-flash-preview: not run, not run in this column
 - grok x gemini-3.1-flash-lite: not run, not run in this column
 - grok x gemini-3.1-pro-preview: not run, not run in this column
@@ -11319,6 +12140,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - grok x gemini-4-carbon: not run, not run in this column
 - grok x gemini-4-hydrogen: not run, not run in this column
 - grok x gemini-4-neon: not run, not run in this column
+- grok x gemini-helium: not run, not run in this column
 - grok x glm-5.3: not run, not run in this column
 - grok x glm-5.3-flash: not run, not run in this column
 - grok x glm-5.3-flashx: not run, not run in this column
@@ -11355,10 +12177,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - grok x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - grok x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- grok x mistral-5-flash: not run, not run in this column
+- grok x mistral-5-nano: not run, not run in this column
 - grok x mistral-large-4: not run, not run in this column
 - grok x mistral-medium-3.5: not run, not run in this column
 - grok x muse-ember-1.0: not run, not run in this column
 - grok x muse-ember-1.1: not run, not run in this column
+- grok x muse-glimmer-1.5: not run, not run in this column
 - grok x muse-glimmer-30b: not run, not run in this column
 - grok x muse-spark-1.1: not run, not run in this column
 - grok x muse-spark-1.2: not run, not run in this column
@@ -11388,11 +12213,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - hermes x claude-opus-4.8: not run, not run in this column
 - hermes x claude-opus-5: not run, not run in this column
 - hermes x claude-opus-5.5: not run, not run in this column
+- hermes x claude-opus-5.6: not run, not run in this column
 - hermes x claude-sonnet-4.6: not run, not run in this column
 - hermes x claude-sonnet-5: not run, not run in this column
 - hermes x claude-sonnet-5.5: not run, not run in this column
+- hermes x claude-sonnet-5.6: not run, not run in this column
 - hermes x deepseek-v4-flash: not run, not run in this column
 - hermes x deepseek-v4-pro: not run, not run in this column
+- hermes x deepseek-v4.1-flash-1214: not run, not run in this column
 - hermes x gemini-3-flash-preview: not run, not run in this column
 - hermes x gemini-3.1-flash-lite: not run, not run in this column
 - hermes x gemini-3.1-pro-preview: not run, not run in this column
@@ -11404,6 +12232,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - hermes x gemini-4-carbon: not run, not run in this column
 - hermes x gemini-4-hydrogen: not run, not run in this column
 - hermes x gemini-4-neon: not run, not run in this column
+- hermes x gemini-helium: not run, not run in this column
 - hermes x glm-5.3: not run, not run in this column
 - hermes x glm-5.3-flash: not run, not run in this column
 - hermes x glm-5.3-flashx: not run, not run in this column
@@ -11428,10 +12257,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - hermes x minimax-m3: not run, not run in this column
 - hermes x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - hermes x minimax-m4: not run, not run in this column
+- hermes x mistral-5-flash: not run, not run in this column
+- hermes x mistral-5-nano: not run, not run in this column
 - hermes x mistral-large-4: not run, not run in this column
 - hermes x mistral-medium-3.5: not run, not run in this column
 - hermes x muse-ember-1.0: not run, not run in this column
 - hermes x muse-ember-1.1: not run, not run in this column
+- hermes x muse-glimmer-1.5: not run, not run in this column
 - hermes x muse-wonder-1.0: not run, not run in this column
 - hermes x nemotron-3-ultra: not run, not run in this column
 - hermes x qwen3.7-flash: not run, not run in this column
@@ -11453,11 +12285,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - jcode x claude-opus-4.8: not run, not run in this column
 - jcode x claude-opus-5: not run, not run in this column
 - jcode x claude-opus-5.5: not run, not run in this column
+- jcode x claude-opus-5.6: not run, not run in this column
 - jcode x claude-sonnet-4.6: not run, not run in this column
 - jcode x claude-sonnet-5: not run, not run in this column
+- jcode x claude-sonnet-5.6: not run, not run in this column
 - jcode x deepseek-v4-flash: not run, not run in this column
 - jcode x deepseek-v4-pro: not run, not run in this column
 - jcode x deepseek-v4.1-flash: not run, not run in this column
+- jcode x deepseek-v4.1-flash-1214: not run, not run in this column
 - jcode x gemini-3-flash-preview: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x gemini-3.1-flash-lite: not run, not run in this column
 - jcode x gemini-3.1-pro-preview: not run, not run in this column
@@ -11469,6 +12304,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - jcode x gemini-4-carbon: not run, not run in this column
 - jcode x gemini-4-hydrogen: not run, not run in this column
 - jcode x gemini-4-neon: not run, not run in this column
+- jcode x gemini-helium: not run, not run in this column
 - jcode x glm-5.3: not run, not run in this column
 - jcode x glm-5.3-flash: not run, not run in this column
 - jcode x glm-5.3-flashx: not run, not run in this column
@@ -11505,10 +12341,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - jcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jcode x mistral-5-flash: not run, not run in this column
+- jcode x mistral-5-nano: not run, not run in this column
 - jcode x mistral-large-4: not run, not run in this column
 - jcode x mistral-medium-3.5: not run, not run in this column
 - jcode x muse-ember-1.0: not run, not run in this column
 - jcode x muse-ember-1.1: not run, not run in this column
+- jcode x muse-glimmer-1.5: not run, not run in this column
 - jcode x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jcode x muse-spark-1.2: not run, not run in this column
@@ -11530,6 +12369,10 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - jcode x step-3.7-flash: not run, not run in this column
 - jcode x step-5: not run, not run in this column
 - jcode x step-5-preview: not run, not run in this column
+- jiuwenswarm x claude-opus-5.6: not run, not run in this column
+- jiuwenswarm x claude-sonnet-5.6: not run, not run in this column
+- jiuwenswarm x deepseek-v4.1-flash-1214: not run, not run in this column
+- jiuwenswarm x gemini-helium: not run, not run in this column
 - jiuwenswarm x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - jiuwenswarm x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -11540,7 +12383,10 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - jiuwenswarm x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- jiuwenswarm x mistral-5-flash: not run, not run in this column
+- jiuwenswarm x mistral-5-nano: not run, not run in this column
 - jiuwenswarm x muse-ember-1.1: not run, not run in this column
+- jiuwenswarm x muse-glimmer-1.5: not run, not run in this column
 - jiuwenswarm x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - jiuwenswarm x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x claude-fable-5: not run, not run in this column
@@ -11551,12 +12397,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kilo x claude-opus-4.8: not run, not run in this column
 - kilo x claude-opus-5: not run, not run in this column
 - kilo x claude-opus-5.5: not run, not run in this column
+- kilo x claude-opus-5.6: not run, not run in this column
 - kilo x claude-sonnet-4.6: not run, not run in this column
 - kilo x claude-sonnet-5: not run, not run in this column
 - kilo x claude-sonnet-5.5: not run, not run in this column
+- kilo x claude-sonnet-5.6: not run, not run in this column
 - kilo x deepseek-v4-flash: not run, not run in this column
 - kilo x deepseek-v4-pro: not run, not run in this column
 - kilo x deepseek-v4.1-flash: not run, not run in this column
+- kilo x deepseek-v4.1-flash-1214: not run, not run in this column
 - kilo x gemini-3-flash-preview: not run, not run in this column
 - kilo x gemini-3.1-flash-lite: not run, not run in this column
 - kilo x gemini-3.1-pro-preview: not run, not run in this column
@@ -11568,6 +12417,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kilo x gemini-4-carbon: not run, not run in this column
 - kilo x gemini-4-hydrogen: not run, not run in this column
 - kilo x gemini-4-neon: not run, not run in this column
+- kilo x gemini-helium: not run, not run in this column
 - kilo x glm-5.3: not run, not run in this column
 - kilo x glm-5.3-flash: not run, not run in this column
 - kilo x glm-5.3-flashx: not run, not run in this column
@@ -11602,10 +12452,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kilo x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kilo x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kilo x mistral-5-flash: not run, not run in this column
+- kilo x mistral-5-nano: not run, not run in this column
 - kilo x mistral-large-4: not run, not run in this column
 - kilo x mistral-medium-3.5: not run, not run in this column
 - kilo x muse-ember-1.0: not run, not run in this column
 - kilo x muse-ember-1.1: not run, not run in this column
+- kilo x muse-glimmer-1.5: not run, not run in this column
 - kilo x muse-glimmer-30b: not run, not run in this column
 - kilo x muse-spark-1.1: not run, not run in this column
 - kilo x muse-spark-1.2: not run, not run in this column
@@ -11635,12 +12488,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kimi x claude-opus-4.8: not run, not run in this column
 - kimi x claude-opus-5: not run, not run in this column
 - kimi x claude-opus-5.5: not run, not run in this column
+- kimi x claude-opus-5.6: not run, not run in this column
 - kimi x claude-sonnet-4.6: not run, not run in this column
 - kimi x claude-sonnet-5: not run, not run in this column
 - kimi x claude-sonnet-5.5: not run, not run in this column
+- kimi x claude-sonnet-5.6: not run, not run in this column
 - kimi x deepseek-v4-flash: not run, not run in this column
 - kimi x deepseek-v4-pro: not run, not run in this column
 - kimi x deepseek-v4.1-flash: not run, not run in this column
+- kimi x deepseek-v4.1-flash-1214: not run, not run in this column
 - kimi x gemini-3-flash-preview: not run, not run in this column
 - kimi x gemini-3.1-flash-lite: not run, not run in this column
 - kimi x gemini-3.1-pro-preview: not run, not run in this column
@@ -11652,6 +12508,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kimi x gemini-4-carbon: not run, not run in this column
 - kimi x gemini-4-hydrogen: not run, not run in this column
 - kimi x gemini-4-neon: not run, not run in this column
+- kimi x gemini-helium: not run, not run in this column
 - kimi x glm-5.3: not run, not run in this column
 - kimi x glm-5.3-flash: not run, not run in this column
 - kimi x glm-5.3-flashx: not run, not run in this column
@@ -11685,10 +12542,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - kimi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - kimi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- kimi x mistral-5-flash: not run, not run in this column
+- kimi x mistral-5-nano: not run, not run in this column
 - kimi x mistral-large-4: not run, not run in this column
 - kimi x mistral-medium-3.5: not run, not run in this column
 - kimi x muse-ember-1.0: not run, not run in this column
 - kimi x muse-ember-1.1: not run, not run in this column
+- kimi x muse-glimmer-1.5: not run, not run in this column
 - kimi x muse-glimmer-30b: not run, not run in this column
 - kimi x muse-spark-1.1: not run, not run in this column
 - kimi x muse-spark-1.2: not run, not run in this column
@@ -11719,12 +12579,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - mimo x claude-opus-4.8: not run, not run in this column
 - mimo x claude-opus-5: not run, not run in this column
 - mimo x claude-opus-5.5: not run, not run in this column
+- mimo x claude-opus-5.6: not run, not run in this column
 - mimo x claude-sonnet-4.6: not run, not run in this column
 - mimo x claude-sonnet-5: not run, not run in this column
 - mimo x claude-sonnet-5.5: not run, not run in this column
+- mimo x claude-sonnet-5.6: not run, not run in this column
 - mimo x deepseek-v4-flash: not run, not run in this column
 - mimo x deepseek-v4-pro: not run, not run in this column
 - mimo x deepseek-v4.1-flash: not run, not run in this column
+- mimo x deepseek-v4.1-flash-1214: not run, not run in this column
 - mimo x gemini-3-flash-preview: not run, not run in this column
 - mimo x gemini-3.1-flash-lite: not run, not run in this column
 - mimo x gemini-3.1-pro-preview: not run, not run in this column
@@ -11736,6 +12599,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - mimo x gemini-4-carbon: not run, not run in this column
 - mimo x gemini-4-hydrogen: not run, not run in this column
 - mimo x gemini-4-neon: not run, not run in this column
+- mimo x gemini-helium: not run, not run in this column
 - mimo x glm-5.3: not run, not run in this column
 - mimo x glm-5.3-flash: not run, not run in this column
 - mimo x glm-5.3-flashx: not run, not run in this column
@@ -11770,10 +12634,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - mimo x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- mimo x mistral-5-flash: not run, not run in this column
+- mimo x mistral-5-nano: not run, not run in this column
 - mimo x mistral-large-4: not run, not run in this column
 - mimo x mistral-medium-3.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - mimo x muse-ember-1.0: not run, not run in this column
 - mimo x muse-ember-1.1: not run, not run in this column
+- mimo x muse-glimmer-1.5: not run, not run in this column
 - mimo x muse-glimmer-30b: not run, not run in this column
 - mimo x muse-spark-1.1: not run, not run in this column
 - mimo x muse-spark-1.2: not run, not run in this column
@@ -11803,12 +12670,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - minimax x claude-opus-4.8: not run, not run in this column
 - minimax x claude-opus-5: not run, not run in this column
 - minimax x claude-opus-5.5: not run, not run in this column
+- minimax x claude-opus-5.6: not run, not run in this column
 - minimax x claude-sonnet-4.6: not run, not run in this column
 - minimax x claude-sonnet-5: not run, not run in this column
 - minimax x claude-sonnet-5.5: not run, not run in this column
+- minimax x claude-sonnet-5.6: not run, not run in this column
 - minimax x deepseek-v4-flash: not run, not run in this column
 - minimax x deepseek-v4-pro: not run, not run in this column
 - minimax x deepseek-v4.1-flash: not run, not run in this column
+- minimax x deepseek-v4.1-flash-1214: not run, not run in this column
 - minimax x gemini-3-flash-preview: not run, not run in this column
 - minimax x gemini-3.1-flash-lite: not run, not run in this column
 - minimax x gemini-3.1-pro-preview: not run, not run in this column
@@ -11820,6 +12690,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - minimax x gemini-4-carbon: not run, not run in this column
 - minimax x gemini-4-hydrogen: not run, not run in this column
 - minimax x gemini-4-neon: not run, not run in this column
+- minimax x gemini-helium: not run, not run in this column
 - minimax x glm-5.3: not run, not run in this column
 - minimax x glm-5.3-flash: not run, not run in this column
 - minimax x glm-5.3-flashx: not run, not run in this column
@@ -11855,10 +12726,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - minimax x mimo-v2.6-pro: not run, not run in this column
 - minimax x minimax-m3: not run, not run in this column
 - minimax x minimax-m4: not run, not run in this column
+- minimax x mistral-5-flash: not run, not run in this column
+- minimax x mistral-5-nano: not run, not run in this column
 - minimax x mistral-large-4: not run, not run in this column
 - minimax x mistral-medium-3.5: not run, not run in this column
 - minimax x muse-ember-1.0: not run, not run in this column
 - minimax x muse-ember-1.1: not run, not run in this column
+- minimax x muse-glimmer-1.5: not run, not run in this column
 - minimax x muse-glimmer-30b: not run, not run in this column
 - minimax x muse-spark-1.1: not run, not run in this column
 - minimax x muse-spark-1.2: not run, not run in this column
@@ -11889,11 +12763,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - nanobot x claude-opus-4.8: not run, not run in this column
 - nanobot x claude-opus-5: not run, not run in this column
 - nanobot x claude-opus-5.5: not run, not run in this column
+- nanobot x claude-opus-5.6: not run, not run in this column
 - nanobot x claude-sonnet-4.6: not run, not run in this column
 - nanobot x claude-sonnet-5: not run, not run in this column
+- nanobot x claude-sonnet-5.6: not run, not run in this column
 - nanobot x deepseek-v4-flash: not run, not run in this column
 - nanobot x deepseek-v4-pro: not run, not run in this column
 - nanobot x deepseek-v4.1-flash: not run, not run in this column
+- nanobot x deepseek-v4.1-flash-1214: not run, not run in this column
 - nanobot x gemini-3-flash-preview: not run, not run in this column
 - nanobot x gemini-3.1-flash-lite: not run, not run in this column
 - nanobot x gemini-3.1-pro-preview: not run, not run in this column
@@ -11905,6 +12782,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - nanobot x gemini-4-carbon: not run, not run in this column
 - nanobot x gemini-4-hydrogen: not run, not run in this column
 - nanobot x gemini-4-neon: not run, not run in this column
+- nanobot x gemini-helium: not run, not run in this column
 - nanobot x glm-5.3: not run, not run in this column
 - nanobot x glm-5.3-flash: not run, not run in this column
 - nanobot x glm-5.3-flashx: not run, not run in this column
@@ -11941,10 +12819,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - nanobot x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - nanobot x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- nanobot x mistral-5-flash: not run, not run in this column
+- nanobot x mistral-5-nano: not run, not run in this column
 - nanobot x mistral-large-4: not run, not run in this column
 - nanobot x mistral-medium-3.5: not run, not run in this column
 - nanobot x muse-ember-1.0: not run, not run in this column
 - nanobot x muse-ember-1.1: not run, not run in this column
+- nanobot x muse-glimmer-1.5: not run, not run in this column
 - nanobot x muse-glimmer-30b: not run, not run in this column
 - nanobot x muse-spark-1.1: not run, not run in this column
 - nanobot x muse-spark-1.2: not run, not run in this column
@@ -11974,12 +12855,15 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - omp x claude-opus-4.8: not run, not run in this column
 - omp x claude-opus-5: not run, not run in this column
 - omp x claude-opus-5.5: not run, not run in this column
+- omp x claude-opus-5.6: not run, not run in this column
 - omp x claude-sonnet-4.6: not run, not run in this column
 - omp x claude-sonnet-5: not run, not run in this column
 - omp x claude-sonnet-5.5: not run, not run in this column
+- omp x claude-sonnet-5.6: not run, not run in this column
 - omp x deepseek-v4-flash: not run, not run in this column
 - omp x deepseek-v4-pro: not run, not run in this column
 - omp x deepseek-v4.1-flash: not run, not run in this column
+- omp x deepseek-v4.1-flash-1214: not run, not run in this column
 - omp x gemini-3-flash-preview: not run, not run in this column
 - omp x gemini-3.1-flash-lite: not run, not run in this column
 - omp x gemini-3.1-pro-preview: not run, not run in this column
@@ -11991,6 +12875,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - omp x gemini-4-carbon: not run, not run in this column
 - omp x gemini-4-hydrogen: not run, not run in this column
 - omp x gemini-4-neon: not run, not run in this column
+- omp x gemini-helium: not run, not run in this column
 - omp x glm-5.3: not run, not run in this column
 - omp x glm-5.3-flash: not run, not run in this column
 - omp x glm-5.3-flashx: not run, not run in this column
@@ -12021,10 +12906,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - omp x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - omp x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- omp x mistral-5-flash: not run, not run in this column
+- omp x mistral-5-nano: not run, not run in this column
 - omp x mistral-large-4: not run, not run in this column
 - omp x mistral-medium-3.5: not run, not run in this column
 - omp x muse-ember-1.0: not run, not run in this column
 - omp x muse-ember-1.1: not run, not run in this column
+- omp x muse-glimmer-1.5: not run, not run in this column
 - omp x muse-glimmer-30b: not run, not run in this column
 - omp x muse-spark-1.1: not run, not run in this column
 - omp x muse-spark-1.2: not run, not run in this column
@@ -12054,11 +12942,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opencode x claude-opus-4.8: not run, not run in this column
 - opencode x claude-opus-5: not run, not run in this column
 - opencode x claude-opus-5.5: not run, not run in this column
+- opencode x claude-opus-5.6: not run, not run in this column
 - opencode x claude-sonnet-4.6: not run, not run in this column
 - opencode x claude-sonnet-5: not run, not run in this column
 - opencode x claude-sonnet-5.5: not run, not run in this column
+- opencode x claude-sonnet-5.6: not run, not run in this column
 - opencode x deepseek-v4-flash: not run, not run in this column
 - opencode x deepseek-v4-pro: not run, not run in this column
+- opencode x deepseek-v4.1-flash-1214: not run, not run in this column
 - opencode x gemini-3-flash-preview: not run, not run in this column
 - opencode x gemini-3.1-flash-lite: not run, not run in this column
 - opencode x gemini-3.1-pro-preview: not run, not run in this column
@@ -12070,6 +12961,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opencode x gemini-4-carbon: not run, not run in this column
 - opencode x gemini-4-hydrogen: not run, not run in this column
 - opencode x gemini-4-neon: not run, not run in this column
+- opencode x gemini-helium: not run, not run in this column
 - opencode x glm-5.3: not run, not run in this column
 - opencode x glm-5.3-flash: not run, not run in this column
 - opencode x glm-5.3-flashx: not run, not run in this column
@@ -12096,10 +12988,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opencode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opencode x mistral-5-flash: not run, not run in this column
+- opencode x mistral-5-nano: not run, not run in this column
 - opencode x mistral-large-4: not run, not run in this column
 - opencode x mistral-medium-3.5: not run, not run in this column
 - opencode x muse-ember-1.0: not run, not run in this column
 - opencode x muse-ember-1.1: not run, not run in this column
+- opencode x muse-glimmer-1.5: not run, not run in this column
 - opencode x muse-wonder-1.0: not run, not run in this column
 - opencode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opencode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12120,11 +13015,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - openhands x claude-opus-4.8: not run, not run in this column
 - openhands x claude-opus-5: not run, not run in this column
 - openhands x claude-opus-5.5: not run, not run in this column
+- openhands x claude-opus-5.6: not run, not run in this column
 - openhands x claude-sonnet-4.6: not run, not run in this column
 - openhands x claude-sonnet-5: not run, not run in this column
+- openhands x claude-sonnet-5.6: not run, not run in this column
 - openhands x deepseek-v4-flash: not run, not run in this column
 - openhands x deepseek-v4-pro: not run, not run in this column
 - openhands x deepseek-v4.1-flash: not run, not run in this column
+- openhands x deepseek-v4.1-flash-1214: not run, not run in this column
 - openhands x gemini-3-flash-preview: not run, not run in this column
 - openhands x gemini-3.1-flash-lite: not run, not run in this column
 - openhands x gemini-3.1-pro-preview: not run, not run in this column
@@ -12136,6 +13034,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - openhands x gemini-4-carbon: not run, not run in this column
 - openhands x gemini-4-hydrogen: not run, not run in this column
 - openhands x gemini-4-neon: not run, not run in this column
+- openhands x gemini-helium: not run, not run in this column
 - openhands x glm-5.3: not run, not run in this column
 - openhands x glm-5.3-flash: not run, not run in this column
 - openhands x glm-5.3-flashx: not run, not run in this column
@@ -12169,10 +13068,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - openhands x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - openhands x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- openhands x mistral-5-flash: not run, not run in this column
+- openhands x mistral-5-nano: not run, not run in this column
 - openhands x mistral-large-4: not run, not run in this column
 - openhands x mistral-medium-3.5: not run, not run in this column
 - openhands x muse-ember-1.0: not run, not run in this column
 - openhands x muse-ember-1.1: not run, not run in this column
+- openhands x muse-glimmer-1.5: not run, not run in this column
 - openhands x muse-glimmer-30b: not run, not run in this column
 - openhands x muse-spark-1.1: not run, not run in this column
 - openhands x muse-spark-1.2: not run, not run in this column
@@ -12203,11 +13105,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opensquilla x claude-opus-4.8: not run, not run in this column
 - opensquilla x claude-opus-5: not run, not run in this column
 - opensquilla x claude-opus-5.5: not run, not run in this column
+- opensquilla x claude-opus-5.6: not run, not run in this column
 - opensquilla x claude-sonnet-4.6: not run, not run in this column
 - opensquilla x claude-sonnet-5: not run, not run in this column
+- opensquilla x claude-sonnet-5.6: not run, not run in this column
 - opensquilla x deepseek-v4-flash: not run, not run in this column
 - opensquilla x deepseek-v4-pro: not run, not run in this column
 - opensquilla x deepseek-v4.1-flash: not run, not run in this column
+- opensquilla x deepseek-v4.1-flash-1214: not run, not run in this column
 - opensquilla x gemini-3-flash-preview: not run, not run in this column
 - opensquilla x gemini-3.1-flash-lite: not run, not run in this column
 - opensquilla x gemini-3.1-pro-preview: not run, not run in this column
@@ -12219,6 +13124,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opensquilla x gemini-4-carbon: not run, not run in this column
 - opensquilla x gemini-4-hydrogen: not run, not run in this column
 - opensquilla x gemini-4-neon: not run, not run in this column
+- opensquilla x gemini-helium: not run, not run in this column
 - opensquilla x glm-5.3: not run, not run in this column
 - opensquilla x glm-5.3-flash: not run, not run in this column
 - opensquilla x glm-5.3-flashx: not run, not run in this column
@@ -12256,10 +13162,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - opensquilla x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - opensquilla x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- opensquilla x mistral-5-flash: not run, not run in this column
+- opensquilla x mistral-5-nano: not run, not run in this column
 - opensquilla x mistral-large-4: not run, not run in this column
 - opensquilla x mistral-medium-3.5: not run, not run in this column
 - opensquilla x muse-ember-1.0: not run, not run in this column
 - opensquilla x muse-ember-1.1: not run, not run in this column
+- opensquilla x muse-glimmer-1.5: not run, not run in this column
 - opensquilla x muse-glimmer-30b: not run, not run in this column
 - opensquilla x muse-spark-1.1: not run, not run in this column
 - opensquilla x muse-spark-1.2: not run, not run in this column
@@ -12289,11 +13198,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - pi x claude-opus-4.8: not run, not run in this column
 - pi x claude-opus-5: not run, not run in this column
 - pi x claude-opus-5.5: not run, not run in this column
+- pi x claude-opus-5.6: not run, not run in this column
 - pi x claude-sonnet-4.6: not run, not run in this column
 - pi x claude-sonnet-5: not run, not run in this column
 - pi x claude-sonnet-5.5: not run, not run in this column
+- pi x claude-sonnet-5.6: not run, not run in this column
 - pi x deepseek-v4-flash: not run, not run in this column
 - pi x deepseek-v4-pro: not run, not run in this column
+- pi x deepseek-v4.1-flash-1214: not run, not run in this column
 - pi x gemini-3-flash-preview: not run, not run in this column
 - pi x gemini-3.1-flash-lite: not run, not run in this column
 - pi x gemini-3.1-pro-preview: not run, not run in this column
@@ -12305,6 +13217,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - pi x gemini-4-carbon: not run, not run in this column
 - pi x gemini-4-hydrogen: not run, not run in this column
 - pi x gemini-4-neon: not run, not run in this column
+- pi x gemini-helium: not run, not run in this column
 - pi x glm-5.3: not run, not run in this column
 - pi x glm-5.3-flash: not run, not run in this column
 - pi x glm-5.3-flashx: not run, not run in this column
@@ -12331,10 +13244,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - pi x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- pi x mistral-5-flash: not run, not run in this column
+- pi x mistral-5-nano: not run, not run in this column
 - pi x mistral-large-4: not run, not run in this column
 - pi x mistral-medium-3.5: not run, not run in this column
 - pi x muse-ember-1.0: not run, not run in this column
 - pi x muse-ember-1.1: not run, not run in this column
+- pi x muse-glimmer-1.5: not run, not run in this column
 - pi x muse-wonder-1.0: not run, not run in this column
 - pi x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - pi x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12355,11 +13271,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - qwen x claude-opus-4.8: not run, not run in this column
 - qwen x claude-opus-5: not run, not run in this column
 - qwen x claude-opus-5.5: not run, not run in this column
+- qwen x claude-opus-5.6: not run, not run in this column
 - qwen x claude-sonnet-4.6: not run, not run in this column
 - qwen x claude-sonnet-5: not run, not run in this column
 - qwen x claude-sonnet-5.5: not run, not run in this column
+- qwen x claude-sonnet-5.6: not run, not run in this column
 - qwen x deepseek-v4-flash: not run, not run in this column
 - qwen x deepseek-v4-pro: not run, not run in this column
+- qwen x deepseek-v4.1-flash-1214: not run, not run in this column
 - qwen x gemini-3-flash-preview: not run, not run in this column
 - qwen x gemini-3.1-flash-lite: not run, not run in this column
 - qwen x gemini-3.1-pro-preview: not run, not run in this column
@@ -12371,6 +13290,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - qwen x gemini-4-carbon: not run, not run in this column
 - qwen x gemini-4-hydrogen: not run, not run in this column
 - qwen x gemini-4-neon: not run, not run in this column
+- qwen x gemini-helium: not run, not run in this column
 - qwen x glm-5.3: not run, not run in this column
 - qwen x glm-5.3-flash: not run, not run in this column
 - qwen x glm-5.3-flashx: not run, not run in this column
@@ -12400,10 +13320,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - qwen x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- qwen x mistral-5-flash: not run, not run in this column
+- qwen x mistral-5-nano: not run, not run in this column
 - qwen x mistral-large-4: not run, not run in this column
 - qwen x mistral-medium-3.5: not run, not run in this column
 - qwen x muse-ember-1.0: not run, not run in this column
 - qwen x muse-ember-1.1: not run, not run in this column
+- qwen x muse-glimmer-1.5: not run, not run in this column
 - qwen x muse-wonder-1.0: not run, not run in this column
 - qwen x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - qwen x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12418,10 +13341,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - qwen x step-5-preview: not run, not run in this column
 - vibe x claude-fable-5-2: not run, not run in this column
 - vibe x claude-opus-4.7: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x claude-opus-5.6: not run, not run in this column
+- vibe x claude-sonnet-5.6: not run, not run in this column
 - vibe x deepseek-v4.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x deepseek-v4.1-flash-1214: not run, not run in this column
 - vibe x gemini-4-carbon: not run, not run in this column
 - vibe x gemini-4-hydrogen: not run, not run in this column
 - vibe x gemini-4-neon: not run, not run in this column
+- vibe x gemini-helium: not run, not run in this column
 - vibe x glm-5.3-flashx: not run, not run in this column
 - vibe x glm-5.4: not run, not run in this column
 - vibe x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -12441,9 +13368,12 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - vibe x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vibe x mistral-5-flash: not run, not run in this column
+- vibe x mistral-5-nano: not run, not run in this column
 - vibe x mistral-large-4: not run, not run in this column
 - vibe x muse-ember-1.0: not run, not run in this column
 - vibe x muse-ember-1.1: not run, not run in this column
+- vibe x muse-glimmer-1.5: not run, not run in this column
 - vibe x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vibe x nemotron-3.5-lightning: not run, not run in this column
 - vibe x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
@@ -12453,7 +13383,11 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - vibe x seed-2.1-turbo: not run, not run in this column
 - vibe x step-5: not run, not run in this column
 - vibe x step-5-preview: not run, not run in this column
+- vimax x claude-opus-5.6: not run, not run in this column
+- vimax x claude-sonnet-5.6: not run, not run in this column
+- vimax x deepseek-v4.1-flash-1214: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gemini-3.6-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x gemini-helium: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - vimax x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -12464,13 +13398,20 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - vimax x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mistral-5-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x mistral-5-nano: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-ember-1.0: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-ember-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- vimax x muse-glimmer-1.5: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-glimmer-30b: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-spark-1.1: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x muse-spark-1.2: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - vimax x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x claude-opus-5.6: not run, not run in this column
+- zcode x claude-sonnet-5.6: not run, not run in this column
+- zcode x deepseek-v4.1-flash-1214: not run, not run in this column
+- zcode x gemini-helium: not run, not run in this column
 - zcode x gpt-5.3-codex: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6-astra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
 - zcode x gpt-6.1-terra: not run, the model answers on the Responses API only and this harness speaks chat/completions only
@@ -12481,7 +13422,10 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - zcode x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zcode x mistral-5-flash: not run, not run in this column
+- zcode x mistral-5-nano: not run, not run in this column
 - zcode x muse-ember-1.1: not run, not run in this column
+- zcode x muse-glimmer-1.5: not run, not run in this column
 - zcode x nemotron-3-ultra: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zcode x qwen3.7-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x claude-fable-5: not run, not run in this column
@@ -12493,11 +13437,14 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - zeroclaw x claude-opus-4.8: not run, not run in this column
 - zeroclaw x claude-opus-5: not run, not run in this column
 - zeroclaw x claude-opus-5.5: not run, not run in this column
+- zeroclaw x claude-opus-5.6: not run, not run in this column
 - zeroclaw x claude-sonnet-4.6: not run, not run in this column
 - zeroclaw x claude-sonnet-5: not run, not run in this column
+- zeroclaw x claude-sonnet-5.6: not run, not run in this column
 - zeroclaw x deepseek-v4-flash: not run, not run in this column
 - zeroclaw x deepseek-v4-pro: not run, not run in this column
 - zeroclaw x deepseek-v4.1-flash: not run, not run in this column
+- zeroclaw x deepseek-v4.1-flash-1214: not run, not run in this column
 - zeroclaw x gemini-3-flash-preview: not run, not run in this column
 - zeroclaw x gemini-3.1-flash-lite: not run, not run in this column
 - zeroclaw x gemini-3.1-pro-preview: not run, not run in this column
@@ -12509,6 +13456,7 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - zeroclaw x gemini-4-carbon: not run, not run in this column
 - zeroclaw x gemini-4-hydrogen: not run, not run in this column
 - zeroclaw x gemini-4-neon: not run, not run in this column
+- zeroclaw x gemini-helium: not run, not run in this column
 - zeroclaw x glm-5.3: not run, not run in this column
 - zeroclaw x glm-5.3-flash: not run, not run in this column
 - zeroclaw x glm-5.3-flashx: not run, not run in this column
@@ -12545,10 +13493,13 @@ Not run in this column, 2056 pairs the provider serves that the harness did not 
 - zeroclaw x minimax-m3: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x minimax-m3.1-flash: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
 - zeroclaw x minimax-m4: not run, not in this harness's catalog (unmeasured or excluded, see the catalog's note)
+- zeroclaw x mistral-5-flash: not run, not run in this column
+- zeroclaw x mistral-5-nano: not run, not run in this column
 - zeroclaw x mistral-large-4: not run, not run in this column
 - zeroclaw x mistral-medium-3.5: not run, not run in this column
 - zeroclaw x muse-ember-1.0: not run, not run in this column
 - zeroclaw x muse-ember-1.1: not run, not run in this column
+- zeroclaw x muse-glimmer-1.5: not run, not run in this column
 - zeroclaw x muse-glimmer-30b: not run, not run in this column
 - zeroclaw x muse-spark-1.1: not run, not run in this column
 - zeroclaw x muse-spark-1.2: not run, not run in this column
