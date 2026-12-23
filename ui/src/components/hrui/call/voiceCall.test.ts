@@ -691,6 +691,14 @@ test('the device connects only to a wss:// address, or ws:// on its own machine,
   expect(connectAddress('wss://v.example/v1/realtime/connect', 'a b')).toBe('wss://v.example/v1/realtime/connect?token=a+b');
   expect(connectAddress('ws://127.0.0.1:8790/v1/realtime/connect', 't')).toBe('ws://127.0.0.1:8790/v1/realtime/connect?token=t');
   expect(connectAddress('ws://localhost:8790/v1/realtime/connect', 't')).toBe('ws://localhost:8790/v1/realtime/connect?token=t');
+  // a path alone is on this console, whichever way it is served
+  const g = globalThis as Record<string, unknown>, had = g.window;
+  for (const [origin, to] of [['https://c.example', 'wss://c.example'], ['http://localhost:3000', 'ws://localhost:3000'], ['http://192.168.1.5:3000', null]] as const) {
+    g.window = { location: { origin } };
+    expect(connectAddress('/v1/realtime/connect', 'a b')).toBe(to && `${to}/api/harness/v1/realtime/connect?token=a+b`);
+    expect(connectAddress('//v.example/v1/realtime/connect', 't')).toBeNull();
+  }
+  g.window = had;
   // plain ws:// anywhere else would carry the token and the audio unencrypted
   expect(connectAddress('ws://v.example/v1/realtime/connect', 't')).toBeNull();
   expect(connectAddress('ws://localhost.v.example/v1/realtime/connect', 't')).toBeNull();

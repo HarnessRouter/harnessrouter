@@ -1239,7 +1239,7 @@ Backends are installed into your data volume rather than baked into the image, s
 want is a run-time setting:
 
 ```bash
-docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode ...  # the default
+docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,realtime ...  # the default
 docker run -e HR_BACKENDS=opencode ...                             # lean
 ```
 
@@ -1252,7 +1252,7 @@ about size: its environment is 262 distributions and 2.1 GB (workswarm 0.2.10), 
 the largest base above. Add it to `HR_BACKENDS` when you want it:
 
 ```bash
-docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,jiuwenswarm ...
+docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,realtime,jiuwenswarm ...
 ```
 
 It drives its own machine protocol (`jiuwenswarm-process --run-json`) through its OpenAI-compatible
@@ -1272,7 +1272,7 @@ and the surfaces this product drives are its flags, its event stream and its con
 operator who wants it says so:
 
 ```bash
-docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,fx ...
+docker run -e HR_BACKENDS=claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,realtime,fx ...
 ```
 
 It is driven headless as `fx ask --stream-events` over a connection written into its own
@@ -1343,7 +1343,7 @@ docker build -t harnessrouter --build-arg WITH_BROWSER=1 .
 | `HR_WORKSPACE_TTL_HOURS` | `72` | Idle session workspaces are removed after this. They rehydrate from their checkpoint, so this costs time, not work. `0` keeps them forever. |
 | `HR_RELAY_UPSTREAM_TIMEOUT_S` | `600` | How long one model call may go without sending anything before the task is told the provider did not answer. Several model APIs send nothing while a model thinks (OpenAI's Chat Completions sends nothing at all), so a shorter wait cuts long thinking off. Lower it only if you would rather end a stuck call sooner than wait out a long think. It was `180` in 0.31.0 only. |
 | `HR_ENTRA_AUTHORITY` | `https://login.microsoftonline.com` | Where an Azure connection that signs in with Microsoft Entra asks for its token. A sovereign cloud names its own. |
-| `HR_REALTIME` | off | `1` serves voice calls on Realtime setups: a call is a task of the setup, relayed by the Realtime Harness beside the gateway (needs `realtime` in `HR_BACKENDS` and `HR_REALTIME_HARNESS_PUBLIC_URL`), streamed while it happens and kept turn by turn. Off, placing one answers `403`. See [Voice calls](realtime.md#voice-calls). |
+| `HR_REALTIME` | on | Voice calls on Realtime setups: a call is a task of the setup, relayed by the Realtime Harness beside the gateway, streamed while it happens and kept turn by turn. They need an Azure OpenAI or Google AI Studio key under **Integrations**, and nothing else. `0` turns them off: placing one answers `403`. See [Voice calls](realtime.md#voice-calls). |
 | `HARNESS_RESP_HOLD_S` | `3` | How long the gateway lets the runner hold a request for a turn's events. `0` asks every 1.2 s as before 0.30.1. |
 | `HARNESS_INTERNAL_KEY` | generated | Per-container; never leaves the process tree. |
 
@@ -1788,8 +1788,9 @@ installation, session state, tool policy, MCP, and qualification limits.
 
 ### Realtime Harness
 
-Add `realtime` to `HR_BACKENDS` to install the Realtime Harness, which runs a text turn on a
-realtime speech model. It is opt-in, and needs an Azure OpenAI connection with an API key. It is
+The Realtime Harness talks: a person calls a setup from its page and speaks with it, or types. It is
+installed and on by default. Add an Azure OpenAI key (for `gpt-realtime-2.1` and `gpt-live-1.2`) or a
+Google AI Studio key (for `gemini-3.8-live`) under **Integrations**, and those models can be chosen. It is
 not a coding agent: its tools are the harness's MCP servers' and `run_command`, one shell command in
 the task's sandbox with no network (offered where the runner's sandbox and its network filter are on). See
 [Realtime Harness setup and verification](realtime.md) for connections, installation, sessions

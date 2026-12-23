@@ -138,11 +138,8 @@ What differs on Gemini Live, measured on `gemini-3.8-live` (Realtime Harness des
 
 ## Installation
 
-`realtime` is opt-in: it is not in the default `HR_BACKENDS`. Add it to install it.
-
-```sh
-docker run -e HR_BACKENDS=claude,codex,realtime ...
-```
+`realtime` is in the default `HR_BACKENDS`. Where you set `HR_BACKENDS` yourself, name it there to
+install it, or leave it out for an instance with no voice.
 
 The installer builds a virtual environment of its own at
 `/data/agent-tools/realtime-venv` from `docker/locks/realtime.lock.txt`: 74 distributions,
@@ -454,13 +451,10 @@ device ── GET /v1/sessions/{session_id}/turns ────────▶ ga
 device ── POST /v1/realtime/sessions/{session_id}/end ▶ gateway ──▶ Realtime Harness (hung up)
 ```
 
-### Turning it on
+### What a call needs
 
-- `HR_REALTIME=1` turns calls on. Off, placing one answers 403 `realtime_not_enabled`.
-- `realtime` in `HR_BACKENDS`: the base's venv holds the harness, and the image starts it beside
-  the gateway on `HR_REALTIME_HARNESS_PORT` (8790).
-- `HR_REALTIME_HARNESS_PUBLIC_URL`: the `wss://` address a device reaches that port at. Publish
-  the port behind TLS. The console's own port carries no WebSocket.
+Calls are on in the image, with nothing to set. What one needs is a key:
+
 - An Azure OpenAI connection with a realtime deployment, as for a typed turn on this base, or for a
   setup on `gemini-3.8-live`, a Google AI Studio connection with a key. The harness holds no key:
   for each connection it opens, it asks the gateway for a short-lived credential good for that one
@@ -468,6 +462,16 @@ device ── POST /v1/realtime/sessions/{session_id}/end ▶ gateway ──▶ 
   messages for as long as the call may last; Gemini closes a connection after about ten minutes,
   and the harness resumes the session on the same token. A Gemini call on an instance with no
   Google AI Studio key answers 503 `provider_error` when it is placed.
+
+The rest is there already. The base's venv holds the harness, and the image starts it beside the gateway,
+listening inside the container only. A device's connection to it goes over the console's own address
+(`/api/harness/v1/realtime/connect`), signed in as every other request there is; a proxy in front of the
+console has to pass WebSockets. A browser gives a page the microphone on `https://` or `localhost` only.
+
+To have devices connect to the harness directly instead, give the `wss://` address they reach it at as
+`HR_REALTIME_HARNESS_PUBLIC_URL`, and publish its port (`HR_REALTIME_HARNESS_PORT`, 8790) behind TLS.
+
+`HR_REALTIME=0` turns calls off: placing one answers 403 `realtime_not_enabled`.
 
 `HR_REALTIME_PROVIDER` is `harness`, the default. Set to `azure`, calls would go straight from
 the browser to the provider, which cannot stream a call's conversation back or keep it, so an
@@ -739,7 +743,8 @@ and nothing else:
 - **The brain's**: this gateway's model route (`/v1/llm/responses`) with a credential made for the
   call. It opens `POST /v1/llm/responses` only, for the call's one brain model, with function
   tools only, and only while the call is open: it stops working at hang-up and at the call's
-  limit. Every other use answers the same 401. The harness is handed it when the call is created;
+  limit. Where the model runs, and its name there, are the gateway's to say, never the request's,
+  and a request with a field the harness does not send is refused. Every other use answers the same 401. The harness is handed it when the call is created;
   no answer, record or log line holds it.
 - **The voice's**: a WebSocket on this gateway, `/v1/realtime/live`, with a token for one
   connection. The harness this image starts beside the gateway (`rth serve`) reaches it on the
@@ -756,23 +761,37 @@ and nothing else:
 
 ```
 device ══ audio ══▶ Realtime Harness ══ ws(s) /v1/realtime/live ═▶ gateway ══▶ GPT-Live (your deployment)
-                    Realtime Harness ── POST /v1/llm/responses ─▶ gateway ──▶ the brain model (your deployment)
+                    Realtime Harness ── POST /v1/llm/responses ─▶ gateway ──▶ the brain model (your deployment or connection)
 ```
 
-**Turning it on.** All of these, beside the voice-call settings above:
+**What it needs.** An Azure OpenAI connection with a deployment of `gpt-live-1.2`, and one of the brain
+models below on a connection you have. Nothing else has to be set. A deployment with another name than its model's
+is said on the connection's model row under **Integrations**. For the rest there are settings:
 
 | Variable | |
 |---|---|
-| `HR_REALTIME_LIVE_DEPLOYMENT` | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not listed and no call is placed on it. |
+| `HR_REALTIME_LIVE_DEPLOYMENT` | Your deployment of `gpt-live-1.2`, where the connection has no row for the model. Default: `gpt-live-1.2`. |
 | `HR_REALTIME_VERTEX_PROJECT`, `HR_REALTIME_VERTEX_LOCATION` | The Google Cloud project and location that Gemini Live calls run in (`eu`, `us` or a region). Unset, they run on the Google AI Studio connection. |
 | `HR_REALTIME_LIVE_INTEGRATION` | The Azure OpenAI connection, by name, that deployment is on. Default: the one calls are placed on (`HR_REALTIME_INTEGRATION`). |
-| `HR_REALTIME_BRAIN_DEPLOYMENTS` | The brain models offered, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, no brain is offered, so no GPT-Live call is placed. |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | Only these brain models on your Azure OpenAI connection, each to its deployment: `gpt-6.1-sol=my-sol-deployment,gpt-6.1-terra=my-terra`. Unset, the ones in the table below. |
 | `HR_REALTIME_BRAIN_INTEGRATION` | The Azure OpenAI connection, by name, the brains run on. Default: the GPT-Live one. |
 | `HR_REALTIME_LIVE_USD_PER_MIN` | The voice's rate, `0.05` a minute. |
 | `HARNESS_PUBLIC_BASE_URL` | Only for a harness you run yourself (`HR_REALTIME_HARNESS_URL` set to an address off this machine): it must be `https://`, since such a harness takes the voice connection over `wss://` only, and a proxy in front of the gateway must pass WebSocket upgrades on `/v1/realtime/live`. Such an instance with no https address places no GPT-Live call (503). The harness the image starts needs none of this: it connects on loopback. |
 
-`GET /v1/models` lists `gpt-live-1.2` on the realtime base only where its deployment is set, with
-`brains`, the brain models it takes; it is `available` once a brain is offered too.
+`GET /v1/models` lists `gpt-live-1.2` on the realtime base with `brains`, the brain models it takes here; it is
+`available` where a connection serves it and a brain is offered. Each brain says the `provider` of the connection it
+runs on. A voice model with no connection for it says the kind that would serve it in `needs`.
+
+**Which brain models.** A brain runs on a model connection you already have. The gateway offers a model as a brain only on a kind of connection it
+was tested on in real calls: it ran a tool, answered from the result, and reported what it used.
+
+| Connection | Brain models |
+|---|---|
+| Azure OpenAI | `gpt-6.1-sol`, `gpt-6-luna` |
+| Vercel AI Gateway | `claude-opus-5.5`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `grok-4.7` |
+
+Turning a model off under Integrations takes it out of this list as well. A brain model that stops
+reporting what it uses ends the call: the voice says why first, and the call's end reason is `error`.
 
 **The setup.** A realtime setup on `gpt-live-1.2` names its brain model in `brain_model`
 (`POST /v1/harnesses` or `PUT /v1/harnesses/{id}`): one of the `brains` `GET /v1/models` lists. A setup read

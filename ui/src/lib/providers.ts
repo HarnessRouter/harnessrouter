@@ -29,6 +29,8 @@ export const PROVIDERS: Provider[] = [
   { id: 'custom', name: 'Custom endpoint', group: 'custom' },
 ];
 export const providerById = (id: string): Provider | undefined => PROVIDERS.find((p) => p.id === id);
+/** A provider's name as a person reads it, by its id; '' for none. */
+export const providerName = (id?: string): string => (id ? providerById(id)?.name || id : '');
 
 /** One of this instance's keys: the name it was saved under and the provider it is at. */
 export interface Connection { name: string; provider: string }

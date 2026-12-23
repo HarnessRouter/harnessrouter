@@ -9,6 +9,7 @@ jest.mock('@/lib/harness', () => ({
   isVoiceBase: (id: string) => id === 'realtime', basesDoc: async () => ({ voiceCalls: { transport: 'websocket' } }),
   createCustom: jest.fn(), listCustom: jest.fn(async () => []),
   offeredOob: () => [{ id: 'realtime', name: 'Realtime Harness' }],
+  modelsNeeding: () => [],
   modelBrains: (_b: string, x: string) => (x === 'gpt-live-1.2' ? [{ id: 'brain-a', label: 'brain-a' }, { id: 'brain-b', label: 'Brain B' }] : []),
   oobById: (id: string) => ({ id, backend: id }),
   oobDefaultModel: () => 'gpt-realtime-2.1',

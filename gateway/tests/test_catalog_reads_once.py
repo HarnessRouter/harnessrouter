@@ -109,7 +109,7 @@ def test_catalog_routes_match_uncached_per_base_views(monkeypatch, scenario):
         bases = {
             bid: [{"id": m["id"], "available": m["available"], "default": m["default"],
                    "reasoning": list(gw.reasoning.levels_for(m["id"])),
-                   **({"voices": m["voices"]} if m.get("voices") else {})}
+                   **{k: m[k] for k in ("voices", "brains") if k in m}}
                   for m in (await gw._harness_models_view({}, b["backend"], await gw._servable_models(org, b["backend"])))["models"]]
             for bid, b in gw._BASE_CATALOG.items()
         }

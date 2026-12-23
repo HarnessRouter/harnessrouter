@@ -358,6 +358,8 @@ export type ModelCatalog = Record<string, {
   /** Models the server has no provider configured for. Offering one is a promise the router
    *  then breaks — the picker accepts it and the turn fails at the point of no return. */
   unavailable: string[];
+  /** For a voice model no connection here serves, the kind of connection that would (a provider's id). */
+  needs?: Record<string, string>;
   /** For each model that speaks (the Realtime base's), the voices it speaks in, as the server lists them. */
   voices?: Record<string, Voice[]>;
   /** For each voice model that only speaks and listens (GPT-Live), the brain models it can think with here, as the
@@ -370,8 +372,9 @@ export type ModelCatalog = Record<string, {
 export interface Voice { id: string; label: string; default: boolean }
 
 /** One brain model a GPT-Live voice model can think with (GET /v1/models, the model's `brains`): `id` is what a setup
- *  names (`brain_model`), `label` its name as a person reads it. */
-export interface Brain { id: string; label: string }
+ *  names (`brain_model`), `label` its name as a person reads it, `provider` the kind of connection it runs on (absent from
+ *  a service before it said so). */
+export interface Brain { id: string; label: string; provider?: string }
 
 let _catalog: ModelCatalog | null = null;
 let _catalogInflight: Promise<ModelCatalog> | null = null;
@@ -390,17 +393,20 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
           // kept even when empty: a GPT-Live model with no brain set up here still needs one, and says so
           const brains: Record<string, Brain[]> = {};
           for (const m of rows) { if (Array.isArray(m.brains)) brains[String(m.id)] = brainsOf(m.brains); }
+          const needs = Object.fromEntries(rows.filter((m) => m.available === false && typeof m.needs === 'string' && m.needs)
+            .map((m) => [String(m.id), String(m.needs)]));
           out[backend] = {
             default: String(c?.default || ''),
             models: rows.map((m) => String(m.id)),
             unavailable: rows.filter((m) => m.available === false).map((m) => String(m.id)),
+            ...(Object.keys(needs).length ? { needs } : {}),
             ...(Object.keys(voices).length ? { voices } : {}),
             ...(Object.keys(brains).length ? { brains } : {}),
           };
@@ -443,6 +449,10 @@ export function modelAvailability(backend: string | null | undefined, id: string
   if (!entry) return 'unknown';
   return entry.unavailable.includes(id) ? 'no' : 'yes';
 }
+/** The voice models that need a connection this instance does not have, with the kind each needs. */
+export function modelsNeeding(backend: string | null | undefined): { id: string; provider: string }[] {
+  return Object.entries((backend && _catalog?.[backend]?.needs) || {}).map(([id, provider]) => ({ id, provider }));
+}
 /** A model's voices as the server lists them, well formed or left out. */
 function voicesOf(raw: unknown): Voice[] {
   if (!Array.isArray(raw)) return [];
@@ -470,7 +480,7 @@ export function voiceFor(voices: Voice[], chosen?: string | null, setup?: string
 /** A model's brains as the server lists them, well formed or left out. */
 function brainsOf(raw: unknown[]): Brain[] {
   return raw.filter((b) => b && typeof b === 'object' && typeof (b as Brain).id === 'string' && (b as Brain).id)
-    .map((b) => { const x = b as Partial<Brain>; return { id: String(x.id), label: String(x.label || x.id) }; });
+    .map((b) => { const x = b as Partial<Brain>; return { id: String(x.id), label: String(x.label || x.id), ...(typeof x.provider === 'string' && x.provider ? { provider: x.provider } : {}) }; });
 }
 
 /** Whether a model thinks with a brain model of its own choosing (a GPT-Live voice model, which only speaks and

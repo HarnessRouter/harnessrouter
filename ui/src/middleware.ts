@@ -84,6 +84,9 @@ function isMediaInput(method: string, path: string): boolean {
 
 export async function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
+  if (SELF_HOSTED && (req.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
+    return carrySocket(req, pathname);
+  }
   // An older console address is answered with its place in this console before any page loads, so
   // a bookmark or a link never shows an old page first. A redirect carries no data, so it comes
   // before the sign-in gate, which then applies to where it lands.
@@ -118,6 +121,25 @@ export async function middleware(req: NextRequest) {
   // link bounce someone off this instance after they authenticate.
   to.search = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + search)}`;
   return NextResponse.redirect(to);
+}
+
+// A voice call's WebSocket is carried on the console's own port to the voice server beside it, so an instance needs no
+// second port or address for calls. This one path only: the voice server's other routes are never reached from outside.
+const CALL_PATH = '/api/harness/v1/realtime/connect';
+const CALL_HEADERS = ['host', 'connection', 'upgrade', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'sec-websocket-protocol'];
+
+/** Where a WebSocket goes. A signed-in person's call goes on with its one-time token, which the voice server checks. Any
+ *  other goes there with no token and is refused at once: an answer from here never reaches a WebSocket, whose connection
+ *  would stay open until its client gave up. Neither takes the console's sign-in along, a cookie or a key. */
+async function carrySocket(req: NextRequest, path: string): Promise<NextResponse> {
+  const open = path === CALL_PATH
+    && (AUTH_DISABLED || isApiKeyCall(req, path) || await sessionValid(req.cookies.get(SESSION_COOKIE)?.value));
+  const to = new URL(`http://127.0.0.1:${Number(process.env.HR_REALTIME_HARNESS_PORT) || 8790}/v1/realtime/connect`);
+  const token = req.nextUrl.searchParams.get('token');
+  if (open && token) to.searchParams.set('token', token);
+  const headers = new Headers();
+  for (const k of CALL_HEADERS) { const v = req.headers.get(k); if (v) headers.set(k, v); }
+  return NextResponse.rewrite(to, { request: { headers } });
 }
 
 export const config = {

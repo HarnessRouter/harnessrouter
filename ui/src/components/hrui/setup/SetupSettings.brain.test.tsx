@@ -24,7 +24,7 @@ jest.mock('@/lib/harness', () => ({
 jest.mock('@/lib/plugs', () => ({ listPlugs: jest.fn(async () => ({ workspace: 'ws', plugs: [] })), plugAttachments: jest.fn() }));
 jest.mock('@/lib/cloud-upload', () => ({ statusOne: jest.fn(async () => ({ uploaded: false })), listTargets: jest.fn(), addTarget: jest.fn(), uploadOne: jest.fn() }));
 jest.mock('@/lib/environments', () => ({ listEnvironments: jest.fn(async () => []) }));
-jest.mock('@/lib/providers', () => ({ useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: jest.requireActual('@/lib/providers').providerName, useModelProviders: () => ({ connectionFor: () => null }) }));
 jest.mock('@/lib/workspace', () => ({
   ...jest.requireActual('@/lib/workspace'),
   useWorkspace: () => ({ current: { id: 'ws' }, defaultId: 'ws', loading: false }),
@@ -56,7 +56,7 @@ const hx = harness as jest.Mocked<typeof harness>;
 const RT = 'gpt-realtime-2.1', LIVE = 'gpt-live-1.2', LIVE_OLD = 'gpt-live-1.1', LIVE_BARE = 'gpt-live-1.0';
 const B = (id: string, label = id): Brain => ({ id, label });
 const BRAINS: Record<string, Brain[]> = {
-  [LIVE]: [B('gpt-6.1-sol'), B('claude-sonnet-5.5', 'Claude Sonnet 5.5')],
+  [LIVE]: [B('gpt-6.1-sol'), { ...B('claude-sonnet-5.5', 'Claude Sonnet 5.5'), provider: 'vercel' }],
   [LIVE_OLD]: [B('claude-sonnet-5.5', 'Claude Sonnet 5.5'), B('gpt-6-luna')],
   [LIVE_BARE]: [],
 };
@@ -117,7 +117,7 @@ test('a GPT-Live setup has a Brain model field right under its model: a label ab
   // the same markup and class as the model field above it
   expect(brainSel()!.className).toBe(sel('setModel')!.className);
   expect(brainSel()!.value).toBe('gpt-6.1-sol');
-  expect(optionsOf(brainSel())).toEqual([['gpt-6.1-sol', 'gpt-6.1-sol'], ['claude-sonnet-5.5', 'Claude Sonnet 5.5']]);
+  expect(optionsOf(brainSel())).toEqual([['gpt-6.1-sol', 'gpt-6.1-sol'], ['claude-sonnet-5.5', 'Claude Sonnet 5.5 (your Vercel AI Gateway key)']]);
   expect(help()).toBeNull();                                            // a label and a list, no explanation
 });
 

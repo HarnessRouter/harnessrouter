@@ -322,7 +322,7 @@ seal_tools
 # and an operator who wants them out sets HR_BACKENDS.
 # (A base left out is no longer a failing row: the list of what installed is exported to the
 # gateway as HR_BACKENDS_INSTALLED below, and the console does not offer the rest.)
-export HR_BACKENDS="${HR_BACKENDS:-claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode}"
+export HR_BACKENDS="${HR_BACKENDS:-claude,codex,hermes,pi,dsh,opencode,kilo,qwen,gemini,cline,omp,goose,kimi,minimax,grok,aider,openhands,agentzero,systemone,cheetahclaws,mimo,jcode,opensquilla,nanobot,zeroclaw,qoder,vibe,docker-agent,fast-agent,dcode,realtime}"
 
 wanted()   { [[ ",$HR_BACKENDS," == *",$1,"* ]]; }
 # The executable IS the definition of "installed" — an installer that exits 0 without producing
@@ -1132,9 +1132,8 @@ if have != sys.argv[1]:
 
 # The Realtime Harness (github.com/HarnessRouter/RealtimeHarness, Apache-2.0): a harness for
 # realtime speech models, on Pipecat (BSD-2-Clause). The realtime base runs one text turn of it per
-# process, runner/realtime_driver.py, and relayed voice calls run on it beside the gateway. OPT-IN: it is
-# not in the default HR_BACKENDS above, because its tree is Pipecat's (numpy, numba, onnxruntime among
-# them) and an instance that runs no realtime model should not carry it; add `realtime` to HR_BACKENDS.
+# process, runner/realtime_driver.py, and relayed voice calls run on it beside the gateway. In the default set:
+# voice calls are part of the product, and an instance that does not show them never says that it could.
 # Its own venv, for the reason systemone has one and one more: its MCP SDK is a major version ahead of
 # the runner's. From docker/locks/realtime.lock.txt: the release wheel by URL and sha256, as systemone's,
 # and every other distribution by hash, so nothing is built on the volume. The lock leaves out Pipecat's
@@ -2812,31 +2811,33 @@ install -d -m 700 -o root -g root "$RUNNER_KEY_DIR"
 pids+=($!)
 
 # The Realtime Harness, beside the gateway, for the voice calls it relays (docs/realtime.md, "Voice calls").
-# Started only when the operator turned calls on (HR_REALTIME=1) and left them on the harness, their default
-# (HR_REALTIME_PROVIDER unset or harness), named no harness of their own (HR_REALTIME_HARNESS_URL), and only
+# Started unless the operator turned calls off (HR_REALTIME=0), put them on another provider
+# (HR_REALTIME_PROVIDER) or named a harness of their own (HR_REALTIME_HARNESS_URL), and only
 # when the realtime base is installed: its venv holds the harness. The operator key is made here at every
 # start and handed to the two processes that use it, so nobody types it and no disk holds it. The harness
 # holds no provider key and no harness file: each call the gateway creates brings both. It runs as nobody,
-# with no privilege to gain and nothing in its environment but that key, and it listens on every interface
-# of the container at HR_REALTIME_HARNESS_PORT (8790), because a person's device connects to it there:
-# publish that port behind TLS and give its address as HR_REALTIME_HARNESS_PUBLIC_URL. A harness that
+# with no privilege to gain and nothing in its environment but that key. It listens inside the container only
+# (127.0.0.1, HR_REALTIME_HARNESS_PORT, 8790): a person's device reaches it through the console's own address, which carries a call's
+# connection to it (ui/src/middleware.ts). An operator who wants devices to connect to it directly names that
+# address (HR_REALTIME_HARNESS_PUBLIC_URL) and publishes its port (HR_REALTIME_HARNESS_PORT). A harness that
 # exits is started again: a voice call failing must not take the console and the text turns down with it.
-if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
+case "$(printf '%s' "${HR_REALTIME:-1}" | tr '[:upper:]' '[:lower:]')" in 0|false|no|off) CALLS_ON=0 ;; *) CALLS_ON=1 ;; esac
+if [ "$CALLS_ON" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harness" ] && [ -z "${HR_REALTIME_HARNESS_URL:-}" ]; then
   if [ -x "$TOOLS/realtime-venv/bin/rth" ]; then
     RTH_PORT="${HR_REALTIME_HARNESS_PORT:-8790}"
     HR_REALTIME_HARNESS_KEY="$("$PY" -I -c 'import secrets; print(secrets.token_urlsafe(32))')"
     export HR_REALTIME_HARNESS_KEY HR_REALTIME_HARNESS_URL="http://127.0.0.1:$RTH_PORT"
     RTH_HOME=/run/realtime-harness     # its own: /run/harnessrouter is root's alone (700), so nobody could not reach it
     install -d -m 700 -o 65534 -g 65534 "$RTH_HOME"
-    [ -n "${HR_REALTIME_HARNESS_PUBLIC_URL:-}" ] \
-      || echo "[harnessrouter] WARN: HR_REALTIME_HARNESS_PUBLIC_URL is not set: a device has no address to reach the Realtime Harness at, so relayed calls are refused"
+    RTH_HOST=127.0.0.1
+    [ -z "${HR_REALTIME_HARNESS_PUBLIC_URL:-}" ] || RTH_HOST=0.0.0.0
     (
       rth_restarts=0
       while :; do
         env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$RTH_HOME" NUMBA_CACHE_DIR="$RTH_HOME/numba" \
           RTH_OPERATOR_KEYS="$HR_REALTIME_HARNESS_KEY" \
           setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
-          "$TOOLS/realtime-venv/bin/rth" serve --host 0.0.0.0 --port "$RTH_PORT"
+          "$TOOLS/realtime-venv/bin/rth" serve --host "$RTH_HOST" --port "$RTH_PORT"
         rth_status=$?
         rth_restarts=$((rth_restarts + 1))
         echo "[harnessrouter] the Realtime Harness exited with status $rth_status; starting it again (restart #$rth_restarts)"
@@ -2844,9 +2845,9 @@ if [ "${HR_REALTIME:-}" = "1" ] && [ "${HR_REALTIME_PROVIDER:-harness}" = "harne
       done
     ) &
     pids_side=($!)
-    echo "[harnessrouter] Realtime Harness for relayed voice calls on :$RTH_PORT"
+    echo "[harnessrouter] Realtime Harness for voice calls on $RTH_HOST:$RTH_PORT"
   else
-    echo "[harnessrouter] WARN: voice calls are on (HR_REALTIME=1), but the realtime base is not installed (add realtime to HR_BACKENDS): calls cannot be placed"
+    echo "[harnessrouter] no voice calls: the realtime base is not installed (realtime in HR_BACKENDS)"
   fi
 fi
 

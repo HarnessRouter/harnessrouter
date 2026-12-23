@@ -98,16 +98,25 @@ def lr(monkeypatch):
     return relay
 
 
-def test_gpt_live_is_named_and_off_until_the_instance_names_its_deployment(monkeypatch):
+def test_gpt_live_is_served_wherever_calls_are_with_no_deployment_named(monkeypatch):
     assert rp.LIVE_MODEL == LIVE and rp.is_live(LIVE) and not rp.is_live(rp.MODEL)
     monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "")
+    monkeypatch.setattr(rp, "ENABLED", False)
     assert not rp.live_on() and not rp.placeable(LIVE)
     e = _refused(lambda: rp.call_model({}, LIVE))
     assert e.status_code == 422 and e.detail["code"] == "model_unavailable"
     assert rp.call_model({"default_model": LIVE}) == rp.MODEL          # a setup on it calls on the base's default
-    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", DEPLOYMENT)
+    monkeypatch.setattr(rp, "ENABLED", True)
     assert rp.placeable(LIVE) and rp.call_model({}, LIVE) == LIVE and rp.call_model({"default_model": LIVE}) == LIVE
     assert rp.usd_per_min(LIVE) == rp.LIVE_USD_PER_MIN
+
+
+def test_the_live_deployment_is_the_connections_row_then_the_setting_then_the_models_name(monkeypatch):
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "")
+    assert rp.live_deployment({}) == LIVE
+    monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "from-setting")
+    assert rp.live_deployment({}) == "from-setting"
+    assert rp.live_deployment({"models": [{"canonical": LIVE, "provider_id": "mine"}]}) == "mine"
 
 
 def test_a_gpt_live_call_is_created_with_its_brain_and_keeps_no_credential(lr):
@@ -294,10 +303,14 @@ def test_the_realtime_base_lists_gpt_live_with_its_brains_only_where_the_instanc
         view = run(gw._harness_models_view({}, rp.KIND, run(gw._servable_models(ORG, rp.KIND))))
         return next((m for m in view["models"] if m["id"] == LIVE), None)
     live = row()
-    assert live["available"] and live["brains"] == [{"id": BRAIN, "label": BRAIN}] and live["voices"]
+    assert live["available"] and live["brains"] == [{"id": BRAIN, "label": BRAIN, "provider": "azure-foundry"}] and live["voices"]
+    # with nothing set but the saved connection: GPT-Live, and the brains measured on that kind of connection
     monkeypatch.setattr(rp, "BRAIN_DEPLOYMENTS", {})
-    assert row()["available"] is False and row()["brains"] == []           # listed, and no call is placed on it
     monkeypatch.setattr(rp, "LIVE_DEPLOYMENT", "")
+    assert row()["available"] and [b["id"] for b in row()["brains"]] == ["gpt-6.1-sol", "gpt-6-luna"]
+    monkeypatch.setattr(rp, "BRAINS_MEASURED", {})
+    assert row()["available"] is False and row()["brains"] == []           # listed, and no call is placed on it
+    monkeypatch.setattr(rp, "ENABLED", False)
     assert row() is None                                                      # not served here: not listed at all
     other = run(gw._harness_models_view({}, rp.KIND, run(gw._servable_models(ORG, rp.KIND))))["models"]
     assert all("brains" not in m for m in other)
@@ -527,6 +540,139 @@ def test_a_brain_credential_whose_connection_is_no_longer_the_brain_connection_i
     out, body = _place(lw)
     monkeypatch.setattr(rp, "BRAIN_INTEGRATION", "Azure OpenAI")
     assert _brain_post(client, body["brain"]["api_key"]).status_code == 401 and lw.sent == []
+
+
+# ── brain models of other makers, on the instance's own connections ──
+OTHER = "claude-sonnet-5.5"
+OTHER_KEY = "SENTINEL-aggregator-key"
+OTHER_INTEG = {"name": "My Vercel", "provider": "vercel",
+               "config": {"base_url": "https://ai-gateway.vercel.sh/v1", "api_key": OTHER_KEY}}
+
+
+@pytest.fixture
+def other(lw, monkeypatch):
+    """The instance with a second connection, and one model measured on that kind of connection."""
+    have = run(gw._integrations_doc())
+    held = {"on": [*have, OTHER_INTEG], "map": {}}
+
+    async def doc(*a, **kw):
+        return held["on"]
+
+    async def mapped():
+        return held["map"]
+    monkeypatch.setattr(gw, "_integrations_doc", doc)
+    monkeypatch.setattr(gw, "_model_map_doc", mapped)
+    monkeypatch.setattr(rp, "BRAINS_MEASURED", {OTHER: frozenset({"vercel"})})
+    lw.graph[LIVE_HID]["brain_model"] = OTHER
+    lw.held = held
+    return lw
+
+
+def test_a_measured_brain_is_offered_only_with_its_kind_of_connection_and_unless_turned_off(other, monkeypatch):
+    assert run(gw._realtime_brains()) == [BRAIN, OTHER]
+    assert run(gw._realtime_brain_rows()) == [(BRAIN, "azure-foundry"), (OTHER, "vercel")]      # each says its connection's maker
+    on = other.held["on"]
+    for gone in ([i for i in on if i is not OTHER_INTEG], [*on[:-1], {**OTHER_INTEG, "enabled": False}],
+                 [*on[:-1], {**OTHER_INTEG, "config": {"base_url": "https://ai-gateway.vercel.sh/v1"}}],
+                 [*on[:-1], {**OTHER_INTEG, "provider": "openrouter"}]):            # not a kind it was measured on
+        other.held["on"] = gone
+        assert run(gw._realtime_brains()) == [BRAIN]
+    other.held["on"] = on
+    other.held["map"] = {OTHER: ""}                                                 # turned off by the operator
+    assert run(gw._realtime_brains()) == [BRAIN]
+    other.held["map"] = {}
+    monkeypatch.setattr(rp, "BRAIN_DEPLOYMENTS", {})
+    assert run(gw._realtime_brains()) == [OTHER] and run(gw._realtime_live_ready())   # no Azure brain needed
+
+
+def test_the_door_sends_a_measured_brain_to_its_own_connection_under_its_own_key_and_nowhere_else(client, other):
+    out, body = _place(other)
+    tok = body["brain"]["api_key"]
+    assert gw._verify_brain_cred(tok)["conn"] == "integration:My Vercel" and OTHER_KEY not in json.dumps(body)
+    assert _brain_post(client, tok, body={"model": OTHER, "input": "x"}).status_code == 200
+    (sent,) = other.sent
+    assert str(sent.url) == "https://ai-gateway.vercel.sh/v1/responses"
+    assert json.loads(sent.content)["model"] == gw._integration_models(OTHER_INTEG)[OTHER]
+    assert sent.headers["authorization"] == f"Bearer {OTHER_KEY}" and "api-key" not in sent.headers
+    assert _brain_post(client, tok, body={"model": BRAIN, "input": "x"}).status_code == 401      # the other brain: another credential
+    assert _brain_post(client, tok, body={"model": OTHER, "input": "x"}, path="/v1/llm/chat/completions").status_code == 401
+    # the connection is taken away, or the model is mapped elsewhere, while the call is on: refused, never sent elsewhere
+    other.held["on"] = [i for i in other.held["on"] if i is not OTHER_INTEG]
+    assert _brain_post(client, tok, body={"model": OTHER, "input": "x"}).status_code == 401
+    other.held["on"] = [*other.held["on"], {**OTHER_INTEG, "name": "Another Vercel"}]
+    assert _brain_post(client, tok, body={"model": OTHER, "input": "x"}).status_code == 401 and len(other.sent) == 1
+
+
+@pytest.mark.parametrize("field,value", [
+    ("models", ["gpt-other"]), ("route", "fallback"), ("provider", {"order": ["other"]}), ("providerOptions", {"gateway": {}}),
+    ("plugins", [{"id": "web"}]), ("transforms", ["middle-out"]), ("base_url", "https://evil.example/v1"),
+    ("service_tier", "priority"), ("bad\nfield", 1)])
+def test_a_request_with_a_field_the_voice_service_does_not_send_is_refused_by_name(client, other, capsys, field, value):
+    out, body = _place(other)
+    tok = body["brain"]["api_key"]
+    assert _brain_post(client, tok, body={"model": OTHER, "input": "x", field: value}).status_code == 401 and other.sent == []
+    logged = capsys.readouterr().out
+    assert f"does not send: {field.replace(chr(10), '?')} (refused so:" in logged and "evil.example" not in logged
+    # all the voice service does send goes on as it is
+    sent = {"model": OTHER, "input": "x", "stream": True, "store": False, "instructions": "Be brief.", "tools": [],
+            "reasoning": {"effort": "low"}, "include": ["reasoning.encrypted_content"]}
+    assert _brain_post(client, tok, body=sent).status_code == 200
+    assert {k: v for k, v in json.loads(other.sent[-1].content).items() if k != "model"} == {k: v for k, v in sent.items() if k != "model"}
+    # the provider is told to keep nothing, whatever the request says
+    for asked in ({"store": True}, {}):
+        assert _brain_post(client, tok, body={"model": OTHER, "input": "x", **asked}).status_code == 200
+        assert json.loads(other.sent[-1].content)["store"] is False
+
+
+def test_a_call_whose_brain_does_not_say_what_it_used_is_ended_after_that_answer(lw, monkeypatch, capsys):
+    monkeypatch.setattr(gw, "_BRAIN_UNREAD_TELL_S", 0.05)
+    monkeypatch.setattr(gw, "_BRAIN_UNREAD_END_S", 0.0)
+    with TestClient(gw.app) as c:                                                   # one loop, so what a request starts can finish
+        for answer, over in ((_completed(USAGE), False),
+                             (b'data: {"type":"response.failed","response":{"usage":null}}\n\n', False),
+                             (b'data: {"type":"response.output_text.delta","delta":"It pr', False),      # cut in the middle
+                             (b'data: {"type":"response.completed","response":{"usage":null}}\n\n', True)):
+            out, body = _place(lw)
+            lw.answer = (200, answer, "text/event-stream")
+            for _ in range(2):                                                      # a second such answer while the first is dealt with
+                assert _brain_post(c, body["brain"]["api_key"]).status_code == 200
+            for _ in range(40):
+                if lw.graph[out["call_id"]]["status"] == rp.ENDED:
+                    break
+                time.sleep(0.01)
+            assert (lw.graph[out["call_id"]]["status"] == rp.ENDED) is over
+            if not over:
+                lw.end(out["session_id"])
+        assert lw.graph[out["call_id"]]["rt_end_reason"] == "error"
+        # the caller was told, once, before the hang-up, by the voice alone
+        (told,) = [t for c2 in lw.rth.calls.values() for t in c2.get("told", [])]
+        assert told[0] != "ended" and told[1]["text"] == rp.BRAIN_UNREAD
+        assert _brain_post(c, body["brain"]["api_key"]).status_code == 401
+        assert not gw._brain_ending
+    log = capsys.readouterr().out
+    assert log.count("does not say what it uses (the caller was told") == 1
+    assert log.count("usage=unread (cut)") == 4 and log.count("usage=unread (whole)") == 2
+
+
+def test_two_answers_that_say_no_usage_end_a_call_once_and_say_why_once(lw, monkeypatch):
+    monkeypatch.setattr(gw, "_BRAIN_UNREAD_TELL_S", 0.3)
+    monkeypatch.setattr(gw, "_BRAIN_UNREAD_END_S", 0.3)
+    ended = []
+    real = gw._brain_unread_end
+
+    async def end(call):
+        ended.append(call)
+        await real(call)
+    monkeypatch.setattr(gw, "_brain_unread_end", end)
+    with TestClient(gw.app) as c:
+        out, body = _place(lw)
+        lw.answer = (200, b'data: {"type":"response.completed","response":{"usage":null}}\n\n', "text/event-stream")
+        assert [_brain_post(c, body["brain"]["api_key"]).status_code for _ in range(2)] == [200, 200]
+        until = time.monotonic() + 5
+        while lw.graph[out["call_id"]]["status"] != rp.ENDED and time.monotonic() < until:
+            time.sleep(0.02)
+        assert lw.graph[out["call_id"]]["status"] == rp.ENDED and ended == [out["call_id"]]
+        assert len([t for c2 in lw.rth.calls.values() for t in c2.get("told", [])]) == 1
 
 
 def test_a_brain_credential_is_no_other_credential_and_no_other_is_it(lw):
@@ -891,15 +1037,29 @@ def test_a_call_holds_up_to_three_open_connections_and_a_fourth_is_refused_until
 
 def test_the_relays_frame_check_reads_without_changing():
     ok = json.dumps({"type": "session.start", "session": {"model": "d", "delegation": {"type": "client"}}})
-    orig = rp.LIVE_DEPLOYMENT
-    try:
-        rp.LIVE_DEPLOYMENT = "d"
-        assert gw._live_frame_refusal(ok, first=True) == ""
-        assert gw._live_frame_refusal(b"\x00audio") == ""                    # audio as bytes names nothing
-        assert gw._live_frame_refusal("[1,2]") == ""                          # nor does a frame that is no object
-        assert gw._live_frame_refusal("[1,2]", first=True) != ""
-        gw._live_frame_refusal("[" * 100_000)                                 # deep nesting never raises
-        rp.LIVE_DEPLOYMENT = ""
-        assert gw._live_frame_refusal(ok, first=True) != ""                  # no deployment named: nothing goes on
-    finally:
-        rp.LIVE_DEPLOYMENT = orig
+    assert gw._live_frame_refusal(ok, True, "d") == ""
+    assert gw._live_frame_refusal(b"\x00audio", False, "d") == ""             # audio as bytes names nothing
+    assert gw._live_frame_refusal("[1,2]", False, "d") == ""                   # nor does a frame that is no object
+    assert gw._live_frame_refusal("[1,2]", True, "d") != ""
+    gw._live_frame_refusal("[" * 100_000, False, "d")                          # deep nesting never raises
+    assert gw._live_frame_refusal(ok, True, "") != ""                          # no deployment named: nothing goes on
+
+
+def test_a_voice_model_no_connection_serves_says_which_kind_would(monkeypatch):
+    """`needs` is what a page names when it asks for a key: only for a model that cannot run for want of that kind."""
+    have = []
+
+    async def docs(*a, **k):
+        return list(have)
+    monkeypatch.setattr(gw, "_integrations_doc", docs)
+
+    def needs(servable):
+        view = asyncio.run(gw._harness_models_view({}, rp.KIND, servable))
+        return {m["id"]: m.get("needs") for m in view["models"]}
+    assert needs(set()) == {rp.MODEL: "azure-foundry", "gemini-3.8-live": "google", rp.LIVE_MODEL: "azure-foundry"}
+    have.append({"name": "g", "provider": "google", "config": {}})
+    assert needs({"gemini-3.8-live"})["gemini-3.8-live"] is None
+    have.append({"name": "a", "provider": "azure-foundry", "config": {}})
+    assert set(needs(set()).values()) == {None}                         # the keys are there: another one is not the answer
+    view = asyncio.run(gw._harness_models_view({}, "codex", set()))
+    assert not any("needs" in m for m in view["models"])
