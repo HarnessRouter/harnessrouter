@@ -13521,10 +13521,11 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
     # and a stale id from the last turn would make cancel_session block on a dead handle. The
     # Stop flag is NOT cleared here — the POST handler already cleared stale ones at accept
     # time, so any flag present now targets THIS turn and must survive to the checkpoints.
-    # running_response_id is stamped once at accept (create_response) — it lets a cross-replica
-    # cancel_session resolve THIS turn's resp_id and latch the per-response cancel (the ONE cancel
-    # mechanism), so the turn loop needs no per-poll vertex status read (HR-INF-010). Not re-written
-    # here: accept already set it to this same resp_id and nothing clears it.
+    # running_response_id is stamped at accept (create_response): it lets a cross-replica cancel_session
+    # resolve THIS turn's resp_id and latch the per-response cancel (the ONE cancel mechanism), so the turn
+    # loop needs no per-poll vertex status read (HR-INF-010). That write can fail and the turn runs on, so the
+    # stamp below says it again: left out, the session would name its previous turn, and the orphan sweep
+    # would read this one by that turn's record.
     # Session execution lease (HR-INF-012), acquired BEFORE hydrate — hydrate wipes /workspace, so
     # an overlapping turn is the real corruption risk. observe mode only LOGS a conflict; enforce
     # rejects it. rec carries the fence for heartbeat renewal + the checkpoint backstop.
@@ -13553,6 +13554,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         except Exception:  # noqa: BLE001 — lease is best-effort; never block a turn on it
             pass
     await _vertex_upsert(sid, {"status": "running", "turn_status": "starting",
+                               "running_response_id": translator.resp_id,
                                "heartbeat": str(time.time()), "runner_turn_id": "", "end_reason": "",
                                **({"trace_blob": tr["prefix"]} if tr.get("prefix") else {})})
     # Memory, begun here and not after the restore: whose task it is (the session keeps it, for the tools and the
