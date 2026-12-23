@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import pathlib
 import sys
 
 import httpx
@@ -511,10 +512,10 @@ def test_search_by_meaning_is_declared_from_what_this_server_says(wired, monkeyp
     assert len(w.calls) == 1, "bind runs on every call, so the answer is kept for a minute"
 
 
-def _reme_says(wired, monkeypatch, health: list):
+def _reme_says(wired, monkeypatch, health: list, base="http://vendor.test"):
     """GET /v1/memories/providers' ReMe, against a server whose embedding store reports each of `health` in turn."""
     async def creds(org, ws, pid):
-        return {"base_url": "http://vendor.test"}
+        return {"base_url": base}
     monkeypatch.setattr(mp, "CREDENTIALS", creds)
     monkeypatch.setattr(memory_reme, "_MEANING", {})
     left = list(health)
@@ -539,6 +540,21 @@ def test_a_search_by_meaning_that_stopped_working_is_said_until_it_is_back(wired
     assert not bound.notice and "query" in bound.capabilities()["recall"]["signals"]
     assert [x for x in capsys.readouterr().out.splitlines() if "reme" in x] == [
         "[memories] reme search_by_meaning=down", "[memories] reme search_by_meaning=back"], "one line at each change"
+
+
+@pytest.mark.parametrize("base,does,doesnt", [
+    ("http://reme:2333", "Run deploy/memories/up.sh again.", "your ReMe server"),
+    ("http://reme:2333/", "Run deploy/memories/up.sh again.", "your ReMe server"),
+    ("https://reme.example.com", "Check the embedding model on your ReMe server.", "up.sh"),
+    ("http://reme:9000", "Check the embedding model on your ReMe server.", "up.sh")])
+def test_what_to_do_about_it_follows_whose_server_it_is(wired, monkeypatch, base, does, doesnt):
+    said = _reme_says(wired, monkeypatch, [{"is_healthy": False}], base)().notice
+    assert said.endswith(does) and doesnt not in said
+
+
+def test_the_stacks_address_is_the_one_its_script_writes():
+    up = (pathlib.Path(__file__).resolve().parents[2] / "deploy/memories/up.sh").read_text()
+    assert f"reme) echo {memory_reme.STACK_URL} ;;" in up
 
 
 def test_the_list_of_engines_carries_what_is_wrong_with_one(wired, monkeypatch):

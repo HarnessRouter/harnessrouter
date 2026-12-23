@@ -23474,7 +23474,7 @@ async def _memory_round_trip(engine: str, key: str, base: str, org: str) -> str:
 # Graphiti take a key deploy/memories/up.sh made, so it connects them itself, and here they are reported running.
 # Never on a shared pool, where those names would be someone else's.
 _MEMORY_STACK = {"mem0": "http://mem0:8000", "graphiti": "http://graphiti:8000",
-                 "hindsight": "http://hindsight:8888", "reme": "http://reme:2333"}
+                 "hindsight": "http://hindsight:8888", "reme": memory_reme.STACK_URL}
 _MEMORY_STACK_KEYLESS = ("hindsight", "reme")
 _SELFHOST_ORG = "local"          # the organization the self-hosted console is (ui/src/lib/edition.ts LOCAL_ORG)
 _MEMORY_DISCOVERY: list = []     # the start's discovery, kept referenced while it runs

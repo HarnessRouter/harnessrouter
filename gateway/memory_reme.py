@@ -58,7 +58,16 @@ def _transport():
 _SAFE = re.compile(r"[^A-Za-z0-9 _.-]+")
 # address -> (when it was asked, whether it searches by meaning, what is wrong with that search or '')
 _MEANING: dict[str, tuple[float, bool, str]] = {}
-_WORDS_ONLY = f"ReMe is matching words only, not meaning. Run {START_COMMAND} again."
+# Where the bundled stack's ReMe answers (deploy/memories/up.sh, addr_of). One at any other address is the person's own
+# server, which that script neither starts nor gives a model.
+STACK_URL = "http://reme:2333"
+
+
+def _words_only(base: str) -> str:
+    return "ReMe is matching words only, not meaning. " + (
+        f"Run {START_COMMAND} again." if base == STACK_URL else "Check the embedding model on your ReMe server.")
+
+
 
 
 class ReMeUnavailable(mp.MemoryError):
@@ -149,7 +158,7 @@ class ReMe(mp.Provider):
         down = any(isinstance(x, dict) and x.get("is_healthy") is False for x in stores.values())
         if down != bool(hit and hit[2]):
             print(f"[memories] reme search_by_meaning={'down' if down else 'back'}", flush=True)
-        _MEANING[self.base] = (time.time(), bool(stores) and not down, _WORDS_ONLY if down else "")
+        _MEANING[self.base] = (time.time(), bool(stores) and not down, _words_only(self.base) if down else "")
         return _MEANING[self.base][1:]
 
     # ── the wire: every route is a POST that answers {answer, success, metadata} ──────────────
