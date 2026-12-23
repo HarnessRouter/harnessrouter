@@ -14,6 +14,7 @@ service is replaceable.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import hmac
 import logging
@@ -5848,6 +5849,37 @@ def _needs_storage_failure(p: str, what: str) -> str:
             f"Change that setting with {p}, or choose another model.")
 
 
+_ANSWER_MESSAGE_RE = re.compile(r"""["'](?:message|Message|detail)["']\s*:\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
+
+
+def _plain_answer(err: str) -> str:
+    """The runner's line without the provider's JSON: '403 {"error": {"message": "…"}}' reads "403: …", the sentence the
+    provider wrote for a person (_provider_error_said) after what stood before it. An answer written as Python prints one
+    or cut before its end gives its first message; one with no message in it stays as it is."""
+    text = str(err or "")
+    at = text.find("{")
+    if at < 0:
+        return text
+    try:
+        doc, _end = json.JSONDecoder().raw_decode(text[at:])
+        said = _provider_error_said(json.dumps(doc).encode())
+        if said.startswith("{"):                          # no words in it
+            return text
+    except ValueError:
+        m = _ANSWER_MESSAGE_RE.search(text, at)
+        said = (m[1] or m[2] or "") if m else ""
+        try:          # its escapes read as the writer meant them (\u00e9, \n), JSON's own or Python's
+            said = json.loads(f'"{said}"', strict=False) if m and m[1] else str(ast.literal_eval(f"'{said}'"))
+        except (ValueError, SyntaxError):
+            pass
+        said = " ".join(said.split())
+    said = said.encode("utf-8", "replace").decode()       # half of a \ud83d\ude42 pair could be neither stored nor sent
+    if not said:
+        return text
+    before = " ".join(text[:at].split()).rstrip(" -:[(")
+    return f"{before}: {said}" if before and not said.startswith(before) else said
+
+
 def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     """What a turn says when the provider refused the org's own connection. A connection that signs
     in with Microsoft Entra has no key: what was refused is the application, by Entra (a wrong
@@ -5857,7 +5889,8 @@ def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     own reading of the provider's answer (_relay_refusal_kind) when it saw one."""
     p = _provider_brand(_conn_vendor_label(conn))
     what = "connection" if str((conn or {}).get("auth") or "").strip().lower() == "entra" else "key"
-    said = _as_sentence(err or "the provider returned an error")
+    # taken out again: reading the JSON can put together a key its escapes had broken up
+    said = _as_sentence(_error_words(_plain_answer(err), str((conn or {}).get("api_key") or "")) or "the provider returned an error")
     kind = kind or _provider_failure_kind(err)
     if kind == "rate_limit":
         wait = _provider_retry_after(err)
@@ -5868,7 +5901,7 @@ def _refusal_message(conn: dict | None, err: str, kind: str = "") -> str:
     if kind == "quota":
         return (f"Your {p} account has no quota or credit left for this {what}: {said} Add credit with {p}, "
                 f"or replace or remove this {what} under Bring Your Own Key.")
-    if kind == "model" and _PROVIDER_NEEDS_STORAGE_RE.search(said):
+    if kind == "model" and _PROVIDER_NEEDS_STORAGE_RE.search(err or ""):
         return _needs_storage_failure(p, what)
     if kind == "model":
         return (f"{p} refused this model for your {what} (the {what} itself was accepted): {said} "
