@@ -29,8 +29,9 @@
 // never picks it (the server's composer does not either).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useRouter } from 'next/navigation';
-import { isVoiceBase, modelBrains, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
-import { providerById, useModelProviders } from '@/lib/providers';
+import { NeedsKeyRows } from './NeedsKey';
+import { isVoiceBase, modelBrains, modelsNeeding, offeredOob, oobById, oobDefaultModel, useBasesRead, useModelCatalogRead } from '@/lib/harness';
+import { providerById, providerName, useModelProviders } from '@/lib/providers';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { Sheet } from './Sheet';
 import { SkLine } from './Skel';
@@ -267,14 +268,14 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     <div ref={pop} className={`nw-pop pl-dd pl-fly${pos.side ? ' side' : ''}`} style={pos.style} role="listbox" aria-label={pick === 'h' ? 'Agent harness' : pick === 'm' ? 'Model' : 'Brain model'}>
       {pick === 'b' ? null : <div className="dd-s">
         <input ref={qIn} id="ddQ" className="dd-q" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
-          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : hAuto ? `Search ${models.length} models` : `Search ${models.length} models on ${hName}`}
+          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : !models.length ? 'Search models' : hAuto ? `Search ${models.length} models` : `Search ${models.length} models on ${hName}`}
           aria-label={pick === 'h' ? 'Search agent harnesses' : 'Search models'} />
       </div>}
       {pick === 'b' ? brains.map((x) => {
         const on = x.id === brainNow?.id;
         return (
-          <button key={x.id} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(x.id)}>
-            <span className="chk">{on ? CHECK : null}</span><b className={x.label === x.id ? 'mono' : undefined}>{x.label}</b>
+          <button key={x.id} type="button" className={`nw-opt dd-o two${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(x.id)}>
+            <span className="chk">{on ? CHECK : null}</span><b className={x.label === x.id ? 'mono' : undefined}>{x.label}</b>{x.provider ? <small>your {providerName(x.provider)} key</small> : null}
           </button>
         );
       }) : pick === 'h' ? (
@@ -297,13 +298,14 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
           {ms.map((x) => {
             const on = x === m, kp = keyOf(x);
             return (
-              <button key={x} type="button" className={`nw-opt dd-o${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseM(x)}>
+              <button key={x} type="button" className={`nw-opt dd-o${x !== def && kp ? ' two' : ''}${on ? ' on' : ''}`} role="option" aria-selected={on} onClick={() => chooseM(x)}>
                 <span className="chk">{on ? CHECK : null}</span><b className="mono">{x}</b>
                 {x === def ? <small>default</small> : kp ? <small>your {kp} key</small> : null}
               </button>
             );
           })}
-          {ms.length ? null : <p className="dd-none">{!catalog ? 'Checking providers…' : models.length ? 'No model matches.' : 'No model can run here yet.'}</p>}
+          {isVoiceBase(h) ? <NeedsKeyRows backend={oobById(h)?.backend} q={q} /> : null}
+          {ms.length || (isVoiceBase(h) && modelsNeeding(oobById(h)?.backend).length) ? null : <p className="dd-none">{!catalog ? 'Checking providers…' : models.length ? 'No model matches.' : 'No model can run here yet.'}</p>}
         </>
       )}
     </div>

@@ -126,3 +126,28 @@ def test_the_stand_in_answers_each_way_a_base_asks():
         ctype, data = gate._model_body(path, body)
         assert ctype == "text/event-stream" and b"OK" in data
     assert gate._model_body("/x/v1/chat/completions", {})[0] == "application/json"
+
+
+def test_the_azure_stand_in_holds_the_first_call_and_only_that_one(tmp_path, monkeypatch):
+    """Realtime's model is reached at an Azure address only. The first connection is held long enough to scan the turn,
+    a retry's isn't, and the name the connection uses is one this machine alone resolves."""
+    import socket
+    import time
+    monkeypatch.setattr(gate, "HOLD_S", 0.6)
+    monkeypatch.setattr(gate.Stand, "held", set())
+    monkeypatch.setattr(gate.Stand, "model_reached", set())
+    looked: list[int] = []
+    monkeypatch.setattr(gate.Stand, "look", staticmethod(lambda: looked.append(1)))
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1 localhost\n")
+    port = gate.stand_in_azure(port=0, hosts=str(hosts))
+    took = []
+    for _ in range(2):
+        t = time.monotonic()
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as c:
+            assert c.recv(1) == b""
+        took.append(time.monotonic() - t)
+    assert took[0] >= 0.5 > took[1]
+    assert looked == [1] and gate.Stand.model_reached == {"realtime"}
+    assert hosts.read_text().splitlines()[-1] == f"127.0.0.1 {gate.AZURE_STAND}"
+    assert gate.PROVIDER["realtime"] == "azure-foundry" and gate.AZURE_STAND in gate.BASE_URL["realtime"]

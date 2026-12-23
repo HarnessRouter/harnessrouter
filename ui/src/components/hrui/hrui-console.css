@@ -349,7 +349,8 @@
 /* the model (and headers) in the composer's bar; the headers' values open over the page */
 #hrui .uac-composer-row>.pg-opts.in-bar{flex:0 1 auto;min-width:0;flex-wrap:nowrap;gap:2px}
 #hrui .pg-opts.in-bar .nw-pk{min-width:0}
-#hrui .pg-opts.in-bar .nw-pk>span{font-size:12px;color:var(--faint)}
+#hrui .pg-opts.in-bar .nw-pk>span{font-size:12px;color:var(--faint);white-space:nowrap}
+#hrui .pg-opts.in-bar .nw-pk>.pk-brain{min-width:0;overflow:hidden;text-overflow:ellipsis}
 #hrui .nw-pop.pg-hdr.pg-hdr-fly{position:fixed;flex-basis:auto;max-width:none;overflow:auto;padding:8px 14px 12px;border:1px solid var(--line);box-shadow:0 20px 44px -18px rgba(20,30,60,.38),0 2px 6px rgba(0,0,0,.06)}
 /* a produced file open: its preview takes the stack's column, wider than the stack */
 #hrui .tk-split{position:relative}
@@ -1410,3 +1411,7 @@
 /* a step's title stays beside its number and wraps on a phone: "Create an API key and paste it into your coding
    agent" ran off the sheet's edge at 390 (review of #421, 12-06); wide, every title fits on its line as before */
 @media (max-width:600px){#hrui .hx-s .hx-t b{white-space:normal;flex:1 1 0;min-width:0}}
+/* a new setup's list is narrow: which key a model runs on goes under its name, so the name is never cut */
+#hrui .pl-fly .nw-opt.dd-o.two{flex-wrap:wrap;row-gap:0}
+#hrui .pl-fly .nw-opt.dd-o.two b{flex:1 1 0;min-width:0}
+#hrui .pl-fly .nw-opt.dd-o.two small{flex:0 0 100%;margin:0;padding-left:22px;text-align:left}

@@ -10629,6 +10629,7 @@ _VENDOR_MODELS["typesafe"] = {"jev-latest": "jev-latest", "jev-preview": "jev-pr
 # it is added to the one table whose provider the realtime base is wired to, after the tables above
 # were built, and only that base lists it in its catalog. On Azure the id is the deployment's name.
 _VENDOR_MODELS["azure-foundry"]["gpt-realtime-2.1"] = "gpt-realtime-2.1"
+_VENDOR_MODELS["azure-foundry"][realtime_plane.LIVE_MODEL] = realtime_plane.LIVE_MODEL      # GPT-Live, the same way
 # Qoder's own catalogue, as GET /api/v1/cloud/models lists it for the tenant: the ids are Qoder's
 # names and reach the Agent verbatim. `ultimate` is the one the public reference documents; the
 # column measures the tenant's list and this table grows from what ran.
@@ -11791,8 +11792,8 @@ _MODEL_CATALOG["qoder"] = {"default": "ultimate",
 # (docs/support-matrix-notes.md, "Realtime: Gemini Live"). A chat model is not offered here: this base opens the
 # provider's realtime socket, which a chat model does not answer. Opt-in and still qualifying
 # (_STILL_QUALIFYING): this instance's own provider column has not run.
-# GPT-Live (realtime_plane.LIVE_MODEL): a voice that hands its reasoning to the setup's brain model, listed only where the
-# instance names its deployment (HR_REALTIME_LIVE_DEPLOYMENT, _live_unserved) and available where a brain is offered too.
+# GPT-Live (realtime_plane.LIVE_MODEL): a voice that hands its reasoning to the setup's brain model, listed wherever calls
+# are served (_live_unserved) and available where a connection serves it and a brain (_realtime_live_ready).
 _MODEL_CATALOG["realtime"] = {"default": "gpt-realtime-2.1",
                               "models": ["gpt-realtime-2.1", "gemini-3.8-live", realtime_plane.LIVE_MODEL]}
 # A pair the matrix failed twice on the one aggregator that serves the id is not offered on that
@@ -12536,17 +12537,17 @@ async def _servable_models(org: str | None, backend: str) -> set[str] | None:
 
 
 def _live_unserved(model: str, backend: str) -> bool:
-    """GPT-Live on the realtime base of an instance that does not serve it (no HR_REALTIME_LIVE_DEPLOYMENT): never listed
+    """GPT-Live on the realtime base of an instance that serves no calls (HR_REALTIME=0): never listed
     as one of its models, nor a harness's model there. A call on such a harness runs on the base's default voice instead."""
     return backend == realtime_plane.KIND and realtime_plane.is_live(model) and not realtime_plane.live_on()
 
 
-def _model_brains(backend: str, model: str, brains: list[str]) -> dict:
+def _model_brains(backend: str, model: str, brains: list[tuple[str, str]]) -> dict:
     """The brain models a GPT-Live model on the realtime base takes, the values a harness's `brain_model` takes:
-    {"brains": [{id, label}]}; {} for every other model."""
+    {"brains": [{id, label, provider}]}, `provider` being the kind of connection it runs on; {} for every other model."""
     if backend != realtime_plane.KIND or not realtime_plane.is_live(model):
         return {}
-    return {"brains": [{"id": m, "label": m} for m in brains]}
+    return {"brains": [{"id": m, "label": m, "provider": p} for m, p in brains]}
 
 
 def _model_voices(backend: str, model: str) -> dict:
@@ -12563,17 +12564,26 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     default = _harness_model_default(hv, backend)
     curated = [m for m in cat.get("models", []) if not _live_unserved(m, backend)]
     plain = (lambda m: True) if servable is None else (lambda m: m in servable)
-    brains = await _realtime_brains() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
+    brains = await _realtime_brain_rows() if backend == realtime_plane.KIND and realtime_plane.live_on() else []
     live_ok = bool(brains) and await _realtime_live_ready()
     gemini_ok = realtime_plane.vertex_on() and await _REALTIME_GEMINI.configured() and bool(_realtime_live_origin())
 
     def ok(m: str) -> bool:
-        # GPT-Live is served by its own deployment and a brain, not by a vendor table's row
+        # GPT-Live takes a connection that serves it, as every model does, and a brain besides
         if backend == realtime_plane.KIND and realtime_plane.is_gemini(m) and realtime_plane.vertex_on():
             return gemini_ok                 # by this instance's Google Cloud project, whatever keys it has
-        return live_ok if backend == realtime_plane.KIND and realtime_plane.is_live(m) else plain(m)
+        return plain(m) and (live_ok or not (backend == realtime_plane.KIND and realtime_plane.is_live(m)))
+    # a voice model no connection serves says which kind would (`needs`), so a page can ask for that key by name
+    have = ({str(i.get("provider") or "").lower() for i in await _integrations_doc()}
+            if backend == realtime_plane.KIND else set())
+
+    def needs(m: str) -> dict:
+        if backend != realtime_plane.KIND or ok(m):
+            return {}
+        kind = "google" if realtime_plane.is_gemini(m) else "azure-foundry"
+        return {} if kind in have else {"needs": kind}
     models = [{"id": m, "label": m, "backend": backend, "available": ok(m), "default": m == default,
-               **_model_voices(backend, m), **_model_brains(backend, m, brains)}
+               **_model_voices(backend, m), **_model_brains(backend, m, brains), **needs(m)}
               for m in curated]
     # Custom integrations bring their own model ids that are not in the curated catalog.
     # They must still appear in the picker — a model that is servable and absent from the
@@ -31397,16 +31407,52 @@ async def _realtime_brain_integration() -> dict | None:
     return realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.BRAIN_INTEGRATION)
 
 
+# The wiring the brains' connections are held to: dcode's, which asks for its answers on the Responses API too, so a
+# connection or a channel known to serve that API for a model there serves it here (_INTEGRATION_WIRING, _CHANNEL_REFUSES).
+_BRAIN_WIRE = "dcode"
+
+
+async def _realtime_brain_route(model: str) -> tuple[dict, str] | None:
+    """Where a brain model runs here: (its connection's integration, the name that connection knows it by), or None where
+    it is not offered. One of BRAIN_DEPLOYMENTS on the brain connection; else one of BRAINS_MEASURED, on the instance's
+    connection that serves the model (the model map's choice first), of a kind it was measured on. A model turned off in
+    the model map is off here too."""
+    if model in realtime_plane.BRAIN_DEPLOYMENTS:
+        integ = await _realtime_brain_integration()
+        return (integ, realtime_plane.BRAIN_DEPLOYMENTS[model]) if integ else None
+    kinds = realtime_plane.BRAINS_MEASURED.get(model) or frozenset()
+    if realtime_plane.BRAIN_DEPLOYMENTS:             # the operator named what Azure serves here: that is Azure's whole list
+        kinds = kinds - {"azure-foundry"}
+    if not kinds:
+        return None
+    mapped = (await _effective_model_map()).get(model)
+    if not mapped:
+        return None
+    usable = [i for i in await _integrations_doc() if i.get("enabled") is not False
+              and str(i.get("provider") or "").lower() in kinds and realtime_plane.has_credential(i.get("config") or {})
+              and model in _integration_models(i)
+              and (not str(i.get("provider") or "").lower().startswith("azure")
+                   or realtime_plane.azure_host(str((i.get("config") or {}).get("base_url") or "")))]
+    integ = _integration_driving(usable, _BRAIN_WIRE, model, mapped)
+    return (integ, _integration_models(integ)[model]) if integ else None
+
+
 async def _realtime_brains() -> list[str]:
-    """The brain models a GPT-Live call can think with here: those BRAIN_DEPLOYMENTS names, on the brain connection.
-    [] when there is none."""
-    if not realtime_plane.BRAIN_DEPLOYMENTS or not await _realtime_brain_integration():
-        return []
-    return list(realtime_plane.BRAIN_DEPLOYMENTS)
+    """The brain models a GPT-Live call can think with here (_realtime_brain_rows). [] when there is none."""
+    return [m for m, _ in await _realtime_brain_rows()]
+
+
+async def _realtime_brain_rows() -> list[tuple[str, str]]:
+    """(model, its connection's provider) of each brain model offered here (_realtime_brain_route), the instance's own
+    deployments first."""
+    names = [*realtime_plane.BRAIN_DEPLOYMENTS, *(m for m in realtime_plane.BRAINS_MEASURED
+                                                  if m not in realtime_plane.BRAIN_DEPLOYMENTS)]
+    routes = [(m, await _realtime_brain_route(m)) for m in names]
+    return [(m, str(r[0].get("provider") or "").lower()) for m, r in routes if r]
 
 
 async def _realtime_live_ready() -> bool:
-    """Whether a call can be placed on GPT-Live here: its deployment named, its voice's Azure connection, a brain."""
+    """Whether a call can be placed on GPT-Live here: calls served, its voice's Azure connection, a brain."""
     return (realtime_plane.live_on()
             and realtime_plane.pick_integration(await _integrations_doc(), realtime_plane.LIVE_INTEGRATION) is not None
             and bool(await _realtime_brains()))
@@ -31419,9 +31465,10 @@ async def _realtime_brain(rec: dict, hv: dict) -> tuple[dict, dict]:
     model = realtime_plane.brain_of(hv)
     if not model:
         raise realtime_plane.ProviderError(422, realtime_plane.BRAIN_NEEDED)
-    if model not in await _realtime_brains():
+    route = await _realtime_brain_route(model)
+    if not route:
         raise realtime_plane.ProviderError(422, realtime_plane.brain_unavailable(model))
-    integ = await _realtime_brain_integration() or {}
+    integ = route[0]
     conn = f"integration:{str(integ.get('name') or '')}"
     tok = _mint_brain_cred(str(rec.get("id") or ""), str(rec.get("session_id") or ""), str(rec.get("tenant") or ""),
                            conn, model, realtime_plane._f(rec.get("rt_deadline")))
@@ -31467,6 +31514,7 @@ class _BrainUsage:
         self.over = False
         self.usage: dict[str, int] | None = None
         self.answered = False      # an item of the answer was done: reading on for its usage generates nothing more
+        self.closed = False        # the provider closed the answer as given (completed, or cut at its own limit)
 
     def feed(self, chunk: bytes) -> None:
         if not self.sse:
@@ -31501,6 +31549,7 @@ class _BrainUsage:
         if t == "response.output_item.done":
             self.answered = True
         elif t in self._CLOSING and isinstance(doc.get("response"), dict):
+            self.closed = self.closed or t != "response.failed"
             self._take(doc["response"].get("usage"))
 
     def _take(self, u) -> None:
@@ -31512,6 +31561,10 @@ class _BrainUsage:
         cached = count(details.get("cached_tokens")) if isinstance(details, dict) else 0
         self.usage = {"input_tokens": max(count(u.get("input_tokens")) - cached, 0),
                       "output_tokens": count(u.get("output_tokens")), "cache_read_tokens": cached}
+
+    def gave(self) -> bool:
+        """Whether an answer was given: a stream the provider closed as one, or a whole JSON body."""
+        return self.closed if self.sse else bool(self.body)
 
     def done(self) -> dict[str, int] | None:
         """The answer's usage, or None where none was read (an answer cut before its closing event, a body past its
@@ -31527,6 +31580,11 @@ class _BrainUsage:
 
 
 _BRAIN_TAIL_S = 10.0           # how long the door reads on, past the voice service hanging up, for an answer's usage
+_BRAIN_UNREAD_TELL_S = 8.0     # a call whose brain says no usage: how long the caller hears the answer it was for,
+_BRAIN_UNREAD_END_S = 9.0      # and how long after that the voice says why the call ends, before it does
+_brain_fields = {"refused": 0}  # requests refused for a field the voice service does not send, counted on their log line
+_brain_unread = {"calls": 0}   # calls ended for it since this process began, counted on their log line
+_brain_ending: set[str] = set()     # calls being ended for it: a second such answer meanwhile says and ends nothing more
 _brain_tails: set = set()      # strong references: a task the loop only holds weakly can vanish mid-read
 
 
@@ -31538,7 +31596,7 @@ def _brain_meter(rec: dict, c: dict, tap: "_BrainUsage") -> None:
         usage = tap.done()
         call = c["call"]
         if usage is None:
-            print(f"[brain] answered call={call} usage=unread", flush=True)
+            print(f"[brain] answered call={call} usage=unread ({'whole' if tap.gave() else 'cut'})", flush=True)
             return
         org = str(rec.get("billing_org") or rec.get("tenant") or "")
         for key, kind in realtime_plane.BRAIN_COUNTED:
@@ -31552,6 +31610,29 @@ def _brain_meter(rec: dict, c: dict, tap: "_BrainUsage") -> None:
     except Exception as e:  # noqa: BLE001 — metering never breaks the door, and never hides
         _billing_drops.bump("errors")
         print(f"[brain] metering failed: {type(e).__name__}", flush=True)
+
+
+async def _brain_unread_end(call: str) -> None:
+    """End a call whose brain gave an answer and did not say what it used: nothing of it can be billed, so the call does
+    not go on thinking with it. Once a call; the answer is heard first, then the voice says why it ends."""
+    await asyncio.sleep(_BRAIN_UNREAD_TELL_S)
+    told = False
+    try:
+        v = await _vertex_get(call) or {}
+        if _realtime_open_record(v):
+            told = await REALTIME.provider.tell(_json_obj(v.get("rt_ref")), realtime_plane.BRAIN_UNREAD)
+            await asyncio.sleep(_BRAIN_UNREAD_END_S)
+    except Exception as e:  # noqa: BLE001  # unsaid: the call's record still has why, and it ends all the same
+        print(f"[brain] call={call} ends with nothing said of why: {type(e).__name__}", flush=True)
+    try:
+        if await REALTIME.settle(call, await _vertex_get(call), "error") is not None:
+            _brain_unread["calls"] += 1
+            print(f"[brain] ended call={call}: its brain model does not say what it uses (the caller was "
+                  f"{'told' if told else 'not told'}; calls ended so: {_brain_unread['calls']})", flush=True)
+    except Exception as e:  # noqa: BLE001  # its next answer, or the sweep at the call's limit, ends it
+        print(f"[brain] call={call} not ended after an answer with no usage: {type(e).__name__}", flush=True)
+    finally:
+        _brain_ending.discard(call)
 
 
 async def _brain_usage_tail(it, up, tap: "_BrainUsage", meter) -> None:
@@ -31582,6 +31663,7 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
     401. The deployment of the model goes upstream in its place, on the connection's own credential. Each answer is
     billed here as it ends (_BrainUsage, _brain_meter), never from the voice service's record at the call's end, so an
     unreadable record leaves nothing of the brain unbilled."""
+    began = time.monotonic()
     c = _verify_brain_cred(tok)
     if not c:
         raise _brain_refused("not a valid brain credential")
@@ -31603,29 +31685,39 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
         doc = None
     if not isinstance(doc, dict) or str(doc.get("model") or "") != c["model"]:
         raise _brain_refused("the request names another model", call)
+    more = sorted(set(doc) - realtime_plane.BRAIN_FIELDS)
+    if more:
+        _brain_fields["refused"] += 1
+        name = re.sub(r"[^A-Za-z0-9_.-]", "?", str(more[0]))[:40]
+        raise _brain_refused(f"a field the voice service does not send: {name} (refused so: {_brain_fields['refused']})", call)
     tools = doc.get("tools")
     if tools is not None and (not isinstance(tools, list)
                               or any(not isinstance(t, dict) or t.get("type") != "function" for t in tools)):
         # the call's tools are functions the voice service runs; a provider's own tools (a search, a remote server) run
         # on this instance's account outside the call's tools
         raise _brain_refused("a tool that is not a function", call)
-    integ = await _realtime_brain_integration()
-    if not integ or f"integration:{str(integ.get('name') or '')}" != c["conn"]:
+    # the connection and the model's name there are read from the credential's model alone, never from the request
+    route = await _realtime_brain_route(c["model"])
+    if not route or f"integration:{str(route[0].get('name') or '')}" != c["conn"]:
         raise _brain_refused("not the brain connection", call)
     conn = await _broker_resolve(c["conn"], None)
     provider = str((conn or {}).get("provider") or "").lower()
-    if not conn or provider not in ("azure", "azure-foundry"):
+    if not conn or provider != str(route[0].get("provider") or "").lower():
         raise _brain_refused("its connection is unavailable", call)
-    deployment = realtime_plane.BRAIN_DEPLOYMENTS.get(c["model"], "")
+    deployment = route[1]
     base = _provider_base_url(provider, str(conn.get("base_url") or ""))
     url = _conn_request_url(conn, base, "responses") if base else None
     if not deployment or not url:
         raise _brain_refused("the model is not served here", call)
     headers = await _with_credential(_relay_out_headers(request.headers), conn)
     _with_conn_headers(headers, conn)
-    body = json.dumps({**doc, "model": deployment}).encode()
+    body = json.dumps({**doc, "model": deployment, "store": False}).encode()      # no provider keeps a call's words
     rc = _relay_client()
+    sent = time.monotonic()
     up = await _broker_send(rc, rc.build_request("POST", url, headers=headers, content=body), False, call)
+    # what the door itself adds to the caller's wait, and the provider's own first word of an answer
+    print(f"[brain] asked call={call} model={c['model']} status={up.status_code} here_ms={int((sent - began) * 1000)} "
+          f"provider_ms={int((time.monotonic() - sent) * 1000)}", flush=True)
     tap = _BrainUsage(up.headers.get("content-type", "")) if up.status_code < 400 else None
 
     async def pump():
@@ -31647,6 +31739,11 @@ async def _brain_door(request: Request, path: str, tok: str) -> Response:
                 tail.add_done_callback(_brain_tails.discard)
             elif tap is not None:
                 _brain_meter(rec, c, tap)
+                if whole and tap.usage is None and tap.gave() and call not in _brain_ending:
+                    _brain_ending.add(call)
+                    end = asyncio.get_running_loop().create_task(_brain_unread_end(call))
+                    _brain_tails.add(end)
+                    end.add_done_callback(_brain_tails.discard)
             if not tailing:
                 await up.aclose()
     out = {k: val for k, val in up.headers.items() if k.lower() not in ("content-length", "transfer-encoding", "connection")}
@@ -31694,11 +31791,11 @@ def _live_unique(pairs: list) -> dict:
     return dict(pairs)
 
 
-def _live_frame_refusal(data, first: bool = False) -> str:
+def _live_frame_refusal(data, first: bool = False, deployment: str = "") -> str:
     """Why a frame from the voice service may not go on to the provider, "" when it goes on as it came (it is read, never
     changed). The session's target is this gateway's alone: its address and sign-in are the instance's connection
     (AzureRealtime.live_socket), and nothing a frame says may move it:
-      - the first must be session.start, naming this instance's deployment (LIVE_DEPLOYMENT) as its session.model;
+      - the first must be session.start, naming this instance's deployment (realtime_plane.live_deployment) as its session.model;
       - a model a frame names anywhere it can (top level, or in its session) is that deployment;
       - a session's delegation is the client's or none: a delegation to the provider's own backend (responses,
         decisions) would run a model of its choosing on this instance's account, past the model door;
@@ -31720,7 +31817,6 @@ def _live_frame_refusal(data, first: bool = False) -> str:
         return "a frame nests too deep"
     if not isinstance(doc, dict):
         return "its first frame is not session.start" if first else ""
-    deployment = realtime_plane.LIVE_DEPLOYMENT
     kind, sess = str(doc.get("type") or ""), doc.get("session")
     if first and kind != "session.start":
         return "its first frame is not session.start"
@@ -32026,6 +32122,7 @@ async def realtime_live(ws: WebSocket) -> None:
             url, headers = await _vertex_socket(model)
         else:
             url, headers = await _REALTIME_AZURE.live_socket()
+            named = await _REALTIME_AZURE.live_name()
         up = await _live_connect(url, headers)
     except Exception as e:  # noqa: BLE001 — the type only: an error's words can quote the request
         await _live_let_go(place)
@@ -32041,7 +32138,7 @@ async def realtime_live(ws: WebSocket) -> None:
         data = msg.get("text") if msg.get("text") is not None else msg.get("bytes")
         if data is None:
             return ""
-        why = _gemini_frame_refusal(data, first, named, call) if google else _live_frame_refusal(data, first)
+        why = _gemini_frame_refusal(data, first, named, call) if google else _live_frame_refusal(data, first, named)
         if why:
             return why
         if google and first:

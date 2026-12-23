@@ -28,7 +28,8 @@ import {
   type CustomHarness, type HarnessPlugin, type HarnessPlugs, type McpServer,
 } from '@/lib/harness';
 import { listEnvironments, type Environment } from '@/lib/environments';
-import { useModelProviders } from '@/lib/providers';
+import { providerName, useModelProviders } from '@/lib/providers';
+import { needsKeyLine } from '../NeedsKey';
 import { useWorkspace } from '@/lib/workspace';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { readSkillUpload } from '@/components/HarnessEditors';
@@ -499,14 +500,15 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
               return <option key={m} value={m}>{m}{keyOf(m) ? ' · your key' : ''}{note ? ` · ${note}` : ''}</option>;
             })}
           </select>,
-          catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></> : undefined)}
+          catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></>
+            : needsKeyLine(oob?.backend, c.model || harnessDefault) || undefined)}
         {/* the model it thinks with, under the voice model it serves: a choice only where this instance offers one */}
-        {takesBrain ? field('setBrain', 'Brain model',
+        {takesBrain && !needsKeyLine(oob?.backend, brainOn) ? field('setBrain', 'Brain model',
           brains.length ? (
             <select id="setBrain" className="set-in" value={c.brain} aria-invalid={inv('setBrain')} aria-describedby={keptBrain || refused?.fid === 'setBrain' ? 'setBrainHelp' : undefined}
               onChange={(e) => set('brain', e.target.value)}>
               {!c.brain ? <option value="">Choose a brain model</option> : null}
-              {brains.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+              {brains.map((b) => <option key={b.id} value={b.id}>{b.label}{b.provider ? ` (your ${providerName(b.provider)} key)` : ''}</option>)}
               {keptBrain ? <option value={c.brain}>{c.brain}</option> : null}
             </select>
           ) : <div className="set-ro" id="setBrain"><span>No brain model is set up on this instance.</span></div>,

@@ -63,14 +63,14 @@ def test_the_model_catalog_lists_each_realtime_models_voices_and_no_other_model_
     # a harness's own models view says the same
     view = asyncio.run(gw._harness_models_view({"default_model": GEMINI}, rp.KIND, set(every)))
     assert {m["id"]: [v["id"] for v in m["voices"]] for m in view["models"]} == {
-        rp.MODEL: list(OPENAI), GEMINI: list(rp.GEMINI_VOICES)}
+        rp.MODEL: list(OPENAI), GEMINI: list(rp.GEMINI_VOICES), rp.LIVE_MODEL: list(OPENAI)}
 
 
 def test_the_bases_document_lists_a_realtime_models_voices_and_validates(monkeypatch):
     every = {m for c in gw._MODEL_CATALOG.values() for m in c.get("models", [])}
     doc = _bases(monkeypatch, lambda _b: True, lambda _b: set(every))
     (base,) = [b for b in doc["bases"] if b["backend"] == rp.KIND]
-    assert {m["id"]: m["voices"][0]["id"] for m in base["models"]} == {rp.MODEL: "alloy", GEMINI: "Zephyr"}
+    assert {m["id"]: m["voices"][0]["id"] for m in base["models"]} == {rp.MODEL: "alloy", GEMINI: "Zephyr", rp.LIVE_MODEL: "alloy"}
     assert not any("voices" in m for b in doc["bases"] if b["backend"] != rp.KIND for m in b["models"])
     assert not list(_validator("BaseCatalog").iter_errors(doc))
     # the schema knows the field: a voice that is not an object, or names no id, does not validate

@@ -132,7 +132,7 @@ export function endingOf(reason: string): Ending {
     case 'budget': case 'max_minutes': case 'max_cost_usd': return 'limit';
     case 'device_lost': return 'lost';
     case 'provider_closed': case 'provider_lost': return 'dropped';
-    case 'error': return 'error';
+    case 'error': case 'brain_refused': return 'error';
     default: return 'other';
   }
 }

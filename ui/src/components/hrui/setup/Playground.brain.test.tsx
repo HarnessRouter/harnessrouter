@@ -11,8 +11,9 @@ const OPENAI = [V('alloy'), V('marin', true), V('cedar')];
 const GEMINI = [V('Zephyr'), V('Puck', true), V('Kore')];
 const mockVoices = jest.fn((_b: string, m: string): Voice[] => (m === 'gemini-3.8-live' ? GEMINI : m === 'gpt-realtime-2.1' || m.startsWith('gpt-live') ? OPENAI : []));
 // the catalog's brains (mocked): two GPT-Live models with brains, one with none set up here
-const mockBrains: Record<string, { id: string; label: string }[]> = {
-  'gpt-live-1.2': [{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' }],
+const mockBrains: Record<string, { id: string; label: string; provider?: string }[]> = {
+  // the second says which connection it runs on; the first, from a service before it did, does not
+  'gpt-live-1.2': [{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5', provider: 'vercel' }],
   'gpt-live-1.1': [],
 };
 const mockGet = jest.fn(async (_id: string): Promise<CustomHarness | null> => null);
@@ -42,7 +43,7 @@ jest.mock('@/lib/harness', () => ({
   modelBrains: (_b: string, m: string) => mockBrains[m] || [],
   getCustom: (id: string) => mockGet(id), saveCustom: (h: CustomHarness) => mockSave(h),
 }));
-jest.mock('@/lib/providers', () => ({ providerById: () => null, useModelProviders: () => ({ connectionFor: () => null }) }));
+jest.mock('@/lib/providers', () => ({ providerName: jest.requireActual('@/lib/providers').providerName, providerById: () => null, useModelProviders: () => ({ connectionFor: () => null }) }));
 jest.mock('../toast', () => ({ toast: jest.fn() }));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ href, children, ...p }: { href: string; children: React.ReactNode }) => <a href={href} {...p}>{children}</a> }));
 jest.mock('../Skel', () => ({ Skel: () => null, SkLine: () => null, SkThread: () => null }));
@@ -111,7 +112,7 @@ test('a GPT-Live call’s menu is the model, its brain model, then its voice, an
   await openMenu();
   expect(Array.from(document.querySelectorAll('[role="listbox"] .dd-gh')).map((h) => h.textContent)).toEqual(['Model', 'Brain model', 'Voice']);
   const [models, brains] = groups();
-  expect(optionsIn(brains).map((o) => [o.textContent, o.getAttribute('aria-selected')])).toEqual([['gpt-6.1-sol', 'false'], ['Claude Sonnet 5.5', 'true']]);
+  expect(optionsIn(brains).map((o) => [o.textContent, o.getAttribute('aria-selected')])).toEqual([['gpt-6.1-sol', 'false'], ['Claude Sonnet 5.5your Vercel AI Gateway key', 'true']]);
   // a model that thinks for itself has none
   await act(async () => { optionsIn(models).find((o) => o.textContent === 'gpt-realtime-2.1')!.click(); });
   expect(pillBrain()).toBeUndefined();

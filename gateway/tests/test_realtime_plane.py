@@ -145,9 +145,9 @@ def _refused(fn) -> HTTPException:
     return e.value
 
 
-def test_the_switch_is_off_unless_the_instance_sets_it(monkeypatch):
+def test_calls_are_on_unless_the_instance_turns_them_off(monkeypatch):
     monkeypatch.delenv("HR_REALTIME", raising=False)
-    assert importlib.reload(rp).enabled() is False
+    assert importlib.reload(rp).enabled() is True
     monkeypatch.setenv("HR_REALTIME", "1")
     assert importlib.reload(rp).enabled() is True
     monkeypatch.setenv("HR_REALTIME", "0")

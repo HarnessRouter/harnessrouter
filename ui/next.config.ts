@@ -41,9 +41,9 @@ const nextConfig: NextConfig = {
     // page, framed from /kits/*, keeps the baseline's none), and nothing served from the relays or a
     // task's files does. The browser still asks the person before any page hears anything.
     //
-    // A call's audio goes over a WebSocket to the voice server's own address, on another origin than
-    // the console's (the gateway's HR_REALTIME_HARNESS_PUBLIC_URL). That needs nothing here because the
-    // CSP below sets no connect-src (nor default-src): if one is ever added, it must allow that origin.
+    // A call's audio goes over a WebSocket: to this console's own address (src/middleware.ts), or to the voice
+    // server's where the instance names one (HR_REALTIME_HARNESS_PUBLIC_URL). That needs nothing here because the
+    // CSP below sets no connect-src (nor default-src): if one is ever added, it must allow both.
     const pages = baseline.map((h) =>
       h.key === "Permissions-Policy" ? { ...h, value: "camera=(), microphone=(self), geolocation=()" } : h);
     return [

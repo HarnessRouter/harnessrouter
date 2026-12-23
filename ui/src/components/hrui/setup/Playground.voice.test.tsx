@@ -213,6 +213,16 @@ test('an instance that takes no calls says so above a voice task’s composer, w
   expect(el.querySelector('[data-testid="call-start"]')).toBeNull();
 });
 
+test('a page the browser gives no microphone says how to have one, in the place of Start call', async () => {
+  Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+  try {
+    await open(H());
+    expect(el.querySelector('[data-testid="call-nomic"]')?.textContent).toBe('To make calls, open this page over https. Your browser gives it no microphone here.');
+    expect(el.querySelector('[data-testid="call-start"]')).toBeNull();
+    expect(el.querySelector('.composer textarea')).not.toBeNull();
+  } finally { delete (window as unknown as Record<string, unknown>).isSecureContext; }
+});
+
 test('a text setup keeps its composer, and has no Start call', async () => {
   await open(H({ base: 'hermes' }));
   expect(el.querySelector('.composer textarea')).not.toBeNull();

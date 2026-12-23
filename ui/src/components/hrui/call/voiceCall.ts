@@ -67,14 +67,23 @@ export type Placed =
   | { ok: true; sid: string; connectUrl: string; token: string; maxMinutes: number; model?: string; voice?: string }
   | { ok: false; error: string; retry: boolean; fix?: 'brain' };
 
+/** What a page opened over plain http on another address than this computer's says of calls, '' elsewhere: a browser gives
+ *  such a page no microphone, and Start call would only fail. */
+export function noMicHere(): string {
+  return typeof window !== 'undefined' && window.isSecureContext === false
+    ? 'To make calls, open this page over https. Your browser gives it no microphone here.' : '';
+}
+
 /** Plain ws:// is allowed only to the device's own machine (a harness on the same computer); anywhere else the token
  *  and the call's audio would cross the network unencrypted. */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
-/** Where the device connects, with its token: a wss:// address, or ws:// to localhost / 127.0.0.1 only. */
+/** Where the device connects, with its token: a wss:// address, or ws:// to localhost / 127.0.0.1 only. A path alone
+ *  (what an instance that names no address of its own gives) is on this console, by its API's address, as a share's is. */
 export function connectAddress(connectUrl: string, token: string): string | null {
   try {
-    const u = new URL(connectUrl);
+    const u = connectUrl.startsWith('/v1/') ? new URL(`/api/harness${connectUrl}`, window.location.origin) : new URL(connectUrl);
+    if (connectUrl.startsWith('/v1/')) u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
     if (u.protocol !== 'wss:' && !(u.protocol === 'ws:' && LOCAL_HOSTS.has(u.hostname))) return null;
     u.searchParams.set('token', token);
     return u.toString();

@@ -165,7 +165,7 @@ test('a setup’s voice is sent when it has one, and left out when the model’s
 const BRAIN_CATALOG = { backends: { realtime: { default: 'gpt-realtime-2.1', models: [
   { id: 'gpt-realtime-2.1', voices: [{ id: 'marin', label: 'Marin', default: true }] },
   { id: 'gpt-live-1.2', voices: [{ id: 'marin', label: 'Marin', default: true }],
-    brains: [{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5' }, { label: 'no id' }, 'x'] },
+    brains: [{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', provider: 'vercel' }, { label: 'no id' }, 'x'] },
   { id: 'gpt-live-1.1', brains: [] },
 ] }, hermes: MODELS.backends.hermes } };
 
@@ -177,7 +177,7 @@ test('a GPT-Live model’s brains are the server’s, by model, an empty list ke
   await h.fetchModelCatalog();
   expect(h.modelTakesBrain('realtime', 'gpt-live-1.2')).toBe(true);
   // well formed or left out; a brain named by its id alone is labelled with it
-  expect(h.modelBrains('realtime', 'gpt-live-1.2')).toEqual([{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', label: 'claude-sonnet-5.5' }]);
+  expect(h.modelBrains('realtime', 'gpt-live-1.2')).toEqual([{ id: 'gpt-6.1-sol', label: 'gpt-6.1-sol' }, { id: 'claude-sonnet-5.5', label: 'claude-sonnet-5.5', provider: 'vercel' }]);
   // none set up here: it still takes one, and offers none
   expect(h.modelTakesBrain('realtime', 'gpt-live-1.1')).toBe(true);
   expect(h.modelBrains('realtime', 'gpt-live-1.1')).toEqual([]);

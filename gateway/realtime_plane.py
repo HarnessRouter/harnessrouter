@@ -87,8 +87,9 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 # ── settings ─────────────────────────────────────────────────────────────────────────────────────
-# The switch: voice calls are served only where HR_REALTIME is set. Unset by default: nobody.
-ENABLED = os.environ.get("HR_REALTIME", "").strip().lower() in ("1", "true", "yes", "on")
+# Voice calls are served unless the operator turns them off (HR_REALTIME=0): what a call needs besides is a connection
+# saved on the Integrations page, and the console says which one is missing.
+ENABLED = os.environ.get("HR_REALTIME", "").strip().lower() not in ("0", "false", "no", "off")
 # The instance's Azure OpenAI connection by its name; empty: the first enabled Azure OpenAI
 # connection that has a credential (a key, or a Microsoft Entra sign-in) and an Azure endpoint.
 INTEGRATION = os.environ.get("HR_REALTIME_INTEGRATION", "").strip()
@@ -197,8 +198,12 @@ ENDED_DETAIL = "This call has ended."
 PROVIDER = os.environ.get("HR_REALTIME_PROVIDER", "harness").strip().lower() or "harness"
 HARNESS_URL = os.environ.get("HR_REALTIME_HARNESS_URL", "").strip().rstrip("/")
 HARNESS_PUBLIC_URL = os.environ.get("HR_REALTIME_HARNESS_PUBLIC_URL", "").strip().rstrip("/")
+# Where a device connects when no address of the harness's own is named: a path on this API's own base, which the console
+# passes on to the harness beside it (ui/next.config.ts), on the port and behind the sign-in the console already has.
+CONNECT_PATH = "/v1/realtime/connect"
 HARNESS_NOT_SET_UP = ("Voice calls are set to run on a Realtime Harness, and this instance does not say where it "
-                      "is: HR_REALTIME_HARNESS_URL, HR_REALTIME_HARNESS_PUBLIC_URL and HR_REALTIME_HARNESS_KEY.")
+                      "is: HR_REALTIME_HARNESS_URL and HR_REALTIME_HARNESS_KEY, and HR_REALTIME_HARNESS_PUBLIC_URL for one "
+                      "that is not on this machine.")
 NEEDS_HARNESS = ("Calls on this instance are set to go straight to the provider, which cannot show the call's "
                  "conversation as it happens. Its operator sets HR_REALTIME_PROVIDER=harness to place them.")
 BASE_ONLY = "Calls are for Realtime setups."
@@ -211,7 +216,9 @@ HARNESS_END_REASON = {"hangup": "hangup", "budget": "max_minutes", "device_lost"
                       "provider_closed": "provider_closed", "error": "error",
                       # Realtime Harness 0.4.8 on: a call whose setup drops none of its conversation (when_context_is_full
                       # end_call, the harness's default) ends so when the model's context is full; its error event says so
-                      "context_full": "context_full"}
+                      "context_full": "context_full",
+                      # 0.4.19 on: a GPT-Live call whose brain model cannot be used at all; the voice said so first
+                      "brain_refused": "brain_refused"}
 # What the harness answers (0.4.8 on) for a session it has dropped, a finished one past its retention (410
 # session_expired): it no longer holds it, as for 404. Read once, never asked again.
 GONE = (404, 410)
@@ -298,9 +305,20 @@ LIVE_USD_PER_MIN = _env_float("HR_REALTIME_LIVE_USD_PER_MIN", 0.05)
 LIVE_STALE_S = _env_float("HR_REALTIME_LIVE_STALE_S", 60.0)
 BRAIN_INTEGRATION = os.environ.get("HR_REALTIME_BRAIN_INTEGRATION", "").strip() or LIVE_INTEGRATION
 BRAIN_DEPLOYMENTS = _pairs("HR_REALTIME_BRAIN_DEPLOYMENTS")
+# The brain models offered besides those: each model, and the kinds of connection it was measured on as a brain, with the
+# instance's own connection of that kind (Integrations). A model is added when, on that kind of connection, real calls
+# used a tool and answered from what it gave back, and every answer said what it used. On any other kind it is not offered.
+BRAINS_MEASURED: dict[str, frozenset[str]] = {
+    **{m: frozenset({"azure-foundry"}) for m in ("gpt-6.1-sol", "gpt-6-luna")},
+    **{m: frozenset({"vercel"}) for m in ("claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "grok-4.7")}}
 # how hard the brain thinks, as the voice service takes it: the setup's reasoning_effort when it is one of these, else
 # the voice service's own (low: the caller is waiting on the line)
 BRAIN_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# the fields of an answer's request the voice service sends (Pipecat 1.19's Responses client, as the Realtime Harness sets
+# it up), and the only ones the model door passes on: a gateway to many makers reads others that would undo what the
+# call's credential fixes (another model or maker, a search or a plugin on the owner's account)
+BRAIN_FIELDS = frozenset({"model", "input", "instructions", "stream", "store", "tools", "reasoning", "include",
+                          "temperature", "top_p", "max_output_tokens"})
 BRAIN_API = "responses"           # the brain is asked on the Responses API: a reasoning model takes tools and an effort there
 # the brain's tokens, read by the model door off each of its answers (app._brain_door), each billed as a typed turn's
 # tokens are (llm.<model>.<kind>, by the thousand), with input_tokens FRESH input, the cached part its own row
@@ -309,9 +327,10 @@ LIVE_PROVIDER = "openai-live"     # the voice connection's wire, as the voice se
 # At most this many of one call's voice connections are open on the gateway's relay at once: a cut-in opens its new one
 # before it closes the old, and one more for a socket the voice service has left that has not closed yet.
 LIVE_OPEN_MAX = 3
-LIVE_NOT_SET_UP = ("Calls on GPT-Live need its deployment (HR_REALTIME_LIVE_DEPLOYMENT), a brain model "
-                   "(HR_REALTIME_BRAIN_DEPLOYMENTS) and an address the voice service reaches this instance at (the "
-                   "loopback beside it, or an https address), and this one lacks one of them.")
+LIVE_NOT_SET_UP = ("Calls on GPT-Live need an Azure OpenAI connection with a deployment of gpt-live-1.2, and a brain model "
+                   "that a connection here serves. Add them on the Integrations page.")
+BRAIN_UNREAD = ("This call has to end now: the brain model it thinks with does not report what it uses. Another brain model "
+                "can be chosen in the agent's settings.")
 BRAIN_NEEDED = ("This agent's voice model hands its thinking to a brain model, and the agent has none. Choose its brain "
                 "model (brain_model) in the agent's settings.")
 BRAIN_NOT_HERE = "Only a harness on the realtime base takes a brain model."
@@ -397,8 +416,9 @@ def relayed_live(model: str) -> bool:
 
 
 def live_on() -> bool:
-    """Whether this instance serves GPT-Live calls: its deployment is named (LIVE_DEPLOYMENT). Off by default."""
-    return bool(LIVE_DEPLOYMENT)
+    """Whether this instance serves GPT-Live calls: wherever it serves calls. Its deployment is the connection's
+    (live_deployment), and whether a call can be placed now is the connection's to say (app._realtime_live_ready)."""
+    return enabled()
 
 
 def placeable(model: str) -> bool:
@@ -839,6 +859,12 @@ def deployment_of(integ: dict, model: str, fallback: str = "") -> str:
     return fallback or model
 
 
+def live_deployment(integ: dict) -> str:
+    """The deployment of LIVE_MODEL on this connection: its own model row, else HR_REALTIME_LIVE_DEPLOYMENT, else the
+    model's name, as for MODEL."""
+    return deployment_of(integ, LIVE_MODEL, LIVE_DEPLOYMENT)
+
+
 def pick_integration(integrations: list[dict], name: str = "") -> dict | None:
     """The Azure OpenAI connection a call is minted on: the one named, else the first enabled Azure
     connection (`azure` or `azure-foundry`) with a credential and an Azure endpoint."""
@@ -953,6 +979,13 @@ class AzureRealtime:
                       webrtc_url=f"https://{host}/openai/v1/realtime/calls",
                       deployment=deployment, model=self.model, voice=voice,
                       ref={"provider": self.name, "session": str(sess.get("id") or "")[:80]})
+
+    async def live_name(self) -> str:
+        """The deployment a GPT-Live connection names in session.start (live_deployment), on the live connection."""
+        integ = pick_integration(await self._integrations(), LIVE_INTEGRATION)
+        if not integ or not live_on():
+            raise ProviderError(503, LIVE_NOT_SET_UP)
+        return live_deployment(integ)
 
     async def live_socket(self) -> tuple[str, dict]:
         """Where this gateway opens one GPT-Live connection for a call it relays (app.realtime_live), and how it signs in
@@ -1167,12 +1200,12 @@ def live_usage(doc: dict) -> Usage | None:
     return Usage(usd, {"tokens": {}, "seconds": round(float(secs), 3) if secs is not None else None})
 
 
-def live_answer(url: str, token: str) -> dict:
+def live_answer(url: str, token: str, deployment: str) -> dict:
     """The upstream answer for one GPT-Live connection, in the shape the voice service takes it (Realtime Harness 0.4.2,
     credentials._minted): the wire, the socket it opens (this gateway's relay of the call, app.realtime_live: ws:// on
     loopback for the voice service beside it, which Realtime Harness 0.4.4 takes, else wss://), the bearer that opens it
     (good for that one connection of that one call), and the deployment it names in session.start."""
-    return {"provider": LIVE_PROVIDER, "url": url, "token": token, "deployment": LIVE_DEPLOYMENT}
+    return {"provider": LIVE_PROVIDER, "url": url, "token": token, "deployment": deployment}
 
 
 def _live_parts(v: dict) -> dict:
@@ -1182,6 +1215,15 @@ def _live_parts(v: dict) -> dict:
     if not is_live(str(v.get("model") or "")) or v.get("rt_voice_usd") in (None, ""):
         return {}
     return {"voice_usd": _f(v.get("rt_voice_usd")), "brain_model": str(v.get("rt_brain_model") or "")}
+
+
+def _on_this_machine(url: str) -> bool:
+    """Whether a harness's address is this machine's own loopback, where the console can pass a device on to it."""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("localhost", "127.0.0.1", "::1")
 
 
 class HarnessRealtime:
@@ -1212,7 +1254,7 @@ class HarnessRealtime:
 
     async def _ask(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         key = (self._key() or "").strip()
-        if not (self.base and self.public and key):
+        if not (self.base and key and (self.public or _on_this_machine(self.base))):
             raise ProviderError(503, HARNESS_NOT_SET_UP)
         try:
             async with httpx.AsyncClient(transport=transport, timeout=30.0) as c:
@@ -1268,7 +1310,7 @@ class HarnessRealtime:
             expires = datetime.datetime.fromisoformat(str(connect.get("expires_at") or "").replace("Z", "+00:00")).timestamp()
         except ValueError:
             expires = clock() + 60
-        return Minted(client_secret=secret, expires_at=expires, webrtc_url=f"{self.public}/v1/realtime/connect",
+        return Minted(client_secret=secret, expires_at=expires, webrtc_url=self.public + CONNECT_PATH,
                       deployment=model, model=model, voice=spec.voice, transport="websocket",
                       # the call's model rides in the ref, so its usage is priced at that model's prices
                       ref={"provider": self.name, "session": rid[:80], "model": model[:80]})
@@ -1302,14 +1344,15 @@ class HarnessRealtime:
         url, token = self._live(call, until)
         return {"provider": VERTEX_PROVIDER, "url": url, "token": token, "model": name}
 
-    def live_credential(self, call: str, until: float) -> dict:
+    async def live_credential(self, call: str, until: float) -> dict:
         """One GPT-Live connection of relayed call `call` (Service.upstream): live_answer with this gateway's relay of the
         call and a token for that one connection, good until the call's deadline `until`. No provider credential: the
         Live API has none of a call's reach (AzureRealtime.live_socket), so the relay signs in upstream itself."""
         if self._live is None or not live_on():
             raise ProviderError(503, LIVE_NOT_SET_UP)
+        deployment = await self._inner.live_name()
         url, token = self._live(call, until)
-        return live_answer(url, token)
+        return live_answer(url, token, deployment)
 
     async def _session(self, ref: dict) -> dict | None:
         """The harness's record of the call, or None for any other answer: 404, 410 session_expired (0.4.8 on: a session
@@ -1325,6 +1368,16 @@ class HarnessRealtime:
         rid = str((ref or {}).get("session") or "")
         if rid:
             await self._ask("POST", f"/v1/sessions/{urllib.parse.quote(rid)}/cancel")      # hangs up: the device's socket closes
+
+    async def tell(self, ref: dict, text: str) -> bool:
+        """Have the call's voice tell the caller something, in its own words and without its brain (POST
+        /v1/sessions/{id}/items). Whether it went in."""
+        rid = str((ref or {}).get("session") or "")
+        if not rid:
+            return False
+        status, _ = await self._ask("POST", f"/v1/sessions/{urllib.parse.quote(rid)}/items",
+                                    {"tool": "call_notice", "text": text})
+        return status < 300
 
     async def usage(self, ref: dict) -> Usage | None:
         """What the call used, from the harness's record of it. None (the clock meters) unless the record
@@ -2391,7 +2444,7 @@ class Service:
                 live = getattr(self.provider, "live_credential", None)
                 if live is None:
                     raise ProviderError(503, LIVE_NOT_SET_UP)
-                return live(sid, _f(v.get("rt_deadline")))
+                return await live(sid, _f(v.get("rt_deadline")))
             model = str(v.get("model") or MODEL)
             if relayed_live(model):                      # Gemini Live on Google Cloud: the relay too
                 vertex = getattr(self.provider, "vertex_credential", None)

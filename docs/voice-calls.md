@@ -12,7 +12,7 @@ A voice call is a spoken conversation with a harness: the caller's browser speak
 speech-to-speech model, and the model answers with the harness's own instructions and its plug
 tools. This page is the design of record for the self-hosted server.
 
-**Status.** The three routes are in the gateway and are off until the operator turns them on.
+**Status.** The three routes are in the gateway, and calls are on unless the operator sets `HR_REALTIME=0`.
 Calls have been placed through them on a live Azure resource with a Microsoft Entra sign-in, driven
 by a script in typed text. A spoken call from a browser has not. The console places a call that a
 Realtime Harness relays (a harness's **Call**, [below](#calling-from-the-console)); a direct call is
@@ -45,7 +45,7 @@ The provider is Azure OpenAI's realtime API. It sits behind an interface of thre
 
 ## Turning it on
 
-Set `HR_REALTIME=1` on the container. Without it, placing a call and running a tool answer
+Calls are on. With `HR_REALTIME=0` on the container, placing a call and running a tool answer
 `403 realtime_not_enabled`. Ending a call is never closed by the switch: a call that started is
 ended and metered whatever the switch says by then, by its caller or by the sweep. The sweep runs on
 every instance, the switch on or off; with no call open it reads the open calls once a minute and
@@ -392,16 +392,16 @@ else (`rth serve`, in its README). It needs RealtimeHarness's operator support
 - the gateway reaches the harness at `HR_REALTIME_HARNESS_URL` (`http://127.0.0.1:8790` beside it);
 - the harness reaches the gateway where a runner beside it does, for the plugs server and the
   credential route;
-- a person's device reaches the harness at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `wss://` address
-  (plain `ws://` only on `localhost` or `127.0.0.1`). The console's own port carries no WebSocket, so the harness's port is published on its
-  own (`-p 8790:8790`), behind TLS wherever the console is.
+- a person's device reaches the harness through the console, whose port carries this one WebSocket to a
+  harness beside it; or directly, at `HR_REALTIME_HARNESS_PUBLIC_URL`, a `wss://` address
+  (plain `ws://` only on `localhost` or `127.0.0.1`) at which the harness's port is published behind TLS.
 
-**The image starts it.** With `HR_REALTIME=1`, `HR_REALTIME_PROVIDER` unset or `harness` and no `HR_REALTIME_HARNESS_URL`,
-an instance that has the realtime base installed (`realtime` in `HR_BACKENDS`) starts the harness beside the
-gateway: as an unprivileged user, with an operator key made at that start and held by no file, listening on
-`HR_REALTIME_HARNESS_PORT` (8790). Publish that port behind TLS and give its address as
-`HR_REALTIME_HARNESS_PUBLIC_URL`. Only `/v1/realtime/connect` needs to be reachable from outside; the
-gateway reaches the rest on loopback. A harness that exits is started again, and the console and text turns
+**The image starts it.** Unless `HR_REALTIME=0`, `HR_REALTIME_PROVIDER` is another than `harness` or
+`HR_REALTIME_HARNESS_URL` names a harness of your own, an instance that has the realtime base installed (it is in
+the default `HR_BACKENDS`) starts the harness beside the gateway: as an unprivileged user, with an operator key
+made at that start and held by no file. It listens inside the container only, on `HR_REALTIME_HARNESS_PORT` (8790); with
+`HR_REALTIME_HARNESS_PUBLIC_URL` set, on every interface. Of its routes
+only `/v1/realtime/connect` is for a device; the gateway reaches the rest on loopback. A harness that exits is started again, and the console and text turns
 go on without it.
 
 The harness's other transport, WebRTC, is not used: its media library's wheels bundle GPL codecs.
@@ -415,7 +415,7 @@ calls. The console learns that from `GET /v1/bases`, which it reads anyway:
 {"bases": […], "voiceCalls": {"transport": "websocket", "bases": ["realtime"]}}
 ```
 
-`voiceCalls` is `null` while `HR_REALTIME` is off, and while the instance is set to send calls straight to
+`voiceCalls` is `null` while calls are off (`HR_REALTIME=0`), and while the instance is set to send calls straight to
 the provider (it places none then). It is not under `capabilities`, which repeats the protocol's own list.
 How the console draws the call as it happens is in [docs/realtime.md](realtime.md#voice-calls).
 
@@ -450,9 +450,10 @@ What the browser needs:
 - **The microphone.** The console's pages send `Permissions-Policy: microphone=(self)`; the relays, a
   task's files and a kit's framed app keep `microphone=()`. A browser gives a page the microphone only
   over https (or on `localhost`).
-- **The harness's address.** The socket goes to `HR_REALTIME_HARNESS_PUBLIC_URL`, another origin than
-  the console's. The console sends no `connect-src`, so nothing there blocks it. A console on https
-  needs a `wss://` address: a browser refuses `ws://` from an https page. The console itself connects over
+- **A way for the socket.** It goes to the console's own address, which carries it to the harness, so a proxy in
+  front of the console has to pass WebSockets. Where `HR_REALTIME_HARNESS_PUBLIC_URL` is set it goes there, another
+  origin than the console's; the console sends no `connect-src`, so nothing there blocks it. A console on https
+  then needs a `wss://` address: a browser refuses `ws://` from an https page. The console itself connects over
   plain `ws://` only to `localhost` or `127.0.0.1`; any other `ws://` address places no call, so the token
   and the audio never cross a network unencrypted.
 
@@ -460,7 +461,7 @@ What the browser needs:
 
 | Variable | Default | |
 |---|---|---|
-| `HR_REALTIME` | off | `1` serves voice calls. |
+| `HR_REALTIME` | on | `0` turns voice calls off. |
 | `HR_REALTIME_INTEGRATION` | the first that fits | The name of the Azure OpenAI connection calls are placed on. |
 | `HR_REALTIME_MODEL` | `gpt-realtime-2.1` | The model a call is recorded as, and the model row a deployment's name is read from. |
 | `HR_REALTIME_DEPLOYMENT` | none | The deployment's name, when the connection has no row for the model. |
@@ -469,15 +470,15 @@ What the browser needs:
 | `HR_REALTIME_USD_PER_MIN` | `0.10` | What a minute of call is metered at. |
 | `HR_REALTIME_PROVIDER` | `harness` | `harness` relays calls through a Realtime Harness. `azure` (the browser and Azure, directly) places no call of a Realtime setup. |
 | `HR_REALTIME_HARNESS_URL` | none | Where the gateway reaches the harness. |
-| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it: `wss://`, or `ws://` on `localhost` / `127.0.0.1`. |
+| `HR_REALTIME_HARNESS_PUBLIC_URL` | none | Where a device reaches it directly: `wss://`, or `ws://` on `localhost` / `127.0.0.1`. Unset, a device connects through the console, and a call's `connect.url` is a path on the API's own address (`/v1/realtime/connect`), as a share's is. |
 | `HR_REALTIME_HARNESS_KEY` | none | The operator key the gateway calls the harness with. A secret: give it from your secret store, as you give the harness its `RTH_OPERATOR_KEYS`. |
 | `HR_REALTIME_HARNESS_PORT` | `8790` | The port the image's own harness listens on, when it starts one. |
 | `HR_REALTIME_SECRET_TTL_S` | `120` | How long a client secret may start a call, 10 to 7200 seconds. Azure has opened a call a few seconds past it, so it is not an exact window. |
-| `HR_REALTIME_LIVE_DEPLOYMENT` | none | Your deployment of `gpt-live-1.2`. Unset, GPT-Live is not offered. See [GPT-Live](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model). |
+| `HR_REALTIME_LIVE_DEPLOYMENT` | `gpt-live-1.2` | Your deployment of `gpt-live-1.2`, when it has another name and the connection has no row for the model. See [GPT-Live](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model). |
 | `HR_REALTIME_VERTEX_PROJECT`, `HR_REALTIME_VERTEX_LOCATION` | none | Run Gemini Live calls on Google Cloud in one location, for example `eu`. See [Connections](realtime.md#connections). |
 | `HR_REALTIME_LIVE_INTEGRATION` | `HR_REALTIME_INTEGRATION` | The Azure OpenAI connection that deployment is on. |
 | `HR_REALTIME_LIVE_USD_PER_MIN` | `0.05` | What a minute of a GPT-Live call's voice is metered at. |
-| `HR_REALTIME_BRAIN_DEPLOYMENTS` | none | The brain models a GPT-Live call may think with, each to its deployment: `model=deployment,...`. |
+| `HR_REALTIME_BRAIN_DEPLOYMENTS` | none | Only these brain models on your Azure OpenAI connection, each to its deployment: `model=deployment,...`. Unset, the ones GPT-Live is tested with are offered on the connections you have ([which](realtime.md#gpt-live-a-voice-that-hands-its-thinking-to-a-brain-model)). |
 | `HR_REALTIME_BRAIN_INTEGRATION` | the GPT-Live one | The Azure OpenAI connection the brains run on. |
 
 ## What is verified, and what is not

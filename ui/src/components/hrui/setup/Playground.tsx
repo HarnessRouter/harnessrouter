@@ -53,8 +53,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { callFeed, isInternalOutput, readCallRecord, useConversationTurn, useHarnessBus, type AsstMsg, type CallFeed, type ChatTarget } from '@/lib/conversation';
 import { replyMarkdown } from './replyMd';
 import { loadSessionOrigin, loadSessionTurns } from '@/lib/chat';
-import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
-import { providerById, useModelProviders } from '@/lib/providers';
+import { NeedsKeyRows, needsKeyLine } from '../NeedsKey';
+import { getCustom, isVoiceBase, modelAvailability, modelBrains, modelsNeeding, modelTakesBrain, modelVoices, saveCustom, oobById, oobDefaultModel, oobModels, useModelCatalogRead, voiceFor } from '@/lib/harness';
+import { providerById, providerName, useModelProviders } from '@/lib/providers';
 import { toast } from '../toast';
 import { Skel, SkLine, SkThread } from '../Skel';
 import type { SetupRow } from '../setups';
@@ -82,7 +83,7 @@ import { BRANCH_ICON, BranchMark } from './BranchMark';
 import { turnModelOf } from './turnModel';
 import { CallBar, StartCallButton, callNotice, callShowing, useVoiceCall } from '../call/CallBar';
 import { inCall } from '../call/callState';
-import { useVoiceCalls } from '../call/voiceCall';
+import { noMicHere, useVoiceCalls } from '../call/voiceCall';
 import { setupHref } from '../ext/shared';
 const MAX_FILE = 25 * 1024 * 1024;
 
@@ -530,6 +531,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   const replyPh = asking && !requestExpired(asking) ? 'Or reply directly…' : '';
   // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
   // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
+  const needsKey = voice ? needsKeyLine(oob?.backend, callModel() || defaultModel || oobDefaultModel(oob)) : null;
   const composer = (ph: string) => (away ? (
     <div className="readonly" data-testid="ws-away"><span>{awayWords(away.name, voice)}</span>
       {away.switchTo ? <button type="button" className="btn small" aria-label={`Switch to ${away.name}`} onClick={away.switchTo}>Switch</button> : null}
@@ -542,12 +544,14 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
     // between calls a voice setup's task takes typed words too, as a typed turn the Realtime base answers in text,
     // with Start call beside send (Richard 12-02: "the input box should also support text input")
     <>{callsOn === false ? <div className="uac-notice" role="status" data-testid="call-off">Calls are turned off on this instance.</div>
+      : noMicHere() ? <div className="uac-notice" role="status" data-testid="call-nomic">{noMicHere()}</div>
+      : needsKey ? <div className="uac-notice" role="status" data-testid="call-nokey">{needsKey}</div>
       : callNotice(call.s) ? <div className="uac-notice" role="status" data-testid="call-why">{callNotice(call.s)}</div> : null}
       {answerCard}<AgentComposer value={input} onChange={setInput} onSend={send} onStop={playing ? undefined : () => conv.stop()}
       running={conv.busy} stopping={conv.stopping} sendDisabled={!canGo}
-      placeholder={replyPh || (callsOn === false ? ph : `Type a message, or call ${r.h.name}`)} runningPlaceholder="Working on it. Write your next message here."
+      placeholder={replyPh || (callsOn === false || noMicHere() || needsKey ? ph : `Type a message, or call ${r.h.name}`)} runningPlaceholder="Working on it. Write your next message here."
       ariaLabel={`Message ${r.h.name}`} inputId="input" inputRef={ta} left={pgOpts()}
-      right={callsOn === false ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
+      right={callsOn === false || noMicHere() || needsKey ? undefined : <StartCallButton v={call} disabled={conv.busy} />}
       labels={{ send: 'Send' }} /></>
   ) : recorded && !offerFork ? (
     <div className="readonly"><span>Recorded task</span>
@@ -965,10 +969,11 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
                   {no ? <small>new task only</small> : m && m === defaultModel ? <small>default</small> : m && keyOf(m) ? <small>your {keyOf(m)} key</small> : null}
                 </button>
               );
-            }) : voices.length && shownVoices.length ? null
+            }) : (voices.length && shownVoices.length) || modelsNeeding(oob?.backend).length ? null
               : <div className="dd-empty">{models.filter(Boolean).length ? 'No model matches.' : `No model of ${r.baseName} can run right now.`}</div>}
+            <NeedsKeyRows backend={oob?.backend} q={q} />
           </div>
-          {shownBrains.length || (voice && !brains.length && modelTakesBrain(oob?.backend, callOn(model))) ? (
+          {shownBrains.length || (voice && !brains.length && modelTakesBrain(oob?.backend, callOn(model)) && !needsKeyLine(oob?.backend, callOn(model))) ? (
             <div role="group" aria-label={`Brain model of ${callOn(model)}`} data-testid="brain-group">
               <span className="dd-gh" aria-hidden="true">Brain model</span>
               {brains.length ? null : <div className="dd-empty">No brain model is set up on this instance.</div>}
@@ -976,7 +981,7 @@ export function Playground({ r, onRan, slot, onBorn, onPreview, previewKey = nul
                 const on = b.id === brainNow?.id;
                 return (
                   <button key={b.id} type="button" className={`nw-opt dd-o${on ? ' sel' : ''}`} role="option" aria-selected={on} onClick={() => chooseBrain(b.id)}>
-                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>
+                    <span className="chk">{on ? CHECK : null}</span><b className={b.label === b.id ? 'mono' : undefined}>{b.label}</b>{b.provider ? <small>your {providerName(b.provider)} key</small> : null}
                   </button>
                 );
               })}

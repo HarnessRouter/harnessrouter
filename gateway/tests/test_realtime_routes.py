@@ -82,13 +82,16 @@ class Rth:
                                              "connect": {"transport": "websocket", "url": "ws://rth.internal:8790/v1/realtime/connect",
                                                          "token": f"{CONNECT_TOKEN}-{len(self.calls)}",
                                                          "expires_at": "2030-03-17T17:47:40Z"}})
-        m = re.match(r"^/v1/sessions/([^/]+)(/cancel|/events)?$", r.url.path)
+        m = re.match(r"^/v1/sessions/([^/]+)(/cancel|/events|/items)?$", r.url.path)
         c = self.calls.get(m.group(1)) if m else None
         if c is None:
             return httpx.Response(404, json={"error": {"code": "session_not_found"}})
         if m.group(2) == "/cancel":
             c["status"] = "ended"
             return httpx.Response(200, json={"id": m.group(1), "status": "ended"})
+        if m.group(2) == "/items":
+            c.setdefault("told", []).append((c["status"], json.loads(r.content)))
+            return httpx.Response(200, json={"delivered": True, "call_id": "rth_res_1", "truncated": False})
         if m.group(2) == "/events":
             body = ": keep-alive\n\n" + "".join(f"data: {json.dumps(e)}\n\n" for e in c["events"])
             return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
@@ -297,11 +300,15 @@ def test_the_instance_serves_no_call_until_its_operator_turns_them_on(w):
     assert w.azure == [] and w.rth.requests == [] and w.plugs == [] and w.calls() == {}
 
 
-def test_the_switch_is_off_as_shipped():
+def test_calls_are_on_as_shipped_and_off_when_the_operator_says_so():
     import importlib
     saved = os.environ.pop("HR_REALTIME", None)
     try:
-        assert importlib.reload(rp).enabled() is False
+        assert importlib.reload(rp).enabled() is True
+        for word in ("0", "false", "no", "off", "OFF"):
+            os.environ["HR_REALTIME"] = word
+            assert importlib.reload(rp).enabled() is False
+        os.environ.pop("HR_REALTIME")
     finally:
         if saved is not None:
             os.environ["HR_REALTIME"] = saved
@@ -1979,3 +1986,14 @@ def test_a_built_in_skill_is_named_in_a_calls_list_as_the_person_switched_it_on(
         assert out["skills"] == ["officecli"] and out["run_command"] and out["model"] == model
         assert ("- officecli (Word, Excel and PowerPoint): Create and modify Office documents (.docx, .xlsx, .pptx).\n"
                 in w.rth.body()["harness"]["instructions"])
+
+
+def test_a_call_with_no_address_of_the_harness_named_connects_through_the_console():
+    """The harness beside this gateway needs no address of its own: the device is given a path on this API's base."""
+    beside = rp.HarnessRealtime(None, key=lambda: "k", upstream=lambda s: ("u", "t"), base="http://127.0.0.1:8790")
+    assert beside.public == "" and rp._on_this_machine(beside.base)
+    assert not rp._on_this_machine("https://voice.example") and not rp._on_this_machine("http://127.0.0.1.example")
+    away = rp.HarnessRealtime(None, key=lambda: "k", upstream=lambda s: ("u", "t"), base="https://voice.example")
+    with pytest.raises(rp.ProviderError) as e:                              # one elsewhere needs its address said
+        asyncio.run(away._ask("GET", "/v1/sessions/x"))
+    assert e.value.status == 503
