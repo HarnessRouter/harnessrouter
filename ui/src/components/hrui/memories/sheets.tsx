@@ -250,6 +250,7 @@ export function NewMemorySheet({ providers, failed, retry, picked, onClose, onCr
                         </span>
                         {line ? <small>{line}</small> : null}
                         {rec && auto?.reason ? <small className="mm-eng-why">{auto.reason}</small> : null}
+                        {p.notice ? <small className="mm-eng-why">{p.notice}</small> : null}
                       </span>
                     </button>
                   );

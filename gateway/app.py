@@ -6191,6 +6191,21 @@ def _memory_relay_key() -> bytes:
     return hmac.new(base.encode(), b"harnessrouter memory relay v1", hashlib.sha256).digest()
 
 
+_MEMORY_RELAY_REFUSED: dict[str, list] = {}       # why -> [when it was last said, how many since]
+
+
+def _memory_relay_refused(why: str, vendor: str | None) -> None:
+    """A memory engine calling with a credential that isn't taken goes on without its model, and only its own log says
+    so. Said here too, with which of the three it is: another secret key signed it, the registry doesn't have it, or it
+    was withdrawn. A line at once, then one every ten minutes with the count; nothing of the credential."""
+    e = _MEMORY_RELAY_REFUSED.setdefault(why, [0.0, 0])
+    e[1] += 1
+    if time.time() - e[0] >= 600:
+        known = next((v for v in memory_relay.VENDORS if v == vendor), "-")
+        print(f"[memory-relay] refused credential why={why} vendor={known} calls={e[1]}", flush=True)
+        e[:] = [time.time(), 0]
+
+
 async def _memory_relay(tok: str, path: str, request: Request):
     """A memory service's call: its own models only, on the inference paths only, through the key that serves the
     model, which is named the way that key names it. The agents' turn credential plays no part, and neither does any
@@ -6198,6 +6213,7 @@ async def _memory_relay(tok: str, path: str, request: Request):
     sid = memory_relay.verify(_memory_relay_key(), tok)
     svc = (await _memory_services()).get(sid) if sid else None
     if not svc or svc.get("revoked"):
+        _memory_relay_refused("signature" if not sid else "unknown" if not svc else "withdrawn", (svc or {}).get("vendor"))
         raise HTTPException(401, "invalid memory service credential")
     suffix = path[3:] if path.startswith("v1/") else path
     kind = memory_relay.PATHS.get(suffix)
@@ -23459,7 +23475,7 @@ async def _memory_round_trip(engine: str, key: str, base: str, org: str) -> str:
 # Graphiti take a key deploy/memories/up.sh made, so it connects them itself, and here they are reported running.
 # Never on a shared pool, where those names would be someone else's.
 _MEMORY_STACK = {"mem0": "http://mem0:8000", "graphiti": "http://graphiti:8000",
-                 "hindsight": "http://hindsight:8888", "reme": "http://reme:2333"}
+                 "hindsight": "http://hindsight:8888", "reme": memory_reme.STACK_URL}
 _MEMORY_STACK_KEYLESS = ("hindsight", "reme")
 _SELFHOST_ORG = "local"          # the organization the self-hosted console is (ui/src/lib/edition.ts LOCAL_ORG)
 _MEMORY_DISCOVERY: list = []     # the start's discovery, kept referenced while it runs

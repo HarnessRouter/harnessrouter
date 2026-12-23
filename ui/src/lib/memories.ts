@@ -70,6 +70,8 @@ export interface BuiltinSchema {
 
 export interface Provider {
   id: string; connected?: boolean; isolation?: string; derivation?: string;
+  /** Connected, and part of it isn't working: what, and what to do, in a sentence. */
+  notice?: string;
   observe?: { keeps_episodes?: boolean; answers?: string };
   recall?: { signals?: string[]; abstain?: boolean };
   history?: { content?: 'versions' | 'snapshots' | 'none'; structure?: string; emulated?: boolean };

@@ -199,6 +199,9 @@ export function MemoryPage({ id, tabParam, recordParam, inParam = null, onTab }:
           <span className="grow">{m.last_error}{failedAt ? <small>{` ${ago(failedAt)}`}</small> : null}</span>
         </div>
       ) : null}
+      {!disconnected && provider?.notice ? (
+        <div className="conn-stale mm-failing" role="alert"><span className="grow">{provider.notice}</span></div>
+      ) : null}
       {disconnected ? (
         <div className="conn-stale" role="alert">
           <span className="grow">{`${vendorName(m.provider)} is not connected, so what ${m.name} keeps can’t be read.`}</span>
