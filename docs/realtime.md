@@ -529,7 +529,7 @@ The answer, 201:
   "session_id": "hsess…",
   "call_id": "hrrt_…",
   "continued": false,
-  "connect": {"transport": "websocket", "url": "wss://<public>/v1/realtime/connect",
+  "connect": {"transport": "websocket", "url": "wss://<console>/api/harness/v1/realtime/connect",
               "token": "<one connection, within a minute>", "expires_at": "2026-11-30T18:00:00Z"},
   "model": "gpt-realtime-2.1", "voice": "marin", "max_minutes": 10, "tools": [],
   "skills": [], "skills_unavailable": [], "run_command": true,
@@ -633,7 +633,14 @@ skills and the image's built-ins.
 
 ### The device
 
-The device opens `connect.url?token=<connect.token>` as a WebSocket. Binary messages are PCM16
+The device opens `connect.url?token=<connect.token>` as a WebSocket. The address is the one set as
+`HR_REALTIME_HARNESS_PUBLIC_URL`. Without that setting, a request with an API key gets the address on
+`HARNESS_PUBLIC_BASE_URL`, else on the `https://` address it was sent to, which a proxy in front has to pass on
+(`Host` and `X-Forwarded-Proto`). Where neither is known, and for the console's own page, it is the path
+`/v1/realtime/connect` alone: put the address you call the API at in front of it, with `wss://` for `https://`.
+A client that takes both:
+`const url = connect.url.startsWith('/') ? api.replace(/^http/, 'ws') + connect.url : connect.url`, where `api` is
+for example `https://<console>/api/harness`. Binary messages are PCM16
 mono audio at 24 kHz, both ways. Text messages are JSON events; the first one the device gets is
 `realtime.session.resume_token`. The device may send four events, `realtime.input.mute`,
 `realtime.input.unmute`, `realtime.response.cancel` and `realtime.session.end`; anything else is

@@ -13,6 +13,7 @@ before). What it says is now told apart, and error.detail carries
 beside the base and tool it already carried. The code stays turn_failed."""
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import time
@@ -95,6 +96,53 @@ def test_an_empty_account_and_a_refused_model_say_what_to_do():
     assert model.endswith("Choose another model, or enable this one for your account with TokenRouter.")
     for said in (quota, model):
         assert "was refused:" not in said
+
+
+@pytest.mark.parametrize("err,said", [
+    ('403 {"error":{"message":"Insufficient balance (request id: 2026abc)","type":"new_api_error","code":"insufficient_user_quota"}}',
+     "403: insufficient_user_quota: Insufficient balance (request id: 2026abc)."),
+    ("Error code: 429 - {'error': {'message': 'You exceeded your current quota.', 'code': 'insufficient_quota'}}",
+     "Error code: 429: You exceeded your current quota."),                                        # as Python prints it
+    ('402 {"error":{"message":"Your credit balance is \\"low\\".\\nTop up.","metadata":{"raw":"cut he',
+     '402: Your credit balance is "low". Top up.'),                                                 # cut before its end
+    ('402 {"error":{"message":"Cr\\u00e9dit insufficient_quota \\ud83d\\ude42","metadata":{"raw":"cut he',
+     "402: Crédit insufficient_quota 🙂."),
+    ('402 {"error":{"message":"insufficient_quota \\ud83d"}}', "402: insufficient_quota ?"),          # half a pair
+    ("402 {'error': {'message': 'It\\'s insufficient_quota\\nfor now', 'metadata': {'raw': 'cut he", "402: It's insufficient_quota for now."),
+    ('{"message":"insufficient_quota for this account"}', "insufficient_quota for this account."),
+    ("Error code: 429 - {'error': {'code': 'insufficient_quota'}}", "Error code: 429 - {'error': {'code': 'insufficient_quota'}}."),
+    ("tokenrouter 403: insufficient_user_quota", "tokenrouter 403: insufficient_user_quota."),      # no JSON: as it is
+])
+def test_a_person_reads_the_providers_sentence_not_its_json(err, said):
+    assert gw._provider_failure_kind(err) == "quota"
+    assert gw._refusal_message(CONN, err) == (f"Your TokenRouter account has no quota or credit left for this key: {said} "
+                                              "Add credit with TokenRouter, or replace or remove this key under Bring Your Own Key.")
+
+
+def test_a_key_the_json_wrote_in_escapes_does_not_come_back():
+    key = "kq/7Vb/2mZ/x8R/t4W/p9L"
+    err = json.dumps({"error": {"message": f"insufficient_quota for {key}"}}).replace("/", "\\/")
+    said = gw._refusal_message({**CONN, "api_key": key}, "403 " + err)
+    assert "insufficient_quota for" in said and not any(part in said for part in ("7Vb", "2mZ", "x8R", "t4W"))
+
+
+def test_a_key_in_the_escapes_of_a_cut_answer_does_not_come_back_either():
+    key = "kq7Vb2mZx8Rt4Wp9L"
+    err = '402 {"error":{"message":"insufficient_quota for ' + "".join(f"\\u{ord(c):04x}" for c in key) + '","raw":"cut'
+    said = gw._refusal_message({**CONN, "api_key": key}, err)
+    assert "insufficient_quota for" in said and key[:8] not in said and "\\u00" not in said
+
+
+def test_a_refusal_with_no_words_still_says_what_to_do():
+    assert gw._refusal_message(CONN, None, "model").startswith("TokenRouter refused this model for your key")
+
+
+def test_what_the_provider_answered_is_still_judged_whole():
+    """A code beside the sentence decides the kind; the sentence alone would not."""
+    err = '400 {"error":{"message":"This model needs another setting.","code":"insufficient_quota"}}'
+    assert gw._provider_failure_kind(err) == gw._provider_failure_kind(err.replace("This model needs another setting.", "x"))
+    wait = '429 {"error":{"message":"Rate limit reached."},"note":"Please try again in 7s."}'
+    assert "It asked to wait 7 s before trying again." in gw._refusal_message(CONN, wait)
 
 
 def test_a_custom_endpoint_is_called_by_the_connections_name():

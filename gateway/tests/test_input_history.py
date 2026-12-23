@@ -348,7 +348,9 @@ def test_imported_turns_stay_out_of_usage_and_files_and_every_read_says_so(env, 
     assert share.status_code == 200, share.text
     token = share.json().get("id") or share.json().get("token")
     shared = env["c"].get(f"/share/{token}/turns").json()["turns"]
-    assert [t["imported"] for t in shared] == [True, False] and shared[0]["cost_usd"] == 0
+    assert [t["imported"] for t in shared] == [True, False]
+    # it cost nothing: its owner's read says so, and what a task cost is not in a shared link
+    assert turns[0]["cost_usd"] == 0 and not any("cost_usd" in t for t in shared)
 
 
 def test_a_continuation_reads_its_input_exactly_as_before(env):
