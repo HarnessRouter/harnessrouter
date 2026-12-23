@@ -611,6 +611,12 @@ from a copy of the volume taken before the delete: a backup keeps whatever it he
 as the backup is kept. Rotate backups to match the promise you make to the people using the
 instance.
 
+Model providers have their own rules for the requests they receive. Anthropic or the cloud provider
+keeps requests to Claude Opus 5.6, Fable 5, Fable 5.1 and Fable 5.2 for 30 days, in limited cases
+longer, and doesn't use them for training without permission
+([Anthropic's data retention page](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)).
+`GET /v1/models` carries this as `provider_storage_days` and `storage_note` on each of these models.
+
 To see what is due, remove it now, or bring something back within its 30 days:
 
 ```bash

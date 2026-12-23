@@ -365,8 +365,6 @@ export type ModelCatalog = Record<string, {
   /** For each voice model that only speaks and listens (GPT-Live), the brain models it can think with here, as the
    *  server lists them; an empty list when none is set up on this instance. Every other model has no entry. */
   brains?: Record<string, Brain[]>;
-  /** For each model whose provider keeps requests for a time, the server's own sentence for it. */
-  storage?: Record<string, string>;
   /** For each model one of this instance's keys runs on this backend, the provider of that key, as the turn picks it. */
   runsOn?: Record<string, string>;
 }>;
@@ -403,7 +401,7 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
         const j = await r.json();
         const out: ModelCatalog = {};
         for (const [backend, c] of Object.entries((j?.backends || {}) as Record<string, {
-          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; storage_note?: unknown; runs_on?: { provider?: unknown } }> }>)) {
+          default?: string; models?: Array<{ id?: string; available?: boolean; voices?: unknown; brains?: unknown; needs?: unknown; runs_on?: { provider?: unknown } }> }>)) {
           const rows = (c?.models || []).filter((m) => m?.id);
           const voices: Record<string, Voice[]> = {};
           for (const m of rows) { const vs = voicesOf(m.voices); if (vs.length) voices[String(m.id)] = vs; }
@@ -412,8 +410,6 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
           for (const m of rows) { if (Array.isArray(m.brains)) brains[String(m.id)] = brainsOf(m.brains); }
           const needs = Object.fromEntries(rows.filter((m) => m.available === false && typeof m.needs === 'string' && m.needs)
             .map((m) => [String(m.id), String(m.needs)]));
-          const storage = Object.fromEntries(rows.filter((m) => typeof m.storage_note === 'string' && m.storage_note)
-            .map((m) => [String(m.id), String(m.storage_note)]));
           const runsOn = Object.fromEntries(rows.filter((m) => typeof m.runs_on?.provider === 'string' && m.runs_on.provider)
             .map((m) => [String(m.id), String(m.runs_on?.provider)]));
           out[backend] = {
@@ -423,7 +419,6 @@ export async function fetchModelCatalog(): Promise<ModelCatalog> {
             ...(Object.keys(needs).length ? { needs } : {}),
             ...(Object.keys(voices).length ? { voices } : {}),
             ...(Object.keys(brains).length ? { brains } : {}),
-            ...(Object.keys(storage).length ? { storage } : {}),
             ...(Object.keys(runsOn).length ? { runsOn } : {}),
           };
         }
@@ -532,13 +527,6 @@ export async function firstBrainFor(base: string, model: string, chosen = ''): P
   const m = model || oobDefaultModel(o);
   const brains = modelBrains(o?.backend, m);
   return (brains.find((b) => b.id === chosen) || brains[0])?.id || '';
-}
-
-/** What a person is told where they pick a model whose provider keeps requests for a time: the server's sentence as it
- *  is, never one written here. '' for every other model. With no harness chosen yet, as any harness lists it. */
-export function modelStorageNote(backend: string | null | undefined, model: string): string {
-  const rows = backend ? [_catalog?.[backend]] : Object.values(_catalog || {});
-  return rows.map((c) => c?.storage?.[model]).find(Boolean) || '';
 }
 
 /** The picker's note beside a model that cannot be picked; one wording everywhere. */

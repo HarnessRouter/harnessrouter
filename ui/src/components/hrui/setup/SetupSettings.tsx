@@ -24,7 +24,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   getCustom, saveCustom, getSkillFiles, pluginSchemas, getHarnessPlugs, setHarnessPlugs, PLUGS_ENTRY_ID,
   oobById, oobDefaultModel, oobModels, modelAvailability, availabilityNote, useBases, useModelCatalogRead, useRuntimeDefaults,
-  modelRunsOn, modelStorageNote, modelVoices, voiceFor, voiceLabel, modelBrains, modelTakesBrain, refusedParam,
+  modelRunsOn, modelVoices, voiceFor, voiceLabel, modelBrains, modelTakesBrain, refusedParam,
   type CustomHarness, type HarnessPlugin, type HarnessPlugs, type McpServer,
 } from '@/lib/harness';
 import { listEnvironments, type Environment } from '@/lib/environments';
@@ -500,7 +500,7 @@ export function SetupSettings({ r, onSaved, layer, cap, onLayer, onDirty, onNewT
             })}
           </select>,
           catalog.failed ? <>The models could not be read just now.{' '}<button type="button" className="link-q inl" onClick={catalog.retry}>Try again</button></>
-            : needsKeyLine(oob?.backend, c.model || harnessDefault) || modelStorageNote(oob?.backend, c.model || harnessDefault) || undefined)}
+            : needsKeyLine(oob?.backend, c.model || harnessDefault) || undefined)}
         {/* the model it thinks with, under the voice model it serves: a choice only where this instance offers one */}
         {takesBrain && !needsKeyLine(oob?.backend, brainOn) ? field('setBrain', 'Brain model',
           brains.length ? (
