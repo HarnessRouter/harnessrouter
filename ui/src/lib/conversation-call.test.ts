@@ -18,7 +18,7 @@ jest.mock('@/lib/harness', () => ({ oobById: () => null }));
 jest.mock('@/lib/workspace', () => ({ getCurrentWorkspaceRef: () => null }));
 jest.mock('@/lib/feed-turns', () => ({ emitFeedTurn: jest.fn() }));
 
-import { _busSuppress, callFeed, getConvState, placeUtterance, readCallRecord, setConvState, type AsstMsg, type Msg } from './conversation';
+import { _busSuppress, callFeed, feedTurnOf, getConvState, placeUtterance, readCallRecord, setConvState, type AsstMsg, type Msg } from './conversation';
 
 const said = (msgs: Msg[]) => msgs.map((m) => (m.role === 'user' ? `you: ${m.text}`
   : `agent(${m.status}): ${(m as AsstMsg).blocks.map((b) => (b.kind === 'text' ? b.text
@@ -225,4 +225,12 @@ test('the caller’s words are drawn as they are said, then whole where the reco
   f.fold({ type: 'realtime.input_transcript.delta', item_id: 'u2', delta: 'Um' });
   f.fold({ type: 'realtime.input_transcript.done', item_id: 'u2', transcript: '  ' });
   expect(said(getConvState(sid).msgs).filter((x) => x.startsWith('you:'))).toEqual(['you: Hello, build a hello world.py file.']);
+});
+
+test('the task runs while the call does, and is over the moment the call is', () => {
+  const sid = fresh();
+  const f = callFeed(sid);
+  expect(feedTurnOf(sid)?.on).toBe(true);
+  f.end();
+  expect(feedTurnOf(sid)?.on).toBe(false);
 });

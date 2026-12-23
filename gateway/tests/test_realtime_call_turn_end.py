@@ -305,3 +305,46 @@ def test_a_branch_whose_call_did_not_start_is_not_left_behind(w, monkeypatch):
     assert branched and all(w.graph[b]["status"] == "deleted" for b in branched)    # in no list
     assert all(not [r for r, x in w.graph.items() if x.get("session_id") == b and r.startswith("resp_")]
                             for b in branched)                      # its imported turns removed with it
+
+
+def test_a_call_says_its_start_and_its_end_on_the_setups_feed_as_a_typed_turn_does(w, monkeypatch):
+    """Its end was never said: a page that connected during the call was told of the start alone and drew the task as
+    running for minutes after the hang-up. The end comes once the card says it, so a list read on it finds it over."""
+    said = []
+    monkeypatch.setattr(gw, "_bus_publish", lambda org, hid, member, sid, rid, ev: said.append(
+        (org, hid, sid, ev["type"], ev.get("realtime"), w.cards[-1]["status"])))
+    monkeypatch.setattr(gw, "_redis_out", None)
+    out = w.create()
+    sid = out["session_id"]
+    assert said == [(ORG, "chrn_a", sid, "harness.turn.started", True, "running")]
+    w.now[0] += 30
+    w.end(sid)
+    assert said[1:] == [(ORG, "chrn_a", sid, "response.completed", True, "completed")]
+    w.end(sid)                                              # asked again: it is over already, and says nothing more
+    assert len(said) == 2
+
+
+def test_a_page_that_connects_during_a_call_is_told_of_its_start_and_then_of_its_end(w, monkeypatch):
+    monkeypatch.setattr(gw, "_redis_out", None)
+    monkeypatch.setattr(gw, "_turn_buffers", {})
+    out = w.create()
+    sid = out["session_id"]
+    assert gw._turn_buffers[sid]["events"][0]["type"] == "harness.turn.started"      # replayed to whoever connects
+    q: asyncio.Queue = asyncio.Queue()
+    monkeypatch.setattr(gw, "_bus", {gw._bus_topic(ORG, "chrn_a"): {q}})
+    w.end(sid)
+    assert q.get_nowait()["event"]["type"] == "response.completed" and sid not in gw._turn_buffers
+
+
+@pytest.mark.parametrize("how", ["the device went away", "nobody ended it"])
+def test_a_call_that_breaks_off_without_a_hang_up_says_its_end_too(w, monkeypatch, how):
+    out = w.create()
+    said = []
+    monkeypatch.setattr(gw, "_bus_publish", lambda org, hid, member, sid, rid, ev: said.append((sid, ev["type"], w.cards[-1]["status"])))
+    if how == "nobody ended it":
+        w.now[0] += 3600 * 3                                # past its limit: the sweep ends it
+        assert asyncio.run(gw.REALTIME.sweep()) == 1
+    else:
+        w.harness_call(out)["events"] = [{"type": "realtime.session.ended", "reason": "device_lost"}]
+        asyncio.run(gw.REALTIME.follow(out["call_id"]))     # what the harness says of it, heard by the call's follower
+    assert said == [(out["session_id"], "response.completed", "completed")]

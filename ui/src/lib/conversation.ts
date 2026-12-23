@@ -539,6 +539,8 @@ export interface CallFeed {
  *  drawn (the same response id) is drawn once. */
 export function callFeed(sid: string): CallFeed {
   _busSuppress.add(sid);
+  // running from here, and over the moment the call is (`end`): the server's own word of either comes seconds later
+  feedTurn(sid, '', true);
   let over = false;
   const heard = new Set<string>();
   // a turn's content goes to that turn's answer while it is being said, never to another, nor to one already closed
@@ -633,6 +635,7 @@ export function callFeed(sid: string): CallFeed {
       if (over) return;
       over = true;
       _busSuppress.delete(sid);
+      feedTurn(sid, '', false);
       setConvState(sid, (s) => ({ msgs: closeRunning(s.msgs, Date.now()) }));
     },
   };
@@ -745,7 +748,8 @@ function onBusMsg(harnessId: string, m: BusMsg): void {
   // a replayed start still tells us the session is live (its terminal event clears it).
   if (t === 'harness.turn.started') feedTurn(m.session_id, m.response_id || '', true, harnessId);
   else if (t === 'response.completed' || t === 'response.failed' || t === 'response.incomplete') feedTurn(m.session_id, m.response_id || '', false, harnessId);
-  applyBusEvent(m.session_id, m.response_id, m.event || {}, Boolean(m.replay));
+  // a voice call's start and end move the lists alone: what is said in it is drawn by the call (callFeed) or the record
+  if (!(m.event as Record<string, unknown>)?.realtime) applyBusEvent(m.session_id, m.response_id, m.event || {}, Boolean(m.replay));
   if (TURN_EDGES.has(t)) _buses.get(harnessId)?.listeners.forEach((l) => { try { l.current?.(); } catch { /* one listener never stops the rest */ } });
 }
 function onBusState(harnessId: string, s: 'up' | 'down'): void {

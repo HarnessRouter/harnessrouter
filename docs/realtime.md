@@ -149,10 +149,10 @@ The installer builds a virtual environment of its own at
 each pinned by version and by the SHA-256 of its files. The environment is separate because
 the Realtime Harness's MCP SDK is a major version ahead of the runner's.
 
-The Realtime Harness is installed from its release wheel (0.4.17, `HR_REALTIME_VERSION`), named in
+The Realtime Harness is installed from its release wheel (0.4.18, `HR_REALTIME_VERSION`), named in
 the lock by URL and SHA-256, as System One's is. Nothing is built at install time.
 
-**What 0.4.8 to 0.4.17 change for an operator.**
+**What 0.4.8 to 0.4.18 change for an operator.**
 
 - **Nothing is cut** (0.4.8). Text goes whole to the model, the caller and the record: what the
   caller types, a tool's result and every error a provider or a tool gives. And a long call's
@@ -189,6 +189,8 @@ the lock by URL and SHA-256, as System One's is. Nothing is built at install tim
 - **A task's result sent again goes into its call once** (0.4.16): the items route reads
   `Idempotency-Key`.
 - **Gemini Live runs on Google Cloud too** (0.4.17), in the location you choose, such as the EU.
+- **On a GPT-Live call the caller's words are streamed once as they are said** (0.4.18). Each new word
+  came with all the words before it. What the task keeps was right, and is unchanged.
 
 An instance pinned to an older release (`HR_REALTIME_VERSION`) runs as before: the context settings
 are fields it does not know, and a typed turn is tried once.
@@ -582,6 +584,18 @@ A tool the setup disables is neither offered to a call nor run for it, whichever
 plugs server included: disabled by the name a person sees (`mcp__<server>__<tool>`), it is that
 server's; disabled by a bare name, it is every server's, as on a typed turn. The answer's `tools`
 does not name a disabled plug tool.
+
+### Memory in a call
+
+A call on a setup with a memory reads and writes it as a typed turn does: its instructions carry the
+same Memory section, recalled for the conversation the call continues (else for what the setup is
+for), and it has the same memory tools. Where the setup keeps each person's memory apart, the call
+reaches the memory of the person it is for, worked out as for a typed turn (`metadata.user`, or the
+person calling from the console), and has none when no one is named.
+
+What is said on a call is kept in its task, not sent to the memory when the call ends. The agent
+keeps what the caller asks it to remember with `memory_remember`, and is told that nothing else is
+kept.
 
 ### Skills in a call
 
