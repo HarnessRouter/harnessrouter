@@ -2,9 +2,9 @@
 
 Measured on the test instance (r3, 11-09): time to first token went from 2.05 s without memory to 6.97 s with it.
 The memory work ran one step after another after the workspace was restored: the recall at the turn's start, each
-memory's record count (twice), the recall's neighbours, each memory's standing records. Here the engine answers
-every one of those after D seconds, and the restore takes its own time: the turn reaches its runner after the longer
-of the restore and the memory work, never their sum, and the memory work is one engine round, never one per step."""
+memory's record count (twice), the recall's neighbours, each memory's standing records. Here the engine and the
+restore answer only once all of them are under way (Meet), so a turn that did one after another would never get past
+the first: the memory work runs beside the restore, and it is one engine round, never one per step."""
 from __future__ import annotations
 
 import asyncio
@@ -24,26 +24,44 @@ import memory_tools  # noqa: E402
 
 ORG = "turnstartorg"
 ADA = {"x-harness-internal": "test-internal-key", "x-harness-org": ORG, "x-harness-member": "ada@example.com"}
-D = 0.5          # what the engine takes to answer anything: a search, a count, a memory's standing records
+
+
+class Meet:
+    """What must be under way at once: `asks` questions to the engine and the restore. Each waits here for the rest, so
+    the order is what is checked and not a time, which a busy machine stretches."""
+
+    def __init__(self, asks: int):
+        self.left, self.all, self.alone = asks + 1, asyncio.Event(), []
+
+    async def arrive(self, who: str):
+        self.left -= 1
+        if self.left <= 0:
+            self.all.set()
+        try:
+            await asyncio.wait_for(self.all.wait(), 10)
+        except asyncio.TimeoutError:
+            self.alone.append(who)
 
 
 class Slow(memory_fixture.FixtureProvider):
     id = "slowfixture"
     asked: list = []
+    meet: Meet | None = None
+
+    async def _answer(self, what: str):
+        self.asked.append(what)
+        await (self.meet.arrive(what) if self.meet else asyncio.sleep(0))
 
     async def count(self, mid):
-        self.asked.append("count")
-        await asyncio.sleep(D)
+        await self._answer("count")
         return await super().count(mid)
 
     async def prime(self, mid, budget):
-        self.asked.append("prime")
-        await asyncio.sleep(D)
+        await self._answer("prime")
         return await super().prime(mid, budget)
 
     async def recall(self, mid, req):
-        self.asked.append("recall")
-        await asyncio.sleep(D)
+        await self._answer("recall")
         return await super().recall(mid, req)
 
 
@@ -66,21 +84,22 @@ def agent(client):
     return hid, mid
 
 
-def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.example", backend: str = "claude"):
-    """_resp_execute up to its runner, with the real memory work against the slow engine and a restore of
-    `hydrate_s`. Returns (seconds until the runner was asked to start, what it was given, the turn's record, its
-    translator, its session)."""
+def _turn(monkeypatch, hid: str, asks: int = 0, user: str = "dana@guests.example", backend: str = "claude"):
+    """_resp_execute up to its runner, with the real memory work against the fixture's engine. With `asks`, the restore
+    and that many questions to the engine wait for each other. Returns (what had not finished when the runner was asked to
+    start or had waited alone, what the runner was given, the turn's record, its translator, its session)."""
     sid = "hsess" + uuid.uuid4().hex
     asyncio.run(gw._vg_upsert("HarnessSession", sid, {"tenant": ORG, "status": "idle", "turn_status": "idle", "harness_id": hid}))
     hv = asyncio.run(gw._harness_vertex(hid))
     started: dict = {}
+    restored: list = []
 
     async def nothing(*a, **kw):
         return None
 
     async def sandbox(path, sid, method="POST", body=None, **kw):
         if path == "/turn":
-            started.setdefault("at", time.monotonic())
+            started.setdefault("early", [] if restored else ["restore"])
             started.setdefault("body", body)
             return {"turn_id": "t1", "status": "running"}
         if path.startswith("/turn/"):
@@ -88,7 +107,9 @@ def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.exam
         return {}
 
     async def hydrate(sid, rec):
-        await asyncio.sleep(hydrate_s)
+        if Slow.meet:
+            await Slow.meet.arrive("restore")
+        restored.append(sid)
 
     async def connection(org, name):
         provider = "openrouter" if backend == "systemone" else "anthropic"     # one that can drive the base
@@ -121,40 +142,41 @@ def _turn(monkeypatch, hid: str, hydrate_s: float, user: str = "dana@guests.exam
     tr = gw._RespTranslator("resp_" + uuid.uuid4().hex[:16], "m", None, True, time.time())
 
     async def go():
-        t0 = time.monotonic()
+        meet = Slow.meet = Meet(asks) if asks else None
         status, _, rec = await gw._resp_execute(
             tr, org=ORG, member="me@local", sid=sid, backend=backend, chain=["anthropic"], prompt="hi", files_in=[], resume=None,
             harness_id=hid, hv=hv, emit=lambda ev: asyncio.sleep(0), user_text="When is breakfast served?",
             task_person={"user": user})
         assert status == "completed", rec.get("tried")
-        return started["at"] - t0, rec
-    took, rec = asyncio.run(go())
-    return took, started["body"]["agent_doc"], rec, tr, sid
+        return started["early"] + (meet.alone if meet else []), rec
+    try:
+        amiss, rec = asyncio.run(go())
+    finally:
+        Slow.meet = None
+    return amiss, started["body"]["agent_doc"], rec, tr, sid
 
 
-@pytest.mark.parametrize("hydrate_s", [0.1, 0.9])
-def test_a_turns_start_waits_on_the_longer_of_its_restore_and_its_memory_never_their_sum(client, agent, monkeypatch, hydrate_s):
+def test_a_turns_start_waits_on_its_restore_and_its_memory_side_by_side(client, agent, monkeypatch):
     hid, _ = agent
-    _turn(monkeypatch, hid, 0.0)                    # the guest's own memory is made on their first task
+    _turn(monkeypatch, hid)                         # the guest's own memory is made on their first task
     Slow.asked.clear()
-    took, doc, rec, _, _ = _turn(monkeypatch, hid, hydrate_s)
+    # the guest's memory and the agent's are searched at once, and each memory's standing records asked beside the
+    # search: four questions in one engine round, beside the restore
+    amiss, doc, rec, _, _ = _turn(monkeypatch, hid, asks=4)
+    assert amiss == [], "each of these waited for another to finish, or the turn did not wait for it"
     # what it knows was recalled for it and placed in its instructions: the memory work was waited for
     assert "Breakfast is served until ten." in doc and rec["memories"]["recalled_at_start"] == 1
-    longest = max(hydrate_s, D)
-    assert took < hydrate_s + D, f"{took:.2f} s: the sum of the restore and one engine round"
-    assert longest <= took < longest + 0.3, (took, longest)
-    # the guest's memory and the agent's are searched at once, and each memory's standing records asked beside the
-    # search: one engine round in all, beside the restore. Nothing asks a count (only memory_list shows one).
-    assert "count" not in Slow.asked and Slow.asked.count("recall") == 2 and Slow.asked.count("prime") == 2
+    # nothing asks a count (only memory_list shows one)
+    assert sorted(Slow.asked) == ["prime", "prime", "recall", "recall"]
 
 
 def test_a_system_one_turn_is_not_told_to_use_a_memory_it_is_not_offered(client, agent, monkeypatch):
     # the runner leaves the memory server out of a System One turn (#783): a Memory section would name memory_recall,
     # which it does not have, and nothing is recalled for it either
     hid, _ = agent
-    _turn(monkeypatch, hid, 0.0, user="fay@guests.example")       # the guest's own memory, made on their first task
+    _turn(monkeypatch, hid, user="fay@guests.example")       # the guest's own memory, made on their first task
     Slow.asked.clear()
-    _, doc, rec, tr, _ = _turn(monkeypatch, hid, 0.0, user="fay@guests.example", backend="systemone")
+    _, doc, rec, tr, _ = _turn(monkeypatch, hid, user="fay@guests.example", backend="systemone")
     assert "## Memory" not in doc and "memory_recall" not in doc and "Breakfast is served until ten." not in doc
     assert "memories" not in rec and Slow.asked == []
     assert not (tr.memory_note or {}).get("recalled_at_start")
@@ -162,7 +184,7 @@ def test_a_system_one_turn_is_not_told_to_use_a_memory_it_is_not_offered(client,
 
 def test_how_many_findings_were_recalled_at_the_start_is_kept_on_the_turn(client, agent, monkeypatch):
     hid, _ = agent
-    _, _, rec, tr, sid = _turn(monkeypatch, hid, 0.0, user="eli@guests.example")
+    _, _, rec, tr, sid = _turn(monkeypatch, hid, user="eli@guests.example")
     monkeypatch.undo()                              # the turn's record is written by the real store from here
     n = rec["memories"]["recalled_at_start"]
     assert n == 1
