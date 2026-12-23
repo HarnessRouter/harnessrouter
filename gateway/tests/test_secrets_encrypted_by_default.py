@@ -245,6 +245,9 @@ def test_the_wrong_key_says_so_and_names_no_value(api, monkeypatch, capsys):
     assert r.status_code == 501, r.text
     err = r.json()["error"]
     assert err["code"] == "secrets_not_configured" and "different HR_SECRET_KEY" in err["message"]
+    guide = (pathlib.Path(__file__).resolve().parents[2] / "docs/self-hosting-guide.md").read_text()
+    assert "\"A lost HR_SECRET_KEY\"" in err["message"] and "**A lost `HR_SECRET_KEY`.**" in guide    # where it sends you
+    assert "again" not in err["message"]      # entering it again is refused the same way: the save reads what is stored
     assert "sk-ant-x" not in r.text
     asyncio.run(gw._start_secrets_at_rest())
     assert "1 record(s) cannot be opened" in capsys.readouterr().out

@@ -858,7 +858,24 @@ instance, set your own before the first start:
 ```
 
 Keep it. A different value can't open what is already stored: the log says how many records it
-can't open, and you enter those credentials again.
+can't open, and model providers can't be read or saved until you set the old value back. If you set
+your own over a generated one, the old value is still in `/data/secret-key`.
+
+**A lost `HR_SECRET_KEY`.** Without the old value, those credentials can't be recovered. Set the stored ones
+aside and start again with the new value:
+
+```bash
+docker exec -u root harnessrouter mv -T /data/secrets /data/secrets-old
+docker restart harnessrouter
+```
+
+Then enter again what was stored there: your model providers and which one serves each model, the tokens of MCP
+servers, plugins and chat apps, database connections, and the HarnessRouter Cloud destination. The next upload to
+Cloud makes a new copy of a harness. If you run memory engines, run `deploy/memories/up.sh` again too: it gives each
+one a new credential.
+
+Your sign-in, the API keys you made, and your harnesses, sessions, files and memories are kept elsewhere and go on
+working. If you find the old value later, `/data/secrets-old` still opens with it.
 
 **Use a read-only database account.** Every statement is checked and only `SELECT` is allowed,
 non-`SELECT`, multiple statements and data-modifying CTEs are refused, and on PostgreSQL the

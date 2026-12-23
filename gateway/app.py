@@ -4064,7 +4064,8 @@ async def _start_secrets_at_rest() -> None:
     bad = await unopenable() if unopenable else 0
     if bad:
         print(f"[secrets] {bad} record(s) cannot be opened with the current HR_SECRET_KEY: they were stored "
-              "under a different key. Set it back to that key, or enter those credentials again.", flush=True)
+              "under a different key. Set it back to that key. If it is lost, see \"A lost HR_SECRET_KEY\" in the "
+              "self-hosting guide.", flush=True)
 
 
 @app.on_event("startup")
