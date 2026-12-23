@@ -511,6 +511,50 @@ def test_search_by_meaning_is_declared_from_what_this_server_says(wired, monkeyp
     assert len(w.calls) == 1, "bind runs on every call, so the answer is kept for a minute"
 
 
+def _reme_says(wired, monkeypatch, health: list):
+    """GET /v1/memories/providers' ReMe, against a server whose embedding store reports each of `health` in turn."""
+    async def creds(org, ws, pid):
+        return {"base_url": "http://vendor.test"}
+    monkeypatch.setattr(mp, "CREDENTIALS", creds)
+    monkeypatch.setattr(memory_reme, "_MEANING", {})
+    left = list(health)
+    wired(memory_reme, lambda *a: {"success": True, "metadata": {"health": {"components": {"embedding_store": {"default": {"is_started": True, **left.pop(0)}}}}}})
+
+    def ask():
+        for k, v in memory_reme._MEANING.items():
+            memory_reme._MEANING[k] = (0.0, *v[1:])           # a minute later
+        return run(memory_reme.ReMe().bind(ORG, "default"))
+    return ask
+
+
+def test_a_search_by_meaning_that_stopped_working_is_said_until_it_is_back(wired, monkeypatch, capsys):
+    """Its model refused it for six weeks: it answered, searched by words, and nothing here said so."""
+    ask = _reme_says(wired, monkeypatch, [{"is_healthy": False}, {"is_healthy": False}, {"is_healthy": True}, {}])
+    bound = ask()
+    assert "matching words only" in bound.notice and bound.capabilities()["recall"]["signals"] == ["text", "filters"]
+    assert ask().notice
+    bound = ask()
+    assert not bound.notice and "query" in bound.capabilities()["recall"]["signals"]
+    bound = ask()                                             # a server that doesn't report it is taken as working
+    assert not bound.notice and "query" in bound.capabilities()["recall"]["signals"]
+    assert [x for x in capsys.readouterr().out.splitlines() if "reme" in x] == [
+        "[memories] reme search_by_meaning=down", "[memories] reme search_by_meaning=back"], "one line at each change"
+
+
+def test_the_list_of_engines_carries_what_is_wrong_with_one(wired, monkeypatch):
+    import memory_routes
+
+    async def who(request):
+        return ORG, "m", "default", None
+    monkeypatch.setattr(memory_routes, "_who", who)
+    monkeypatch.setattr(mp, "PROVIDERS", {"reme": memory_reme.ReMe()})
+    _reme_says(wired, monkeypatch, [{"is_healthy": False}, {"is_healthy": True}])
+    row = run(memory_routes.providers(None))["data"][0]
+    assert row["connected"] is True and "matching words only" in row["notice"]
+    memory_reme._MEANING.clear()
+    assert "notice" not in run(memory_routes.providers(None))["data"][0]
+
+
 @pytest.mark.parametrize("by_meaning,counts,said", [
     (False, {"vector": 0, "keyword": 1, "hybrid": False}, True),       # no embeddings on this server
     (False, {"vector": 0, "keyword": 0, "hybrid": False}, True),

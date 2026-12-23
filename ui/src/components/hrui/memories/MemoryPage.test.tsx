@@ -725,6 +725,15 @@ describe('the Settings tab', () => {
     expect(page().textContent).toContain('Photo cut uses Brand kits.');
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
+  test('an engine that is connected and partly not working says what, and nothing once it works again', async () => {
+    open({ provider: { ...CAPS.mem0, notice: 'It matches words only.' }, memory: contract(), records: [record()] });
+    await draw();
+    expect(page().querySelector('.mm-failing')?.textContent).toBe('It matches words only.');
+    await act(async () => { root.unmount(); }); root = createRoot(el);
+    open({ provider: CAPS.mem0, memory: contract(), records: [record()] });
+    await draw();
+    expect(page().querySelector('.mm-failing')).toBeNull();
+  });
   test('the last thing that failed is said until something works again', async () => {
     open({ provider: CAPS.mem0, memory: contract({ last_error: 'Mem0 could not pull facts out: it has no model key.', last_error_at: '2026-11-08T10:00:00Z', last_ok_at: '2026-11-08T09:00:00Z' }), records: [record()] });
     await draw();
