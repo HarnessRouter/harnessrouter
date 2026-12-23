@@ -268,7 +268,7 @@ export function NewSetup({ pre, onClose }: { pre?: NewSetupPre; onClose: () => v
     <div ref={pop} className={`nw-pop pl-dd pl-fly${pos.side ? ' side' : ''}`} style={pos.style} role="listbox" aria-label={pick === 'h' ? 'Agent harness' : pick === 'm' ? 'Model' : 'Brain model'}>
       {pick === 'b' ? null : <div className="dd-s">
         <input ref={qIn} id="ddQ" className="dd-q" autoComplete="off" spellCheck={false} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
-          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : hAuto ? `Search ${models.length} models` : `Search ${models.length || ""} models on ${hName}`}
+          placeholder={pick === 'h' ? `Search ${offered.length} agent harnesses` : !models.length ? 'Search models' : hAuto ? `Search ${models.length} models` : `Search ${models.length} models on ${hName}`}
           aria-label={pick === 'h' ? 'Search agent harnesses' : 'Search models'} />
       </div>}
       {pick === 'b' ? brains.map((x) => {

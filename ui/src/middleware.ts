@@ -143,5 +143,7 @@ async function carrySocket(req: NextRequest, path: string): Promise<NextResponse
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)',
+    // a WebSocket to those paths too: it is refused as any other is, and not left open
+    { source: '/(.*)', has: [{ type: 'header', key: 'upgrade' }] }],
 };

@@ -1670,7 +1670,8 @@ provider key.
 > **Change the password before anyone else can reach the instance.** The defaults are printed
 > right here, which makes them a placeholder, not a secret; the container warns on every start
 > while the default is still in place. `HR_AUTH_DISABLED=1` removes the gate entirely, which is
-> only reasonable on a machine nobody else can reach.
+> only reasonable on a machine nobody else can reach: whoever reaches the page can then run tasks and
+> place voice calls on your keys.
 
 For TLS, keep the console on loopback and put a terminating proxy in front. With Caddy that is
 one file and a real certificate, automatically:
