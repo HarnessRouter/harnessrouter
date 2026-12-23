@@ -1246,6 +1246,39 @@ def check_package(manager: str, spec: str) -> dict:
     return out
 
 
+def apt_installed(spec: str) -> dict:
+    """Whether this box already has a declared apt package: what dpkg itself records, with no
+    registry asked and no network, so it answers on a box that has none. The gateway asks before it
+    makes a kit's environment: a kit that declares only what the image already holds needs none
+    built. `installed` is None when dpkg could not be asked, and the caller then builds. A pinned
+    spec is installed only at that exact version; a range is never, because apt cannot hold to one
+    (apt_range) and a build would refuse it."""
+    spec = (spec or "").strip()
+    if not _SPEC_RE.match(spec):
+        raise HTTPException(400, "that is not a package spec")
+    name, pin = spec_parts(spec, "apt")
+    out = {"manager": "apt", "name": name, "spec": spec, "installed": None, "version": ""}
+    if apt_range(spec):
+        out["installed"] = False
+        return out
+    try:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}\\t${Version}\\n", name],
+                           capture_output=True, text=True, timeout=20, env=_tool_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return out
+    have = [ln.split("\t", 1)[1].strip() for ln in r.stdout.splitlines()
+            if ln.startswith("installed\t") and ln.split("\t", 1)[1].strip()]
+    if not have:
+        # dpkg answered and names no installed copy: exit 1 for a name it has never seen, exit 0 with
+        # another status (config-files, half-installed) for one it has. Anything else it could not say.
+        if r.returncode in (0, 1):
+            out["installed"] = False
+        return out
+    out["version"] = have[0]
+    out["installed"] = (pin in have) if pin else True
+    return out
+
+
 def clean_specs(specs) -> list[str]:
     """Declared packages as short spec strings, each checked against one shape."""
     out: list[str] = []
@@ -1888,6 +1921,11 @@ def r_runtimes() -> dict:
 @router.get("/environments/packages/check")
 def r_check_package(manager: str, spec: str) -> dict:
     return check_package(manager, spec)
+
+
+@router.get("/environments/packages/installed")
+def r_apt_installed(spec: str) -> dict:
+    return apt_installed(spec)
 
 
 @router.post("/environments/{env_id}/build")
