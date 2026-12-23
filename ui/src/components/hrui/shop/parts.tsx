@@ -2,10 +2,23 @@
 // The small pieces a kit is drawn with (docs/uxuidesign/console-79: kitCard's icon tile, kcMeta,
 // pieces, metaLine): the kit's mark in its own colour, what it runs on, and its parts.
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
 import { partIcon } from '../bricks';
 import { Iso } from '../Iso';
-import type { Kit } from './kits';
+import { envLine, type Kit } from './kits';
+
+/** What a launched kit's environment is doing, in a line: on its Shop card and on its own page. Nothing
+ *  once it is ready or when the kit has none. A failed one links to where the reason is. */
+export function EnvLine({ kit, className }: { kit: Kit; className: string }) {
+  const env = envLine(kit);
+  if (!env) return null;
+  return (
+    <p className={className + (env.failed ? ' bad' : '')} role="status">
+      {env.text}{env.failed ? <> <Link href="/extensions?tab=envs">See why</Link></> : null}
+    </p>
+  );
+}
 
 // The design's white marks (KIT_IC), one per kit it draws, and the same hand for the two it does not.
 // A kit the console has no mark for shows its own icon file, else its first letter.

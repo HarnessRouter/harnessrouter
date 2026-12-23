@@ -127,3 +127,67 @@ it('App and Trace are tabs that move with the arrow keys, only the open one in t
   expect(document.querySelector('.kt')?.getAttribute('data-tab')).toBe('play');
   expect(document.activeElement?.textContent).toBe('Trace');
 });
+
+describe('the kit’s environment, on its own page', () => {
+  const SET = (status?: string): Kit => ({ ...KIT, launched: true, harnessId: 'h1', runningOn: { base: 'codex', model: 'gpt-b' },
+    ...(status ? { environment: { id: 'henv_1', status } } : {}) });
+  const answer = (status?: string) => ({ harnessId: 'h1', route: '/kits/dashboard', created: false, runningOn: { base: 'codex', model: 'gpt-b' },
+    environment: status ? { id: 'henv_1', status } : null });
+  const tick = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  const line = () => (document.querySelector('p.kt-env')?.textContent || '').trim();
+  const render = async () => { await act(async () => { root.render(<KitTryPage kitId="dashboard" />); }); await tick(0); };
+  beforeEach(() => { jest.useFakeTimers(); });
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('says it is being prepared while the build runs, and changes by itself when it ends', async () => {
+    (fetchKits as jest.Mock).mockReset().mockResolvedValueOnce([SET('building')]).mockResolvedValueOnce([SET('building')]).mockResolvedValue([SET('ready')]);
+    (launchKit as jest.Mock).mockResolvedValue(answer('building'));
+    await render();
+    expect(line()).toBe('Preparing what this agent needs.');
+    expect(document.querySelector('p.kt-env')?.getAttribute('role')).toBe('status');
+    await tick(5000);
+    expect(line()).toBe('Preparing what this agent needs.');
+    await tick(5000);
+    expect(document.querySelector('p.kt-env')).toBeNull();
+    const reads = (fetchKits as jest.Mock).mock.calls.length;
+    await tick(20000);
+    expect(fetchKits).toHaveBeenCalledTimes(reads);                 // the reading stops with the build
+    expect(launchKit).toHaveBeenCalledTimes(1);                     // and reading it again never opens it again
+  });
+
+  it('says setting up failed, with where the reason is', async () => {
+    (fetchKits as jest.Mock).mockReset().mockResolvedValue([SET('failed')]);
+    (launchKit as jest.Mock).mockResolvedValue(answer('failed'));
+    await render();
+    expect(line()).toBe('Setting up failed. See why');
+    expect(document.querySelector('p.kt-env.bad a')?.getAttribute('href')).toBe('/extensions?tab=envs');
+  });
+
+  it('takes what the launch’s own answer says: a kit opened whose environment that add started', async () => {
+    (fetchKits as jest.Mock).mockReset().mockResolvedValueOnce([SET()]).mockResolvedValue([SET('building')]);
+    (launchKit as jest.Mock).mockResolvedValue(answer('building'));
+    await render();
+    expect(line()).toBe('Preparing what this agent needs.');
+  });
+
+  it('says nothing for a kit with no environment or a ready one, and reads nothing again', async () => {
+    (fetchKits as jest.Mock).mockReset().mockResolvedValue([SET('ready')]);
+    (launchKit as jest.Mock).mockResolvedValue(answer('ready'));
+    await render();
+    expect(document.querySelector('p.kt-env')).toBeNull();
+    await tick(30000);
+    expect(fetchKits).toHaveBeenCalledTimes(1);
+  });
+
+  it('a kit just set up from this page shows it at once', async () => {
+    (fetchKits as jest.Mock).mockReset().mockResolvedValue([KIT]);
+    (launchKit as jest.Mock).mockResolvedValue({ ...answer('building'), created: true });
+    await render();
+    expect(document.querySelector('p.kt-env')).toBeNull();
+    const b = Array.from(document.querySelector('.kt-app')!.querySelectorAll('button')).find((x) => (x.textContent || '').trim() === 'Try it')!;
+    await act(async () => { b.click(); }); await tick(0);
+    const go = Array.from(document.querySelector('[role="dialog"]')!.querySelectorAll('button')).find((x) => (x.textContent || '').trim() === 'Try it')!;
+    await act(async () => { go.click(); }); await tick(0);
+    expect(line()).toBe('Preparing what this agent needs.');
+  });
+});

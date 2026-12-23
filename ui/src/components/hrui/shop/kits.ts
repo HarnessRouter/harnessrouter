@@ -34,6 +34,13 @@ export function envLine(kit: Kit): { text: string; failed: boolean } | null {
   if (!st || st === 'ready') return null;
   return st === 'failed' ? { text: 'Setting up failed.', failed: true } : { text: 'Preparing what this agent needs.', failed: false };
 }
+/** Whether a launched kit's environment is still being made. The page that shows it then reads the kit
+ *  again every KIT_ENV_POLL_MS until it is not, so the line changes by itself when the build ends. */
+export const envPending = (kit: Kit | null | undefined): boolean => {
+  const st = kit?.launched ? kit.environment?.status : undefined;
+  return !!st && st !== 'ready' && st !== 'failed';
+};
+export const KIT_ENV_POLL_MS = 5000;
 export interface Base { id: string; label: string; models: { id: string; available: boolean; storage_note?: string }[] }
 
 export async function fetchKits(): Promise<Kit[]> {
@@ -112,6 +119,8 @@ export interface Launched {
   /** what the kit's setup runs on, from the launch's own answer (its setup's record); null when the
    *  answer carries none */
   runningOn: { base: string; model: string } | null;
+  /** what the kit's environment is doing, from the launch's own answer; null when the setup runs in none */
+  environment: { id: string; status: string } | null;
 }
 
 export class KitError extends Error {
@@ -138,9 +147,11 @@ export async function launchKit(kitId: string, body: LaunchBody = {}): Promise<L
   }
   const d = await r.json();
   const h = d.harness && typeof d.harness === 'object' ? d.harness as { base?: unknown; defaultModel?: unknown } : null;
+  const e = d.environment && typeof d.environment === 'object' ? d.environment as { id?: unknown; status?: unknown } : null;
   return {
     harnessId: String(d.harnessId || ''), route: String(d.route || ''), created: !!d.created,
     runningOn: h && h.base ? { base: String(h.base), model: String(h.defaultModel || '') } : null,
+    environment: e && e.id ? { id: String(e.id), status: String(e.status || '') } : null,
   };
 }
 

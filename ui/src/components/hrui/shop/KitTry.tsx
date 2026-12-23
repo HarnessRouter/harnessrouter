@@ -29,8 +29,8 @@ import { cutWords, durMs, preview, type TaskState } from '../setup/fmt';
 import { rowOf, type SetupRow } from '../setups';
 import { SetUpApp } from '../SetUpApp';
 import { TraceView, dkind, ROLE, turnsOf, turnSpan, type DKind } from '../trace/TraceView';
-import { appHref, appPath, fetchKitBases, fetchKits, kitTower, launchError, launchKit, partsOf, runtimeOf, type Base, type Kit, type Launched } from './kits';
-import { HLogo, KitIc } from './parts';
+import { appHref, appPath, envPending, fetchKitBases, fetchKits, KIT_ENV_POLL_MS, kitTower, launchError, launchKit, partsOf, runtimeOf, type Base, type Kit, type Launched } from './kits';
+import { EnvLine, HLogo, KitIc } from './parts';
 import { LaunchSheet, type LaunchMode } from './LaunchSheet';
 import { useKitRun, type FRow } from './useKitRun';
 import { openNewSetup } from '../start/open';
@@ -95,6 +95,12 @@ export function KitTryPage({ kitId }: { kitId: string }) {
     return () => { basesFor.current++; };
   }, [loading, current.id, loadBases]);
 
+  // what the launch's own answer says the kit's environment is doing: kept on the kit, so the line
+  // under the header is right from the moment it is set up or opened
+  const sawEnv = useCallback((r: Launched) => {
+    setKit((was) => (was && (was.environment?.id !== r.environment?.id || was.environment?.status !== r.environment?.status)
+      ? { ...was, environment: r.environment || undefined } : was));
+  }, []);
   // A kit set up here opens through launch: it is idempotent, and it is where a set-up kit picks
   // up what its kit definition has changed since (its package, its prompt, the tools it needs).
   const opened = useRef('');
@@ -104,8 +110,22 @@ export function KitTryPage({ kitId }: { kitId: string }) {
     if (opened.current === kit.id) return;
     opened.current = kit.id;
     setApp('opening');
-    launchKit(kit.id).then(() => setApp('open')).catch((e) => { setApp('error'); toast(launchError(e, kit, false)); });
-  }, [kit]);
+    launchKit(kit.id).then((r) => { sawEnv(r); setApp('open'); }).catch((e) => { setApp('error'); toast(launchError(e, kit, false)); });
+  }, [kit, sawEnv]);
+  // While the kit's environment is still being made the kit is read again, so the line under the
+  // header changes by itself when the build ends. A read that fails changes nothing and is tried again.
+  const envWait = envPending(kit);
+  useEffect(() => {
+    if (!envWait) return;
+    let alive = true;
+    const t = setInterval(() => {
+      fetchKits().then((ks) => {
+        const k = ks.find((x) => x.id === kitId);
+        if (alive && k) setKit((was) => (was && was.environment?.status !== k.environment?.status ? { ...was, environment: k.environment } : was));
+      }).catch(() => { /* the next one tries again */ });
+    }, KIT_ENV_POLL_MS);
+    return () => { alive = false; clearInterval(t); };
+  }, [envWait, kitId]);
 
   const run = useKitRun(kit?.launched ? kit.harnessId : null);
   const st: TaskState | null = run.st;
@@ -187,7 +207,7 @@ export function KitTryPage({ kitId }: { kitId: string }) {
     if (!kit) return;
     // what it runs on now is the launch's own answer (the pairing chosen, or the one it already had);
     // without one the header names nothing rather than the suggestion
-    setKit({ ...kit, launched: true, harnessId: r.harnessId || kit.harnessId, runningOn: r.runningOn });
+    setKit({ ...kit, launched: true, harnessId: r.harnessId || kit.harnessId, runningOn: r.runningOn, environment: r.environment || undefined });
     // launched to users: a setup just made, opened on its Tasks like every one (start/open.ts); its
     // header's Connect your app holds the kit's starter steps
     const hid = r.harnessId || kit.harnessId;
@@ -201,7 +221,7 @@ export function KitTryPage({ kitId }: { kitId: string }) {
   async function retryOpen() {
     if (!kit || busy) return;
     setBusy(true); setApp('opening');
-    try { await launchKit(kit.id); checked.current = false; setApp('open'); }
+    try { sawEnv(await launchKit(kit.id)); checked.current = false; setApp('open'); }
     catch (e) { setApp('error'); toast(launchError(e, kit, false)); }
     setBusy(false);
   }
@@ -339,6 +359,7 @@ export function KitTryPage({ kitId }: { kitId: string }) {
           <button type="button" className="btn" onClick={() => void launchToUsers()}>Launch to your users</button>
         </div>
       </header>
+      <EnvLine kit={kit} className="kt-env" />
       <div className="kt-tabs" role="tablist" onKeyDown={(e) => tabKeys(e, KT_TABS, tab, setTab)}>
         <button type="button" role="tab" aria-selected={tab === 'app'} tabIndex={tab === 'app' ? 0 : -1} className={tab === 'app' ? 'on' : ''} onClick={() => setTab('app')}>App</button>
         <button type="button" role="tab" aria-selected={tab === 'play'} tabIndex={tab === 'play' ? 0 : -1} className={tab === 'play' ? 'on' : ''} onClick={() => setTab('play')}>
