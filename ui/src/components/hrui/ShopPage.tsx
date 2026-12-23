@@ -6,12 +6,13 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWorkspace } from '@/lib/workspace';
 import { Skel, SkLine } from './Skel';
-import { fetchKits, partsOf, runtimeOf, type Kit } from './shop/kits';
+import { envLine, fetchKits, partsOf, runtimeOf, type Kit } from './shop/kits';
 import { HLogo, KitIc, Pieces } from './shop/parts';
 
 function KitCard({ k }: { k: Kit }) {
   const rt = runtimeOf(k);
   const parts = partsOf(k);
+  const env = envLine(k);
   return (
     <article className="kc set">
       <span className="kc-studs" aria-hidden="true"><i /><i /><i /></span>
@@ -27,6 +28,11 @@ function KitCard({ k }: { k: Kit }) {
         </div>
       ) : null}
       {parts.length ? <Pieces parts={parts} /> : null}
+      {env ? (
+        <p className={'kc-env' + (env.failed ? ' bad' : '')} role="status">
+          {env.text}{env.failed ? <> <Link href="/extensions?tab=envs">See why</Link></> : null}
+        </p>
+      ) : null}
       <div className="kc-act">
         <span />
         <Link className="btn small kc-launch" href={`/shop/${encodeURIComponent(k.id)}`}>Try it</Link>

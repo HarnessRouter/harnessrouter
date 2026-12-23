@@ -21,6 +21,18 @@ export interface Kit {
   choices: Choice[];
   /** present when the kit reads a database: declaring it is the requirement */
   database?: { engines: string[] };
+  /** present on a launched kit whose setup runs in an environment the kit declares: what that
+   *  environment is doing (`building`, `ready`, `failed`, `empty`), from the server */
+  environment?: { id: string; status: string };
+}
+
+/** What to say on a launched kit's card about the environment it declares: nothing once it is ready
+ *  or when the kit has none, that it is being prepared while its first build runs, and that setting
+ *  up failed when that build did. The words are the person's, never the build's. */
+export function envLine(kit: Kit): { text: string; failed: boolean } | null {
+  const st = kit.launched ? kit.environment?.status : undefined;
+  if (!st || st === 'ready') return null;
+  return st === 'failed' ? { text: 'Setting up failed.', failed: true } : { text: 'Preparing what this agent needs.', failed: false };
 }
 export interface Base { id: string; label: string; models: { id: string; available: boolean; storage_note?: string }[] }
 

@@ -81,3 +81,16 @@ it('a search that matches a kit shows only it', async () => {
   expect(el.textContent).not.toContain('Dashboard');
   expect(noMatch()).toBe(false);
 });
+
+it('a launched kit whose environment is still being made says so on its card; a failed one links to where the reason is', async () => {
+  (fetchKits as jest.Mock).mockResolvedValue([
+    { ...KIT, id: 'cad', title: 'CAD', launched: true, harnessId: 'chrn_1', environment: { id: 'henv_1', status: 'building' } },
+    { ...KIT, id: 'film', title: 'Film', launched: true, harnessId: 'chrn_2', environment: { id: 'henv_2', status: 'failed' } },
+    { ...KIT, id: 'done', title: 'Done', launched: true, harnessId: 'chrn_3', environment: { id: 'henv_3', status: 'ready' } },
+    KIT,
+  ]);
+  await open();
+  const lines = Array.from(el.querySelectorAll('p.kc-env')).map((p) => (p.textContent || '').trim());
+  expect(lines).toEqual(['Preparing what this agent needs.', 'Setting up failed. See why']);
+  expect(el.querySelector('p.kc-env.bad a')?.getAttribute('href')).toBe('/extensions?tab=envs');
+});

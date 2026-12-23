@@ -7,7 +7,7 @@ jest.mock('@/lib/auth', () => ({ getSession: () => null }));
 jest.mock('@/lib/workspace', () => ({ syncWorkspaceCookie: () => {} }));
 
 import { harnessFetch } from '@/lib/hfetch';
-import { fetchKitBases, launchKit, runtimeOf, type Kit } from './kits';
+import { envLine, fetchKitBases, launchKit, runtimeOf, type Kit } from './kits';
 
 const fetchMock = harnessFetch as jest.Mock;
 const KIT = (over: Partial<Kit> = {}): Kit => ({
@@ -51,5 +51,18 @@ describe('runtimeOf', () => {
     expect(runtimeOf(KIT({ launched: true, runningOn: { base: 'codex', model: 'gpt-b' } }), [{ id: 'codex', label: 'Codex', models: [] }]))
       .toEqual({ base: 'codex', label: 'Codex', model: 'gpt-b', suggested: false });
     expect(runtimeOf(KIT({ launched: true, runningOn: null }))).toBeNull();
+  });
+});
+
+describe('envLine', () => {
+  it('says nothing for a kit with no environment, one not launched, and one whose environment is ready', () => {
+    expect(envLine(KIT({ launched: true }))).toBeNull();
+    expect(envLine(KIT({ launched: false, environment: { id: 'henv_1', status: 'building' } }))).toBeNull();
+    expect(envLine(KIT({ launched: true, environment: { id: 'henv_1', status: 'ready' } }))).toBeNull();
+  });
+  it('says it is being prepared while the first build runs, and that setting up failed when it did', () => {
+    expect(envLine(KIT({ launched: true, environment: { id: 'henv_1', status: 'building' } }))).toEqual({ text: 'Preparing what this agent needs.', failed: false });
+    expect(envLine(KIT({ launched: true, environment: { id: 'henv_1', status: 'empty' } }))?.failed).toBe(false);
+    expect(envLine(KIT({ launched: true, environment: { id: 'henv_1', status: 'failed' } }))).toEqual({ text: 'Setting up failed.', failed: true });
   });
 });
