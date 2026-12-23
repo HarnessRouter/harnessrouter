@@ -30394,15 +30394,19 @@ async def _kit_package_restore(org: str, hid: str, v: dict, name: str) -> list:
 _KIT_LAUNCH_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 
 
+def _one_kit_launch_at_a_time(launch):
+    @functools.wraps(launch)
+    async def locked(kit_id: str, request: Request, body_in: KitLaunchBody | None = None) -> dict:
+        p = await _principal(request)
+        key = "\x00".join((str(p.get("org") or ""), str(p.get("workspace") or ""), _kit_id(kit_id)))
+        async with backing.keyed_lock(_KIT_LAUNCH_LOCKS, key):
+            return await launch(kit_id, request, body_in)
+    return locked
+
+
 @app.post("/v1/kits/{kit_id}/launch")
+@_one_kit_launch_at_a_time
 async def launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | None = None) -> dict:
-    p = await _principal(request)
-    key = "\x00".join((str(p.get("org") or ""), str(p.get("workspace") or ""), _kit_id(kit_id)))
-    async with backing.keyed_lock(_KIT_LAUNCH_LOCKS, key):
-        return await _launch_kit(kit_id, request, body_in)
-
-
-async def _launch_kit(kit_id: str, request: Request, body_in: KitLaunchBody | None = None) -> dict:
     """Provision this kit's Harness, or hand back the one that already exists.
 
     Idempotent on purpose. Launch is a button someone presses twice — because the first press
