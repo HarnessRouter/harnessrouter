@@ -619,6 +619,8 @@ def main() -> int:
             continue
         print(f"{state:5} {base:16} turn {r['status'] or '-':11} model {'y' if r['backend'] in Stand.model_reached else 'n'} "
               f"mcp {'y' if r['backend'] in Stand.mcp_reached else 'n'} blind {','.join(blind) or '-'} {r['error'][:90]}", flush=True)
+        if r["backend"] == "realtime":
+            print("      realtime: a provider's session secret isn't part of this check", flush=True)
     inst = {lab: sorted(table.where(lab))[:6] for lab in table.by_label if lab.startswith("instance:") and table.where(lab)}
     session_inst = {lab: [w for w in where if w.startswith(("process ", "session folder", "client read"))] for lab, where in inst.items()}
     session_inst = {k: v for k, v in session_inst.items() if v}

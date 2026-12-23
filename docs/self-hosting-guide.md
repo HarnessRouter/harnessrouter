@@ -32,7 +32,7 @@ Detailed installation, configuration, API, and deployment instructions. For the 
 Six steps, and at the end of them you have a running instance, a signed-in console, and an agent
 that has answered you.
 
-You need Docker, about 4 GB of disk, and an API key from a model provider. There is no account to
+You need Docker, about 12 GB of disk (10 GB of it the agents the first start installs), and an API key from a model provider. There is no account to
 create and nothing to sign up for. You also set a local Console password after the first sign-in.
 Model requests use the provider and credentials you configure.
 
