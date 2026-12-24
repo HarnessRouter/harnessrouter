@@ -210,7 +210,8 @@ def test_two_steps_at_once_give_the_uid_once(box, how, path):
 def test_a_folder_that_is_gone_is_not_made(box, how, path):
     """/checkpoint answers no archive: the gateway keeps its last good one on any answer that isn't a success."""
     r = _call(box, how, path)
-    assert (r.status_code, r.json()) == GONE[path]
+    assert r.status_code == GONE[path][0], r.text
+    assert r.json() == GONE[path][1]
     assert box.isolated == box.started == [] and not os.path.lexists(box.ws)
 
 
@@ -302,8 +303,9 @@ def _old_folder(ws, text):
 
 
 async def _ask(*calls):
-    """The calls at once, on one event loop."""
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://runner") as c:
+    """The calls at once, on one event loop. An error the runner doesn't catch is a 500, as a client sees it."""
+    transport = httpx.ASGITransport(app=server.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://runner") as c:
         return await asyncio.gather(*(c.request(how, path, params={"identifier": sid}) for how, path, sid in calls))
 
 
@@ -373,4 +375,5 @@ def test_real_two_sessions_at_once_get_a_uid_each(real):
 @pytest.mark.parametrize("how,path", ROUTES)
 def test_real_a_folder_that_is_gone_is_not_made(real, how, path):
     r, = asyncio.run(_ask((how.upper(), path, IDENT)))
-    assert (r.status_code, r.json()) == GONE[path] and list((real / "root").iterdir()) == []
+    assert r.status_code == GONE[path][0], r.text
+    assert r.json() == GONE[path][1] and list((real / "root").iterdir()) == []
