@@ -730,3 +730,76 @@ def test_what_a_second_request_is_told_of_the_first_and_that_it_is_told(seen, he
             return e.status_code
         return "ran" if ran else "refused"
     assert asyncio.run(go()) == says
+
+
+# ── the stamp of a turn that was then refused ────────────────────────────────────────────────────
+
+def _stands(s) -> tuple:
+    v = asyncio.run(gw._vertex_get(s.first["metadata"]["session_id"]))
+    return v["status"], v["turn_status"], v.get("running_response_id") or ""
+
+
+def _refuse_once_stamped(monkeypatch, s, between=None) -> list:
+    """The next turn can't be made, once its task is stamped running for it. between: what happens to the task then."""
+    make, was = gw._RespTranslator, []
+
+    def broke(resp_id, *_a, **_k):
+        was.append(resp_id)
+        monkeypatch.setattr(gw, "_RespTranslator", make)
+        if between:
+            now = {"id": s.first["metadata"]["session_id"], **between}
+            with ThreadPoolExecutor(1) as pool:               # as another request's write lands
+                pool.submit(lambda: asyncio.run(gw.BACKING.graph.upsert("HarnessSession", now.pop("id"), now))).result()
+        raise gw.uhp_error(503, "server_error", "not now")
+    monkeypatch.setattr(gw, "_RespTranslator", broke)
+    return was
+
+
+@pytest.mark.parametrize("sends", ["an answer", "a message"])
+def test_a_refused_turn_leaves_its_task_as_it_was(api, seen, held, monkeypatch, sends):  # noqa: F811
+    was, before = _refuse_once_stamped(monkeypatch, seen), _stands(seen)
+    assert (_answer(api, seen, "one") if sends == "an answer" else _says(api, seen, "one"))[0] == 503 and was
+    assert before[:2] == ("incomplete", "incomplete") and _stands(seen) == ("incomplete", "incomplete", "")
+    assert _asks(seen) and _answer(api, seen, "one" if sends == "an answer" else "two") == (200, None)
+    assert len(seen.turns.calls) == 2
+
+
+@pytest.mark.parametrize("between", [{"running_response_id": "resp_next"}, {"status": "cancelled", "turn_status": "cancelled"},
+                                     {"status": "deleted"}])
+def test_a_refused_turn_takes_back_only_its_own_stamp(api, seen, held, monkeypatch, between):  # noqa: F811
+    """A later turn's stamp, a stop and a delete stand."""
+    was = _refuse_once_stamped(monkeypatch, seen, between)
+    assert _answer(api, seen, "one")[0] == 503 and was
+    status, turn_status, running = _stands(seen)
+    assert status == between.get("status", "running") and turn_status == between.get("turn_status", "starting")
+    assert running == between.get("running_response_id", was[0])
+
+
+def test_a_new_task_whose_first_turn_is_refused_ends_failed(api, seen, held, monkeypatch):  # noqa: F811
+    was, sids = _refuse_once_stamped(monkeypatch, seen), []
+    real = gw._resp_resolve_session
+
+    async def resolve(*a, **k):
+        got = await real(*a, **k)
+        sids.append(got[0])
+        return got
+    monkeypatch.setattr(gw, "_resp_resolve_session", resolve)
+    r = api.post("/v1/responses", json={"input": "hello", "metadata": {"harness_id": seen.hid}})
+    assert r.status_code == 503 and was and len(sids) == 1
+    v = asyncio.run(gw._vertex_get(sids[0]))
+    assert (v["status"], v["turn_status"], v.get("running_response_id") or "") == ("failed", "failed", "")
+
+
+def test_a_write_that_asks_first_lands_only_on_what_it_names(tmp_path):
+    import backing
+    g = backing.SqliteGraphStore(str(tmp_path / "graph.db"))
+
+    async def go():
+        await g.upsert("HarnessSession", "s", {"status": "running", "by": "a", "kept": "x"})
+        assert not await g.update_if("HarnessSession", "s", {"by": "b"}, {"status": "failed"})
+        assert not await g.update_if("Harness", "s", {"by": "a"}, {"status": "failed"})
+        assert not await g.update_if("HarnessSession", "none", {}, {"status": "failed"}) and await g.get("none") is None
+        assert (await g.get("s"))["status"] == "running"
+        assert await g.update_if("HarnessSession", "s", {"by": "a", "status": "running"}, {"status": "failed", "by": ""})
+        assert await g.get("s") == {"id": "s", "status": "failed", "by": "", "kept": "x"}
+    asyncio.run(go())

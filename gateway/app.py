@@ -15359,6 +15359,27 @@ def _want_partial(backend: str, meta: dict) -> bool:
         os.environ.get("HARNESS_STREAM_PARTIAL", "0") == "1" or bool(meta.get("stream_partial")))
 
 
+async def _last_turn_status(sid: str, v: dict) -> str:
+    """How the task stands without its running turn: as its last turn on record ended; failed when it has none, or when
+    that can't be read, as the sweep would settle it."""
+    with contextlib.suppress(Exception):
+        turns = (await _session_turns_data(sid, limit=5, strict=True, v={**v, "running_response_id": ""}))["turns"]
+        ended = str(turns[-1]["status"] or "") if turns else ""
+        if ended in _RESP_STATUS_MAP:
+            return "done" if ended == "completed" else ended
+    return "failed"
+
+
+async def _turn_stamp_back(sid: str, resp_id: str) -> None:
+    """A turn that was refused after its task was stamped running for it (create_response) takes that stamp back: left
+    there, the task read running until the sweep. Only its own stamp, in one step with the check: a later turn's, a stop
+    and a delete stand. Best-effort: the sweep settles what this can't."""
+    with contextlib.suppress(Exception):
+        status = await _last_turn_status(sid, await _vertex_get(sid) or {})
+        await BACKING.graph.update_if("HarnessSession", sid, {"running_response_id": resp_id, "status": "running"},
+                                      {"running_response_id": "", "status": status, "turn_status": status})
+
+
 @app.post("/v1/responses")
 async def create_response(body: CreateResponseBody, request: Request):
     principal = await _principal(request)
@@ -15891,6 +15912,7 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await control_store.idem_release(org, idem_sha_v, resp_id)
             except Exception:  # noqa: BLE001
                 pass
+        await _turn_stamp_back(sid, resp_id)
         if (back := claimed or passed) is not None:
             # Nothing ran: the question the answer claimed, or a message passed over, is pending again,
             # so the client's retry is not refused as already answered.
