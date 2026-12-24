@@ -35,7 +35,7 @@ describe('the question a task ended on', () => {
   it('answers a confirm with no options yes or no, with no Something else', () => {
     const on = jest.fn();
     render(<InputRequestCard request={ask({ kind: 'confirm', allow_other: true })} onAnswer={on} />);
-    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['AYes', 'BNo']);
+    expect(screen.getAllByRole('radio').map((r) => r.textContent)).toEqual(['Yes', 'No']);
     fireEvent.click(screen.getByRole('radio', { name: /No/ }));
     expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No');
   });
@@ -227,6 +227,26 @@ describe('a form', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Yes/ }));
     expect(on).toHaveBeenCalledWith({ answers: { q1: 'tok-123', q2: 'yes' } }, 'Your token?: sent privately\nGo: Yes');
     expect(on.mock.calls[0][1]).not.toContain('tok-123');
+  });
+
+  it.each([
+    ['alone', ask({ kind: 'confirm', prompt: 'Delete it?' })],
+    ['in a form', ask({ kind: 'form', prompt: 'Two', questions: [{ id: 'q1', kind: 'confirm', prompt: 'Delete it?' }, { id: 'q2', kind: 'free_text', prompt: 'Why?' }] })],
+  ])('no letter answers a yes or no (%s), and no row shows one', (_n, request) => {
+    const on = jest.fn();
+    render(<InputRequestCard request={request} onAnswer={on} />);
+    const card = document.querySelector('form') as HTMLElement;
+    const rows = screen.getAllByRole('radio');
+    for (const el of [card, ...rows]) for (const key of ['a', 'b', 'y', 'n', 'A', 'B', 'Y', 'N']) fireEvent.keyDown(el, { key });
+    expect(on).not.toHaveBeenCalled();
+    expect(prompt()).toBe('Delete it?');
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+    expect(document.querySelectorAll('.ir-key')).toHaveLength(0);
+    // the rows are buttons, so Enter and Space on the one in focus press it as a click does
+    expect(rows.map((r) => r.tagName)).toEqual(['BUTTON', 'BUTTON']);
+    fireEvent.click(rows[1]);
+    if (request.kind === 'form') expect(prompt()).toBe('Why?');
+    else expect(on).toHaveBeenCalledWith({ answer: 'no' }, 'No');
   });
 
   it('answers from the keyboard: a letter picks, the arrows move between rows', () => {
