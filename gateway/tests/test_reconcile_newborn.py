@@ -5,6 +5,7 @@ not started, not one that died (measured 2026-09-21: every inner run a calibrato
 `failed`, error null, for its whole life, because the reconciler persisted `failed` on the first
 read and the owner's final write was the only thing that ever corrected it)."""
 import asyncio
+import json
 import os
 import pathlib
 import sys
@@ -28,6 +29,9 @@ def _run(rec, vertex, monkeypatch, trace_status=None):
     async def _bget(key, kb=0):
         return None
 
+    async def _stored(key, kb=0):
+        return json.dumps(rec).encode()
+
     async def _vgup(label, vid, props, **kw):
         return None
 
@@ -37,6 +41,7 @@ def _run(rec, vertex, monkeypatch, trace_status=None):
     monkeypatch.setattr(gw, "_vertex_get", _vget)
     monkeypatch.setattr(gw, "_blob_put", _bput)
     monkeypatch.setattr(gw, "_blob_get", _bget)
+    monkeypatch.setattr(gw, "_blob_get_or_raise", _stored)
     monkeypatch.setattr(gw, "_vg_upsert", _vgup)
     monkeypatch.setattr(gw, "_trace_terminal_status", _tts)
     monkeypatch.setattr(gw, "_resp_cache_forget", lambda rid: None)
