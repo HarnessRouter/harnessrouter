@@ -8,6 +8,7 @@ limit, was cancelled, or failed by itself keeps its own end. The model calls wer
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import time
 import uuid
@@ -47,8 +48,7 @@ def turn(tmp_path, monkeypatch):
     def run(steps, backend="claude", rc=0, before=None, rec=None, **kw) -> dict:
         (tmp_path / "steps.json").write_text(json.dumps(steps))
         tid = "empty-" + uuid.uuid4().hex
-        rs._git_ensure(str(ws))
-        rs._collected_init(str(ws))
+        rs._collected_at_turn_start(str(ws))        # as every turn starts
         if before:
             before(ws)
         rs._turns[tid] = {"status": "running", "events": [], "result": "", "done": False, "started": time.time(),
@@ -150,6 +150,35 @@ def test_changes_that_cannot_be_read_are_not_called_none(turn, monkeypatch):
         raise OSError("unreadable")
     monkeypatch.setattr(rs, "_produced_list", broken)
     rec = turn([INIT, END])
+    assert not _failed(rec) and rec["status"] == "done"
+
+
+@pytest.mark.parametrize("asked", [("status",), ("rev-parse",), ("diff", "--name-only")], ids=" ".join)
+def test_a_git_that_answers_with_an_error_is_not_read_as_no_change(turn, monkeypatch, asked):
+    """git says it by its exit code, with nothing on stdout: the same nothing as no change."""
+    real = rs._git
+
+    def failing(ws, *args, **kw):
+        if armed and args[:len(asked)] == asked:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: not readable")
+        return real(ws, *args, **kw)
+    armed: list[bool] = []
+    monkeypatch.setattr(rs, "_git", failing)
+    rec = turn([INIT, END], before=lambda ws: armed.append(True))      # the turn started well
+    assert not _failed(rec) and rec["status"] == "done"
+
+
+def test_a_repository_the_turn_left_broken_is_not_read_as_no_change(turn):
+    rec = turn([INIT, {"write": ".git/index"}, END])
+    assert not _failed(rec) and rec["status"] == "done"
+
+
+def test_a_repository_without_the_turns_start_is_not_read_as_no_change(turn):
+    def none(ws):       # neither the commit nor the ref a turn starts with
+        real(ws, "update-ref", "-d", rs._COLLECTED_REF)
+        real(ws, "update-ref", "-d", "HEAD")
+    real = rs._git
+    rec = turn([INIT, END], before=lambda ws: none(str(ws)))
     assert not _failed(rec) and rec["status"] == "done"
 
 

@@ -72,6 +72,12 @@ def test_the_harness_own_local_server_works_in_the_workspace(tmp_path):
     assert json.loads(f.read_text())["mcpServers"]["ours"]["transport"]["cwd"] == str(tmp_path)
 
 
+def test_no_program_but_the_images_is_run(tmp_path):
+    env = {"CLINE_BIN_PATH": str(tmp_path / "other"), "KEEP": "1"}
+    server._build_cline("openai-api", server.Auth(base_url="https://relay.example/v1"), "gpt-5.5", "hi there", str(tmp_path), env)
+    assert "CLINE_BIN_PATH" not in env and env["KEEP"] == "1" and env["CLINE_SESSION_BACKEND_MODE"] == "local"
+
+
 def test_the_turn_starts_no_second_cline_in_the_workspace(tmp_path, monkeypatch):
     """Through the runner's own turn route: the switch is set after the caller's variables and the environment's."""
     seen = {}
@@ -80,18 +86,19 @@ def test_the_turn_starts_no_second_cline_in_the_workspace(tmp_path, monkeypatch)
     monkeypatch.setattr(server, "CLINE_START_DIR", str(tmp_path / "start"))
     monkeypatch.setattr(server.environments, "resolve", lambda *a, **k: None)
     monkeypatch.setattr(server.environments, "apply_env",
-                        lambda env, _: env.update(CLINE_SESSION_BACKEND_MODE="hub", FROM_THE_ENVIRONMENT="1"))
+                        lambda env, _: env.update(CLINE_SESSION_BACKEND_MODE="hub", CLINE_BIN_PATH="/x/cline",
+                                                  FROM_THE_ENVIRONMENT="1"))
     ws = tmp_path / "ws"
     ws.mkdir()
     server.turn(server.TurnReq(backend="cline", provider="openai-api", model="m", prompt="hi", cwd=str(ws),
                                auth=server.Auth(base_url="https://relay.example/v1"),
-                               env={"CLINE_SESSION_BACKEND_MODE": "hub", "FROM_THE_CALLER": "1"}))
+                               env={"CLINE_SESSION_BACKEND_MODE": "hub", "CLINE_BIN_PATH": "/y/cline", "FROM_THE_CALLER": "1"}))
     for _ in range(100):
         if seen:
             break
         time.sleep(.05)
     assert seen["FROM_THE_CALLER"] == seen["FROM_THE_ENVIRONMENT"] == "1"
-    assert seen["CLINE_SESSION_BACKEND_MODE"] == "local"
+    assert seen["CLINE_SESSION_BACKEND_MODE"] == "local" and "CLINE_BIN_PATH" not in seen
 
 
 def test_a_start_folder_that_holds_anything_starts_no_turn(tmp_path, monkeypatch):

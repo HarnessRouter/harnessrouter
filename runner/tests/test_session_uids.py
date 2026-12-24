@@ -31,7 +31,8 @@ def test_session_uid_reads_the_directory_owner(tmp_path, monkeypatch):
     ws.mkdir()
     # Owned by the test user: outside the session range, so "not isolated yet".
     assert server._session_uid(str(ws)) is None
-    assert server._in_session(["git", "status"], str(ws)) == ["git", "status"]
+    with pytest.raises(server.NoSessionUser):
+        server._in_session(["git", "status"], str(ws))
     fake = server._SESSION_UID_BASE + 7
     real_stat = os.stat
 

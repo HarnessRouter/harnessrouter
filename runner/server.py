@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import contextvars
 import hashlib
 import http.client
@@ -84,7 +85,7 @@ import urllib.request
 import uuid
 
 import yaml
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -272,9 +273,23 @@ def _ws(identifier: str = "") -> str:
     if _SANDBOX_PER_SESSION:
         return WORKSPACE_ROOT
     sid = _SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default"
-    if sid in (".", ".."):   # the safe set takes dots, and these two name the root and its parent, not a session
+    path = os.path.abspath(os.path.join(WORKSPACE_ROOT, sid))
+    # The safe set takes dots: "." and ".." name the root and its parent, not a session.
+    if not path.startswith(os.path.join(os.path.abspath(WORKSPACE_ROOT), "")):
         raise HTTPException(400, "invalid session identifier")
-    return os.path.join(WORKSPACE_ROOT, sid)
+    return path
+
+
+def _turn_cwd(named: str | None, identifier: str) -> str:
+    """The folder a turn works in: the session's own, or, without the write-wall, the one the caller names."""
+    ws = _ws(identifier)
+    if not named:
+        return ws
+    if _SESSION_UIDS and os.path.realpath(named) != os.path.realpath(ws):
+        # Behind the wall the directory decides which uid a turn runs as; a caller-chosen one
+        # would be a turn in another session's identity.
+        raise HTTPException(400, "cwd is decided by the session identifier")
+    return named
 def _session_uid(ws: str) -> int | None:
     """The uid this session's processes run as, or None when the write-wall is off or the
     directory has not been isolated yet. The directory's owner IS the record: nothing to keep in
@@ -291,6 +306,13 @@ def _session_uid(ws: str) -> int | None:
 _SETPRIV = shutil.which("setpriv") or "/usr/bin/setpriv"
 
 
+class NoSessionUser(RuntimeError):
+    """The folder has no session's uid, so none of the task's steps starts there."""
+
+    def __init__(self) -> None:
+        super().__init__("This task's folder isn't there or isn't ready, so nothing was started in it.")
+
+
 def _in_session(argv: list[str], ws: str, env: dict | None = None) -> list[str]:
     """The command line that runs `argv` as this session: unchanged when the wall is off, so every
     spawn site reads the same with or without it. A turn's agent process (the sites that pass the
@@ -298,9 +320,14 @@ def _in_session(argv: list[str], ws: str, env: dict | None = None) -> list[str]:
     read that environment and no other (runner/environments.py).
 
     The identity change is setpriv's: root execs it with the child's own scrubbed environment, and
-    setpriv then takes the session's uid and groups. Never Popen's user=/group=."""
+    setpriv then takes the session's uid and groups. Never Popen's user=/group=.
+
+    A task's steps always run with that task's own rights: with the wall on, a folder without a session's uid is
+    refused here (NoSessionUser), whichever step asks."""
     uid = _session_uid(ws)
     if uid is None:
+        if _SESSION_UIDS:
+            raise NoSessionUser()
         return list(argv)
     if not (os.path.isfile(_SETPRIV) and os.access(_SETPRIV, os.X_OK)):
         # never run a session's process as root because the tool that drops the uid is missing
@@ -854,6 +881,18 @@ def _git_exclude(ws: str, patterns: list[str], why: str) -> None:
         pass
 
 
+def _tree_owners(root: str) -> set[int]:
+    """Every uid that owns something in `root`, itself included. No link is followed."""
+    owners = {os.stat(root).st_uid}
+    for _dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
+        for name in dirnames + filenames:
+            try:
+                owners.add(os.stat(name, dir_fd=dirfd, follow_symlinks=False).st_uid)
+            except OSError:
+                continue
+    return owners
+
+
 def _isolate_session(ws: str) -> None:
     """Make the session directory the one place its uid can write, and make everything in it
     that uid's. Allocation happens once, under a lock, from the owners of the directories that
@@ -883,7 +922,7 @@ def _isolate_session(ws: str) -> None:
                             if u not in used), None)
                 if uid is None:
                     raise HTTPException(503, "no free session uid")
-                previous.add(os.stat(ws).st_uid)   # a legacy directory: re-own its files too
+                previous |= _tree_owners(ws)   # a legacy directory: re-own its files too, whoever they came from
                 _ensure_passwd(uid, os.path.join(ws, HARNESS_STATE, "home"))
                 os.chown(ws, uid, uid)
     os.chmod(ws, 0o700)
@@ -1180,6 +1219,16 @@ _HELD_PER_BASE = {
 _HELD_NAMES = {n.replace("/", ":"): n for names in _HELD_PER_BASE.values() for full in names
                for n in (full, full.split("/")[0])}
 _HELD_DIR = "held"  # under HARNESS_STATE: never a produced file
+# In the holding directory: what git knows of the held entries (_held_note).
+_HELD_TRACKED = "tracked"
+# In the holding directory too: that the turn's empty .qwen/.env is the runner's own (_qwen_workspace_inert).
+_HELD_MADE = "made"
+_HELD_NOTE_MAX = 4 * 1024 * 1024
+_HELD_NOTE_LINE = re.compile(r"[=!][A-Z] [0-7]{6} [0-9a-f]{40,64} [0-3]\t.+")
+_HELD_MODES = ("100644", "100755")  # a regular file, as git writes its mode
+_HELD_TRIES, _HELD_WAIT = 8, 0.5    # a locked index: this often, this many seconds apart
+_GIT_RUNNING: collections.Counter = collections.Counter()   # the runner's own git calls now, by workspace (_git)
+_GIT_RUNNING_LOCK = threading.Lock()
 # The folder whose entries the turn being started may have set aside (set by _start_turn just before the hold), so a
 # start that fails after it puts them back there, and one refused before it touches no folder at all.
 _TURN_HELD_AT: contextvars.ContextVar[list | None] = contextvars.ContextVar("hr_turn_held_at", default=None)
@@ -1203,13 +1252,361 @@ def _move_entry(src: str, dst: str) -> None:
         os.chmod(dst, stat.S_IMODE(st.st_mode))
 
 
-def _restore_held(cwd: str) -> int:
-    """Put back what _hold_project_config set aside. The person's own entry wins over anything now at the same name, and
-    nothing else stays in the holding directory. Runs when a turn ends, when a start fails, and at every start before
-    anything is set aside. As the session."""
+def _held_as(cwd: str):
+    """_fs_as for the held files: behind the write-wall, a folder without a session's uid is refused rather than changed as
+    the runner's own user."""
+    uid = _session_uid(cwd)
+    if uid is None and _SESSION_UIDS:
+        raise RuntimeError("the folder has no session's uid")
+    return _fs_as(uid)
+
+
+def _held_git(cwd: str, *args: str, paths=None) -> str:
+    """One git call about held files in the task's repository; `paths` go in on stdin, quoted as git prints them."""
+    r = _git(cwd, "-c", "core.quotePath=true", *args, env={"GIT_LITERAL_PATHSPECS": "1"},
+             stdin=None if paths is None else "".join(p + "\n" for p in paths))
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[:160])
+    return r.stdout
+
+
+def _held_index(cwd: str, names) -> dict[str, list[str]]:
+    """What the index holds under `names`: the path as git prints it -> its entries, each "TAG MODE ID STAGE". The tag is H
+    for an ordinary file, S for one git does not look for in the workspace, M for one with an unfinished merge."""
+    out: dict[str, list[str]] = {}
+    for line in _held_git(cwd, "ls-files", "-t", "-s", "--", *names).splitlines():
+        entry, path = line.split("\t", 1)
+        out.setdefault(path, []).append(entry)
+    return out
+
+
+def _held_path(quoted: str) -> str:
+    """The file's name behind a path as git prints it."""
+    if not quoted.startswith('"'):
+        return quoted
+    return os.fsdecode(codecs.escape_decode(quoted[1:-1].encode())[0])
+
+
+def _held_plain(root: str, rel: str) -> str | None:
+    """The path of `rel` under `root` when it is a regular file in real folders, else None. As the session (the caller's
+    _fs_as)."""
+    parts = rel.split("/")
+    if ".." in parts or not all(parts):
+        return None
+    path = root
+    for i, part in enumerate(parts):
+        path = os.path.join(path, part)
+        try:
+            mode = os.lstat(path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        if not (stat.S_ISREG if i == len(parts) - 1 else stat.S_ISDIR)(mode):
+            return None
+    return path
+
+
+def _held_unchanged(cwd: str, path: str, entry: str) -> bool:
+    """Whether the file in the workspace is, byte for byte and in its mode, what `entry` of the index names."""
+    _tag, mode, oid, _stage = entry.split(" ")
+    if mode not in _HELD_MODES:
+        return False                               # a link or a repository of its own
+    with _held_as(cwd):
+        file = _held_plain(cwd, _held_path(path))
+        if file is None:
+            return False
+        with open(os.open(file, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)), "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or bool(st.st_mode & stat.S_IXUSR) != (mode == "100755"):
+                return False
+            h = hashlib.sha1(usedforsecurity=False) if len(oid) == 40 else hashlib.sha256()
+            h.update(b"blob %d\0" % st.st_size)
+            for part in iter(lambda: fh.read(1 << 20), b""):
+                h.update(part)
+    return h.hexdigest() == oid
+
+
+def _held_note(cwd: str, names: list[str]) -> tuple[str, list[str]]:
+    """What the hold writes down before it moves anything, and the paths it marks. The first line is the commit the task's
+    repository is at; then one line for each tracked file: "=" when the workspace, the index and that commit hold the same
+    file, "!" for anything else (the person's own change), its entry in the index and its path."""
+    index = _held_index(cwd, names)
+    if not index:
+        return "", []
+    r = _git(cwd, "rev-parse", "-q", "--verify", "HEAD")
+    head = _git_oid(r.stdout) if r.returncode == 0 else ""
+    commit = {}
+    if head:
+        for line in _held_git(cwd, "ls-tree", "-r", head, "--", *names).splitlines():
+            what, path = line.split("\t", 1)
+            commit[path] = what.replace(" blob ", " ")
+    lines, marked = [f"head {head}"], []
+    for path, entries in index.items():
+        tag, mode, oid, _stage = entries[0].split(" ")
+        same = tag == "H" and commit.get(path) == f"{mode} {oid}" and _held_unchanged(cwd, path, entries[0])
+        lines.append(f"{'=' if same else '!'}{entries[0]}\t{path}")
+        if tag == "H":
+            marked.append(path)
+    return "\n".join(lines) + "\n", marked
+
+
+def _held_note_open(cwd: str, flags: int, name: str = _HELD_TRACKED) -> int | None:
+    """A note's descriptor: only a regular file in real folders, and never one that makes the runner wait (the folder is
+    the session's own). None when there is no such file. As the session (the caller's _fs_as)."""
+    held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    for d in (os.path.dirname(held), held):
+        if not os.path.lexists(d) or not stat.S_ISDIR(os.lstat(d).st_mode):
+            return None
+    try:
+        fd = os.open(os.path.join(held, name), flags | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def _held_note_write(cwd: str, note: str) -> None:
+    """Add `note` to the one in the holding directory: one still there is what the last restore could not finish."""
+    data = note.encode()
+    with _held_as(cwd):
+        fd = _held_note_open(cwd, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        if fd is None:
+            raise RuntimeError("the note is not a file")
+        with open(fd, "ab") as fh:
+            if os.fstat(fd).st_size + len(data) > _HELD_NOTE_MAX:
+                raise RuntimeError("too many files for the note")
+            fh.write(data)
+
+
+def _held_note_read(cwd: str) -> tuple[str, dict[str, tuple[bool, str]], set[str], float] | None:
+    """The note: the commit, each file's (unchanged, entry), the paths the hold marked, and when it was written. None when
+    there is none, or none of ours."""
+    with _held_as(cwd):
+        fd = _held_note_open(cwd, os.O_RDONLY)
+        if fd is None:
+            return None
+        with open(fd, "rb") as fh:
+            st = os.fstat(fd)
+            data = fh.read(_HELD_NOTE_MAX + 1)
+    if len(data) > _HELD_NOTE_MAX:
+        raise RuntimeError("the note is too long")
+    head, files, marked = "", {}, set()
+    for line in data.decode().split("\n"):
+        if line.startswith("head "):
+            head = line[5:]
+        elif _HELD_NOTE_LINE.fullmatch(line):
+            entry, path = line[1:].split("\t", 1)
+            files[path] = (line[0] == "=", entry)
+            if entry[0] == "H":
+                marked.add(path)
+    return head, files, marked, st.st_mtime
+
+
+def _held_head_reset(cwd: str, head: str) -> bool:
+    """Whether the branch was set back or forth with `git reset` since `head`, which leaves the files of the workspace as
+    they are. True as well when the repository's own log does not go back that far."""
+    r = _git(cwd, "log", "-g", "--no-show-signature", "--format=%H %gs", "HEAD", "--", raw=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
+    # The log keeps a commit's message in the commit's own encoding.
+    for line in r.stdout.decode(errors="replace").split("\n"):
+        oid, _, what = line.partition(" ")
+        if oid == head:
+            return False
+        if what.startswith("reset: ") and what != "reset: moving to HEAD":
+            return True
+    return True
+
+
+def _held_write(path: str, data: bytes, mode: int) -> None:
+    """`data` at `path` in one step: what was there stays until the new file is whole. As the session."""
+    tmp = f"{path}.hr-{os.urandom(4).hex()}"
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode), "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) -> None:
+    """Bring the set-aside copy to what git did to the held files meanwhile (a branch switch, a merge, a rebase, a pull),
+    before it goes back: a file that was unchanged at the hold gets the version the index has now, or goes when git removed
+    it. One the person had changed is never touched. A file git only wrote down, not in the workspace (`git reset`), isn't
+    either. Repeated after a stop, it ends the same."""
+    held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    now = _held_index(cwd, _HELD_NAMES.values())
+
+    def aside(rel: str) -> tuple[str, str] | None:
+        # Where the set-aside copy of `rel` is: the held entry it belongs to and the path inside it.
+        for entry, name in _HELD_NAMES.items():
+            if (rel == name or rel.startswith(name + "/")) and os.path.lexists(os.path.join(held, entry)):
+                return entry, entry + rel[len(name):]
+        return None
+
+    gone = [p for p, (same, _was) in files.items() if same and p not in now]
+    if gone and _held_head_reset(cwd, head):
+        gone = []
+    for path in gone:
+        with _held_as(cwd):
+            at = aside(_held_path(path))
+            file = at and _held_plain(held, at[1])
+            if not file:
+                continue
+            os.unlink(file)
+            d = os.path.dirname(file)
+            while d != held and not os.listdir(d):
+                os.rmdir(d)
+                d = os.path.dirname(d)
+    for path, entries in now.items():
+        same, was = files.get(path, (True, ""))
+        _tag, mode, oid, _stage = entries[0].split(" ")
+        if not same or entries[0][2:] == was[2:] or mode not in _HELD_MODES:
+            continue
+        rel = _held_path(path)
+        with _held_as(cwd):
+            at, there = aside(rel), _held_plain(cwd, rel)
+            if not at or not there:
+                continue
+            if path not in files and os.path.lexists(os.path.join(held, at[1])):
+                continue                           # the person's own file, which git did not track
+            if len(entries) > 1:                   # an unfinished merge: the file git left to be resolved
+                with open(os.open(there, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)), "rb") as fh:
+                    data = fh.read()
+        if len(entries) == 1:                      # as the repository stores it, through no filter
+            r = _git(cwd, "cat-file", "blob", oid, raw=True)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
+            data = r.stdout
+        with _held_as(cwd):
+            dst = os.path.join(held, at[1])
+            folder = held
+            for part in at[1].split("/")[:-1]:
+                folder = os.path.join(folder, part)
+                if not os.path.lexists(folder):
+                    os.mkdir(folder)
+                elif not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    break                          # the person's own entry is in the way: theirs stays
+            else:
+                if not os.path.isdir(dst):
+                    _held_write(dst, data, 0o755 if mode == "100755" else 0o644)
+
+
+def _held_ended(cwd: str, swept: dict, identifier: str, turn_id: str = "") -> float:
+    """The time now, when a sweep (_sweep_leftovers) showed that no process of the session's turns is alive and no git of
+    the runner's is at work there; else 0. A sweep that can't tell whose a process is, left some, or spared another turn's,
+    shows nothing."""
+    now = time.time()
+    if _sweep_uid(cwd) is None or not os.path.isdir("/proc") or swept["left"] or _GIT_RUNNING[cwd]:
+        return 0.0
+    with _turns_lock:
+        others = any(tid != turn_id and not t.get("done") and t.get("identifier") == identifier
+                     for tid, t in _turns.items())
+    return 0.0 if others else now
+
+
+def _held_made_remove(cwd: str) -> None:
+    """Remove the empty .qwen/.env the runner put in place for a turn (_qwen_workspace_inert), and .qwen when the runner made
+    it and nothing else is in it. Only on the runner's note, and only while the file is the very one: regular, empty and not
+    written since. One that is in the repository by now stays."""
+    env = ".qwen/.env"
+    with _held_as(cwd):
+        fd = _held_note_open(cwd, os.O_RDONLY, _HELD_MADE)
+        if fd is None:
+            return
+        with open(fd, "rb") as fh:
+            note = re.fullmatch(rb"(file|folder) (\d{1,20})", fh.read(64))
+        file = _held_plain(cwd, env)
+        st = os.lstat(file) if file else None
+    if note:
+        made, second = int(note[2]), 10 ** 9
+        # An archive keeps the time of a file in whole seconds.
+        same = st is not None and st.st_size == 0 and st.st_mtime_ns in (made, made // second * second)
+        same = same and not _held_index(cwd, [env])
+        with _held_as(cwd):
+            if same:
+                os.unlink(file)
+            folder = os.path.join(cwd, ".qwen")
+            if note[1] == b"folder" and os.path.lexists(folder) and stat.S_ISDIR(os.lstat(folder).st_mode) \
+                    and not os.listdir(folder):
+                os.rmdir(folder)
+    with _held_as(cwd):
+        _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_MADE))
+
+
+def _held_unmark(cwd: str, marked: set[str], since: float, ended: float) -> None:
+    """Take the marks of the hold off, and only those: a file git was told to skip before that stays so. While a mark stays,
+    git shows no change to its file, so a repository that is locked is tried again for some seconds. A lock made after
+    the hold and before the turn's processes had `ended` (_held_ended) is a dead one's, and goes."""
+    lock = os.path.join(cwd, ".git", "index.lock")
+
+    def lock_id():
+        with _held_as(cwd):
+            st = os.lstat(lock) if os.path.lexists(lock) else None
+        return st and (st.st_ino, st.st_mtime_ns, st.st_size, stat.S_ISREG(st.st_mode))
+    first, left = lock_id(), []
+    for i in range(_HELD_TRIES + 1):
+        try:
+            left = [p for p, entries in _held_index(cwd, _HELD_NAMES.values()).items()
+                    if p in marked and entries[0][0] == "S"]
+            if left:
+                _held_git(cwd, "update-index", "--no-skip-worktree", "--stdin", paths=left)
+            return
+        except RuntimeError as e:
+            if i == _HELD_TRIES:
+                raise RuntimeError(f"{len(left)} file(s) still marked: {e}") from e
+        time.sleep(_HELD_WAIT)
+        if i == _HELD_TRIES - 1 and first and first[3] and since <= first[1] / 1e9 <= ended and lock_id() == first:
+            with _held_as(cwd):
+                os.unlink(lock)
+            print("[held] a lock an ended turn left on the repository's index removed", flush=True)
+
+
+def _restore_held(cwd: str, ended: float = 0.0) -> int:
+    """Put back what _hold_project_config set aside, and make the task's repository and the workspace agree again. The
+    person's own entry wins over what the turn wrote at the same name; a file they had not changed follows git
+    (_held_follow_git), or the next commit would undo what git did. Nothing else stays in the holding directory. Runs when a
+    turn ends, when a start fails, and at every start before anything is set aside. `ended`: see _held_ended. As the
+    session."""
+    try:
+        _held_made_remove(cwd)
+    except Exception as e:  # noqa: BLE001 (an empty file more is no reason to keep the person's own from going back)
+        print(f"[held] the runner's own .qwen/.env stays: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    note = None
+    try:
+        note = _held_note_read(cwd)
+        if note:
+            _held_follow_git(cwd, note[0], note[1])
+    except Exception as e:  # noqa: BLE001 (the entries go back whatever git says)
+        print(f"[held] entries go back as they were: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    back = _restore_held_entries(cwd)
+    if note:
+        try:
+            _held_unmark(cwd, note[2], note[3], ended)
+            with _held_as(cwd):
+                _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_TRACKED))
+        except Exception as e:  # noqa: BLE001 (the entries are back; the note stays for the next restore)
+            print(f"[held] marks_left: {type(e).__name__}: {str(e)[:200]}", flush=True)
+    elif back:
+        # No note to read: whose a mark is can't be told, so none is taken off, and the log says how many there are.
+        try:
+            left = sum(e[0][0] == "S" for e in _held_index(cwd, _HELD_NAMES.values()).values())
+        except Exception:  # noqa: BLE001 (git can't read this repository; said above when there was a note)
+            left = 0
+        if left:
+            print(f"[held] marks_left: no note: {left} file(s) git does not look at", flush=True)
+    return back
+
+
+def _restore_held_entries(cwd: str) -> int:
+    """The held entries, moved back to their names. Returns how many."""
     harness = os.path.join(cwd, HARNESS_STATE)
     held = os.path.join(harness, _HELD_DIR)
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         try:
             if not stat.S_ISDIR(os.lstat(harness).st_mode):
                 return 0                   # a link: never walked (_rebuild_home makes it a directory at the next start)
@@ -1219,9 +1616,11 @@ def _restore_held(cwd: str) -> int:
         if not stat.S_ISDIR(st.st_mode):
             _remove_entry(held)            # a link or a file at the holding directory's name is not ours
             return 0
-        n = 0
+        back = 0
         for name in sorted(os.listdir(held)):
             src = os.path.join(held, name)
+            if name in (_HELD_TRACKED, _HELD_MADE) and stat.S_ISREG(os.lstat(src).st_mode):
+                continue                   # _restore_held's own, which removes it when it is done
             if name not in _HELD_NAMES:
                 _remove_entry(src)
                 continue
@@ -1231,18 +1630,19 @@ def _restore_held(cwd: str) -> int:
             if os.path.lexists(dst):
                 _remove_entry(dst)
             _move_entry(src, dst)
-            n += 1
-    return n
+            back += 1
+    return back
 
 
 def _hold_project_config(cwd: str, backend: str) -> int:
     """Move the base's _HELD_PER_BASE entries into <cwd>/.harness/held for this turn: each entry itself (a link is moved as
     the link). A name that cannot be moved raises, and the turn is refused (_session_tree_refused). Returns how many were
-    held. As the session."""
+    held. The files git tracks among them are noted in the holding directory first (_held_note), then marked in the index:
+    a runner that stops at any point here leaves what the next _restore_held needs. As the session."""
     names = _HELD_PER_BASE.get(backend, ())
     if not names:
         return 0
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         present = []
         for name in names:
             folder = name.split("/")[0]
@@ -1258,6 +1658,15 @@ def _hold_project_config(cwd: str, backend: str) -> int:
         held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
         _writable_dir(os.path.join(cwd, HARNESS_STATE))
         _writable_dir(held)
+    try:
+        note, marked = _held_note(cwd, present)
+        if note:
+            _held_note_write(cwd, note)
+            if marked:                      # git does not look for them until _restore_held: status and commits keep them
+                _held_git(cwd, "update-index", "--skip-worktree", "--stdin", paths=marked)
+    except Exception as e:  # noqa: BLE001 (a repository git can't read now is no reason to refuse the turn)
+        print(f"[held] git not told of the entries: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    with _held_as(cwd):
         for name in present:
             dst = os.path.join(held, name.replace("/", ":"))
             if os.path.lexists(dst):        # _restore_held ran first: one still here was not put back
@@ -1645,12 +2054,14 @@ def _end_of_turn(rec: dict, turn_id: str, cwd: str, proc: "subprocess.Popen | No
     except Exception:  # noqa: BLE001
         pass
     with _start_lock(str(rec.get("identifier") or "")):
+        ended = 0.0
         try:
-            _sweep_leftovers(cwd, ending_turn=turn_id)
+            swept = _sweep_leftovers(cwd, ending_turn=turn_id)
+            ended = _held_ended(cwd, swept, str(rec.get("identifier") or ""), turn_id)
         except Exception as e:  # noqa: BLE001 — the turn's own result stands; the next start sweeps again
             print(f"[sweep] end of {turn_id}: {type(e).__name__}: {str(e)[:160]}", flush=True)
         try:
-            _restore_held(cwd)
+            _restore_held(cwd, ended)
         except Exception as e:  # noqa: BLE001 — the next start puts them back first, and refuses to start if it cannot
             print(f"[held] end of {turn_id}: not put back: {type(e).__name__}: {str(e)[:160]}", flush=True)
         for step in (_rebuild_vibe_home, _rebuild_state_dirs):
@@ -2335,18 +2746,28 @@ def _ver(cmd: list[str]) -> str:
 # The runner's own environment reached every git the checkpoint and the produced list ran, so a post-commit hook
 # (or a process of the agent's still running, reading /proc/<git>/environ) had the internal key, and with it
 # every session and every key on the box (2026-11-02).
-_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+# safe.bareRepository=explicit: the runner's git reads a repository only where it expects one, in the workspace's .git.
+_GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit")
 
 
-def _git(ws: str, *args: str, check: bool = False, env: dict | None = None) -> subprocess.CompletedProcess:
+def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
+         stdin: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
     # The repository's settings are plain before each of the runner's own git calls (_sanitize_workspace_git).
     try:
         _sanitize_workspace_git(ws)
     except OSError as e:
         print(f"[git] the repository could not be read clean before git ran: {type(e).__name__}", flush=True)
     genv = {**_child_env(), **_GIT_ENV, **(env or {})}
-    return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True, text=True,
-                          env=genv, check=check)
+    with _GIT_RUNNING_LOCK:
+        _GIT_RUNNING[ws] += 1
+    try:
+        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True,
+                              text=not raw, env=genv, check=check, input=stdin)
+    finally:
+        with _GIT_RUNNING_LOCK:
+            _GIT_RUNNING[ws] -= 1
+            if not _GIT_RUNNING[ws]:
+                del _GIT_RUNNING[ws]
 
 
 # Config the runner rewrites every turn and that can carry MCP credentials (see CHECKPOINT_EXCLUDE).
@@ -2375,9 +2796,13 @@ def _git_ensure(ws: str) -> None:
     turns of one small file reached a 1.4 GB tarball for ~220 KB of output and the gateway OOMed
     (#193, 2026-09-16)."""
     p = pathlib.Path(ws)
-    p.mkdir(parents=True, exist_ok=True)
+    uid = _session_uid(ws)
+    if not _SESSION_UIDS:
+        p.mkdir(parents=True, exist_ok=True)
+    elif uid is None:
+        raise NoSessionUser()
     gi = p / ".gitignore"
-    with _fs_as(_session_uid(ws)):              # as the session: a link it planted here leads nowhere it can't write
+    with _fs_as(uid):                           # as the session: a link it planted here leads nowhere it can't write
         if gi.is_symlink():
             gi.unlink()                         # never written through (GHSA-m479 Part B)
         _write_gitignore(gi)
@@ -2397,6 +2822,7 @@ def _git_ensure(ws: str) -> None:
         # tracks them, and an ignore rule alone would keep committing each turn's credentials.
         _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *_PER_TURN_CONFIG)
         _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *_STATE_DIRS)
+        _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", f"{HARNESS_STATE}/{_HELD_DIR}")
         tracked = bool(_git(ws, "ls-files", "--", ".harness/home").stdout.strip())
         if tracked:
             _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".harness/home")
@@ -2423,6 +2849,8 @@ def _write_gitignore(gi: pathlib.Path) -> None:
         ".cheetahclaws/tasks.json",
         ".harness/agentzero/base/usr/.env", ".harness/agentzero/base/usr/secrets.env",
         *_PER_TURN_CONFIG,
+        # What a turn sets aside is in git at its own name (_held_note). Not in _PER_TURN_CONFIG: the checkpoint carries it.
+        f"{HARNESS_STATE}/{_HELD_DIR}/",
         # this batch — the same files CHECKPOINT_EXCLUDE drops from the tarball
         # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
         ".harness/roder/auth/", ".harness/roder/config.toml",
@@ -11304,11 +11732,24 @@ def _qwen_settings(home: pathlib.Path, mcp_servers: list[dict] | None,
 # included, and has no shell, write or edit tool. The workspace's commands, agents and skills stay in place.
 def _qwen_workspace_inert(cwd: str) -> None:
     """Before the qwen CLI starts, after _hold_project_config: an empty .qwen/.env of the runner's own is put in place. The
-    workspace's own .env stays where it is. As the session."""
-    qdir = os.path.join(cwd, ".qwen")
+    workspace's own .env stays where it is. When nothing stood there, a note in the holding directory says so, and the file
+    goes with the turn (_held_made_remove). As the session."""
+    qdir, held = os.path.join(cwd, ".qwen"), os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    now = time.time_ns()
+    if not any(os.path.lexists(os.path.join(held, name)) for name in (".qwen", ".qwen:.env")):
+        kind = "file" if os.path.lexists(qdir) else "folder"
+        for d in (os.path.dirname(held), held):
+            _writable_dir(d)
+        fd = _held_note_open(cwd, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _HELD_MADE)
+        if fd is not None:
+            with open(fd, "w") as fh:
+                fh.write(f"{kind} {now}")
     _writable_dir(qdir)
-    os.close(os.open(os.path.join(qdir, ".env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                     0o600))
+    fd = os.open(os.path.join(qdir, ".env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.utime(fd, ns=(now, now))
+    finally:
+        os.close(fd)
 
 
 def _qwen_entry(env: dict) -> str:
@@ -12677,6 +13118,8 @@ def _build_cline(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     # cline's own switch for running the turn in this process. Without it ("auto") a turn that finds no hub starts a second,
     # detached cline, which would outlive the turn.
     env["CLINE_SESSION_BACKEND_MODE"] = "local"
+    # Which cline runs is the image's choice, not a turn's: cline's wrapper would run the program this names instead.
+    env.pop("CLINE_BIN_PATH", None)
     _cline_settings(home, auth.base_url, auth.api_key or "", model, mcp_servers, tools_disabled)
     # The prompt is handed over on stdin, through a pipe, not on the command line (_prompt_handover).
     # 3.0.60 reads stdin only after --json has insisted on a prompt argument ("JSON output mode requires
@@ -13236,7 +13679,7 @@ def _mimo_mcp_tool_ids(mcp: dict, cwd: str, env: dict) -> list[str]:
                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=_MIMO_MCP_LIST_TIMEOUT_S + 15)
         got = json.loads(p.stdout or "{}")
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
+    except (OSError, ValueError, NoSessionUser, subprocess.SubprocessError) as e:
         print(f"[mimo] the MCP servers' tools could not be listed ({type(e).__name__}); none is offered this turn",
               flush=True)
         return []
@@ -20757,6 +21200,11 @@ def _turn_cap(timeout_seconds: int | None) -> int:
     return min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
 
 
+def _start_error(what: str, e: Exception) -> str:
+    """Why a turn's program didn't start, for the turn's record."""
+    return (str(e) if isinstance(e, NoSessionUser) else f"{what}: {e}")[:500]
+
+
 _NO_ANSWER = "The agent ended without an answer. Send the message again."
 
 
@@ -20776,11 +21224,17 @@ def _did_nothing(rec: dict, state: dict, cwd: str) -> bool:
                                         or (ev["type"] == "assistant" and str(b.get("text") or "").strip())):
                 return False
     try:
+        # A git that fails answers nothing on stdout, which reads as no change. Asked first, by exit code: the list
+        # below does not say when it could not read. Every turn starts with the ref (_collected_at_turn_start).
+        git = [_git(cwd, "status", "--porcelain", "-z"), _git(cwd, "rev-parse", "-q", "--verify", _COLLECTED_REF)]
         # written since the CLI started: what the runner itself put there for the turn is older
         if any(f["mtime"] >= state["started"] for f in _produced_list(cwd)):
             return False
-        gone = _git(cwd, "diff", "--name-only", "-z", "--diff-filter=D", _COLLECTED_REF).stdout
-        return not any(_produced_keep("", p) for p in gone.split("\0") if p)     # the list leaves deleted files out
+        git.append(_git(cwd, "diff", "--name-only", "-z", "--diff-filter=D", _COLLECTED_REF))   # the list has no deletions
+        if any(g.returncode for g in git):
+            print("[turn] what the turn changed could not be read: git did not answer", flush=True)
+            return False
+        return not any(_produced_keep("", p) for p in git[-1].stdout.split("\0") if p)
     except Exception as e:  # noqa: BLE001
         print(f"[turn] what the turn changed could not be read: {type(e).__name__}", flush=True)
         return False
@@ -20842,11 +21296,12 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
     try:
         # start_new_session: own process group so cancel/timeout can killpg the CLI AND its
         # shell children (see _kill_proc_tree) instead of orphaning a pipe-holding child.
+        argv = _in_session(cmd, cwd, env)   # before anything is made for the start
         if launch_cwd:                  # _LAUNCH_DIR: a directory of the runner's, made real, and PWD agreeing
             with _fs_as(_session_uid(cwd)):
                 _real_dir(launch_cwd)
             env["PWD"] = launch_cwd
-        proc = subprocess.Popen(_in_session(cmd, cwd, env), cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
+        proc = subprocess.Popen(argv, cwd=launch_cwd or cwd, env=env, text=True, bufsize=1,
                                 # NOTHING a turn runs may wait on stdin. A CLI that takes its
                                 # prompt there reads the turn's prompt file (_prompt_handover),
                                 # which ends; every other one gets nothing, never the runner's
@@ -20863,7 +21318,7 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc   # live handle so POST /turn/{id}/cancel can kill on demand
@@ -21303,7 +21758,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn app-server: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn app-server", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc
@@ -21813,7 +22268,7 @@ def _run_hermes_proc(turn_id: str, cwd: str, env: dict, model: str, provider: st
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 start_new_session=True)
     except Exception as e:  # noqa: BLE001
-        rec.update(status="failed", error=f"spawn: {e}"[:500], done=True)
+        rec.update(status="failed", error=_start_error("spawn", e), done=True)
         return
     rec["pid"] = proc.pid
     rec["proc"] = proc
@@ -22384,7 +22839,23 @@ def _tar_skipped(stderr: bytes | str | None) -> list[str]:
     return [m.group(1)[:300] for m in (_TAR_SKIPPED.match(ln) for ln in text.splitlines()) if m]
 
 
-@app.get("/checkpoint")
+async def _own_folder(identifier: str = "") -> None:
+    """Before a step outside a turn: a folder that has no session's uid yet (made before the wall, or restored by hand)
+    gets one, as at a turn's start. One that isn't there is not made."""
+    ws = _ws(identifier)
+    if not _SESSION_UIDS or _session_uid(ws) is not None:
+        return
+    async with _ws_change_lock(identifier):
+        if os.path.isdir(ws) and _session_uid(ws) is None:
+            await run_in_threadpool(_isolate_session, ws)
+
+
+def _folder_gone(ws: str) -> bool:
+    """With the wall on: there is no such folder, and a step outside a turn makes none. Without it, the step does."""
+    return _SESSION_UIDS and not os.path.isdir(ws)
+
+
+@app.get("/checkpoint", dependencies=[Depends(_own_folder)])
 def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: str = "1") -> Response:
     """Commit /workspace and return it as a gzip tarball (secrets/scratch excluded). The gateway
     persists this to durable blob storage; the next turn's /hydrate restores it on any sandbox.
@@ -22400,6 +22871,9 @@ def checkpoint(background_tasks: BackgroundTasks, identifier: str = "", commit: 
     git on .git/index.lock. The uncommitted state travels as it is and is restored as it was."""
     _reap_spool()   # clear any spool file leaked by a prior mid-stream disconnect
     ws = _ws(identifier)
+    if _folder_gone(ws):
+        # Not an empty archive: the gateway would keep it in place of the last good checkpoint.
+        raise HTTPException(404, "This task has no folder here.")
     _git_ensure(ws)
     if commit != "0":
         _git(ws, "add", "-A")
@@ -22601,18 +23075,19 @@ def _produced_ack(ws: str) -> str:
     return head
 
 
-@app.get("/produced")
+@app.get("/produced", dependencies=[Depends(_own_folder)])
 def produced(identifier: str = "") -> dict:
     """Files changed since the last acknowledged collection — surviving checkpoints, crashes and
     cancels in between. Excludes internal state / scratch / secrets / vcs."""
-    out = _produced_visible(_ws(identifier))
+    ws = _ws(identifier)
+    out = [] if _folder_gone(ws) else _produced_visible(ws)
     return {"files": out, "count": len(out)}
 
 
-@app.post("/produced/ack")
+@app.post("/produced/ack", dependencies=[Depends(_own_folder)])
 def produced_ack(identifier: str = "") -> dict:
     ws = _ws(identifier)
-    return {"ok": True, "collected": _produced_ack(ws)}
+    return {"ok": True, "collected": "" if _folder_gone(ws) else _produced_ack(ws)}
 
 
 def _shown_file(root: str, path: str) -> pathlib.Path | None:
@@ -23280,7 +23755,7 @@ def turn(req: TurnReq, identifier: str = "") -> dict:
         started = not out.get("deduplicated")
         return out
     except OSError as e:
-        if not _session_tree_refused(e, req.cwd or _ws(identifier)):
+        if not _session_tree_refused(e, _turn_cwd(req.cwd, identifier)):
             raise
         print(f"[turn] {identifier}: the session's tree refused a write: {type(e).__name__} {e.filename}", flush=True)
         # A verdict, not a 500: the gateway waits a 5xx out over minutes, and no wait changes this.
@@ -23320,11 +23795,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     spec = BACKENDS.get(backend)
     if not spec:
         raise HTTPException(400, f"unknown backend '{backend}' (one of {sorted(BACKENDS)})")
-    cwd = req.cwd or _ws(identifier)
-    if _SESSION_UIDS and req.cwd and os.path.realpath(req.cwd) != os.path.realpath(_ws(identifier)):
-        # Behind the wall the directory decides which uid a turn runs as; a caller-chosen one
-        # would be a turn in another session's identity.
-        raise HTTPException(400, "cwd is decided by the session identifier")
+    cwd = _turn_cwd(req.cwd, identifier)
     os.makedirs(cwd, exist_ok=True)
     # An older runner wrote a Vertex service account into the workspace for claude; whatever base this
     # turn runs, the agent must not find it there.
@@ -23354,7 +23825,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         _rebuild_state_dirs(cwd)
         _ask_records_clear(cwd)
         _sanitize_workspace_git(cwd)
-        _restore_held(cwd)                  # what a turn the runner did not see end still holds is back first
+        # What a turn the runner did not see end still holds is back first.
+        _restore_held(cwd, _held_ended(cwd, swept, identifier))
         held_at = _TURN_HELD_AT.get()
         if held_at is not None:
             held_at.append(cwd)             # a start that fails from here on puts back what it held (turn)
@@ -23925,6 +24397,8 @@ def _remote_purge(ws: str, auth: Auth | None) -> dict | None:
     job = {"purge": True, "cwd": ws, "base_url": relay_base, "api_key": relay_tok}
     try:
         penv = _child_env()
+        if _SESSION_UIDS and _session_uid(ws) is None:
+            _isolate_session(ws)
         proc = subprocess.run(_in_session(_driver_cmd(QODER_PYTHON, QODER_DRIVER, job, penv), ws, penv),
                               capture_output=True, text=True, env=penv, timeout=180)
     except Exception as e:  # noqa: BLE001
