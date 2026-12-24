@@ -15305,6 +15305,15 @@ async def _idem_first(org: str, sha: str, req_hash: str, ask) -> str | None:
             return first
 
 
+async def _resp_was_deleted(resp_id: str) -> bool:
+    """Whether a response that was on record is deleted or removed. One that can't be read is not."""
+    try:
+        b = await _blob_get_or_raise(f"responses/{resp_id}.json", kb=RESP_BLOB_KB)
+        return not b or bool(json.loads(b).get("_deleted"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def _idem_replay(resp_id: str, stream: bool):
     """A duplicate request (same Idempotency-Key) returns the FIRST request's result instead of
     starting a second run. Polls the stored response until it's terminal (the first run may still be
@@ -15315,6 +15324,8 @@ async def _idem_replay(resp_id: str, stream: bool):
             rec = await _resp_get(resp_id)
             if rec and str(rec.get("status") or "") in _IDEM_TERMINAL:
                 return rec
+            if rec is None and await _resp_was_deleted(resp_id):
+                return None                       # deleted: nothing more comes, and it reads as such
             await asyncio.sleep(2.0)
         return await _resp_get(resp_id)
 

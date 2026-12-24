@@ -803,3 +803,54 @@ def test_a_write_that_asks_first_lands_only_on_what_it_names(tmp_path):
         assert await g.update_if("HarnessSession", "s", {"by": "a", "status": "running"}, {"status": "failed", "by": ""})
         assert await g.get("s") == {"id": "s", "status": "failed", "by": "", "kept": "x"}
     asyncio.run(go())
+
+
+# ── a repeat whose first response was deleted ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("left", [b'{"id": "x", "status": "completed", "_deleted": true}', None])
+def test_the_wait_for_a_deleted_response_ends(seen, left):
+    """Marked deleted, or removed: the wait for it is over at once."""
+    rid = gw._rid("resp")
+
+    async def go():
+        if left:
+            await gw._blob_put(f"responses/{rid}.json", left, kb=gw.RESP_BLOB_KB)
+        try:
+            await asyncio.wait_for(gw._idem_replay(rid, False), 1)
+        except asyncio.TimeoutError:
+            return "still waiting"
+        except gw.HTTPException as e:
+            return e.status_code, e.detail["code"]
+    assert asyncio.run(go()) == (404, "response_not_found")
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_repeat_of_a_deleted_response_is_told_so_at_once(api, seen, held, stream, ended):  # noqa: F811
+    """As a read of it is told. ended: its turn was over, or still ran, when it was deleted."""
+    body = {"input": "and then?", "metadata": {"harness_id": seen.hid}, "stream": stream}
+
+    def send():
+        return api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json=body)
+    assert send().status_code == 200
+    rid = held[gw._idem_sha("one")]["resp_id"]
+    asyncio.run(_response({"id": rid}))
+    if not ended:
+        rec = json.loads(asyncio.run(gw._blob_get(f"responses/{rid}.json", kb=gw.RESP_BLOB_KB)))
+        asyncio.run(gw._resp_write(rid, {**rec, "status": "running"}))
+    at = time.monotonic()
+    read, again = api.get(f"/v1/responses/{rid}"), send()
+    assert time.monotonic() - at < 3 and len(seen.turns.calls) == 2
+    assert read.status_code == 404 and read.json()["error"]["code"] == "response_not_found"
+    if stream:
+        last = json.loads([x for x in again.text.splitlines() if x.startswith("data: ")][-1][6:])
+        assert last["type"] == "response.failed" and last["response"]["error"]["code"] == "response_not_found"
+    else:
+        assert again.status_code == 404 and again.json()["error"]["code"] == "response_not_found"
+
+
+def test_a_first_response_that_cannot_be_read_is_not_called_deleted(seen, monkeypatch):
+    async def down(*_a, **_k):
+        raise gw.backing.BlobUnavailable("down")
+    monkeypatch.setattr(gw, "_blob_get_or_raise", down)
+    assert asyncio.run(gw._resp_was_deleted("resp_x")) is False
