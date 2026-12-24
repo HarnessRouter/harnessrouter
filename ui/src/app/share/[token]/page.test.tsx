@@ -183,3 +183,15 @@ describe('files open through the share link', () => {
     spy.mockRestore();
   });
 });
+
+test('a question the agent asked is in a shared task with its choices, the answer under it', async () => {
+  global.fetch = jest.fn((url: string) => (String(url).endsWith('/meta') ? json(200, { title: 'Trip' })
+    : String(url).endsWith('/files') ? json(200, { files: [] })
+    : json(200, { turns: [{ id: 'resp_1', status: 'incomplete', user: 'Plan it.', assistant: 'One thing first.\n\nWhich city?\n- Lisbon\n- Oslo' },
+      { id: 'resp_2', user: 'Lisbon', assistant: 'Lisbon it is.' }] }))) as unknown as typeof fetch;
+  el = document.createElement('div'); document.body.appendChild(el); root = createRoot(el);
+  await act(async () => { root.render(<SharePage />); });
+  await flush();
+  const said = el.textContent || '';
+  expect(['Which city?', '- Oslo', 'Lisbon it is.'].map((x) => said.indexOf(x)).every((n, i, xs) => n > (i ? xs[i - 1] : -1))).toBe(true);
+});

@@ -18,7 +18,7 @@ const mockConv = {
   setMsgs: jest.fn(),
 };
 jest.mock('@/lib/conversation', () => ({
-  isInternalOutput: () => false,
+  isInternalOutput: () => false, questionsShown: (m: unknown[]) => m,
   useHarnessBus: () => {},
   useConversationTurn: () => ({
     msgs: mockConv.msgs, busy: mockConv.busy, stopping: false, liveSessionId: mockConv.live,

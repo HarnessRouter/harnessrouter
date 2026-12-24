@@ -6,14 +6,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { CustomHarness, ModelCatalog } from '@/lib/harness';
 import type { InputRequest, Msg } from '@/lib/conversation';
 
-const mockConv = { msgs: [] as Msg[], loaded: true, loadFailed: false, reload: jest.fn(), send: jest.fn(async () => true) };
+const mockConv = { msgs: [] as Msg[], loaded: true, loadFailed: false, reload: jest.fn(), send: jest.fn(async () => true),
+  answerFailed: null as { id: string; message: string; param: string } | null };
 jest.mock('@/lib/conversation', () => ({
   isInternalOutput: () => false,
   useHarnessBus: () => {},
   useConversationTurn: () => ({
     msgs: mockConv.msgs, busy: false, stopping: false, liveSessionId: '', loaded: mockConv.loaded,
     send: mockConv.send, replay: () => () => {}, stop: () => {}, setMsgs: () => {},
-    loadFailed: mockConv.loadFailed, reload: mockConv.reload,
+    loadFailed: mockConv.loadFailed, reload: mockConv.reload, answerFailed: mockConv.answerFailed,
   }),
 }));
 jest.mock('@/lib/chat', () => ({ loadSessionTurns: jest.fn(async () => ({ turns: [] })) }));
@@ -36,7 +37,7 @@ jest.mock('../start/fork', () => ({
 }));
 jest.mock('../start/build', () => ({ useBuildOf: () => null, noteFirstSid: jest.fn(), retryBuild: jest.fn() }));
 jest.mock('./TaskThread', () => ({ Md: () => null }));
-jest.mock('./AgentTurns', () => ({ AgentTurns: () => <div className="turns" />, harnessMark: () => ({ mark: null, motion: null }) }));
+jest.mock('./AgentTurns', () => ({ AgentTurns: (p: { onCard?: string }) => <div className="turns" data-on-card={p.onCard || ''} />, harnessMark: () => ({ mark: null, motion: null }) }));
 jest.mock('./TurnFiles', () => ({ FileCards: () => null, filesOf: () => [] }));
 jest.mock('reifyui/agent-chat', () => ({
   AgentConversation: ({ children, composer }: { children?: React.ReactNode; composer?: React.ReactNode }) => <div className="pane">{children}{composer}</div>,
@@ -71,6 +72,7 @@ const button = (t: string) => Array.from(el.querySelectorAll('button')).find((b)
 beforeEach(() => {
   sessionStorage.clear();
   mockConv.send.mockClear();
+  mockConv.answerFailed = null;
   el = document.createElement('div');
   el.id = 'hrui';
   document.body.appendChild(el);
@@ -111,4 +113,48 @@ test('an expired question is not waiting: the box reads as it always does', asyn
   await open();
   expect(el.querySelector('.input-request')?.textContent).toContain('expired');
   expect(box()?.placeholder).toBe('Follow up…');
+});
+
+test('the thread leaves the question to the card only while the card is asking it', async () => {
+  const onCard = () => el.querySelector('.turns')?.getAttribute('data-on-card');
+  mockConv.msgs = asked({ id: 'inreq_1', kind: 'free_text', prompt: 'Which day?' });
+  await open();
+  expect(onCard()).toBe('inreq_1');
+  mockConv.msgs = asked({ id: 'inreq_1', kind: 'free_text', prompt: 'Which day?', expires_at: 1 });
+  await open();
+  expect(onCard()).toBe('');
+});
+
+test('a question that closed before the answer came is not waiting: the box reads as it always does', async () => {
+  mockConv.msgs = asked({ id: 'inreq_1', kind: 'free_text', prompt: 'Which day?', closed: 'gone' });
+  await open();
+  expect(el.querySelector('.input-request')?.textContent).toContain('no longer open');
+  expect(box()?.placeholder).toBe('Follow up…');
+  expect(el.querySelector('.turns')?.getAttribute('data-on-card')).toBe('');
+});
+
+test('a question the task has gone on from has no card', async () => {
+  mockConv.msgs = [...asked({ id: 'inreq_1', kind: 'free_text', prompt: 'Which day?' }), { role: 'user', text: 'Monday' },
+    { role: 'assistant', blocks: [], files: [], status: 'done' }];
+  await open();
+  expect(el.querySelector('.input-request')).toBeNull();
+});
+
+test('an answer that did not go through: the card comes back with it, and says why', async () => {
+  mockConv.msgs = asked({ id: 'inreq_1', kind: 'free_text', prompt: 'Which day?' });
+  await open();
+  const field = el.querySelector('.input-request textarea, .input-request input') as HTMLTextAreaElement;
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set;
+  await act(async () => { set?.call(field, 'Monday'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { button('Submit')!.click(); });
+  // while it is on its way the card is gone, as the turn it started is the last one
+  const waiting = mockConv.msgs;
+  mockConv.msgs = [...waiting, { role: 'user', text: 'Monday' }, { role: 'assistant', blocks: [], files: [], status: 'running' }];
+  await open();
+  expect(el.querySelector('.input-request')).toBeNull();
+  mockConv.msgs = waiting;
+  mockConv.answerFailed = { id: 'inreq_1', message: 'Not sent. Check your connection and try again.', param: '' };
+  await open();
+  expect((el.querySelector('.input-request textarea, .input-request input') as HTMLTextAreaElement).value).toBe('Monday');
+  expect(el.querySelector('.input-request [role="alert"]')?.textContent).toBe('Not sent. Check your connection and try again.');
 });

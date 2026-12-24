@@ -10,7 +10,7 @@
 import { createContext, Fragment, useContext, useMemo, type ReactNode } from 'react';
 import { AgentTurnView, turnFromMessage, motionFor, type OpenStep, type Turn, type TurnUser } from 'reifyui/agent-chat';
 import { harnessLogoSrc } from '@/components/HarnessLogo';
-import type { AsstMsg, Msg, UserMsg } from '@/lib/conversation';
+import { questionsShown, type AsstMsg, type Msg, type UserMsg } from '@/lib/conversation';
 import { limitStopWhy, SETUP_LIMITS } from '@/lib/limit-copy';
 import { readableTurn } from './memorySteps';
 // reifyui/styles/agent-chat.css, scoped under #hrui so the redesign's reset does not undo it
@@ -73,7 +73,7 @@ export function pairTurns(msgs: Msg[]): Pair[] {
   return out;
 }
 
-export function AgentTurns({ msgs, base, md, files, meta, actions, userLabel, after }: {
+export function AgentTurns({ msgs, base, md, files, meta, actions, userLabel, after, onCard }: {
   msgs: Msg[];
   /** the setup's base harness id (its mark and motion) */
   base: string | null | undefined;
@@ -89,10 +89,12 @@ export function AgentTurns({ msgs, base, md, files, meta, actions, userLabel, af
   userLabel?: ReactNode | ((turn: number) => ReactNode);
   /** a line of the surface's own after a turn (where a branched task's history ends) */
   after?: (turn: number) => ReactNode;
+  /** the id of the question on the card under the thread: the thread leaves it to the card (questionsShown) */
+  onCard?: string;
 }) {
   const { mark, motion } = useMemo(() => harnessMark(base), [base]);
   const stepsOf = useContext(TurnSteps);
-  const pairs = pairTurns(msgs);
+  const pairs = pairTurns(questionsShown(msgs, onCard));
   return (
     <>
       {pairs.map(({ user, asst, turn }) => {

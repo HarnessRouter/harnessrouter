@@ -68,7 +68,7 @@ import { recordedFile, replaySpeed, type RecordedRun } from '../start/replay';
 import { forkFiles, forkInput, forkOffered, importedFirst, inputHistory, noteFork } from '../start/fork';
 import { AgentConversation, AgentComposer } from 'reifyui/agent-chat';
 import { AgentTurns, harnessMark } from './AgentTurns';
-import { InputRequestCard, requestExpired } from './InputRequestCard';
+import { InputRequestCard, requestExpired, type Entered } from './InputRequestCard';
 import { FileCards, filesOf, linkedFile, type OpenFile } from './TurnFiles';
 import { workingNow } from './stackLive';
 import { doneLabel } from './fmt';
@@ -527,13 +527,18 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   // the composer instead passes it over, which the server records.
   const last = conv.msgs[conv.msgs.length - 1];
   const asking = !recorded && !conv.busy && last?.role === 'assistant' && last.status === 'incomplete' ? last.inputRequest : undefined;
+  // what was entered on it, given back when the answer does not go through (conv.answerFailed)
+  const entered = useRef<{ id: string; was: Entered } | null>(null);
   const answerCard = asking ? (
     <InputRequestCard key={asking.id} request={asking} disabled={conv.busy || hold}
-      onAnswer={(reply, shown) => { void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
+      entered={entered.current?.id === asking.id ? entered.current.was : undefined}
+      refused={conv.answerFailed?.id === asking.id ? conv.answerFailed : null}
+      onAnswer={(reply, shown, was) => { entered.current = { id: asking.id, was }; void conv.send(shown, [], { input: [{ type: 'input_response', input_request_id: asking.id, ...reply }] }); }} />
   ) : null;
   // while a question waits, the box under it says it takes a reply of the person's own (which passes the question over);
-  // an expired one is not waiting, and its note already says to write a message
-  const replyPh = asking && !requestExpired(asking) ? 'Or reply directly…' : '';
+  // one that has closed or expired is not waiting, and its note already says to write a message
+  const waiting = asking && !asking.closed && !requestExpired(asking) ? asking : undefined;
+  const replyPh = waiting ? 'Or reply directly…' : '';
   // a voice setup's task has the call in the composer's place, and no message box. A setup in another workspace than
   // the console's runs only there: its place says where, with a way to go (the page's link was opened from there)
   const needsKey = voice ? needsKeyLine(oob?.backend, callModel() || defaultModel || oobDefaultModel(oob)) : null;
@@ -582,7 +587,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
   // where a task came from (a task sent with an API key carries the member who made the key, as one sent
   // here does), so it ends the first test only, which is where the hosted console shows it before an
   // app has connected
-  const next = (!!first?.setup || !!setupFirst) && !conv.busy && !calling && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
+  const next = (!!first?.setup || !!setupFirst) && !conv.busy && !calling && !waiting && conv.msgs.some((m) => m.role === 'assistant' && m.status !== 'running');
   // what this task made, for the links a reply makes to its own files (TaskThread Md)
   const produced = useMemo(() => conv.msgs.flatMap((m) => (m.role === 'assistant' ? m.files.map((f) => f.filename) : [])), [conv.msgs]);
   // (a branch not sent yet has no files of its own: its links read the task it goes on from)
@@ -698,7 +703,7 @@ function Test({ r, model, brainReady, callVoice = '', voiceShown = '', defaultMo
           composer={composer(conv.msgs.length ? 'Follow up…' : `Send ${r.h.name} a task to test…`)}>
           <div className="thread-inner" id="threadInner">
             {top}
-            <AgentTurns msgs={conv.msgs} base={r.h.base} md={md}
+            <AgentTurns msgs={conv.msgs} onCard={waiting?.id} base={r.h.base} md={md}
               userLabel={example ? (t: number) => (t === 0 ? <span className="from">Example task from your app</span> : null) : undefined}
               files={(m) => (m.status === 'running' ? null : <FileCards files={m.files || []} active={previewKey} onOpen={(k) => onPreview(filesOf(conv.msgs), k)} zipName={taskTitle || r.h.name} />)}
               actions={foot}
