@@ -294,7 +294,7 @@ Not moved, 27 alerts:
 
 | Alerts | Package, lock | Why |
 |---|---|---|
-| 4 (2 critical) | simple-git 3.36.0 and @simple-git/argv-parser 1.1.1, cline | As in 0.44.4. The newest Cline, 3.0.77, still pins simple-git 3.36.0, so a newer Cline doesn't fix it either. An override would only change files beside the program, not the program's own copy. Cline calls it to read a workspace's branch, commit and remotes, with fixed arguments. |
+| 4 | simple-git 3.36.0 and @simple-git/argv-parser 1.1.1, cline | As in 0.44.4. The newest Cline, 3.0.77, still pins simple-git 3.36.0, so a newer Cline doesn't fix it either. An override would only change files beside the program, not the program's own copy. |
 | 19 | undici 5.29.0 (16), @fastify/busboy 2.1.1 (2), zod 3.25.76 (1), cline | As in 0.44.4, all under dify-ai-provider 1.1.1, which has no newer release. Nothing here runs that tree, and no harness here uses Cline's Dify provider. An override of undici there also moved another package's undici from 7 down to 6. |
 | 3 | css-what 6.2.2, console | As in 0.44.4. It only reads the selectors of the editor's own schema, never a record's text. |
 | 1 | pillow 13.0.0, gateway | No fixed release yet. The advisory is in ImageMath, which the gateway never imports. |
