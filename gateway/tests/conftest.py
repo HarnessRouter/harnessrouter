@@ -35,6 +35,18 @@ os.environ.update({
 })
 
 
+@pytest.fixture
+def realtime_plane_put_back():
+    """For a test that reloads realtime_plane to read its settings again: the module is afterwards exactly as it was. A
+    reload also drops what app.py set on it at import (its error shape, the served model's name), and app.py is not
+    imported a second time, so every later test in the run would have been without them."""
+    import realtime_plane as rp
+    was = dict(vars(rp))
+    yield
+    vars(rp).clear()
+    vars(rp).update(was)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_turn_gates(monkeypatch):
     """Every test starts with no turn gate made. The gates (app._sems, app._tenant_sems) are made at a turn's first pass
