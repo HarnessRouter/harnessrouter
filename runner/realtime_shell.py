@@ -88,8 +88,8 @@ DESCRIPTION = ("Run one shell command in this task's workspace, a sandbox, and g
                "the task's files. Each command starts a new shell, so a `cd` or a variable does not carry over; join "
                "steps with `&&`. Nothing waits for input, and anything the command leaves running ends with it.")
 NAME_TAKEN = "an MCP server has a tool named " + TOOL
-NO_SANDBOX = "this instance runs tasks without a sandbox, so it runs no commands"
-NO_CONFINEMENT = "this instance cannot keep a command off the network, so it runs no commands"
+NO_SANDBOX = "commands are not run here, because tasks here have no sandbox"
+NO_CONFINEMENT = "commands are not run here, because they could not be kept off the network"
 LAUNCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no_network.py")
 # A credential's shape, the runner's own rule for what an agent process never inherits (server.py _SECRET_ENV and
 # _URL_CREDENTIAL; test_realtime_shell holds the two the same), applied again to a command's environment.

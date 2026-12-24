@@ -96,6 +96,11 @@ PLATFORM = "media"                      # what the gateway writes on the entry o
 _FILE_TAIL = re.compile(r"/files(/med_[0-9a-f]{16})?")
 
 
+# what was asked, by the tool it was asked with, for a sentence that says it did not work
+_ASKED_FOR = {"generate_image": "A picture", "generate_video": "A clip", "check_jobs": "How far a render is",
+              "list_capabilities": "What can be made here"}
+
+
 class MediaStopped(RuntimeError):
     """The film was stopped: nothing more is asked of the media server in this turn."""
 
@@ -189,23 +194,23 @@ class MediaServer:
             doc = {}
         result = doc.get("result") if isinstance(doc, dict) else None
         if status != 200 or not isinstance(result, dict):
-            raise RuntimeError(f"The media server did not answer {name} (HTTP {status}).")
+            raise RuntimeError(f"{_ASKED_FOR.get(name, name)} could not be asked for just now (HTTP {status}).")
         parts = result.get("content") or []
         text = str(parts[0].get("text") or "") if parts and isinstance(parts[0], dict) else ""
         if result.get("isError"):
-            raise RuntimeError(text or f"The media server refused {name}.")
+            raise RuntimeError(text or f"{_ASKED_FOR.get(name, name)} was refused, and no reason was given.")
         try:
             out = json.loads(text)
         except ValueError:
             out = None
         if not isinstance(out, dict):
-            raise RuntimeError(f"The media server answered {name} with something this cannot read.")
+            raise RuntimeError(f"{_ASKED_FOR.get(name, name)} was asked for, and the answer could not be read.")
         return out
 
     def fetch(self, media_id: str) -> bytes:
         status, _h, data = self._request("GET", f"{self.url}/files/{media_id}", {}, None, 300.0)
         if status != 200 or not data:
-            raise RuntimeError(f"The file behind {media_id} could not be fetched from the media server (HTTP {status}).")
+            raise RuntimeError(f"A finished picture or clip ({media_id}) could not be fetched (HTTP {status}).")
         return data
 
     def upload(self, data: bytes) -> str:
@@ -219,7 +224,7 @@ class MediaServer:
         if status != 200 or not med:
             said = ((doc.get("error") or {}).get("message") if isinstance(doc, dict) and isinstance(doc.get("error"), dict)
                     else "") or f"HTTP {status}"
-            raise RuntimeError(f"A reference picture could not be given to the media server: {said}")
+            raise RuntimeError(f"A reference picture could not be sent: {said}")
         return med
 
 
@@ -405,7 +410,7 @@ class Film:
                         self.first_error = self.first_error or " ".join(str(e).split())
                 if BUDGET_MARK in str(e):
                     self._capped_only = False
-                    self.stopped = (f"The session's media budget was reached, so the film was stopped: {e} "
+                    self.stopped = (f"This task's media budget was reached, so the film was stopped: {e} "
                                     f"Made in this turn before that: {self.made_words()}, which are kept.")
                     raise MediaStopped(self.stopped) from None
                 raise
@@ -443,8 +448,8 @@ class Film:
         caps = await self._capabilities()
         audio = self.sound if isinstance(row_of(caps)[1].get("sound"), dict) else None
         if audio is None and self.sound:
-            self._say("Sound was asked for (VIMAX_SOUND), and the media server's model for a clip is not one "
-                      "measured for sound. The clips are asked for with no word about sound and may have none.")
+            self._say("This film is set to have sound, and the model that makes its clips is not known to give any. "
+                      "The clips may have none.")
         if audio is not None:
             caps = await self._capabilities(CLIP_SECONDS, audio)
         for _ in range(2):
@@ -479,7 +484,7 @@ class Film:
             return str(job["media_id"])
         jid = str(job.get("job_id") or "")
         if not jid:
-            raise RuntimeError(f"The media server started no job for {what}.")
+            raise RuntimeError(f"No render was started for {what}.")
         waited = 0.0
         while waited < limit:
             await self.sleep(every)
@@ -488,12 +493,12 @@ class Film:
             row = rows[0] if rows and isinstance(rows[0], dict) else {}
             status = str(row.get("status") or "")
             if progress is not None:
-                progress("video_status", f"The media server reports the clip as {status or 'unknown'}",
+                progress("video_status", f"The clip is {status or 'on its way'}",
                          {"job_id": jid, "status": status})
             if status == "succeeded" and row.get("media_id"):
                 return str(row["media_id"])
             if status == "failed":
-                raise RuntimeError(f"The media server could not make {what}: {row.get('error') or 'the render failed'}")
+                raise RuntimeError(f"{what.capitalize()} could not be made: {row.get('error') or 'the render failed'}")
         raise RuntimeError(f"{what.capitalize()} was not ready after {int(limit)} s (job {jid}); it may still land.")
 
     async def _has_a_clip_model(self) -> None:
@@ -526,8 +531,8 @@ class Film:
     async def image(self, prompt: str, reference_image_paths: list | None = None, size: str | None = None) -> bytes:
         refs = [str(p) for p in (reference_image_paths or []) if p]
         if len(refs) > MAX_REFERENCES:
-            raise RuntimeError(f"ViMax chose {len(refs)} reference pictures for this still and the media server "
-                               f"takes {MAX_REFERENCES}. It was not made with fewer.")
+            raise RuntimeError(f"ViMax chose {len(refs)} reference pictures for this still, and at most {MAX_REFERENCES} "
+                               "can be sent. It was not made with fewer.")
         await self._has_a_clip_model()
         args: dict = {"prompt": str(prompt or "")}
         if size and _SIZE_RE.fullmatch(str(size)):
@@ -628,20 +633,22 @@ class Film:
         if refs:
             args["from_image"] = await self._media_id(refs[0])
         if len(refs) > 1:
-            self._say("Clips are started from their first frame only: the media server takes one picture for a "
-                      "clip, so the last frame ViMax drew for a shot is not sent.")
+            self._say("Each clip is started from its first frame only, so the last frame ViMax drew for a shot is not "
+                      "used.")
         # counted where it is asked for, with nothing awaited between the look and the count, so clips
         # ViMax starts together cannot each see room for one more
         if self.max_clips is not None and self.started_clips >= self.max_clips:
             if not self.stopped:
                 self._capped_only = True
-                self.stopped = (f"This instance lets one turn start {self.max_clips} clip{'' if self.max_clips == 1 else 's'} "
-                                f"(HR_VIMAX_MAX_CLIPS), and the film needs more, so it was stopped. The "
-                                f"{self.max_clips} already started are collected and kept.")
+                n = self.max_clips
+                self.stopped = (f"The film needs more clips than one turn may start ({n}), so it was stopped. "
+                                + ("No clip was made." if not n else
+                                   f"The {'one' if n == 1 else n} already started {'is' if n == 1 else 'are'} finished and "
+                                   "kept, and asking to continue goes on from there."))
             raise MediaStopped(self.stopped)
         self.started_clips += 1
         if progress is not None:
-            progress("video_create", "Asking the media server for the clip", {"seconds": args["seconds"]})
+            progress("video_create", "Asking for the clip", {"seconds": args["seconds"]})
         # what ViMax says the video is for (its scene, its shot, a clip or a transition), beside what was sent
         what = {k: scope[k] for k in ("scene_idx", "shot_idx", "parent_shot_idx", "artifact") if k in scope}
         row = Row(self, "generate_video", {**args, **({"for": what} if what else {})})
@@ -664,18 +671,18 @@ class Film:
                 {"type": "tool_result", "tool_use_id": rid, "is_error": True, "content": said}]}})
 
     def account(self) -> str:
-        """What the turn asked of the media server, in a sentence. "" when it asked for nothing."""
+        """What the turn asked for, for the person to read. "" when it asked for nothing."""
         images, videos = self.asked["generate_image"], self.asked["generate_video"]
         no_image, no_video = self.failed["generate_image"], self.failed["generate_video"]
         if not images + videos + no_image + no_video:
             return ""
-        said = (f"This turn asked the media server for {images + no_image} picture{'' if images + no_image == 1 else 's'} and "
+        said = (f"This turn asked for {images + no_image} picture{'' if images + no_image == 1 else 's'} and "
                 f"{videos + no_video} video{'' if videos + no_video == 1 else 's'}")
         if no_image or no_video:
             # Said with the count: a trace shows a row for every request, and a count of the ones that
             # were answered alone read as fewer requests than the rows (measured 2026-12-05: 9 rows, "3 pictures").
             lost = [f"{n} of the {what}s" for n, what in ((no_image, "picture"), (no_video, "video")) if n]
-            said += f", and it answered {' and '.join(lost)} with an error"
+            said += f", and {' and '.join(lost)} could not be made"
             if self.first_error:
                 # ViMax goes on without a portrait it could not get, so nothing else of the turn says why.
                 cut = self.first_error if len(self.first_error) <= ERROR_SHOWN else self.first_error[:ERROR_SHOWN] + "..."
@@ -687,11 +694,10 @@ class Film:
             said += f" ({n} of the videos {'was a transition' if n == 1 else 'were transitions'} ViMax drew a frame from)"
         priced = images + videos - self.unpriced
         if not priced:
-            return said + (". The media server gave no estimate of their cost." if not (no_image or no_video)
-                           else ". It gave no estimate of the cost of the ones it made.")
-        whom = "them" if not (self.unpriced or no_image or no_video) else f"{priced} of them"
-        said += f". The media server's estimate for {whom} is ${self.estimate:.2f}"
-        return said + (f"; it gave none for the other {self.unpriced}." if self.unpriced else ".")
+            return said + (". There is no estimate of the cost." if self.unpriced else ".")
+        whom = "" if not (self.unpriced or no_image or no_video) else f" of {priced} of them"
+        said += f". The estimated cost{whom} is ${self.estimate:.2f}"
+        return said + (f"; there is no estimate for {self.unpriced}." if self.unpriced else ".")
 
 
 # ── a picture, as ViMax keeps it ──────────────────────────────────────────────────────────────

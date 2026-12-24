@@ -42,8 +42,8 @@ DESCRIPTION = ("Run one shell command in this task's workspace, a sandbox, and g
                "how long it took. The workspace is the current directory, and the files a command writes there are "
                "the task's files. Each command starts a new shell, so a `cd` or a variable does not carry over; join "
                "steps with `&&`. Nothing waits for input, and anything the command leaves running ends with it.")
-NO_SANDBOX = "this instance runs tasks without a sandbox, so it runs no commands"
-NO_CONFINEMENT = "this instance cannot keep a command off the network, so it runs no commands"
+NO_SANDBOX = "commands are not run here, because tasks here have no sandbox"
+NO_CONFINEMENT = "commands are not run here, because they could not be kept off the network"
 UNREACHABLE = "the task's sandbox could not be asked whether it runs commands"
 NOT_LIVE = "The call is not live, so no command runs."
 RESTORE_FAILED = "This task's files could not be restored just now, so the command did not run. Try again in a moment."

@@ -55,9 +55,9 @@ _SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cj
 
 NO_ENTRY = "its SKILL.md could not be read"
 NO_BODY = "its SKILL.md holds no instructions"
-HAS_SCRIPTS = "it runs scripts, and this base has no shell"
+HAS_SCRIPTS = "it runs scripts, and no commands can be run on this reply"
 NAME_TAKEN = "an MCP server has a tool named {name}"
-SWITCHED_OFF = "the load_skill tool is disabled on this harness"
+SWITCHED_OFF = "the load_skill tool is switched off for this agent"
 
 # The call's words (gateway/call_skills.py INTRO), held equal by its tests.
 INTRO = ("## Skills\n\n"

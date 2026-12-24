@@ -287,7 +287,7 @@ def test_several_references_are_named_in_order_and_one_too_many_is_refused_with_
     before = len(fake.requests)
     with pytest.raises(RuntimeError) as e:
         run(f.image("too many", paths))
-    assert "7 reference pictures" in str(e.value) and "takes 6" in str(e.value)
+    assert "7 reference pictures" in str(e.value) and "at most 6" in str(e.value)
     assert len(fake.requests) == before                   # nothing uploaded, nothing asked
 
 
@@ -859,19 +859,18 @@ def test_the_turn_says_what_it_asked_for_and_what_that_was_estimated_at(tmp_path
     run(f.video("two shots", [frame], scoped(heard, artifact=vm.TRANSITION)))
     run(f.video("shot 0", [frame], scoped(heard, artifact="video_clip")))
     assert f.asked == {"generate_image": 3, "generate_video": 2}
-    assert f.account() == ("This turn asked the media server for 3 pictures and 2 videos (1 of the videos was a "
-                           "transition ViMax drew a frame from). The media server's estimate for them is $1.22.")
+    assert f.account() == ("This turn asked for 3 pictures and 2 videos (1 of the videos was a transition ViMax drew a "
+                           "frame from). The estimated cost is $1.22.")
 
 
 def test_an_estimate_is_never_made_up_for_what_the_media_server_gave_none_for(tmp_path):
     f, fake, _rows = traced(tmp_path)
     run(f.image("a still"))
-    assert f.account() == ("This turn asked the media server for 1 picture and 0 videos. "
-                           "The media server gave no estimate of their cost.")
+    assert f.account() == "This turn asked for 1 picture and 0 videos. There is no estimate of the cost."
     fake.says = {"generate_video": {"estimated_usd": 0.56}}
     run(f.video("shot 0", [saved(tmp_path, "f.png", png(1))]))
-    assert f.account() == ("This turn asked the media server for 1 picture and 1 video. The media server's estimate "
-                           "for 1 of them is $0.56; it gave none for the other 1.")
+    assert f.account() == ("This turn asked for 1 picture and 1 video. The estimated cost of 1 of them is $0.56; there is "
+                           "no estimate for 1.")
 
 
 def test_a_request_the_media_server_refused_is_not_counted_as_asked(tmp_path):
@@ -880,8 +879,7 @@ def test_a_request_the_media_server_refused_is_not_counted_as_asked(tmp_path):
     with pytest.raises(vm.MediaStopped):
         run(f.image("a still"))
     assert f.asked == {"generate_image": 0, "generate_video": 0}
-    assert f.account() == ("This turn asked the media server for 1 picture and 0 videos, and it answered "
-                           "1 of the pictures with an error.")
+    assert f.account() == "This turn asked for 1 picture and 0 videos, and 1 of the pictures could not be made."
 
 
 def test_the_turn_counts_every_request_it_showed_a_row_for_and_says_which_were_answered_with_an_error(tmp_path):
@@ -896,15 +894,14 @@ def test_the_turn_counts_every_request_it_showed_a_row_for_and_says_which_were_a
     assert f.asked["generate_image"] == 3 and f.failed["generate_image"] == 6
     shown = [e for e in rows if e["type"] == "assistant"]
     assert len(shown) == 9
-    assert f.account() == ("This turn asked the media server for 9 pictures and 0 videos, and it answered 6 of the "
-                           "pictures with an error (the first: \"No model could make this picture.\"). "
-                           "It gave no estimate of the cost of the ones it made.")
+    assert f.account() == ("This turn asked for 9 pictures and 0 videos, and 6 of the pictures could not be made (the "
+                           "first: \"No model could make this picture.\"). There is no estimate of the cost.")
     fake.fails = None
     fake.says = {"generate_image": {"estimated_usd": 0.04}}
     run(f.image("front again"))
-    assert f.account() == ("This turn asked the media server for 10 pictures and 0 videos, and it answered 6 of the "
-                           "pictures with an error (the first: \"No model could make this picture.\"). The media "
-                           "server's estimate for 1 of them is $0.04; it gave none for the other 3.")
+    assert f.account() == ("This turn asked for 10 pictures and 0 videos, and 6 of the pictures could not be made (the "
+                           "first: \"No model could make this picture.\"). The estimated cost of 1 of them is $0.04; there "
+                           "is no estimate for 3.")
     f2, fake2, _ = traced(tmp_path / "long")
     fake2.fails = lambda name, args: "x" * 1000
     with pytest.raises(RuntimeError):
@@ -961,7 +958,9 @@ def test_a_turn_starts_no_more_clips_than_the_instance_allows(tmp_path, monkeypa
     assert len(fake.called("generate_video")) == 2          # started together, and still only two
     assert sum(isinstance(o, bytes) for o in out) == 2      # the two that were started are collected
     stops = [o for o in out if isinstance(o, vm.MediaStopped)]
-    assert len(stops) == 3 and all("lets one turn start 2 clips (HR_VIMAX_MAX_CLIPS)" in str(s) for s in stops)
+    assert len(stops) == 3 and all(
+        "more clips than one turn may start (2), so it was stopped. The 2 already started are finished and kept" in str(s)
+        for s in stops)
     with pytest.raises(vm.MediaStopped):
         run(f.image("a still after that"))                  # the film is stopped, not only its clips
     assert f.made["clips"] == 2
@@ -1020,7 +1019,7 @@ def test_told_to_come_back_it_comes_back_and_then_gives_up_with_the_servers_sent
     del waits[:]
     with pytest.raises(RuntimeError) as e:
         run(f.image("two", [saved(tmp_path, "b.png", png(2))]))
-    assert "could not be given to the media server: refused 429" in str(e.value)
+    assert "A reference picture could not be sent: refused 429" in str(e.value)
     assert waits == [1.0, 1.0, 1.0]                         # asked three times in all, and no more
     fake.statuses = [413]
     with pytest.raises(RuntimeError) as e:
@@ -1034,7 +1033,7 @@ def test_an_answer_that_is_not_the_media_servers_is_a_sentence_and_never_a_crash
         server = vm.MediaServer(URL, {}, lambda *a, status=status, body=body: (status, {}, body))
         with pytest.raises(RuntimeError) as e:
             server.tool("generate_image", {"prompt": "p"})
-        assert "media server" in str(e.value)
+        assert str(e.value).startswith("A picture ") or str(e.value) == "plain words"
     server = vm.MediaServer(URL, {}, lambda *a: (404, {}, b"{}"))
     with pytest.raises(RuntimeError) as e:
         server.fetch("med_0000000000000001")
@@ -1384,7 +1383,7 @@ def test_a_server_that_does_not_say_sound_is_sent_no_word_about_it(tmp_path, mon
         run(f.video(f"shot {i}", [frame]))
     assert all("audio" not in a for a in fake.called("generate_video"))
     assert fake.called("list_capabilities") == [{"seconds": 5.0}]
-    said = [n for n in notices if "Sound was asked for (VIMAX_SOUND)" in n]
+    said = [n for n in notices if "This film is set to have sound" in n]
     assert len(said) == (1 if setting else 0)
 
 

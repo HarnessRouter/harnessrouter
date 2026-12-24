@@ -473,8 +473,8 @@ def connect_mcp(registry, servers: list | None, spec_type, result_type, post=_po
                                                                    s.get("env")),
                                  str(cwd if cwd is not None else os.getcwd()), spawn)
         elif _is_sse(s, url):
-            unavailable.append({"name": name, "reason": "it speaks the older SSE transport at an address, and this "
-                                                        "base speaks it only through the runner's bridge"})
+            unavailable.append({"name": name, "reason": "it is connected over SSE, which is not supported here; "
+                                                        "connect it at its Streamable HTTP address instead"})
             continue
         else:
             server = McpServer(name, url, s.get("headers") if isinstance(s.get("headers"), dict) else None, post)

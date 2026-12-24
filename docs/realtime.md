@@ -317,7 +317,7 @@ folder the runner wrote the skill to in the workspace (`.harness/skills/<name>`,
 typed turn on this base finds its skills), so the model runs them there
 (`cd .harness/skills/<name> && python3 scripts/…`). A script has no network, like every command.
 Where the turn has no `run_command` (the setup disables it, or the instance cannot run commands),
-such a skill is not offered, with the reason "it runs scripts, and this base has no shell".
+such a skill is not offered, with the reason "it runs scripts, and no commands can be run on this reply".
 
 A skill is also left out when its `SKILL.md` is missing or empty. Each skill left out is named on
 the reply with the reason, and the turn runs with the rest.
@@ -627,7 +627,7 @@ skills and the image's built-ins.
   or empty, are not offered; disabling `load_skill` withdraws them all.
   Each one is named, with the reason, in the answer's `skills_unavailable`, and the call's thread
   opens with a note that says so (`_Note: the skill was not offered on this call: "…" (it runs
-  scripts, and this base has no shell)._`): the first turn of the call, said before anything the
+  scripts, and no commands can be run on this reply)._`): the first turn of the call, said before anything the
   model says, streamed and kept like any turn. A built-in left out is not named, as on a typed turn.
   When `run_command` is not offered for a reason, the same note says that too.
 
