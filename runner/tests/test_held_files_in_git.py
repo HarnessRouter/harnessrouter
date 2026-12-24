@@ -1,0 +1,485 @@
+"""A project's own configuration files stay in its repository while a task runs: what _hold_project_config sets aside is
+marked in the index, so status does not list it as deleted and a commit keeps it, and _restore_held takes back exactly the
+marks the hold set. Real git, every held name of every base."""
+import os
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import server as rs  # noqa: E402
+
+CASES = [(b, n) for b, names in rs._HELD_PER_BASE.items() for n in names]
+FOLDERS = {".opencode", ".kilo", ".kilocode"}
+
+
+def git(ws, *args, ok=True):
+    env = {"PATH": os.environ["PATH"], "HOME": str(ws), "GIT_CONFIG_NOSYSTEM": "1"}
+    r = subprocess.run(["git", "-C", str(ws), "-c", "user.name=p", "-c", "user.email=p@example.com", *args],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 0 or not ok, r.stderr
+    return r.stdout
+
+
+def flags(ws):
+    return {line[2:]: line[0] for line in git(ws, "ls-files", "-t").splitlines()}
+
+
+def file_of(name):
+    return f"{name}/agent/ä b.md" if name in FOLDERS else name
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "_SESSION_UIDS", False)
+    monkeypatch.setattr(rs, "_HELD_WAIT", 0.01)
+    w = tmp_path / "ws"
+    w.mkdir()
+    git(w, "init", "-q", "-b", "main")
+    rs._write_gitignore(w / ".gitignore")      # as every workspace has it: what is held must not enter a commit either
+    (w / "a.txt").write_text("one\n")
+    for _b, name in CASES:
+        f = w / file_of(name)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"committed {name}\n")
+    git(w, "add", "-A")
+    git(w, "commit", "-qm", "base")
+    return w
+
+
+def in_commit(ws, name, rev="HEAD"):
+    return git(ws, "show", f"{rev}:{file_of(name)}", ok=False)
+
+
+@pytest.mark.parametrize("backend,name", CASES)
+@pytest.mark.parametrize("commit", [("commit", "-qam", "x"), None])
+def test_a_commit_during_the_turn_keeps_the_project_s_files(ws, backend, name, commit):
+    assert rs._hold_project_config(str(ws), backend)
+    assert not (ws / name).exists()
+    assert git(ws, "status", "--porcelain") == ""
+    (ws / "a.txt").write_text("two\n")
+    if commit:
+        git(ws, *commit)
+    else:
+        git(ws, "add", "-A")
+        git(ws, "commit", "-qm", "x")
+    assert git(ws, "diff", "--name-only", "HEAD~1", "HEAD") == "a.txt\n"
+    rs._restore_held(str(ws))
+    assert in_commit(ws, name) == (ws / file_of(name)).read_text() == f"committed {name}\n"
+    assert git(ws, "status", "--porcelain") == ""
+    assert set(flags(ws).values()) == {"H"}
+    assert os.listdir(ws / ".harness/held") == []
+
+
+@pytest.mark.parametrize("backend", list(rs._HELD_PER_BASE))
+def test_the_person_s_own_edits_are_still_theirs_after_the_turn(ws, backend):
+    name = rs._HELD_PER_BASE[backend][0]
+    f = ws / file_of(name)
+    f.write_text("staged\n")
+    git(ws, "add", str(f))
+    f.write_text("not staged\n")
+    before = git(ws, "status", "--porcelain"), git(ws, "diff"), git(ws, "diff", "--cached")
+    rs._hold_project_config(str(ws), backend)
+    rs._restore_held(str(ws))
+    assert (git(ws, "status", "--porcelain"), git(ws, "diff"), git(ws, "diff", "--cached")) == before
+
+
+def test_a_file_the_person_told_git_to_skip_stays_skipped(ws):
+    git(ws, "update-index", "--skip-worktree", "opencode.json")
+    rs._hold_project_config(str(ws), "opencode")
+    assert flags(ws)["opencode.jsonc"] == "S"
+    rs._restore_held(str(ws))
+    assert flags(ws)["opencode.json"] == "S"
+    assert flags(ws)["opencode.jsonc"] == "H"
+
+
+def test_a_file_git_was_told_to_skip_never_follows_git(two):
+    git(two, "update-index", "--skip-worktree", OC)
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "checkout", "-q", "other")
+    rs._restore_held(str(two))
+    assert (two / OC).read_text() == f"committed {OC}\n"
+
+
+@pytest.mark.parametrize("stop", ["noted", "marked", "moved"])
+def test_a_runner_that_stopped_during_the_turn_is_made_good_at_the_next_start(ws, monkeypatch, stop):
+    class Stop(BaseException):
+        pass
+
+    def die(*a, **k):
+        raise Stop
+    real_git, real_move, moved = rs._held_git, rs._move_entry, []
+    if stop == "noted":
+        monkeypatch.setattr(rs, "_held_git", lambda cwd, *a, **k: die() if a[0] == "update-index" else real_git(cwd, *a, **k))
+    elif stop == "marked":
+        monkeypatch.setattr(rs, "_move_entry", die)
+    else:
+        def one(src, dst):
+            if moved:
+                raise Stop
+            moved.append(src)
+            real_move(src, dst)
+        monkeypatch.setattr(rs, "_move_entry", one)
+    with pytest.raises(Stop):
+        rs._hold_project_config(str(ws), "opencode")
+    monkeypatch.setattr(rs, "_held_git", real_git)
+    monkeypatch.setattr(rs, "_move_entry", real_move)
+    rs._restore_held(str(ws))
+    assert set(flags(ws).values()) == {"H"} and git(ws, "status", "--porcelain") == ""
+    assert os.listdir(ws / ".harness/held") == []
+
+
+def test_a_restore_git_refuses_is_finished_by_the_next_one(ws):
+    rs._hold_project_config(str(ws), "opencode")
+    (ws / ".git/index.lock").write_text("")
+    rs._restore_held(str(ws))
+    assert (ws / "opencode.json").exists() and flags(ws)["opencode.json"] == "S"
+    (ws / ".git/index.lock").unlink()
+    git(ws, "rm", "-q", "--cached", "--sparse", "opencode.jsonc")   # another set of files by the time of the next turn
+    rs._restore_held(str(ws))
+    rs._hold_project_config(str(ws), "opencode")
+    rs._restore_held(str(ws))
+    assert set(flags(ws).values()) == {"H"}
+
+
+def test_a_branch_without_the_files_has_nothing_to_take_back(ws):
+    git(ws, "checkout", "-qb", "other")
+    git(ws, "rm", "-q", "opencode.json")
+    git(ws, "commit", "-qm", "other")
+    git(ws, "checkout", "-q", "main")
+    rs._hold_project_config(str(ws), "opencode")
+    git(ws, "checkout", "-q", "other")
+    rs._restore_held(str(ws))
+    assert set(flags(ws).values()) == {"H"}
+    assert git(ws, "status", "--porcelain") == "" and not (ws / "opencode.json").exists()
+
+
+def test_a_turn_starts_in_a_workspace_git_cannot_read(ws):
+    (ws / ".git/index").write_text("not an index")
+    assert rs._hold_project_config(str(ws), "opencode") == 3
+    assert not (ws / "opencode.json").exists()
+    assert rs._restore_held(str(ws)) == 3
+    assert (ws / "opencode.json").read_text() == "committed opencode.json\n"
+
+
+def test_what_an_earlier_commit_took_from_the_holding_directory_leaves_the_index(ws):
+    (ws / ".harness/held").mkdir(parents=True)
+    (ws / ".harness/held/opencode.json").write_text("{}")
+    git(ws, "add", "-f", ".harness/held/opencode.json")
+    git(ws, "commit", "-qm", "earlier")
+    rs._git_ensure(str(ws))
+    assert git(ws, "ls-files", ".harness/held") == ""
+    assert (ws / ".harness/held/opencode.json").exists()
+
+
+# ── git changes a held file during the turn ──────────────────────────────────────────────────────────────────────────
+
+OC = "opencode.json"
+IN = ".opencode/agent/ä b.md"
+WAYS = {"checkout": [("checkout", "-q", "other")], "merge": [("merge", "-q", "--no-edit", "other")],
+        "rebase": [("rebase", "-q", "other")], "pull": [("pull", "-q", "--no-rebase", "--no-edit", ".", "other")],
+        "pull --rebase": [("pull", "-q", "--rebase", ".", "other")],
+        "reset --hard": [("reset", "-q", "--hard", "other")]}
+
+
+@pytest.fixture
+def two(ws):
+    """main and other: other has another opencode.json (now executable), no opencode.jsonc, another file in .opencode and
+    a new one there."""
+    git(ws, "checkout", "-qb", "other")
+    (ws / OC).write_text("other's\n")
+    (ws / OC).chmod(0o755)
+    (ws / IN).write_text("other's\n")
+    (ws / ".opencode/new").mkdir()
+    (ws / ".opencode/new/n.md").write_text("other's new\n")
+    git(ws, "rm", "-q", "opencode.jsonc")
+    git(ws, "add", "-A")
+    git(ws, "commit", "-qm", "other")
+    git(ws, "checkout", "-q", "main")
+    (ws / "a.txt").write_text("main's\n")
+    git(ws, "commit", "-qam", "main")
+    return ws
+
+
+def turn(ws, *cmds, backend="opencode"):
+    rs._hold_project_config(str(ws), backend)
+    for c in cmds:
+        git(ws, *c)
+    rs._restore_held(str(ws))
+    assert set(flags(ws).values()) <= {"H", "M"}
+    assert os.listdir(ws / ".harness/held") == []
+
+
+@pytest.mark.parametrize("way", list(WAYS))
+def test_an_unchanged_file_has_git_s_version_after_the_turn(two, way):
+    turn(two, *WAYS[way])
+    if way == "reset --hard":                      # nothing tells it from a plain reset here, which keeps the file
+        assert git(two, "status", "--porcelain") == "?? opencode.jsonc\n"
+        (two / "opencode.jsonc").unlink()
+    assert git(two, "status", "--porcelain") == ""
+    assert (two / OC).read_text() == (two / IN).read_text() == "other's\n"
+    assert (two / OC).stat().st_mode & 0o111
+    assert (two / ".opencode/new/n.md").read_text() == "other's new\n"
+    assert not (two / "opencode.jsonc").exists(), "a file the other side removed came back"
+    before = git(two, "rev-parse", "HEAD:" + OC)
+    git(two, "commit", "-qam", "next", "--allow-empty")
+    assert git(two, "rev-parse", "HEAD:" + OC) == before
+
+
+@pytest.mark.parametrize("way", list(WAYS))
+@pytest.mark.parametrize("staged", [False, True])
+def test_a_file_the_person_had_changed_is_theirs_after_the_turn(two, way, staged):
+    for f in (OC, "opencode.jsonc", IN):
+        (two / f).write_text("mine\n")
+    if staged:
+        git(two, "add", "-A")
+    rs._hold_project_config(str(two), "opencode")
+    for c in WAYS[way]:
+        git(two, *c, ok=False)                     # git refuses some of these over a staged change, as it always does
+    rs._restore_held(str(two))
+    for f in (OC, "opencode.jsonc", IN):
+        assert (two / f).read_text() == "mine\n"
+    assert set(flags(two).values()) == {"H"}
+
+
+def test_a_folder_the_other_side_removed_leaves_nothing_behind(ws):
+    git(ws, "checkout", "-qb", "other")
+    git(ws, "rm", "-qr", ".opencode")
+    git(ws, "commit", "-qm", "other")
+    git(ws, "checkout", "-q", "main")
+    (ws / ".opencode/mine.md").write_text("mine\n")
+    turn(ws, ("checkout", "-q", "other"))
+    assert not (ws / ".opencode/agent").exists()
+    assert (ws / ".opencode/mine.md").read_text() == "mine\n"
+    git(ws, "checkout", "-q", "main")
+    (ws / ".opencode/mine.md").unlink()
+    turn(ws, ("checkout", "-q", "other"))
+    assert not (ws / ".opencode").exists()
+
+
+def test_a_file_of_the_person_s_own_stays_over_one_the_other_side_adds(two):
+    (two / ".opencode/new").mkdir()
+    (two / ".opencode/new/n.md").write_text("mine\n")
+    turn(two, ("checkout", "-q", "other"))
+    assert (two / ".opencode/new/n.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("cmd", [("reset", "-q", "HEAD~1"), ("reset", "-q", "--soft", "HEAD~1")])
+def test_a_reset_that_leaves_files_alone_leaves_these_alone(ws, cmd):
+    """Undoing a commit but not its files: the file it added and the file it changed are in the workspace as they were."""
+    git(ws, "rm", "-q", "opencode.jsonc")
+    git(ws, "commit", "-qm", "without")
+    (ws / "opencode.jsonc").write_text("added\n")
+    (ws / OC).write_text("changed\n")
+    git(ws, "add", "-A")
+    git(ws, "commit", "-qm", "last")
+    turn(ws, cmd)
+    assert (ws / "opencode.jsonc").read_text() == "added\n"
+    assert (ws / OC).read_text() == "changed\n"
+
+
+def test_a_stopped_merge_can_still_be_resolved_after_the_turn(two):
+    (two / OC).write_text("main's\n")
+    git(two, "commit", "-qam", "main changed it too")
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "merge", "-q", "other", ok=False)
+    rs._restore_held(str(two))
+    text = (two / OC).read_text()
+    assert "<<<<<<<" in text and "main's" in text and "other's" in text
+    assert f"UU {OC}\n" in git(two, "status", "--porcelain")
+    git(two, "merge", "--abort")
+    assert (two / OC).read_text() == "main's\n" and git(two, "status", "--porcelain") == ""
+
+
+def test_a_merge_that_was_stopped_before_the_turn_is_as_it_was(two):
+    (two / OC).write_text("main's\n")
+    git(two, "commit", "-qam", "main changed it too")
+    git(two, "merge", "-q", "other", ok=False)
+    before = (two / OC).read_text(), git(two, "status", "--porcelain"), git(two, "ls-files", "-s")
+    turn(two)
+    assert ((two / OC).read_text(), git(two, "status", "--porcelain"), git(two, "ls-files", "-s")) == before
+
+
+def test_a_sparse_checkout_keeps_its_choice(two):
+    git(two, "sparse-checkout", "set", "--no-cone", "/*", "!/.opencode/")
+    before = flags(two)
+    assert before[OC] == "H" and "S" in before.values() and not (two / ".opencode").exists()
+    rs._hold_project_config(str(two), "opencode")
+    assert git(two, "status", "--porcelain") == ""
+    git(two, "checkout", "-q", "other")
+    rs._restore_held(str(two))
+    assert (two / OC).read_text() == "other's\n" and not (two / ".opencode").exists()
+    assert git(two, "status", "--porcelain") == ""
+    assert flags(two)[OC] == "H" and {v for k, v in flags(two).items() if "opencode/" in k} == {"S"}
+
+
+@pytest.mark.parametrize("kind", ["mode", "link", "eol"])
+def test_what_is_not_the_same_file_byte_for_byte_counts_as_the_person_s(two, kind):
+    f = two / OC
+    if kind == "mode":
+        git(two, "config", "core.fileMode", "false")
+        f.chmod(0o755)
+    elif kind == "link":
+        f.unlink()
+        f.symlink_to("a.txt")
+        git(two, "add", OC)
+        git(two, "commit", "-qm", "a link")
+        git(two, "branch", "-f", "other", "HEAD~1")
+    else:
+        (two / ".git/info/attributes").write_text("opencode.json text eol=crlf\n")
+        f.write_bytes(b"committed opencode.json\r\n")
+    mine = os.readlink(f) if kind == "link" else (f.read_bytes(), stat.S_IMODE(f.stat().st_mode))
+    rs._hold_project_config(str(two), "opencode")
+    note = (two / ".harness/held/tracked").read_text()
+    assert re.search(r"^!.*\topencode\.json$", note, re.M), note
+    git(two, "checkout", "-q", "other")
+    rs._restore_held(str(two))
+    assert (os.readlink(f) if kind == "link" else (f.read_bytes(), stat.S_IMODE(f.stat().st_mode))) == mine
+
+
+def test_a_file_the_other_side_made_a_link_stays_a_file(two):
+    git(two, "checkout", "-q", "other")
+    (two / OC).unlink()
+    (two / OC).symlink_to("a.txt")
+    git(two, "add", OC)
+    git(two, "commit", "-qm", "a link")
+    git(two, "checkout", "-q", "main")
+    turn(two, ("checkout", "-q", "other"))
+    assert not (two / OC).is_symlink() and (two / OC).read_text() == f"committed {OC}\n"
+
+
+def test_git_s_version_is_written_through_no_filter(two):
+    (two / ".git/config").open("a").write('[filter "up"]\n\tsmudge = tr a-z A-Z\n\tclean = cat\n')
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "checkout", "-q", "other")
+    (two / ".gitattributes").write_text("opencode.json filter=up\n")
+    rs._restore_held(str(two))
+    assert (two / OC).read_text() == "other's\n"
+
+
+def test_the_set_aside_copy_stays_when_git_s_version_cannot_be_written(two, monkeypatch):
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "checkout", "-q", "other")
+
+    def full(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(os, "replace", full)
+    rs._restore_held(str(two))
+    assert (two / OC).read_text() == f"committed {OC}\n"
+    assert (two / IN).read_text() == "committed .opencode\n"
+    assert not list(two.rglob("*.hr-*"))
+
+
+def test_a_restore_that_stopped_halfway_ends_the_same(two, monkeypatch):
+    rs._hold_project_config(str(two), "opencode")
+    git(two, "checkout", "-q", "other")
+    real, calls = rs._move_entry, []
+
+    def once(src, dst):
+        if calls:
+            raise KeyboardInterrupt
+        calls.append(src)
+        real(src, dst)
+    monkeypatch.setattr(rs, "_move_entry", once)
+    with pytest.raises(KeyboardInterrupt):
+        rs._restore_held(str(two))
+    monkeypatch.setattr(rs, "_move_entry", real)
+    rs._restore_held(str(two))
+    assert git(two, "status", "--porcelain") == "" and (two / OC).read_text() == "other's\n"
+
+
+# ── the mark comes off ───────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_lock_that_goes_away_in_time_leaves_no_mark(ws):
+    rs._hold_project_config(str(ws), "opencode")
+    lock = ws / ".git/index.lock"
+    lock.write_text("")
+    threading.Timer(0.03, lock.unlink).start()
+    rs._restore_held(str(ws))
+    assert set(flags(ws).values()) == {"H"}
+
+
+@pytest.mark.parametrize("whose,ended,goes", [("turn", True, True), ("turn", False, False), ("before", True, False),
+                                              ("after", True, False), ("pipe", True, False)])
+def test_a_lock_left_behind_and_no_next_turn(ws, capsys, whose, ended, goes):
+    """The last turn's processes were killed while git held the index. A lock that turn left goes once they have ended, and
+    the person's next edit shows. Any other lock stays: their files are all there, git refuses every change until the lock
+    is removed, the log says how many files are still marked, and the note for the next restore stays."""
+    lock = ws / ".git/index.lock"
+    rs._hold_project_config(str(ws), "opencode")
+    os.mkfifo(lock) if whose == "pipe" else lock.write_text("")
+    if whose in ("before", "after"):
+        then = time.time() + (3600 if whose == "after" else -3600)
+        os.utime(lock, (then, then))
+    assert rs._restore_held(str(ws), time.time() if ended else 0.0) == 3
+    (ws / OC).write_text("a later edit\n")
+    out = capsys.readouterr().out
+    if goes:
+        assert not lock.exists() and "marks_left" not in out
+        assert git(ws, "status", "--porcelain") == f" M {OC}\n"
+        assert not (ws / ".harness/held/tracked").exists()
+    else:
+        assert os.path.lexists(lock)
+        assert "[held] marks_left: RuntimeError: 3 file(s) still marked" in out
+        assert git(ws, "status", "--porcelain") == "", "the edit is hidden while the mark stays"
+        lock.unlink()
+        rs._restore_held(str(ws))
+        assert git(ws, "status", "--porcelain") == f" M {OC}\n", "the next restore takes the marks off, and only that"
+        assert (ws / OC).read_text() == "a later edit\n"
+
+
+@pytest.mark.parametrize("kind", ["pipe", "link", "long", "folder", "nonsense"])
+def test_a_note_that_is_not_ours_stops_nothing(ws, tmp_path, capsys, kind):
+    rs._hold_project_config(str(ws), "opencode")
+    note = ws / ".harness/held/tracked"
+    whole = note.read_text()
+    note.unlink()
+    outside = tmp_path / "outside"
+    outside.write_text(whole)
+    if kind == "pipe":
+        os.mkfifo(note)
+    elif kind == "link":
+        note.symlink_to(outside)
+    elif kind == "long":
+        note.write_text(whole + "x" * rs._HELD_NOTE_MAX)
+    elif kind == "folder":
+        note.mkdir()
+    else:
+        note.write_text("head x\n=H 100644 zz 0\ta\n=\n\t\n=H 100644 " + "0" * 40 + " 0\t../outside\n")
+    done = threading.Event()
+    threading.Thread(target=lambda: (rs._restore_held(str(ws)), done.set()), daemon=True).start()
+    assert done.wait(20), "the note held the runner"
+    assert (ws / OC).read_text() == f"committed {OC}\n" and outside.read_text() == whole
+    if kind != "nonsense":                         # not read, so no mark is taken off on its word, and the log says so
+        assert flags(ws)[OC] == "S"
+        assert "[held] marks_left: no note: 3 file(s)" in capsys.readouterr().out
+
+
+def test_the_workspace_before_its_first_commit(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "_SESSION_UIDS", False)
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / OC).write_text("{}\n")
+    git(tmp_path, "add", OC)
+    turn(tmp_path, ("commit", "-qm", "first"))
+    assert git(tmp_path, "show", f"HEAD:{OC}") == "{}\n" == (tmp_path / OC).read_text()
+
+
+def test_only_a_sweep_that_saw_everything_end_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "_sweep_uid", lambda ws: 4242)
+    monkeypatch.setattr(rs.os.path, "isdir", lambda p: True)
+    monkeypatch.setattr(rs, "_turns", {"t1": {"identifier": "s", "done": False}, "t2": {"identifier": "o", "done": False}})
+    clean = {"killed": 0, "left": []}
+    assert rs._held_ended("w", clean, "s", "t1")
+    assert not rs._held_ended("w", clean, "s"), "another turn of the session is alive"
+    assert not rs._held_ended("w", {"killed": 0, "left": [7]}, "s", "t1")
+    monkeypatch.setattr(rs, "_GIT_RUNNING", {"w": 1})
+    assert not rs._held_ended("w", clean, "s", "t1"), "the runner's own git may hold the lock"
+    monkeypatch.setattr(rs, "_GIT_RUNNING", {"w": 0})
+    monkeypatch.setattr(rs, "_sweep_uid", lambda ws: None)
+    assert not rs._held_ended("w", clean, "s", "t1")

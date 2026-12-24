@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import contextvars
 import hashlib
 import http.client
@@ -1180,6 +1181,14 @@ _HELD_PER_BASE = {
 _HELD_NAMES = {n.replace("/", ":"): n for names in _HELD_PER_BASE.values() for full in names
                for n in (full, full.split("/")[0])}
 _HELD_DIR = "held"  # under HARNESS_STATE: never a produced file
+# In the holding directory: what git knows of the held entries (_held_note).
+_HELD_TRACKED = "tracked"
+_HELD_NOTE_MAX = 4 * 1024 * 1024
+_HELD_NOTE_LINE = re.compile(r"[=!][A-Z] [0-7]{6} [0-9a-f]{40,64} [0-3]\t.+")
+_HELD_MODES = ("100644", "100755")  # a regular file, as git writes its mode
+_HELD_TRIES, _HELD_WAIT = 8, 0.5    # a locked index: this often, this many seconds apart
+_GIT_RUNNING: collections.Counter = collections.Counter()   # the runner's own git calls now, by workspace (_git)
+_GIT_RUNNING_LOCK = threading.Lock()
 # The folder whose entries the turn being started may have set aside (set by _start_turn just before the hold), so a
 # start that fails after it puts them back there, and one refused before it touches no folder at all.
 _TURN_HELD_AT: contextvars.ContextVar[list | None] = contextvars.ContextVar("hr_turn_held_at", default=None)
@@ -1203,10 +1212,312 @@ def _move_entry(src: str, dst: str) -> None:
         os.chmod(dst, stat.S_IMODE(st.st_mode))
 
 
-def _restore_held(cwd: str) -> int:
-    """Put back what _hold_project_config set aside. The person's own entry wins over anything now at the same name, and
-    nothing else stays in the holding directory. Runs when a turn ends, when a start fails, and at every start before
-    anything is set aside. As the session."""
+def _held_git(cwd: str, *args: str, paths=None) -> str:
+    """One git call about held files in the task's repository; `paths` go in on stdin, quoted as git prints them."""
+    r = _git(cwd, "-c", "core.quotePath=true", *args, env={"GIT_LITERAL_PATHSPECS": "1"},
+             stdin=None if paths is None else "".join(p + "\n" for p in paths))
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[:160])
+    return r.stdout
+
+
+def _held_index(cwd: str, names) -> dict[str, list[str]]:
+    """What the index holds under `names`: the path as git prints it -> its entries, each "TAG MODE ID STAGE". The tag is H
+    for an ordinary file, S for one git does not look for in the workspace, M for one with an unfinished merge."""
+    out: dict[str, list[str]] = {}
+    for line in _held_git(cwd, "ls-files", "-t", "-s", "--", *names).splitlines():
+        entry, path = line.split("\t", 1)
+        out.setdefault(path, []).append(entry)
+    return out
+
+
+def _held_path(quoted: str) -> str:
+    """The file's name behind a path as git prints it."""
+    if not quoted.startswith('"'):
+        return quoted
+    return os.fsdecode(codecs.escape_decode(quoted[1:-1].encode())[0])
+
+
+def _held_plain(root: str, rel: str) -> str | None:
+    """The path of `rel` under `root` when it is a regular file in real folders, else None. As the session (the caller's
+    _fs_as)."""
+    parts = rel.split("/")
+    if ".." in parts or not all(parts):
+        return None
+    path = root
+    for i, part in enumerate(parts):
+        path = os.path.join(path, part)
+        try:
+            mode = os.lstat(path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        if not (stat.S_ISREG if i == len(parts) - 1 else stat.S_ISDIR)(mode):
+            return None
+    return path
+
+
+def _held_unchanged(cwd: str, path: str, entry: str) -> bool:
+    """Whether the file in the workspace is, byte for byte and in its mode, what `entry` of the index names."""
+    _tag, mode, oid, _stage = entry.split(" ")
+    if mode not in _HELD_MODES:
+        return False                               # a link or a repository of its own
+    with _fs_as(_session_uid(cwd)):
+        file = _held_plain(cwd, _held_path(path))
+        if file is None:
+            return False
+        with open(os.open(file, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)), "rb") as fh:
+            st = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st.st_mode) or bool(st.st_mode & stat.S_IXUSR) != (mode == "100755"):
+                return False
+            h = hashlib.sha1(usedforsecurity=False) if len(oid) == 40 else hashlib.sha256()
+            h.update(b"blob %d\0" % st.st_size)
+            for part in iter(lambda: fh.read(1 << 20), b""):
+                h.update(part)
+    return h.hexdigest() == oid
+
+
+def _held_note(cwd: str, names: list[str]) -> tuple[str, list[str]]:
+    """What the hold writes down before it moves anything, and the paths it marks. The first line is the commit the task's
+    repository is at; then one line for each tracked file: "=" when the workspace, the index and that commit hold the same
+    file, "!" for anything else (the person's own change), its entry in the index and its path."""
+    index = _held_index(cwd, names)
+    if not index:
+        return "", []
+    r = _git(cwd, "rev-parse", "-q", "--verify", "HEAD")
+    head = _git_oid(r.stdout) if r.returncode == 0 else ""
+    commit = {}
+    if head:
+        for line in _held_git(cwd, "ls-tree", "-r", head, "--", *names).splitlines():
+            what, path = line.split("\t", 1)
+            commit[path] = what.replace(" blob ", " ")
+    lines, marked = [f"head {head}"], []
+    for path, entries in index.items():
+        tag, mode, oid, _stage = entries[0].split(" ")
+        same = tag == "H" and commit.get(path) == f"{mode} {oid}" and _held_unchanged(cwd, path, entries[0])
+        lines.append(f"{'=' if same else '!'}{entries[0]}\t{path}")
+        if tag == "H":
+            marked.append(path)
+    return "\n".join(lines) + "\n", marked
+
+
+def _held_note_open(cwd: str, flags: int) -> int | None:
+    """The note's descriptor: only a regular file in real folders, and never one that makes the runner wait (the folder is
+    the session's own). None when there is no such file. As the session (the caller's _fs_as)."""
+    held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    for d in (os.path.dirname(held), held):
+        if not os.path.lexists(d) or not stat.S_ISDIR(os.lstat(d).st_mode):
+            return None
+    try:
+        fd = os.open(os.path.join(held, _HELD_TRACKED), flags | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def _held_note_write(cwd: str, note: str) -> None:
+    """Add `note` to the one in the holding directory: one still there is what the last restore could not finish."""
+    data = note.encode()
+    with _fs_as(_session_uid(cwd)):
+        fd = _held_note_open(cwd, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        if fd is None:
+            raise RuntimeError("the note is not a file")
+        with open(fd, "ab") as fh:
+            if os.fstat(fd).st_size + len(data) > _HELD_NOTE_MAX:
+                raise RuntimeError("too many files for the note")
+            fh.write(data)
+
+
+def _held_note_read(cwd: str) -> tuple[str, dict[str, tuple[bool, str]], set[str], float] | None:
+    """The note: the commit, each file's (unchanged, entry), the paths the hold marked, and when it was written. None when
+    there is none, or none of ours."""
+    with _fs_as(_session_uid(cwd)):
+        fd = _held_note_open(cwd, os.O_RDONLY)
+        if fd is None:
+            return None
+        with open(fd, "rb") as fh:
+            st = os.fstat(fd)
+            data = fh.read(_HELD_NOTE_MAX + 1)
+    if len(data) > _HELD_NOTE_MAX:
+        raise RuntimeError("the note is too long")
+    head, files, marked = "", {}, set()
+    for line in data.decode().split("\n"):
+        if line.startswith("head "):
+            head = line[5:]
+        elif _HELD_NOTE_LINE.fullmatch(line):
+            entry, path = line[1:].split("\t", 1)
+            files[path] = (line[0] == "=", entry)
+            if entry[0] == "H":
+                marked.add(path)
+    return head, files, marked, st.st_mtime
+
+
+def _held_head_reset(cwd: str, head: str) -> bool:
+    """Whether the branch was set back or forth with `git reset` since `head`, which leaves the files of the workspace as
+    they are. True as well when the repository's own log does not go back that far."""
+    for line in _held_git(cwd, "log", "-g", "--no-show-signature", "--format=%H %gs", "HEAD", "--").splitlines():
+        oid, _, what = line.partition(" ")
+        if oid == head:
+            return False
+        if what.startswith("reset: ") and what != "reset: moving to HEAD":
+            return True
+    return True
+
+
+def _held_write(path: str, data: bytes, mode: int) -> None:
+    """`data` at `path` in one step: what was there stays until the new file is whole. As the session."""
+    tmp = f"{path}.hr-{os.urandom(4).hex()}"
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode), "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) -> None:
+    """Bring the set-aside copy to what git did to the held files meanwhile (a branch switch, a merge, a rebase, a pull),
+    before it goes back: a file that was unchanged at the hold gets the version the index has now, or goes when git removed
+    it. One the person had changed is never touched. A file git only wrote down, not in the workspace (`git reset`), isn't
+    either. Repeated after a stop, it ends the same."""
+    held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
+    now = _held_index(cwd, _HELD_NAMES.values())
+
+    def aside(rel: str) -> tuple[str, str] | None:
+        # Where the set-aside copy of `rel` is: the held entry it belongs to and the path inside it.
+        for entry, name in _HELD_NAMES.items():
+            if (rel == name or rel.startswith(name + "/")) and os.path.lexists(os.path.join(held, entry)):
+                return entry, entry + rel[len(name):]
+        return None
+
+    gone = [p for p, (same, _was) in files.items() if same and p not in now]
+    if gone and _held_head_reset(cwd, head):
+        gone = []
+    for path in gone:
+        with _fs_as(_session_uid(cwd)):
+            at = aside(_held_path(path))
+            file = at and _held_plain(held, at[1])
+            if not file:
+                continue
+            os.unlink(file)
+            d = os.path.dirname(file)
+            while d != held and not os.listdir(d):
+                os.rmdir(d)
+                d = os.path.dirname(d)
+    for path, entries in now.items():
+        same, was = files.get(path, (True, ""))
+        _tag, mode, oid, _stage = entries[0].split(" ")
+        if not same or entries[0][2:] == was[2:] or mode not in _HELD_MODES:
+            continue
+        rel = _held_path(path)
+        with _fs_as(_session_uid(cwd)):
+            at, there = aside(rel), _held_plain(cwd, rel)
+            if not at or not there:
+                continue
+            if path not in files and os.path.lexists(os.path.join(held, at[1])):
+                continue                           # the person's own file, which git did not track
+            if len(entries) > 1:                   # an unfinished merge: the file git left to be resolved
+                with open(os.open(there, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)), "rb") as fh:
+                    data = fh.read()
+        if len(entries) == 1:                      # as the repository stores it, through no filter
+            r = _git(cwd, "cat-file", "blob", oid, raw=True)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
+            data = r.stdout
+        with _fs_as(_session_uid(cwd)):
+            dst = os.path.join(held, at[1])
+            folder = held
+            for part in at[1].split("/")[:-1]:
+                folder = os.path.join(folder, part)
+                if not os.path.lexists(folder):
+                    os.mkdir(folder)
+                elif not stat.S_ISDIR(os.lstat(folder).st_mode):
+                    break                          # the person's own entry is in the way: theirs stays
+            else:
+                if not os.path.isdir(dst):
+                    _held_write(dst, data, 0o755 if mode == "100755" else 0o644)
+
+
+def _held_ended(cwd: str, swept: dict, identifier: str, turn_id: str = "") -> float:
+    """The time now, when a sweep (_sweep_leftovers) showed that no process of the session's turns is alive and no git of
+    the runner's is at work there; else 0. A sweep that can't tell whose a process is, left some, or spared another turn's,
+    shows nothing."""
+    now = time.time()
+    if _sweep_uid(cwd) is None or not os.path.isdir("/proc") or swept["left"] or _GIT_RUNNING[cwd]:
+        return 0.0
+    with _turns_lock:
+        others = any(tid != turn_id and not t.get("done") and t.get("identifier") == identifier
+                     for tid, t in _turns.items())
+    return 0.0 if others else now
+
+
+def _held_unmark(cwd: str, marked: set[str], since: float, ended: float) -> None:
+    """Take the marks of the hold off, and only those: a file git was told to skip before that stays so. While a mark stays,
+    git shows no change to its file, so a repository that is locked is tried again for some seconds. A lock made after
+    the hold and before the turn's processes had `ended` (_held_ended) is a dead one's, and goes."""
+    lock = os.path.join(cwd, ".git", "index.lock")
+
+    def lock_id():
+        with _fs_as(_session_uid(cwd)):
+            st = os.lstat(lock) if os.path.lexists(lock) else None
+        return st and (st.st_ino, st.st_mtime_ns, st.st_size, stat.S_ISREG(st.st_mode))
+    first, left = lock_id(), []
+    for i in range(_HELD_TRIES + 1):
+        try:
+            left = [p for p, entries in _held_index(cwd, _HELD_NAMES.values()).items()
+                    if p in marked and entries[0][0] == "S"]
+            if left:
+                _held_git(cwd, "update-index", "--no-skip-worktree", "--stdin", paths=left)
+            return
+        except RuntimeError as e:
+            if i == _HELD_TRIES:
+                raise RuntimeError(f"{len(left)} file(s) still marked: {e}") from e
+        time.sleep(_HELD_WAIT)
+        if i == _HELD_TRIES - 1 and first and first[3] and since <= first[1] / 1e9 <= ended and lock_id() == first:
+            with _fs_as(_session_uid(cwd)):
+                os.unlink(lock)
+            print("[held] a lock an ended turn left on the repository's index removed", flush=True)
+
+
+def _restore_held(cwd: str, ended: float = 0.0) -> int:
+    """Put back what _hold_project_config set aside, and make the task's repository and the workspace agree again. The
+    person's own entry wins over what the turn wrote at the same name; a file they had not changed follows git
+    (_held_follow_git), or the next commit would undo what git did. Nothing else stays in the holding directory. Runs when a
+    turn ends, when a start fails, and at every start before anything is set aside. `ended`: see _held_ended. As the
+    session."""
+    note = None
+    try:
+        note = _held_note_read(cwd)
+        if note:
+            _held_follow_git(cwd, note[0], note[1])
+    except Exception as e:  # noqa: BLE001 (the entries go back whatever git says)
+        print(f"[held] entries go back as they were: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    back = _restore_held_entries(cwd)
+    if note:
+        try:
+            _held_unmark(cwd, note[2], note[3], ended)
+            with _fs_as(_session_uid(cwd)):
+                _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_TRACKED))
+        except Exception as e:  # noqa: BLE001 (the entries are back; the note stays for the next restore)
+            print(f"[held] marks_left: {type(e).__name__}: {str(e)[:200]}", flush=True)
+    elif back:
+        # No note to read: whose a mark is can't be told, so none is taken off, and the log says how many there are.
+        try:
+            left = sum(e[0][0] == "S" for e in _held_index(cwd, _HELD_NAMES.values()).values())
+        except Exception:  # noqa: BLE001 (git can't read this repository; said above when there was a note)
+            left = 0
+        if left:
+            print(f"[held] marks_left: no note: {left} file(s) git does not look at", flush=True)
+    return back
+
+
+def _restore_held_entries(cwd: str) -> int:
+    """The held entries, moved back to their names. Returns how many."""
     harness = os.path.join(cwd, HARNESS_STATE)
     held = os.path.join(harness, _HELD_DIR)
     with _fs_as(_session_uid(cwd)):
@@ -1219,9 +1530,11 @@ def _restore_held(cwd: str) -> int:
         if not stat.S_ISDIR(st.st_mode):
             _remove_entry(held)            # a link or a file at the holding directory's name is not ours
             return 0
-        n = 0
+        back = 0
         for name in sorted(os.listdir(held)):
             src = os.path.join(held, name)
+            if name == _HELD_TRACKED and stat.S_ISREG(os.lstat(src).st_mode):
+                continue                   # _restore_held reads it once the entries are back
             if name not in _HELD_NAMES:
                 _remove_entry(src)
                 continue
@@ -1231,14 +1544,15 @@ def _restore_held(cwd: str) -> int:
             if os.path.lexists(dst):
                 _remove_entry(dst)
             _move_entry(src, dst)
-            n += 1
-    return n
+            back += 1
+    return back
 
 
 def _hold_project_config(cwd: str, backend: str) -> int:
     """Move the base's _HELD_PER_BASE entries into <cwd>/.harness/held for this turn: each entry itself (a link is moved as
     the link). A name that cannot be moved raises, and the turn is refused (_session_tree_refused). Returns how many were
-    held. As the session."""
+    held. The files git tracks among them are noted in the holding directory first (_held_note), then marked in the index:
+    a runner that stops at any point here leaves what the next _restore_held needs. As the session."""
     names = _HELD_PER_BASE.get(backend, ())
     if not names:
         return 0
@@ -1258,6 +1572,15 @@ def _hold_project_config(cwd: str, backend: str) -> int:
         held = os.path.join(cwd, HARNESS_STATE, _HELD_DIR)
         _writable_dir(os.path.join(cwd, HARNESS_STATE))
         _writable_dir(held)
+    try:
+        note, marked = _held_note(cwd, present)
+        if note:
+            _held_note_write(cwd, note)
+            if marked:                      # git does not look for them until _restore_held: status and commits keep them
+                _held_git(cwd, "update-index", "--skip-worktree", "--stdin", paths=marked)
+    except Exception as e:  # noqa: BLE001 (a repository git can't read now is no reason to refuse the turn)
+        print(f"[held] git not told of the entries: {type(e).__name__}: {str(e)[:160]}", flush=True)
+    with _fs_as(_session_uid(cwd)):
         for name in present:
             dst = os.path.join(held, name.replace("/", ":"))
             if os.path.lexists(dst):        # _restore_held ran first: one still here was not put back
@@ -1645,12 +1968,14 @@ def _end_of_turn(rec: dict, turn_id: str, cwd: str, proc: "subprocess.Popen | No
     except Exception:  # noqa: BLE001
         pass
     with _start_lock(str(rec.get("identifier") or "")):
+        ended = 0.0
         try:
-            _sweep_leftovers(cwd, ending_turn=turn_id)
+            swept = _sweep_leftovers(cwd, ending_turn=turn_id)
+            ended = _held_ended(cwd, swept, str(rec.get("identifier") or ""), turn_id)
         except Exception as e:  # noqa: BLE001 — the turn's own result stands; the next start sweeps again
             print(f"[sweep] end of {turn_id}: {type(e).__name__}: {str(e)[:160]}", flush=True)
         try:
-            _restore_held(cwd)
+            _restore_held(cwd, ended)
         except Exception as e:  # noqa: BLE001 — the next start puts them back first, and refuses to start if it cannot
             print(f"[held] end of {turn_id}: not put back: {type(e).__name__}: {str(e)[:160]}", flush=True)
         for step in (_rebuild_vibe_home, _rebuild_state_dirs):
@@ -2338,15 +2663,24 @@ def _ver(cmd: list[str]) -> str:
 _GIT_SAFE = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 
 
-def _git(ws: str, *args: str, check: bool = False, env: dict | None = None) -> subprocess.CompletedProcess:
+def _git(ws: str, *args: str, check: bool = False, env: dict | None = None,
+         stdin: str | None = None, raw: bool = False) -> subprocess.CompletedProcess:
     # The repository's settings are plain before each of the runner's own git calls (_sanitize_workspace_git).
     try:
         _sanitize_workspace_git(ws)
     except OSError as e:
         print(f"[git] the repository could not be read clean before git ran: {type(e).__name__}", flush=True)
     genv = {**_child_env(), **_GIT_ENV, **(env or {})}
-    return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True, text=True,
-                          env=genv, check=check)
+    with _GIT_RUNNING_LOCK:
+        _GIT_RUNNING[ws] += 1
+    try:
+        return subprocess.run(_in_session(["git", "-C", ws, *_GIT_SAFE, *args], ws, genv), capture_output=True,
+                              text=not raw, env=genv, check=check, input=stdin)
+    finally:
+        with _GIT_RUNNING_LOCK:
+            _GIT_RUNNING[ws] -= 1
+            if not _GIT_RUNNING[ws]:
+                del _GIT_RUNNING[ws]
 
 
 # Config the runner rewrites every turn and that can carry MCP credentials (see CHECKPOINT_EXCLUDE).
@@ -2397,6 +2731,7 @@ def _git_ensure(ws: str) -> None:
         # tracks them, and an ignore rule alone would keep committing each turn's credentials.
         _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *_PER_TURN_CONFIG)
         _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", *_STATE_DIRS)
+        _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", f"{HARNESS_STATE}/{_HELD_DIR}")
         tracked = bool(_git(ws, "ls-files", "--", ".harness/home").stdout.strip())
         if tracked:
             _git(ws, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".harness/home")
@@ -2423,6 +2758,8 @@ def _write_gitignore(gi: pathlib.Path) -> None:
         ".cheetahclaws/tasks.json",
         ".harness/agentzero/base/usr/.env", ".harness/agentzero/base/usr/secrets.env",
         *_PER_TURN_CONFIG,
+        # What a turn sets aside is in git at its own name (_held_note). Not in _PER_TURN_CONFIG: the checkpoint carries it.
+        f"{HARNESS_STATE}/{_HELD_DIR}/",
         # this batch — the same files CHECKPOINT_EXCLUDE drops from the tarball
         # Roder, a base until 0.46.9: a workspace it ran in may still hold its sign-in and config
         ".harness/roder/auth/", ".harness/roder/config.toml",
@@ -23230,7 +23567,8 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
         _rebuild_state_dirs(cwd)
         _ask_records_clear(cwd)
         _sanitize_workspace_git(cwd)
-        _restore_held(cwd)                  # what a turn the runner did not see end still holds is back first
+        # What a turn the runner did not see end still holds is back first.
+        _restore_held(cwd, _held_ended(cwd, swept, identifier))
         held_at = _TURN_HELD_AT.get()
         if held_at is not None:
             held_at.append(cwd)             # a start that fails from here on puts back what it held (turn)
