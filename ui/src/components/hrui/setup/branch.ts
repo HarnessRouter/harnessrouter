@@ -4,7 +4,7 @@
 // message as its input). So the conversation is a draft until its first message: leaving it costs
 // nothing and leaves nothing behind, and the first message is the request that makes the branch.
 import { harnessFetch } from '@/lib/hfetch';
-import type { Msg } from '@/lib/conversation';
+import { questionsShown, type Msg } from '@/lib/conversation';
 
 /** The capability a server reports when it branches. Optional in the protocol, so the action is
  *  offered only where the server says so. */
@@ -47,12 +47,13 @@ export interface BranchDraft {
 }
 
 /** The messages a branch from `reply` starts with, marked imported as the server will mark them. A
- *  question the reply ended on is left out: it stays the original task's to answer, and the server
+ *  question a reply ended on stays in its words, and stays the original task's to answer: the server
  *  refuses an answer sent with a branch (Sessions 1.1). */
 export function branchMsgs(msgs: Msg[], reply: Msg): Msg[] {
-  const at = msgs.indexOf(reply);
+  // a reply that asked something is drawn as a copy with the question in words (questionsShown): the same question, the same reply
+  const at = msgs.findIndex((m) => m === reply || (m.role === 'assistant' && reply.role === 'assistant' && !!m.inputRequest && m.inputRequest === reply.inputRequest));
   if (at < 0) return [];
-  return msgs.slice(0, at + 1).map((m) => {
+  return questionsShown(msgs.slice(0, at + 1)).map((m) => {
     if (m.role === 'user') return { ...m, imported: true as const };
     const { inputRequest: _asked, ...rest } = m;
     return { ...rest, imported: true as const };

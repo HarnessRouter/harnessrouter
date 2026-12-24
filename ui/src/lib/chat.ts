@@ -309,17 +309,18 @@ export async function streamResponse(
     // the actionable sentence, not a transport artifact.
     // the protocol's error shape: {error: {code, message}, detail}. `detail` is the sentence for
     // people; `error.code` is the stable class a caller can act on (one turn at a time, a cap)
-    let detail = '', code = '';
+    let detail = '', code = '', param = '';
     try {
-      const j = JSON.parse(t) as { detail?: unknown; error?: { code?: unknown; message?: unknown } };
+      const j = JSON.parse(t) as { detail?: unknown; error?: { code?: unknown; message?: unknown; param?: unknown } };
       detail = String(j?.detail || j?.error?.message || '');
       code = String(j?.error?.code || '');
+      param = String(j?.error?.param || '');   // the field it is about, where it is about one
     } catch { /* not JSON */ }
     // Carry the status alongside the human sentence: once `detail` replaces the status text,
     // the only way for a caller to tell a refusal from a blip is to pattern-match
     // an arbitrary server string. The code is the stable signal.
     throw Object.assign(new Error(detail || `responses failed: ${res.status} ${t.slice(0, 200)}`),
-                        { status: res.status, code });
+                        { status: res.status, code, param });
   }
 
   // Shared parser: SSE framing + native-Responses dispatch (tool-call pairing by output_index)

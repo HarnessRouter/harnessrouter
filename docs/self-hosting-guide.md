@@ -1196,6 +1196,12 @@ that makes this agent harness refuse the whole file, it's kept whole in a file b
 the instruction file says so. A file of that name that can't be read is moved to `AGENTS.aside.md`, and the reply
 tells you.
 
+The harness's instructions also apply when a workspace has its own `HERMES.md` or `.hermes.md` (Hermes),
+`AGENTS.override.md` (Pi) or `AGENT.md` (OpenHands), which those agent harnesses read instead of `AGENTS.md`:
+they are written above the text in that file. omp reads files such as `.claude/CLAUDE.md` or
+`.github/copilot-instructions.md` instead of `AGENTS.md`; it gets the harness's instructions from its own
+settings folder, and your file isn't changed.
+
 HarnessRouter Community Edition implements UHP for both: an OpenAI **Responses-compatible** API for
 running turns, harness CRUD, sessions, streaming, cancellation, and idempotency. The console is
 a thin client over that API; anything the UI does, you can do from `curl`.

@@ -14,7 +14,11 @@
 #hrui .ir-card { display: flex; flex-direction: column; gap: 14px; width: 100%; min-width: 0; margin: 0; padding: 18px 18px 14px;
   border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--fg); }
 #hrui .ir-card:focus-within { border-color: var(--lb-line); }
-#hrui .ir-body { display: flex; flex-direction: column; min-width: 0; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
+#hrui .ir-body { display: flex; flex-direction: column; min-width: 0; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain;
+  /* a hairline at the edge that has more behind it: the covers (local) travel with the words, the lines (scroll) stay,
+     one pixel in, so a card on half a pixel has them covered too */
+  background: linear-gradient(var(--bg), var(--bg)) top / 100% 3px no-repeat local, linear-gradient(var(--bg), var(--bg)) bottom / 100% 3px no-repeat local,
+    linear-gradient(var(--line), var(--line)) left 0 top 1px / 100% 1px no-repeat scroll, linear-gradient(var(--line), var(--line)) left 0 bottom 1px / 100% 1px no-repeat scroll; }
 #hrui .ir-title { margin: 0 0 6px; font-size: 13px; font-weight: 400; color: var(--muted); }
 #hrui .ir-q { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; }
 #hrui .ir-desc { margin: 4px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }

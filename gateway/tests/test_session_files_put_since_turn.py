@@ -1,0 +1,283 @@
+"""A file put into a session's workspace between turns is in its list, its archive and its share page at once.
+
+Self-hosted, PUT /v1/sessions/{sid}/files/{path} writes the live directory and keeps a copy; the list, the archive and
+the links by path read the archive saved when the last turn ended, which holds neither. A task with one file sent with
+its message and a second one put there listed only the first until the next turn ended, and a file somebody replaced
+was listed and downloaded as it was before. Everything here is the gateway's own code and its local store; only the
+runner's file door is a stand-in.
+"""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tarfile
+import time
+import uuid
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app as gw  # noqa: E402  (environment: conftest.py)
+import backing  # noqa: E402
+
+pytestmark = pytest.mark.asyncio
+BIG = b"b" * (3 * 1024 * 1024)
+
+
+def _tar(files: dict[str, bytes], taken: float) -> bytes:
+    """A checkpoint as the runner packs it: the files, their git folder written just before, and names with `./`."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in {**files, ".git/logs/HEAD": b"x"}.items():
+            m = tarfile.TarInfo(f"./{name}")
+            m.size, m.mtime = len(data), int(taken if name.startswith(".git/") else taken - 60)
+            tf.addfile(m, io.BytesIO(data))
+    return buf.getvalue()
+
+
+@pytest.fixture
+async def box(monkeypatch, tmp_path):
+    """One shared session in the local store, its owner, and the runner's file door over a plain dict."""
+    sid, token, live = "hsess" + uuid.uuid4().hex, "shr" + uuid.uuid4().hex, {}
+    await gw.BACKING.graph.upsert("HarnessSession", sid, {"tenant": "local", "status": "done", "turn_status": "done",
+                                                          "shared": "1", "share_token": token})
+
+    async def door(request):
+        path = request.url.params["path"]
+        if request.method == "PUT":
+            live[path] = await request.aread()
+            return httpx.Response(200, json={"written": True})
+        return httpx.Response(200, content=live[path]) if path in live else httpx.Response(404)
+
+    async def who(_request):
+        return {"org": "local", "member": "me@local"}
+
+    async def record(**props):
+        await gw.BACKING.graph.upsert("HarnessSession", sid, props)
+    ws = backing.RunnerWorkspaceFiles("http://runner", "", gw.BACKING.blob, gw.RESP_BLOB_KB, gw.BLOB_KB, gw._ws_blob)
+    ws._client = httpx.AsyncClient(transport=httpx.MockTransport(door))
+    monkeypatch.setattr(gw.BACKING, "workspace", ws, raising=False)
+    monkeypatch.setattr(gw, "_principal", who)
+    monkeypatch.setattr(gw, "_APP_WRITE_AT", {})          # as after a restart: only the record knows
+    monkeypatch.setattr(gw, "_WS_TAR_DIR", str(tmp_path))
+
+    class Box:
+        pass
+    b = Box()
+    b.sid, b.record, b.live, b.ws, b.token = sid, record, live, ws, token
+
+    async def turn_ended(files, taken=None):
+        assert await gw.BACKING.blob.put(gw.BLOB_KB, gw._ws_blob(sid), _tar(files, taken or time.time() - 5))
+        gw._ws_changed(sid)
+
+    async def put(path, data):
+        import base64
+        r = await gw.write_session_file(sid, path, gw.WorkspaceWrite(content_b64=base64.b64encode(data).decode()), None)
+        assert r["written"] is True
+
+    async def listed():
+        return {f["path"]: f for f in (await gw.session_workspace_files(sid, None))["files"]}
+
+    async def zipped():
+        r = await gw.session_files_archive(sid, None)
+        with zipfile.ZipFile(r.path) as z:
+            assert len(z.namelist()) == len(set(z.namelist())), "a file twice in the archive"
+            return {n: z.read(n) for n in z.namelist()}
+
+    async def shared():
+        return {f["path"]: f["bytes"] for f in (await gw.share_files(token))["files"]}
+
+    async def linked(path):
+        return (await gw.artifact_by_path(sid, path, None)).body
+    b.turn_ended, b.put, b.listed, b.zipped, b.shared, b.linked = turn_ended, put, listed, zipped, shared, linked
+    yield b
+    await ws._client.aclose()
+
+
+async def test_a_file_put_after_the_turn_is_listed_beside_the_one_sent_with_it(box):
+    await box.turn_ended({"gate.txt": b"blue card"})
+    await box.listed()                                   # the list was read before: what it cached does not stand
+    await box.put("plans/big.bin", BIG)
+    files = await box.listed()
+    assert {p: f["bytes"] for p, f in files.items()} == {"gate.txt": 9, "plans/big.bin": len(BIG)}
+    # the id the list gives opens it, and so do the archive, the share page and the link by path
+    got = await gw._container_file_bytes(box.sid, files["plans/big.bin"]["file_id"])
+    assert got[0] == BIG and got[2] == "plans/big.bin"
+    assert await box.zipped() == {"gate.txt": b"blue card", "plans/big.bin": BIG}
+    assert await box.shared() == {"gate.txt": 9, "plans/big.bin": len(BIG)}
+    assert await box.linked("plans/big.bin") == BIG
+
+
+async def test_a_file_replaced_after_the_turn_is_the_new_one_everywhere(box):
+    await box.turn_ended({"notes.md": b"old"})
+    await box.put("notes.md", b"newer words")
+    assert (await box.listed())["notes.md"]["bytes"] == 11
+    assert await box.zipped() == {"notes.md": b"newer words"}
+    assert await box.shared() == {"notes.md": 11}
+    assert await box.linked("notes.md") == b"newer words"
+
+
+async def test_a_file_too_large_for_the_cached_pass_is_still_the_new_one(box, monkeypatch):
+    monkeypatch.setattr(gw, "_WS_FILE_CAP", 4)
+    await box.turn_ended({"notes.md": b"old"})
+    await box.put("notes.md", b"newer words")
+    assert await box.linked("notes.md") == b"newer words"
+    assert "notes.md" not in await box.shared()          # left out for its size, never the old one in its place
+
+
+async def test_a_put_before_any_turn_saved_the_workspace_is_listed(box):
+    with pytest.raises(gw.HTTPException) as e:
+        await box.listed()
+    assert e.value.status_code == 404
+    await box.put("plan.md", b"plan")
+    assert set(await box.listed()) == {"plan.md"} and await box.zipped() == {"plan.md": b"plan"}
+
+
+async def test_what_the_agent_did_with_the_file_in_a_later_turn_stands(box):
+    await box.put("draft.md", b"by a person")
+    await box.put("kept.md", b"by a person too")
+    # the next turn removed one and rewrote the other; its archive is the newer word on both
+    await box.turn_ended({"kept.md": b"by the agent"}, taken=time.time() + 5)
+    assert {p: f["bytes"] for p, f in (await box.listed()).items()} == {"kept.md": 12}
+    assert await box.zipped() == {"kept.md": b"by the agent"}
+
+
+async def test_an_archive_saved_while_a_turn_ran_counts_from_when_it_was_saved(box):
+    """It commits nothing, so its git folder is as old as the turn before; the session says when it was taken."""
+    now = time.time()
+    await box.put("draft.md", b"by a person")
+    await box.turn_ended({"kept.md": b"x"}, taken=now - 600)
+    assert set(await box.listed()) == {"draft.md", "kept.md"}
+    await box.record(ws_mid_turn_at=str(time.time() + 5))
+    gw._ws_changed(box.sid)
+    assert set(await box.listed()) == {"kept.md"}
+
+
+async def test_a_copy_kept_without_its_size_is_measured(box):
+    await box.turn_ended({"gate.txt": b"blue card"})
+    await box.put("old.md", b"12345")
+    key = f"containers/{box.sid}/{backing.app_capture_id('old.md')}.meta"
+    meta = json.loads(await gw.BACKING.blob.get(gw.RESP_BLOB_KB, key))
+    assert meta.pop("bytes") == 5
+    await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key, json.dumps(meta).encode())
+    assert (await box.listed())["old.md"]["bytes"] == 5
+
+
+@pytest.mark.parametrize("cached", [True, False])
+async def test_a_put_whose_copy_cannot_be_read_leaves_the_turns_file(box, monkeypatch, cached):
+    if not cached:
+        monkeypatch.setattr(gw, "_WS_FILE_CAP", 2)           # notes.md is past the cached pass: read on its own
+    await box.turn_ended({"notes.md": b"old", "a.txt": b"a"})
+    await box.put("notes.md", b"newer words")
+    await box.put("only.md", b"never in a turn")
+    for path in ("notes.md", "only.md"):          # kept before its size was, and its bytes are gone
+        key = f"containers/{box.sid}/{backing.app_capture_id(path)}"
+        meta = json.loads(await gw.BACKING.blob.get(gw.RESP_BLOB_KB, key + ".meta"))
+        del meta["bytes"]
+        await gw.BACKING.blob.put(gw.RESP_BLOB_KB, key + ".meta", json.dumps(meta).encode())
+        await gw.BACKING.blob.delete(gw.RESP_BLOB_KB, key)
+    gw._ws_changed(box.sid)
+    files = await box.listed()
+    assert {p: f["bytes"] for p, f in files.items()} == {"a.txt": 1, "notes.md": 3}
+    assert (await gw._container_file_bytes(box.sid, files["notes.md"]["file_id"]))[0] == b"old"
+    assert await box.zipped() == {"a.txt": b"a", "notes.md": b"old"}
+    if cached:
+        assert await box.shared() == {"a.txt": 1, "notes.md": 3}
+    gw._ws_changed(box.sid)
+    assert await box.linked("notes.md") == b"old"
+
+
+async def test_a_put_is_still_there_after_a_restart(box, monkeypatch):
+    await box.turn_ended({"a.txt": b"a"})
+    await box.put("plan.md", b"plan")
+    for cache in ("_APP_WRITE_AT", "_WS_FILES_CACHE", "_WS_TAR_CACHE"):
+        monkeypatch.setattr(gw, cache, {})
+    want = {"a.txt": b"a", "plan.md": b"plan"}
+    assert await box.shared() == {p: len(d) for p, d in want.items()}
+    assert await box.zipped() == want and await box.linked("plan.md") == b"plan"
+
+
+async def test_two_puts_of_one_path_are_one_file_and_the_last_one(box):
+    await box.turn_ended({"notes.md": b"old", "a.txt": b"a"})
+    await box.put("notes.md", b"first words")
+    await box.put("notes.md", b"the second")
+    assert {p: f["bytes"] for p, f in (await box.listed()).items()} == {"a.txt": 1, "notes.md": 10}
+    assert await box.zipped() == {"a.txt": b"a", "notes.md": b"the second"}        # zipped() refuses a path twice
+    assert await box.shared() == {"a.txt": 1, "notes.md": 10}
+    assert await box.linked("notes.md") == b"the second"
+
+
+async def test_a_put_is_refused_while_a_turn_runs_and_leaves_nothing_behind(box):
+    await box.turn_ended({"notes.md": b"old"})
+    await box.record(turn_status="running")
+    with pytest.raises(gw.HTTPException) as e:
+        await box.put("notes.md", b"by a person")
+    assert e.value.status_code == 409 and e.value.detail["code"] == "session_busy"
+    await box.turn_ended({"notes.md": b"by the agent"})
+    await box.record(turn_status="done")
+    assert await box.zipped() == {"notes.md": b"by the agent"} and await box.shared() == {"notes.md": 12}
+
+
+@pytest.mark.parametrize("saved", ["while the turn runs", "at its end"])
+async def test_a_file_an_app_wrote_during_a_turn_and_the_agent_then_changed_is_the_agents(box, saved):
+    """The media canvas is written into the workspace while the turn that made it runs; the agent may change that
+    file before the turn ends. Whichever archive is taken after that holds the agent's word."""
+    await box.turn_ended({"a.txt": b"a"}, taken=time.time() - 600)
+    await box.record(turn_status="running")
+    await gw._media_project(box.sid, {"elements": [{"id": "e1"}]})
+    name = gw._MEDIA_SCENE_FILE
+    assert name in box.live and name in await box.listed() and (await box.zipped())[name] == box.live[name]
+    box.live[name] = b"changed by the agent"
+    if saved == "at its end":
+        await box.turn_ended({"a.txt": b"a", name: box.live[name]}, taken=time.time() + 5)
+        await box.record(turn_status="done", ws_mid_turn_at="")
+    else:                                                  # it commits nothing; the session says when
+        await box.turn_ended({"a.txt": b"a", name: box.live[name]}, taken=time.time() - 600)
+        await box.record(ws_mid_turn_at=str(time.time() + 5))
+    want = {"a.txt": b"a", name: b"changed by the agent"}
+    assert {p: f["bytes"] for p, f in (await box.listed()).items()} == {p: len(d) for p, d in want.items()}
+    assert await box.zipped() == want
+    assert await box.shared() == {p: len(d) for p, d in want.items()} and await box.linked(name) == want[name]
+
+
+# What each route read from the store before files put since the turn were laid over the archive.
+READS = {"list": 6, "zip": 2, "share": 3, "link": 2, "list with no archive": 2}
+
+
+@pytest.mark.parametrize("route", READS)
+async def test_a_session_nobody_put_a_file_into_costs_no_store_read_more(box, monkeypatch, route):
+    if route != "list with no archive":
+        await box.turn_ended({"a.txt": b"a", "b.txt": b"b"})
+    for name in ("a.txt", "b.txt"):                       # what the agent made, kept with its response
+        await gw.BACKING.blob.put(gw.RESP_BLOB_KB, f"containers/{box.sid}/cfile_{name[0]}", b"x")
+        await gw.BACKING.blob.put(gw.RESP_BLOB_KB, f"containers/{box.sid}/cfile_{name[0]}.meta",
+                                  json.dumps({"filename": name, "written_at": time.time() - 9}).encode())
+    reads = []
+
+    def counted(on, name):
+        real = getattr(on, name)
+
+        async def read(*a, **k):
+            reads.append(name)
+            return await real(*a, **k)
+        monkeypatch.setattr(on, name, read)
+    for on, names in ((gw.BACKING.blob, ("get", "list")), (gw.BACKING.graph, ("get", "find", "find_strict"))):
+        for name in names:
+            if hasattr(on, name):
+                counted(on, name)
+    if route == "list":
+        assert set(await box.listed()) == {"a.txt", "b.txt"}
+    elif route == "zip":
+        assert set(await box.zipped()) == {"a.txt", "b.txt"}
+    elif route == "share":
+        assert set(await box.shared()) == {"a.txt", "b.txt"}
+    elif route == "link":
+        assert await box.linked("a.txt") == b"a"
+    else:
+        with pytest.raises(gw.HTTPException):
+            await box.listed()
+    assert len(reads) == READS[route], reads
