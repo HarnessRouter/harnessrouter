@@ -13118,6 +13118,8 @@ def _build_cline(provider: str, auth: Auth, model: str, prompt: str, cwd: str, e
     # cline's own switch for running the turn in this process. Without it ("auto") a turn that finds no hub starts a second,
     # detached cline, which would outlive the turn.
     env["CLINE_SESSION_BACKEND_MODE"] = "local"
+    # Which cline runs is the image's choice, not a turn's: cline's wrapper would run the program this names instead.
+    env.pop("CLINE_BIN_PATH", None)
     _cline_settings(home, auth.base_url, auth.api_key or "", model, mcp_servers, tools_disabled)
     # The prompt is handed over on stdin, through a pipe, not on the command line (_prompt_handover).
     # 3.0.60 reads stdin only after --json has insisted on a prompt argument ("JSON output mode requires
