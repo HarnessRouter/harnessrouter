@@ -709,3 +709,24 @@ def test_a_refused_message_opens_no_question_that_was_answered(api, seen, held, 
         raise gw.uhp_error(503, "server_error", "not now")
     monkeypatch.setattr(gw, "_RespTranslator", broke)
     assert _says(api, seen)[0] == 503 and seen.claims[seen.first["id"]] == "answered"
+
+
+@pytest.mark.parametrize("key, on_record, says", [("gone", False, "refused"), ("another's", False, "refused"),
+                                                  ("its own", True, "ran"), ("gone", True, "ran"), ("its own", False, 503)])
+def test_what_a_second_request_is_told_of_the_first_and_that_it_is_told(seen, held, key, on_record, says):  # noqa: F811
+    """Each within its time: a wait that goes on is an answer too, and the wrong one."""
+    first = gw._rid("resp")
+    if key != "gone":
+        held["k"] = {"resp_id": first if key == "its own" else "resp_next", "req_hash": "h"}
+
+    async def go():
+        if on_record:
+            await gw._blob_put(f"responses/{first}.json", b'{"id": "resp_first"}', kb=gw.RESP_BLOB_KB)
+        try:
+            ran = await asyncio.wait_for(gw._idem_ran(ORG, "k", first, time.monotonic() + 0.5), 4)
+        except asyncio.TimeoutError:
+            return "still waiting"
+        except gw.HTTPException as e:
+            return e.status_code
+        return "ran" if ran else "refused"
+    assert asyncio.run(go()) == says
