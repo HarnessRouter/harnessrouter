@@ -16,6 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -396,6 +397,46 @@ def test_words_that_are_not_the_question_are_shown_as_they_are():
                    [message(words + " Thanks."), item],                   # more than its words
                    [message(words), {"type": "function_call", "name": "t", "arguments": "{}"}, item], [item], []):
         assert gw._output_as_read(output) == output
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_an_answer_sent_again_while_the_turn_it_started_runs_is_no_longer_open(api, monkeypatch, stream):
+    """The answer arrives, its reply is lost on the way back, and the person presses send again on the question that
+    came back to them. The turn the answer started is already running: the second is told the question is no longer
+    open (409 input_not_pending), not that the task is busy, and starts nothing."""
+    async def play():
+        running, end, calls = asyncio.Event(), asyncio.Event(), []
+
+        async def turn(translator, **kw):
+            calls.append(kw)
+            if len(calls) == 1:
+                translator.incomplete_reason = "input_required"
+                translator.set_input_request(QUESTION)
+                return "incomplete", [], {"status": "incomplete"}
+            running.set()
+            await end.wait()
+            translator.feed({"type": "assistant", "message": {"content": [{"type": "text", "text": "DONE"}]}})
+            return "completed", [], {"status": "done"}
+        monkeypatch.setattr(gw, "_resp_execute", turn)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gw.app), base_url="http://gw") as c:
+            first = (await c.post("/v1/responses", json={"input": "ask me", "metadata": {"harness_id": hid}})).json()
+            again = {"previous_response_id": first["id"], "stream": stream, "input": [
+                {"type": "input_response", "input_request_id": first["output"][-1]["id"], "answer": "zh"}]}
+            lost = asyncio.create_task(c.post("/v1/responses", json=again))       # nobody reads this reply
+            await asyncio.wait_for(running.wait(), 10)
+            try:
+                for _press in range(2):
+                    r = await asyncio.wait_for(c.post("/v1/responses", json=again), 10)
+                    assert r.status_code == 409, r.text
+                    err = r.json()["error"]
+                    assert err["code"] == "input_not_pending" and err["detail"]["state"] in ("answered", "voided")
+                    assert len(calls) == 2, "one turn for the answer, and no second"
+            finally:
+                end.set()
+            assert (await asyncio.wait_for(lost, 10)).status_code == 200
+            assert len(calls) == 2
+    hid = _harness(api)
+    asyncio.run(play())
 
 
 def test_other_input_voids_the_question_and_the_response_says_so(api, monkeypatch):

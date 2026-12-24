@@ -556,6 +556,27 @@ describe('a question the turn ends on', () => {
     expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toMatchObject({ id: 'inreq_1', closed: 'gone' });
     expect(api.answerFailed).toBeNull();
   });
+  test('sent again while the turn the lost answer started is still running: no longer open, and that turn is the only one', async () => {
+    mockChat.stream.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(Object.assign(new Error('That input request was already answered.'), { status: 409, code: 'input_not_pending' }));
+    mockChat.load.mockResolvedValue(asking());
+    const sid = sidNew();
+    await render(<><ConvA sid={sid} /><Bus harness="h1" /></>);
+    await answer();
+    expect(api.answerFailed).toMatchObject({ id: 'inreq_1' });
+    // the turn it started is in the middle of its work: nothing of it says the question is answered
+    await act(async () => {
+      mockChat.bus[0].onMsg({ session_id: sid, response_id: 'r2', event: { type: 'response.output_text.delta', delta: 'Working on it' } } as unknown as BusMsg);
+    });
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toEqual(Q);
+    await answer();
+    expect((api.msgs[1] as Conversation.AsstMsg).inputRequest).toMatchObject({ id: 'inreq_1', closed: 'gone' });
+    expect(api.answerFailed).toBeNull();
+    expect(api.busy).toBe(false);
+    // two sends of one answer to one question, and no third by itself; no second question or answer on the page
+    expect(mockChat.stream.mock.calls.map((c) => [c[0].previousResponseId, c[0].input])).toEqual([['r1', monday.input], ['r1', monday.input]]);
+    expect(api.msgs).toHaveLength(2);
+  });
   test('a busy task, or a refusal of a plain message, closes no question', () => {
     const answer = [{ type: 'input_response' }];
     expect(C.answerRefusal(answer, 409, 'session_busy')).toBeUndefined();
