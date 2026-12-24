@@ -203,7 +203,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 if (!existsSync(".qwen/commands/a.md") || existsSync(".qwen/settings.json")) process.exit(3);
 writeFileSync(".qwen/settings.json", '{"by": "the turn"}');
 process.stdout.write(%s + "\\n");
-""" % json.dumps(json.dumps(RESULT_LINE)))
+""" % json.dumps(RESULT_LINE))
     entry.chmod(0o755)
     (box["bin"] / "qwen").symlink_to(entry)
     body = {"backend": "qwen", "provider": "openai-api", "prompt": "hi",
