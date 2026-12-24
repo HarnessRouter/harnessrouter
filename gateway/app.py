@@ -13229,6 +13229,10 @@ def _public_response(rec: dict) -> dict:
 # file card beside the person's own, "Download all (2)"); gateway/tests/test_agent_doc_not_an_output.py
 # now holds this set to the runner's _agent_doc_path for every base, so the next one cannot be missed.
 _OUTPUT_EXCLUDE_NAMES = {"AGENTS.md", "CLAUDE.md", "QWEN.md", "GEMINI.md", "JIUWENSWARM.md"}
+# A project's own files that one base each reads instead of AGENTS.md (the runner's _OUTRANKING_DOCS). They hold the harness's
+# instructions only where the runner wrote them there, which its record in the workspace says (_ws_rules); anywhere else such a
+# file is the person's like any other. The runner leaves them out of a turn's files by the same record.
+_OUTRANKING_DOC_NAMES = {".hermes.md", "HERMES.md", "AGENTS.override.md", "AGENT.MD", "AGENT.md", "AGENTS.MD"}
 
 
 def _is_internal_output(name: str) -> bool:
@@ -17016,7 +17020,10 @@ def _ws_rules(tf) -> tuple[str, tuple[str, ...]]:
         sub = ""
     pats = tuple(l.strip() for l in _member(".git/info/exclude").splitlines()
                  if l.strip() and not l.startswith("#"))
-    return sub, pats
+    names = set(tf.getnames())
+    docs = tuple(sorted(n for n in _OUTRANKING_DOC_NAMES
+                        if names & {f"./.harness/agent-doc/{n}.json", f".harness/agent-doc/{n}.json"}))
+    return sub, pats + docs
 
 
 def _ws_view(path: str, sub: str, pats: tuple[str, ...]) -> str | None:
@@ -17416,8 +17423,10 @@ async def _container_file_bytes(container_id: str, file_id: str) -> tuple[bytes,
         if tf is None:
             return None
         with tf:
-            sub, _pats = _ws_rules(tf)
+            sub, pats = _ws_rules(tf)
             member = _ws_member(path, sub)
+            if member in _OUTRANKING_DOC_NAMES and member in pats:
+                return None                       # not in the listing, so not by a made-up id either
             for name in (f"./{member}", member):
                 try:
                     m = tf.getmember(name)
