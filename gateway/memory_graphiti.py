@@ -469,6 +469,8 @@ class Graphiti(mp.Provider):
             raise mp.MemoryError(404, "memory_record_not_found", "No such record in this memory.", "record_id")
         if rid.startswith(EDGE):
             r = await self._call("POST", f"/groups/{mid}/edges/{rid[len(EDGE):]}/close", body={"forgotten": True})
+            if r.status_code != 200:
+                raise GraphitiUnavailable("the connection was not closed")
             return self._edge_out(mid, r.json())
         if rid.startswith(EPISODE):
             at = _now()

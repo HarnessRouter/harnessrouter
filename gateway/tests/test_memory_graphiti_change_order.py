@@ -152,3 +152,22 @@ def test_episodes_that_are_not_listed_are_an_error_never_no_copies(on, monkeypat
     with pytest.raises(mp.MemoryError):
         _revise(g) if change == "revise" else run(g.forget(MID, mg.NODE + U, WRITER))
     assert s.node["attributes"]["hr_text"] == OLD and "hr_status" not in s.node["attributes"] and s.copies() == ["ep-1", "ep-2"]
+
+
+@pytest.mark.parametrize("status, body", [(404, {}), (404, {"uuid": "e1", "fact": OLD, "attributes": {"hr_forgotten": "1"}}), (500, {}), (200, None)])
+def test_a_connection_is_said_forgotten_only_when_the_server_closed_it(monkeypatch, status, body):
+    edge = {"uuid": "e1", "name": "RENEWS", "fact": OLD, "source": U, "target": "t"}
+
+    def server(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/close"):
+            return httpx.Response(status, json={**edge, "attributes": {"hr_forgotten": "1"}} if body is None else body)
+        if req.url.path.endswith("/pending"):
+            return httpx.Response(200, json={"pending": 0})
+        return httpx.Response(200, json=[] if req.url.path.endswith("/episodes") else edge)
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(server))
+    forget = mg.Graphiti("http://graphiti.test", "k").forget(MID, mg.EDGE + "e1", WRITER)
+    if status == 200:
+        assert run(forget)["status"] == "forgotten"
+    else:
+        with pytest.raises(mp.MemoryError):
+            run(forget)
