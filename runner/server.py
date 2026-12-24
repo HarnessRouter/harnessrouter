@@ -21670,6 +21670,10 @@ def _codex_thread_request(resume_session_id: str | None, cwd: str, model: str) -
     return "thread/start", params
 
 
+# What a person reads when the app-server went away before the turn's end.
+_CODEX_LOST = "The agent stopped before it finished. Send the message again."
+
+
 def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, prompt: str,
                             resume_session_id: str | None, timeout_seconds: int | None,
                             max_turns: int | None = None) -> None:
@@ -21862,6 +21866,8 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
                 errbuf.append(str(p.get("message") or (p.get("error") or {}).get("message") or "codex error"))
                 turn_status = "failed"
                 break
+    except BrokenPipeError as e:                                # it was gone when we wrote to it: no end either
+        errbuf.append(f"{type(e).__name__}: {str(e)[:150]}")
     except Exception as e:  # noqa: BLE001
         errbuf.append(f"{type(e).__name__}: {str(e)[:150]}")
         turn_status = turn_status or "failed"
@@ -21892,9 +21898,17 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     _ask_record_discard(rec, cwd)
     asked = state.get("_stop") == "input_required" and not rec.get("cancelled") and not rec.get("capped")
     stopped = state.get("_stop") == "max_turns" and not rec.get("cancelled") and not rec.get("capped")
-    ok = ((turn_status in ("completed", None)) or (answered and noise_only)) \
-        and not rec.get("cancelled") and not rec.get("capped")
+    # Only turn/completed ends a turn well. An app-server that went away without it (a crash, a kill) left the work where it
+    # was, whatever it had said by then; a turn the runner itself stopped, for its budget or its question, has its own end.
+    lost = turn_status is None and not state.get("_stop") and not rec.get("cancelled") and not rec.get("capped")
+    ok = (turn_status == "completed" or (turn_status is None and bool(state.get("_stop")))
+          or (answered and noise_only and turn_status is not None)) and not rec.get("cancelled") and not rec.get("capped")
     err_txt = ("\n".join(errbuf[-30:]).strip() or f"app-server turn status: {turn_status}")[:2000]
+    diag = err_txt
+    if lost:
+        diag = "\n".join([*errbuf[-30:], f"codex app-server ended without turn/completed (exit {proc.poll()})"])
+        err_txt = _CODEX_LOST
+        print(f"[codex] turn {turn_id}: no end from the app-server (exit {proc.poll()})", flush=True)
     # On a genuine failure, lead with the agent's own last words (often the real reason, e.g.
     # "workspace is read-only") and follow with the technical error, so the Result row is never a
     # blank "Failed" with no explanation.
@@ -21922,7 +21936,7 @@ def _run_codex_appserver_bg(turn_id: str, cwd: str, env: dict, model: str, promp
     if not ok and not stopped:
         # The app-server's own account of the failure, kept whole (#504): the exception and the
         # stack frames it printed, and the tool that failed.
-        detail = _failure_detail(str(rec.get("backend") or ""), rec["events"], err_txt)
+        detail = _failure_detail(str(rec.get("backend") or ""), rec["events"], diag)
         ev["error_detail"] = detail
         rec["error_detail"] = detail
     append(ev)
