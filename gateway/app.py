@@ -1728,13 +1728,6 @@ _INTEGRATION_WIRING: dict[tuple[str, str], str] = {
     # sends no body with the 404). A gemini model reaches this base through an aggregator that
     # serves /responses instead — which the Vercel column did, on nine gemini ids.
     ("harnessrouter", "dcode"): "tokenrouter",
-    # Roder drives the same Responses endpoints through its custom provider, so its rows are
-    # dcode's: OpenRouter and a custom Responses endpoint on `openai-api`, the aggregators on
-    # `tokenrouter`. No Anthropic or Google row, for dcode's reason.
-    ("openai", "roder"): "openai",             ("azure-foundry", "roder"): "azure",
-    ("openrouter", "roder"): "openai-api",     ("custom", "roder"): "openai-api",
-    ("tokenrouter", "roder"): "tokenrouter",   ("vercel", "roder"): "tokenrouter",
-    ("llmtr", "roder"): "tokenrouter",         ("harnessrouter", "roder"): "tokenrouter",
     # vimax (ViMax) asks its model through an OpenAI chat-completions client pointed at a base address
     # (runner/vimax_backend.py), and the planning pipelines inside its tools use the same address. That
     # address is always the runner's relay, which reaches each connection on its own chat-completions
@@ -4176,6 +4169,15 @@ def _turn_harness_check(harness_id: str, hv: dict | None) -> None:
         raise uhp_error(404, "harness_not_found", "No harness with that id.", "harness_id")
     if str(hv.get("deleted")) in ("1", "true", "True"):
         raise uhp_error(404, "harness_not_found", "No harness with that id.", "harness_id")
+
+
+def _turn_base_check(hv: dict | None) -> None:
+    """A turn on a harness whose base left the catalog in a later version is refused in words. Without this its
+    backend was guessed from the model's name, and the turn ran on another base nobody chose."""
+    if hv and hv.get("base") and not _backend_of_harness(hv):
+        raise uhp_error(422, "unsupported_base",
+                        f"{hv.get('base_label') or hv.get('base')} is no longer supported. Duplicate this harness and "
+                        "choose another agent harness for the copy.", "harness_id", {"base": hv.get("base")})
 
 
 async def _harness_vertex(harness_id: str) -> dict | None:
@@ -6716,7 +6718,7 @@ UHP_CONFORMANCE_CLASS = "full"
 _INPUT_REQUEST_BASES = {
     "agentzero", "aider", "cheetahclaws", "claude", "cline", "codex", "dcode", "docker-agent", "dsh", "fast-agent",
     "fx", "gemini", "goose", "grok", "hermes", "jcode", "kilo", "kimi", "mimo", "minimax", "nanobot", "omp",
-    "opencode", "openhands", "opensquilla", "pi", "realtime", "roder", "vibe", "vimax", "zcode", "zeroclaw"}
+    "opencode", "openhands", "opensquilla", "pi", "realtime", "vibe", "vimax", "zcode", "zeroclaw"}
 _CANNOT_ASK = {"qoder", "systemone", "jiuwenswarm", "qwen"}
 # How long a question's claim record lives (control_store.resp_set_pending_input): a question
 # stands until it is answered, voided by another turn, or expires by its own `expires_at`; a
@@ -7977,9 +7979,9 @@ _CUSTOM_FORMAT_BACKENDS = {
                "vimax"},
     "anthropic": {"claude", "opencode", "kilo", "pi", "dsh", "omp", "goose", "hermes", "openhands",
                   "mimo", "zcode"},
-    # The OpenAI Responses API: codex, dcode and roder use it natively; omp and pi can select it for a
+    # The OpenAI Responses API: codex and dcode use it natively; omp and pi can select it for a
     # custom connection, whose explicit format takes precedence over model-family inference.
-    "responses": {"codex", "dcode", "roder", "omp", "pi"},
+    "responses": {"codex", "dcode", "omp", "pi"},
 }
 
 
@@ -11301,7 +11303,7 @@ _MODEL_CATALOG: dict[str, dict] = {
     # gemini-helium is offered where gemini-4-hydrogen is (29 bases), and muse-glimmer-1.5 where
     # muse-glimmer-30b is listed (28 bases: muse-glimmer-30b's own measured answers on dcode and jcode are not
     # inherited, by the 2026-11-29 rule above). Each leads its line in _MODEL_ORDER. The HarnessRouter API's Responses
-    # route refuses gemini-helium on dcode and roder, as it refuses the family. Measured 2026-12-19 on
+    # route refuses gemini-helium on dcode, as it refuses the family. Measured 2026-12-19 on
     # hermes, pi and opencode through openrouter and vercel (24 of 24 turns: a tool call each, served as asked;
     # docs/support-matrix-notes.md); the other bases and google are not measured. No default changed; _VISION_CAPABLE,
     # _TEXT_ONLY_INPUT and runner/reasoning.py wait for a measurement (an unmeasured model is sent no level). Also read
@@ -11816,10 +11818,6 @@ for _b in ("jcode", "opensquilla", "nanobot", "zeroclaw",
     # _CHAT_BASE_DEFAULT, but dcode, which drives the Responses API (see _GPT_6_1_DEFAULT below)
     _MODEL_CATALOG[_b] = {"default": "gpt-6.1-sol" if _b == "dcode" else _CHAT_BASE_DEFAULT,
                           "models": list(_MODEL_CATALOG["kimi"]["models"])}
-# Roder drives the Responses API as dcode does, but it is opt-in and still qualifying: it offers the
-# one model its process suite has run until its live provider column is measured, so it is named in
-# _STILL_QUALIFYING below rather than held to the family rules a measured base keeps.
-_MODEL_CATALOG["roder"] = {"default": "gpt-6.1-sol", "models": ["gpt-6.1-sol"]}
 # vimax: ViMax's loop asks any chat-completions model that calls tools. Opt-in and still qualifying
 # (_STILL_QUALIFYING). Its first provider column ran on Vercel (2026-12-08, the five scenarios); the 0.46.0
 # release ran all eight (2026-12-15; docs/support-matrix-notes.md "0.46.0"), and the five models a first try
@@ -11874,7 +11872,7 @@ _MODEL_CATALOG["vimax"] = {"default": "gpt-5.5", "models": [   # ViMax's own def
 # catalog-wide rules for a measured base (gpt-6.1-sol leads the measured gpt-6 family wherever it is offered,
 # and is the default where it ran all five matrix scenarios) do not apply to it yet. This is the one
 # place that exception is written; a base leaves the set when its live column is in.
-_STILL_QUALIFYING: frozenset[str] = frozenset({"roder", "realtime", "vimax"})
+_STILL_QUALIFYING: frozenset[str] = frozenset({"realtime", "vimax"})
 
 # _GPT_6_1_DEFAULT: gpt-6.1-sol is the default where gpt-5.4 was (2026-10-22: it costs less per token for more),
 # on the bases where it ran all five matrix scenarios through OpenAI, Azure and TokenRouter: codex, hermes, pi,
@@ -12398,9 +12396,6 @@ _CHANNEL_REFUSES[("harnessrouter", "dcode")] = frozenset({
     "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview"})
 
 
-# Roder uses the same Responses routes; these are channel refusals, not Roder measurements.
-for _channel in ("tokenrouter", "harnessrouter"):
-    _CHANNEL_REFUSES[(_channel, "roder")] = _CHANNEL_REFUSES[(_channel, "dcode")]
 
 def _channel_refuses(provider: str, backend: str, model: str) -> bool:
     """Whether a connection of `provider` refuses `model` for `backend` (_CHANNEL_REFUSES)."""
@@ -12474,7 +12469,7 @@ def _installed_backends() -> frozenset[str] | None:
 
 
 def _backend_installed(backend: str) -> bool:
-    """Whether a turn on `backend` can start here. A catalog base that is opt-in (roder) or whose
+    """Whether a turn on `backend` can start here. A catalog base that is opt-in (vimax) or whose
     install failed is in the catalog on every instance and on the volume of only some."""
     have = _installed_backends()
     return have is None or str(backend or "") in have
@@ -12705,7 +12700,9 @@ async def _harness_models_view(hv: dict | None, backend: str, servable: set[str]
     """The per-harness model capability view: allowed models, default, and authorized fallback.
     `servable` (from _servable_models) marks the ones a provider is actually configured for. A model that speaks
     lists its voices (_model_voices), and a GPT-Live model the brain models it takes (`brains`)."""
-    cat = _MODEL_CATALOG.get(backend, {})
+    cat = _MODEL_CATALOG.get(backend)
+    if cat is None:      # a base no longer in the catalog runs none, whatever a connection serves
+        return {"backend": backend, "default": "", "fallback": "", "models": []}
     default = _harness_model_default(hv, backend)
     curated = [m for m in cat.get("models", []) if not _live_unserved(m, backend)]
     plain = (lambda m: True) if servable is None else (lambda m: m in servable)
@@ -14997,6 +14994,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     # only for the organization and workspace that own it: see _turn_harness_owned.
     _turn_harness_check(harness_id, hv)
     _turn_harness_owned(principal, hv)
+    _turn_base_check(hv)
     # The project layer this task reads: the request's, else the harness's. Resolved and checked
     # here, before anything is allocated, so a missing or unbuilt environment is a 4xx and not a
     # failed turn.
@@ -25576,34 +25574,6 @@ _BASE_CATALOG: dict[str, dict] = {
         # capability — the same honest limit every shell-bearing base carries.
         "tool_enforcement": "hard",
     },
-    "roder": {
-        "label": "Roder", "backend": "roder", "status": "ready",
-        "system_prompt": "You are Roder, an autonomous coding agent. Complete the task in the workspace.",
-        # What a 0.4.8 turn offers its model, read off the pinned release's app-server: 112 built-in
-        # tools, of which the runner withholds on every turn the 56 that cannot run in this sandbox
-        # or wait for a person (roder_backend.WITHHELD: the desktop browser and Jev tab families,
-        # Webwright, Zero, the media generators, which answer from a built-in fake provider, echo,
-        # request_user_input and exit_plan_mode). The rest are these switches, and each one is
-        # EVERY Roder tool that does its job (roder_backend.TOOLS, which test_roder_catalog.py pins
-        # to these ids): Shell is exec_command, shell, unified_exec and write_stdin; File Edit is
-        # apply_patch, edit, multi_edit and write_file, so with it off no file tool writes. Web
-        # Search is the provider's hosted search, switched off through Roder's own web_search mode.
-        "tools": [("exec_command", "Shell"), ("read_file", "File Read"), ("apply_patch", "File Edit"),
-                  ("grep", "Search"), ("glob", "Glob"), ("list_files", "List Files"),
-                  ("view_image", "View Image"), ("update_plan", "Plan"), ("spawn_agent", "Subagent"),
-                  ("memory_save", "Memory"), ("knowledge_save", "Knowledge"), ("create_goal", "Goal"),
-                  ("subscribe_event", "Events"), ("verification_review", "Verification"),
-                  ("read_artifact", "Output Artifacts"), ("discovery.search", "Tool Discovery"),
-                  ("design_read", "Design Canvas"), ("web_search", "Web Search")],
-        # "hard": the switches become Roder's runtime tools.allowlist, written before the process
-        # starts, which removes a tool from what the model is offered and refuses a call to it.
-        # MEASURED on 0.4.8 (runner/tests/test_roder_process.py): a switched-off tool is absent from
-        # the provider request on a resumed thread too, and a call the model makes anyway to a tool
-        # that is off (shell) or withheld (echo) is answered "... is not permitted by the tool
-        # allowlist" and nothing runs. The honest limit every base with a shell has: with File Edit
-        # off, the shell can still write a file.
-        "tool_enforcement": "hard",
-    },
     "vimax": {
         "label": "ViMax", "backend": "vimax", "status": "ready",
         # Delivered as one more part of the system prompt ViMax builds for itself, after its own agent
@@ -29270,6 +29240,7 @@ async def get_harness_models(org: str, hid: str, request: Request) -> dict:
     the authorized fallback. The console populates its model selector from this."""
     v = await _harness_in_reach(await _owned_org(request, org), hid)
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
+               or str(v.get("base") or "").lower()      # one no longer in the catalog runs no model
                or _route_backend(str(v.get("default_model") or ""), None))
     return {"harness_id": hid,
             **await _harness_models_view(v, backend, await _servable_models(org, backend))}
@@ -31391,6 +31362,7 @@ async def get_harness_models_public(hid: str, request: Request) -> dict:
     org = _caller["org"]
     v = await _harness_in_reach(_caller, hid)
     backend = (_backend_of_harness(v) or _backend_of_builtin(hid)
+               or str(v.get("base") or "").lower()      # one no longer in the catalog runs no model
                or _route_backend(str(v.get("default_model") or ""), None))
     return {"harness_id": hid,
             **await _harness_models_view(v, backend, await _servable_models(org, backend))}
