@@ -13736,9 +13736,14 @@ def _gemini_to_claude(obj: dict, state: dict) -> list[dict]:
             {"type": "tool_result", "tool_use_id": tuid,
              "is_error": obj.get("status") == "error", "content": content}]}}]
     if t == "error":
-        return []   # non-fatal by contract; the fatal path always emits its own `result` too
+        # non-fatal by contract; the fatal path always emits its own `result` too. Its words are kept: a result can
+        # say only `status: "error"`, and then the reason is what this event said
+        state["_gemini_error"] = str(obj.get("message") or "")
+        return []
     if t == "result":
         err = obj.get("error") if isinstance(obj.get("error"), dict) else None
+        if not err and obj.get("status") == "error":
+            err = {"message": state.get("_gemini_error")}
         msg = err.get("message") if err else None
         stats = obj.get("stats") if isinstance(obj.get("stats"), dict) else {}
         # The stats are keyed by the model the CLI actually called (convertToStreamStats, 0.58.0),

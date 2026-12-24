@@ -186,6 +186,28 @@ def test_normalizer_drops_non_fatal_error_events():
     assert _gemini_to_claude({"type": "error", "severity": "warning", "message": "retrying"}, {}) == []
 
 
+def test_a_result_that_says_error_only_in_its_status_fails_with_the_error_events_words():
+    """As 0.58.0 ends a turn whose answer kept breaking off: the reason is in the event before, the result has none."""
+    state = {"model": "gemini-3-flash-preview"}
+    _gemini_to_claude({"type": "message", "role": "assistant", "content": "Half an ans", "delta": True}, state)
+    assert _gemini_to_claude({"type": "error", "severity": "error",
+                              "message": "Model stream ended without a finish reason."}, state) == []
+    end = {"type": "result", "status": "error", "stats": {"input_tokens": 20, "output_tokens": 8, "cached": 0}}
+    ev = _gemini_to_claude(end, state)[0]
+    assert (ev["subtype"], ev["is_error"], ev["result"]) == ("error", True, "Model stream ended without a finish reason.")
+    assert (ev["usage"]["input_tokens"], ev["usage"]["output_tokens"]) == (20, 8), "what the calls used still counts"
+    unsaid = _gemini_to_claude(end, {"final": "Half an ans"})[0]
+    assert unsaid["is_error"] and "Half" not in unsaid["result"], "never the answer as its own reason"
+
+
+def test_an_error_event_the_cli_got_over_changes_nothing():
+    state = {}
+    _gemini_to_claude({"type": "error", "severity": "warning", "message": "retrying"}, state)
+    _gemini_to_claude({"type": "message", "role": "assistant", "content": "done"}, state)
+    ev = _gemini_to_claude({"type": "result", "status": "success", "stats": {}}, state)[0]
+    assert (ev["subtype"], ev["is_error"], ev["result"]) == ("success", False, "done")
+
+
 def test_instruction_file_is_gemini_md():
     assert _agent_doc_path("/ws", "gemini").name == "GEMINI.md"
 
