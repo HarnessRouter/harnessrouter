@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import app as gw  # noqa: E402
+import backing  # noqa: E402
 
 ORG = "local"
 ME = {"org": ORG, "member": "owner", "workspace": "", "workspace_default": False}
@@ -220,6 +221,19 @@ def test_what_memory_did_in_a_turn_is_never_written_after_its_task_was_deleted()
     _sweep(gw._now_ms() + DAY + 1000)
     _late_note(rid)
     assert _rows_naming(rid) == []                                 # no entry comes back that no sweep would find
+
+
+def test_a_turn_recorded_before_deletes_left_markers_still_gets_its_note():
+    """Its entry was written without the marker's field: a field that isn't there means not deleted. Read on the store the
+    product runs on, as every test here."""
+    assert type(gw.BACKING.graph) is backing.SqliteGraphStore
+    rid = "resp_" + uuid.uuid4().hex
+    old = {"org": ORG, "session_id": "hsess_old", "previous_response_id": "", "status": "completed", "created_at": "1.0", "store": "1"}
+    run(gw.BACKING.graph.upsert("HarnessResponse", rid, old))
+    assert run(gw.BACKING.graph.get(rid, "HarnessResponse")) == {"id": rid, **old}         # no `task_deleted` at all
+    _late_note(rid)
+    row = run(gw.BACKING.graph.get(rid, "HarnessResponse"))
+    assert row == {"id": rid, **old, "memory_note": json.dumps(_LATE, separators=(",", ":")), "memory_recalled": "3"}
 
 
 def test_a_note_that_lands_during_the_delete_is_blanked_with_the_rest(monkeypatch):
