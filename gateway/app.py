@@ -13235,7 +13235,9 @@ async def _resp_task_mark(rid: str, sid: str, org: str) -> None:
         _resp_cache_forget(rid)
     await _blob_delete(_branch_point_key(rid), kb=RESP_BLOB_KB)
     row = await BACKING.graph.get(rid, "HarnessResponse") or {}          # a write keeps what it doesn't name: blanked
-    await _vg_upsert("HarnessResponse", rid, {**{k: "" for k in row if k != "id"}, "org": org, "session_id": sid,
+    # what memory did in the turn is blanked by name: it can be written between that read and this write (_turn_memory_write)
+    await _vg_upsert("HarnessResponse", rid, {**{k: "" for k in row if k != "id"}, "memory_note": "",
+                                              "memory_recalled": "", "org": org, "session_id": sid,
                                               "status": "deleted", "task_deleted": "1", "deleted_at": str(at)},
                      raise_on_fail=True)
 
@@ -28349,7 +28351,7 @@ async def _task_person(org: str, hid: str, hv: dict | None, body, principal: dic
 async def _turn_memory_note(rid: str, note: dict) -> None:
     """What memory did in a turn, on the turn's record (GET /v1/sessions/{sid}/turns: `memory`)."""
     if rid:
-        await _vg_upsert("HarnessResponse", rid, {"memory_note": json.dumps(note, separators=(",", ":"))})
+        await _turn_memory_write(rid, {"memory_note": json.dumps(note, separators=(",", ":"))})
 
 
 async def _turn_memory_recalled(rid: str, n: int) -> None:
@@ -28357,7 +28359,17 @@ async def _turn_memory_recalled(rid: str, n: int) -> None:
     `memory.recalled_at_start` (GET /v1/sessions/{sid}/turns). A property of its own, so the note written when the
     task is kept (_memories_note) never takes it away."""
     if rid and n:
-        await _vg_upsert("HarnessResponse", rid, {"memory_recalled": str(int(n))})
+        await _turn_memory_write(rid, {"memory_recalled": str(int(n))})
+
+
+async def _turn_memory_write(rid: str, props: dict) -> None:
+    """Write what memory did onto a turn's index entry, only while the entry is there and its task isn't deleted: a turn
+    is kept after it ends, so its note can come after its task's delete, or after the sweep that removed the entry.
+    Never fails the turn."""
+    try:
+        await BACKING.graph.update_if("HarnessResponse", rid, {"task_deleted": ""}, props)
+    except Exception as e:  # noqa: BLE001
+        print(f"[memories] what memory did in a turn was not written resp={rid}: {type(e).__name__}", flush=True)
 
 
 async def _memories_person_begin(org: str, hid: str, hv: dict | None, sid: str, person: dict, translator, rec: dict) -> None:

@@ -198,6 +198,60 @@ def test_a_turn_s_end_after_its_task_was_deleted_leaves_the_marker(monkeypatch):
         assert run(gw._resp_stored(rid)) == marker and run(gw.BACKING.graph.get(rid, "HarnessResponse")) == entry
 
 
+_LATE = {"remembered": 0, "records": [], "pending": False, "failed": True, "reason": "about the board numbers"}
+
+
+def _late_note(rid: str) -> None:
+    run(gw._turn_memory_note(rid, _LATE))
+    run(gw._turn_memory_recalled(rid, 3))
+
+
+def test_what_memory_did_in_a_turn_is_never_written_after_its_task_was_deleted():
+    """A turn is kept in memory after it ends, up to minutes later: by then its task may be deleted, or swept."""
+    sid, rid = _a_session_with_everything()
+    _late_note(rid)
+    row = run(gw.BACKING.graph.get(rid, "HarnessResponse"))
+    assert json.loads(row["memory_note"]) == _LATE and row["memory_recalled"] == "3"       # while the task is there
+    run(gw.delete_trace(sid, _Req()))
+    entry = run(gw.BACKING.graph.get(rid, "HarnessResponse"))
+    assert not entry["memory_note"] and not entry["memory_recalled"]
+    _late_note(rid)
+    assert run(gw.BACKING.graph.get(rid, "HarnessResponse")) == entry
+    _sweep(gw._now_ms() + DAY + 1000)
+    _late_note(rid)
+    assert _rows_naming(rid) == []                                 # no entry comes back that no sweep would find
+
+
+def test_a_note_that_lands_during_the_delete_is_blanked_with_the_rest(monkeypatch):
+    """Written after the delete read the entry and before it wrote the marker over it."""
+    sid, rid = "hsess_" + uuid.uuid4().hex, "resp_" + uuid.uuid4().hex
+    run(gw.BACKING.graph.upsert("HarnessSession", sid, {"tenant": ORG, "status": "idle", "trace_blob": f"{ORG}/9_{sid}"}))
+    run(gw._resp_put(rid, {"id": rid, "status": "completed"}, ORG, sid, None, "completed", 1.0, True))
+    real, landed = gw.BACKING.graph.upsert, []
+
+    async def upsert(label, vid, props, **kw):
+        if vid == rid and props.get("task_deleted") and not landed:
+            await gw._turn_memory_note(rid, _LATE)
+            await gw._turn_memory_recalled(rid, 3)
+            landed.append((await gw.BACKING.graph.get(rid, "HarnessResponse")).get("memory_note"))
+        return await real(label, vid, props, **kw)
+    monkeypatch.setattr(gw.BACKING.graph, "upsert", upsert)
+    run(gw.delete_trace(sid, _Req()))
+    row = run(gw.BACKING.graph.get(rid, "HarnessResponse"))
+    assert "board" in landed[0] and row["task_deleted"] == "1" and not row["memory_note"] and not row["memory_recalled"]
+
+
+def test_a_note_the_store_refuses_never_fails_the_turn(monkeypatch, capsys):
+    _, rid = _a_session_with_everything()
+
+    async def down(*_a, **_k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(gw.BACKING.graph, "update_if", down)
+    _late_note(rid)
+    out = capsys.readouterr().out
+    assert out.count(f"was not written resp={rid}: RuntimeError") == 2 and "board" not in out
+
+
 def test_an_index_entry_the_delete_could_not_write_shows_nothing_and_goes_with_the_sweep(monkeypatch):
     """The store took the record's marker and not the entry's: what memory said of the turn stays in the old entry, read by
     no one, until the task's marker goes and takes it along. A delete sent again blanks it at once."""
