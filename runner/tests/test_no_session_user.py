@@ -232,7 +232,7 @@ def test_without_the_wall_the_routes_are_as_before(box, monkeypatch, how, path):
 # ── file work by uid ────────────────────────────────────────────────────────────────────────────────────────────────
 
 FS_AS = {
-    "_ask_record_discard": 1, "_ask_record_question": 1, "_ask_records_clear": 1, "_cache_fill.run": 1,
+    "_agent_subdir": 1, "_ask_record_discard": 1, "_ask_record_question": 1, "_ask_records_clear": 1, "_cache_fill.run": 1,
     "_exec_env": 2, "_exec_run": 1, "_git_ensure": 1, "_git_shed_cli_home_history": 1, "_held_as": 1,
     "_holds_our_doc": 1, "_hydrate_branch": 2, "_jcode_anthropic_listed": 1, "_kimi_mcp_unavailable": 1,
     "_omp_outranked": 1, "_opensquilla_transcript": 1, "_outranking_doc": 1, "_prompt_discard": 1,
