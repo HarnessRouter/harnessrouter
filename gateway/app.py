@@ -9816,9 +9816,14 @@ def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
 def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
     """Every answer an `input_response` gives, checked: one for a single question (`answer`; `null` skips it), one
     per question for a form (`answers`, a question left out or `null` skipped), or, for a form, the person's own
-    words for the whole set (a plain-string `answer`)."""
+    words for the whole set (a plain-string `answer`). A form that asks for a secret takes no such words: they reach
+    the harness's conversation and the stored task as typed, and the secret would with them."""
     if spec.get("kind") == "form":
         qs = [q for q in (spec.get("questions") or []) if isinstance(q, dict)]
+        secret = any(q.get("kind") == "secret" for q in qs)
+        if secret and item.get("answer") is not None:
+            raise _invalid_answer(rid_q, "input.answer", "This form asks for a secret, so its questions are answered "
+                                  "one by one, in `answers` (an object from question id to answer).", kind="form")
         if "answers" in item:
             given = item.get("answers")
             if not isinstance(given, dict):
@@ -9835,7 +9840,8 @@ def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
             return [{"qid": "", "kind": "free_text", "prompt": str(spec.get("title") or spec.get("prompt") or ""),
                      "header": "", "value": a, "shown": a, "own": True, "skipped": False, "whole": True}]
         raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers` (an object from question id "
-                              "to answer), or with `answer`, the person's own words for the whole set.", kind="form")
+                              "to answer)" + ("." if secret else ", or with `answer`, the person's own words for the "
+                                              "whole set."), kind="form")
     if "answer" not in item:
         raise _invalid_answer(rid_q, "input.answer", "An input_response carries `answer` (null skips the question).",
                               kind=str(spec.get("kind") or ""))
