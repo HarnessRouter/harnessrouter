@@ -230,6 +230,18 @@ def test_without_the_wall_the_routes_are_as_before(box, monkeypatch, how, path):
     assert box.isolated == [] and box.ws.is_dir() and {u for _, u in box.started} == {None}
 
 
+def test_a_file_with_a_second_name_elsewhere_is_not_given_away(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "own.txt").write_text("own")
+    (tmp_path / "elsewhere.txt").write_text("other")
+    os.link(tmp_path / "elsewhere.txt", ws / "linked.txt")
+    given = []
+    monkeypatch.setattr(server.os, "chown", lambda name, *a, **k: given.append(name))
+    server._own_tree(str(ws), 20001, server._tree_owners(str(ws)))
+    assert given == ["own.txt"]
+
+
 # ── file work by uid ────────────────────────────────────────────────────────────────────────────────────────────────
 
 FS_AS = {
@@ -353,6 +365,29 @@ def test_real_an_old_folders_checkpoint_is_complete_and_its_files_are_the_sessio
     assert log[-1] == "the person's" and log[0].startswith("checkpoint ")
     produced, ack = asyncio.run(_ask(("GET", "/produced", IDENT))), asyncio.run(_ask(("POST", "/produced/ack", IDENT)))
     assert produced[0].status_code == ack[0].status_code == 200 and _owners(ws) == {uid}
+
+
+@real_users
+def test_real_a_file_with_a_second_name_elsewhere_keeps_its_owner(real, capsys):
+    """Such a file is not the folder's alone. One the session can't read is left out of the checkpoint and named."""
+    ws = real / "root" / IDENT
+    _old_folder(ws, "old")
+    for name, mode in (("closed.txt", 0o600), ("open.txt", 0o644)):
+        (real / name).write_text(f"{name}\n")
+        os.chmod(real / name, mode)
+        os.chown(real / name, 1000, 1000)
+        os.link(real / name, ws / name)
+    before = _contents(ws)
+    r, = asyncio.run(_ask(("GET", "/checkpoint", IDENT)))
+    del before["closed.txt"]
+    assert _contents(_unpacked(real, r, "linked")) == before and "open.txt" in before
+    said = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[checkpoint] WARNING")]
+    assert len(said) == 1 and "1 path(s)" in said[0] and said[0].endswith(": ./closed.txt"), said
+    uid = server._session_uid(str(ws))
+    for name in ("closed.txt", "open.txt"):
+        assert (real / name).stat().st_uid == (ws / name).stat().st_uid == 1000
+        (ws / name).unlink()
+    assert _owners(ws) == {uid}
 
 
 @real_users
