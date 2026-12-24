@@ -20757,6 +20757,35 @@ def _turn_cap(timeout_seconds: int | None) -> int:
     return min(timeout_seconds, MAX_TURN_SECONDS) if timeout_seconds else MAX_TURN_SECONDS
 
 
+_NO_ANSWER = "The agent ended without an answer. Send the message again."
+
+
+def _did_nothing(rec: dict, state: dict, cwd: str) -> bool:
+    """Whether a turn that ended well left nothing at all: no words, no tool call, no file. An agent whose model answers
+    with nothing ends like that, exit 0 and all. A turn that worked and ended without a word did something.
+
+    A spoken turn may rightly have no text (realtime). What cannot be read is not called nothing."""
+    if rec.get("backend") == "realtime" or str(state.get("final") or "").strip():
+        return False
+    for ev in list(rec["events"]):
+        if ev.get("type") == "system" and ev.get("subtype") == "compact_boundary":
+            return False                    # the conversation was shortened, as asked (/compact)
+        blocks = (ev.get("message") or {}).get("content") if ev.get("type") in ("assistant", "user") else None
+        for b in blocks if isinstance(blocks, list) else []:
+            if isinstance(b, dict) and (b.get("type") in ("tool_use", "tool_result")
+                                        or (ev["type"] == "assistant" and str(b.get("text") or "").strip())):
+                return False
+    try:
+        # written since the CLI started: what the runner itself put there for the turn is older
+        if any(f["mtime"] >= state["started"] for f in _produced_list(cwd)):
+            return False
+        gone = _git(cwd, "diff", "--name-only", "-z", "--diff-filter=D", _COLLECTED_REF).stdout
+        return not any(_produced_keep("", p) for p in gone.split("\0") if p)     # the list leaves deleted files out
+    except Exception as e:  # noqa: BLE001
+        print(f"[turn] what the turn changed could not be read: {type(e).__name__}", flush=True)
+        return False
+
+
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
@@ -20968,6 +20997,14 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
     rec["status"] = ("cancelled" if rec.get("cancelled")
                      else "timeout" if rec.get("capped")
                      else _status_from_result(result_ev, rc))
+    if rec["status"] == "done" and _did_nothing(rec, state, cwd):
+        # `reason` tells the gateway not to run the turn again on another connection
+        ended = {"subtype": "error", "is_error": True, "result": _NO_ANSWER, "reason": "no_answer"}
+        if result_ev is None:
+            result_ev = {"type": "result", **({"usage": _running_usage(state)} if _running_usage(state) else {})}
+            _settle(result_ev)
+        result_ev.update(ended)             # its usage stays: the calls were made
+        rec["status"], rec["result"] = "failed", _NO_ANSWER
     rec["reason"] = str((result_ev or {}).get("reason") or "")
     # The handoff a run ended on (systemone: the state it refused or escalated on), or None; it
     # rides the status body beside the reason so the gateway can report it without the trace.

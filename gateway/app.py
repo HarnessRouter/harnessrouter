@@ -14336,6 +14336,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
         # fed to the translator and emitted. Events are asked for from fed_upto, so nothing comes
         # twice, and what is fed and not yet written waits in `pending`.
         cursor, fed_upto, terminal, poll_fails, kill_sent = 0, 0, None, 0, False
+        no_answer = False
         pending: list = []
         last_flush = time.time()
         # A runner that holds the request says so in its answer; one that does not is paced by our
@@ -14466,6 +14467,7 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
                         rec["tried"].append({"connection": name, "status": st,
                                              "error": "turn hit its wall-clock cap"})
                 else:
+                    no_answer = s.get("reason") == "no_answer"      # any other reason: as a failure without one
                     rec["tried"].append({"connection": name, "status": st,
                                          # The runner's `error` is the reason (the provider's refusal, the result
                                          # event's message); its `result` is the answer so far, which a failed turn
@@ -14515,6 +14517,14 @@ async def _resp_execute(translator: _RespTranslator, *, org: str, member: str, s
             rec["error_message"] = _refusal_message(conn, _last_err, _kind)
             rec["provider_failure"] = _provider_failure_detail(_last_err, _kind,
                                                                _relay_refusal_extra(_ref, _conn_vendor_label(conn), name))
+            status = "failed"
+            rec["status"] = "failed"
+            await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
+            break
+        if not terminal and no_answer:
+            # The agent ran to its end and left nothing: no words, no tool call, no file. That is not this
+            # connection's failure, and running the whole turn again on the next one would be paid for again.
+            rec["error_message"] = _last_err
             status = "failed"
             rec["status"] = "failed"
             await _vertex_upsert(sid, {"status": "failed", "turn_status": "failed", "last_connection": name})
