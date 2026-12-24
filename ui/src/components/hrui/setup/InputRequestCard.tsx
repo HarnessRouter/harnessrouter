@@ -265,7 +265,8 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const ownText = d.other.trim();
   const count = d.sel.length + (own && d.otherOn && ownText ? 1 : 0);
 
-  // ↑/↓ move between the rows; letters pick a single choice's row
+  // ↑/↓ move between the rows; letters pick a single choice's row. A yes or no takes no letter: it can approve something
+  // that can't be undone, so it is answered by a click, or Enter or Space on the row in focus, never by a stray key
   const rowKeys = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-ir-row]'));
@@ -277,7 +278,7 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
   const cardKeys = (e: KeyboardEvent<HTMLFormElement>) => {
     const t = e.target as HTMLElement;
     if (disabled || e.metaKey || e.ctrlKey || e.altKey || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
-    if ((kind !== 'choice' || q.multiple) && kind !== 'confirm') return;
+    if (kind !== 'choice' || q.multiple) return;
     if (!/^[a-z]$/i.test(e.key)) return;
     const k = e.key.toLowerCase().charCodeAt(0) - 97;
     if (k < opts.length) { e.preventDefault(); pick(opts[k].id); } else if (own && k === opts.length) { e.preventDefault(); openOwn(); }
@@ -325,7 +326,7 @@ export function InputRequestCard({ request, disabled, onAnswer, refused, answere
           return (
             <button key={o.id} type="button" role="radio" aria-checked={on} data-ir-row tabIndex={k === tabTo ? 0 : -1}
               className={`ir-row${on ? ' on' : ''}`} disabled={disabled} onClick={() => pick(o.id)}>
-              <span className="ir-key" aria-hidden="true">{letter(k)}</span>
+              {kind === 'choice' ? <span className="ir-key" aria-hidden="true">{letter(k)}</span> : null}
               <span className="ir-lbl"><span className="ir-name">{o.label}</span>{o.description ? <span className="ir-sub">{o.description}</span> : null}</span>
               {on ? <span className="ir-tick">{CHECK}</span> : null}
             </button>
