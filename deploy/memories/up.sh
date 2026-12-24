@@ -262,12 +262,25 @@ HR_PORT="${HR_PORT:-3000}"
 # ── the images made here ──────────────────────────────────────────────────────────────────────
 # Made again on every run: one from an older copy of this folder is replaced, one that is current comes from the build's
 # cache. First of all, so that a build that fails has changed nothing: no credential, no file and no engine that runs.
+# What starts the engines from the images already here, for somebody whose engines are stopped and whose build can't reach
+# its network. Nothing when one of the images made here isn't there, since starting would build it again.
+as_they_were() {
+  local e
+  [ -f "$ENV_FILE" ] || return 0
+  for e in $ENGINES; do
+    case "$e" in mem0|graphiti) docker image inspect "$NAME-$e" >/dev/null 2>&1 || return 0 ;; esac
+  done
+  printf '\nTo start the engines as they were, run:\n\n  '
+  # shellcheck disable=SC2086
+  printf '%q ' env "HR_MEMORIES_NAME=$NAME" docker compose --project-directory "$HERE" "${FILES[@]}" -p "$NAME" $PROFILES up
+  printf '%s' -d
+}
 case " $ENGINES " in
   *" mem0 "*|*" graphiti "*)
     step "Building"
     # shellcheck disable=SC2086
     compose $PROFILES build || die "an engine couldn't be built, so nothing was changed: the engines that were running still run, as they were.
-What Docker said is above. Run this again once it's fixed."
+What Docker said is above. Run this again once it's fixed.$(as_they_were)"
     ;;
 esac
 
