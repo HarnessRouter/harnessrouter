@@ -166,7 +166,7 @@ def test_the_storage_layer_logs_an_error_by_its_shape(capsys):
         put = staticmethod(_araises)
     files = backing.RunnerWorkspaceFiles("http://runner.invalid", "k", blob=_Blob(), kb="kb", ckpt_kb="ck",
                                          key_for=lambda s: f"ck/{s}")
-    assert asyncio.run(files._change_checkpoint("hsess_lines", "rm", "notes.txt", "", live=True)) == backing.WS_OK
+    assert asyncio.run(files._change_checkpoint("hsess_lines", "rm", "notes.txt", "", live=True)) == backing.WS_FAILED
     assert asyncio.run(backing.put_app_capture(_Blob(), "kb", "hsess_lines", "notes.txt", b"x")) is False
     ckpt = backing.CheckpointWorkspaceFiles(_Blob(), "kb", lambda s: f"ck/{s}", on_rewrite=_araises)
     assert asyncio.run(ckpt._store("hsess_lines", "ck/hsess_lines", b"tar")) is False
