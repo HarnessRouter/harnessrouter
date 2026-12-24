@@ -562,12 +562,8 @@ async def keep_stated(g: Graphiti, uid: str) -> None:
     (MENTIONS). remove_episode deletes a node that only the removed episode mentions and rewrites the summary of one
     that stays, so replacing a record's copy (a revision) or dropping it (forget) deleted the record. The links from
     this episode to stated nodes are cut first: the record keeps itself and its words, and what the episode taught
-    goes as before."""
-    try:
-        ep = await EpisodicNode.get_by_uuid(g.driver, uid)
-    except Exception:  # noqa: BLE001 -- graphiti raises its own error for a miss, and remove_episode says so next
-        return
-    for n in await get_mentioned_nodes(g.driver, [ep]):
+    goes as before. An error here ends the call: going on without the cut would delete the records."""
+    for n in await get_mentioned_nodes(g.driver, [await EpisodicNode.get_by_uuid(g.driver, uid)]):
         if (n.attributes or {}).get("hr_stated") == "1":
             await g.driver.execute_query("MATCH (e:Episodic {uuid: $ep})-[r:MENTIONS]->(n:Entity {uuid: $n}) DELETE r",
                                          ep=uid, n=n.uuid)

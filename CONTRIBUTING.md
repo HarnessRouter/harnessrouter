@@ -107,6 +107,9 @@ container, as the Memories section of the self-hosting guide does:
 python3 scripts/test-memories-deploy.py
 ```
 
+A change to `deploy/memories/graphiti` also runs `scripts/memories-engines`, which drives that server on its
+real packages and store; the file's first lines say how to install them.
+
 For the optional open-source audit environment and enrollment process, see
 [the scanner preparation guide](.oss-scanner/README.md). These smoke tests do not
 replace the development checks above.
