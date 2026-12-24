@@ -3450,6 +3450,22 @@ def _turn_tool_output(text) -> str:
     return _memory_redact(str(text or ""))
 
 
+def _output_as_read(output: list[dict]) -> list[dict]:
+    """A turn's output as a person reads it: the message that puts its question in words is written again, from the
+    question's own item after it, without the option ids. A message that isn't exactly those words is left as it is,
+    and the record is never touched."""
+    out = list(output or [])
+    for i, item in enumerate(out):
+        said = out[i - 1] if i and item.get("type") == "input_request" else {}
+        if said.get("type") != "message":
+            continue
+        asked = _input_request_text(item)
+        out[i - 1] = {**said, "content": [{**c, "text": _input_request_text(item, ids=False)}
+                                          if c.get("type") == "output_text" and c.get("text") == asked else c
+                                          for c in said.get("content") or []]}
+    return out
+
+
 def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
@@ -9657,15 +9673,16 @@ def _ir_options(q: dict) -> list[dict]:
     return opts
 
 
-def _input_request_text(ir: dict) -> str:
+def _input_request_text(ir: dict, ids: bool = True) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
-    items still shows what the person is asked (Tasks §3.1). A form lists every question."""
+    items still shows what the person is asked (Tasks §3.1). A form lists every question. `ids`: each
+    option's id after its label, for whoever answers by id; a person reading the task is shown the label alone."""
     def one(q: dict, lead: str = "") -> list[str]:
         lines = [lead + str(q.get("prompt") or "")]
         if q.get("description"):
             lines.append(str(q["description"]))
         for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
-            lines.append(f"- {o.get('label')} ({o.get('id')})")
+            lines.append(f"- {o.get('label')}" + (f" ({o.get('id')})" if ids else ""))
         return lines
     if ir.get("kind") == "form":
         lines = [str(ir.get("title") or ir.get("prompt") or "")]
@@ -15851,7 +15868,7 @@ async def session_turns(sid: str, request: Request, limit: int = 0) -> dict:
     ?limit=N returns only the LAST N turns (HR-INF-015: bounds the per-open blob fan-out on
     long-horizon sessions; 0/absent = all, preserving existing callers)."""
     _org, v = await _owned_session(request, sid)   # LIVE-B: enforce org ownership before returning content
-    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True)
+    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True, as_read=True)
 
 
 def _unix_s(ts) -> int | None:
@@ -15900,9 +15917,10 @@ def _turn_elapsed(rec: dict) -> float | None:
 
 
 async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False, v: dict | None = None,
-                              branchable: bool = False) -> dict:
+                              branchable: bool = False, as_read: bool = False) -> dict:
     """`branchable`: each turn says whether a branch can be made from it (_branch_point_of), for the
-    session's own readers; a share link's reader and the gateway's own reads of a history don't ask."""
+    session's own readers; a share link's reader and the gateway's own reads of a history don't ask.
+    `as_read`: the text a person reads (_output_as_read); without it, the record's own, as a model is given it."""
     # find this session's response ids (HarnessResponse vertices carry session_id)
     ids: list[str] = []
     safe_sid = re.sub(r"[^A-Za-z0-9_-]", "", sid)
@@ -15983,7 +16001,9 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
         # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
+        said = rec.get("output") or []
+        asst, tools, files = _output_to_turn_fields(_output_as_read(said) if as_read else said,
+                                                    every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -16401,7 +16421,7 @@ async def share_turns(token: str) -> dict:
     sid = await _share_sid(token)
     if not sid:
         raise HTTPException(404, "share not found")
-    return _turns_for_a_link(await _session_turns_data(sid, strict=True))
+    return _turns_for_a_link(await _session_turns_data(sid, strict=True, as_read=True))
 
 
 @app.get("/share/{token}/files")

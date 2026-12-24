@@ -351,6 +351,53 @@ def test_a_yes_under_another_label_is_answered_and_told_by_its_label(blobs):
     assert gw._answer_prompt(acc, None) == 'Answer to your question "Delete it?": "option_1" ("Cancel")'
 
 
+CITIES = _opts(("lisbon", "Lisbon"), ("porto", "Porto (north)"), ("north", "Faro (north)"), ("x", "(x)"))
+READ = "- Lisbon\n- Porto (north)\n- Faro (north)\n- (x)"
+GIVEN = "- Lisbon (lisbon)\n- Porto (north) (porto)\n- Faro (north) (north)\n- (x) (x)"
+
+
+@pytest.mark.parametrize("question, read, given", [
+    ({"kind": "choice", "prompt": "Which city (lisbon)?", "description": "- Lisbon (lisbon)", "options": CITIES},
+     f"Which city (lisbon)?\n- Lisbon (lisbon)\n{READ}", f"Which city (lisbon)?\n- Lisbon (lisbon)\n{GIVEN}"),
+    ({"kind": "confirm", "prompt": "Book it?"}, "Book it?\n- Yes\n- No", "Book it?\n- Yes (yes)\n- No (no)"),
+    ({"kind": "form", "title": "Your trip", "questions": [
+        {"id": "q1", "kind": "choice", "prompt": "Which city?", "multiple": True, "options": CITIES},
+        {"id": "q2", "kind": "free_text", "prompt": "Anything else?"}]},
+     f"Your trip\n1. Which city?\n{READ}\n2. Anything else?", f"Your trip\n1. Which city?\n{GIVEN}\n2. Anything else?"),
+], ids=["choice", "confirm", "form"])
+def test_a_question_read_back_shows_its_labels_alone(api, monkeypatch, question, read, given):
+    """In the task's history and on a share link; the response, the record and what a model is handed keep the ids."""
+    async def runner(translator, **kw):
+        translator.feed({"type": "assistant", "message": {"content": [{"type": "text", "text": "I looked (x)."}]}})
+        translator.incomplete_reason = "input_required"
+        translator.set_input_request(question)
+        return "incomplete", [], {"status": "incomplete"}
+    monkeypatch.setattr(gw, "_resp_execute", runner)
+    first = api.post("/v1/responses", json={"input": "ask me", "metadata": {"harness_id": _harness(api)}}).json()
+    sid = first["metadata"]["session_id"]
+
+    async def shared(token):
+        return sid
+    monkeypatch.setattr(gw, "_share_sid", shared)
+    for _ in range(2):                                   # a read leaves the record as it was for the next one
+        for url in (f"/v1/sessions/{sid}/turns", "/share/shrtok/turns"):
+            assert api.get(url).json()["turns"][0]["assistant"] == f"I looked (x).\n\n{read}", url
+    assert asyncio.run(gw._session_turns_data(sid, strict=True))["turns"][0]["assistant"] == f"I looked (x).\n\n{given}"
+    for out in (first["output"], api.get(f"/v1/responses/{first['id']}").json()["output"]):
+        assert out[-1]["type"] == "input_request" and out[-2]["content"][0]["text"] == given
+
+
+def test_words_that_are_not_the_question_are_shown_as_they_are():
+    def message(text):
+        return {"type": "message", "content": [{"type": "output_text", "text": text, "annotations": []}]}
+    item = {"id": "ir_1", "type": "input_request", "kind": "choice", "prompt": "Which city?", "options": CITIES}
+    words = gw._input_request_text(item)
+    for output in ([message(words)],                                      # no question after it
+                   [message(words + " Thanks."), item],                   # more than its words
+                   [message(words), {"type": "function_call", "name": "t", "arguments": "{}"}, item], [item], []):
+        assert gw._output_as_read(output) == output
+
+
 def test_other_input_voids_the_question_and_the_response_says_so(api, monkeypatch):
     fake = _FakeRunner()
     monkeypatch.setattr(gw, "_resp_execute", fake)
