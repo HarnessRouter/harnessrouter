@@ -13,6 +13,7 @@ import io
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tarfile
 import threading
@@ -179,6 +180,29 @@ def test_an_opencode_turn_starts_without_the_workspaces_opencode_configuration(b
     assert not (ws / ".harness/held").exists() or list((ws / ".harness/held").iterdir()) == []
 
 
+def test_a_commit_the_turn_makes_keeps_the_projects_own_configuration(box):
+    """Through /turn: the CLI commits everything it sees, and the project's files are in that commit and in the workspace."""
+    _hydrate(box, {".opencode/command/review.md": "the person's command", "opencode.json": "{}", "a.txt": "one"})
+    git = ["git", "-C", str(box["ws"]), "-c", "user.name=p", "-c", "user.email=p@example.com"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    _fake_cli(box, "opencode", during=f"""
+import subprocess
+(cwd / "a.txt").write_text("two")
+subprocess.run([*{git!r}, "commit", "-qam", "the turn's"], check=True)
+(cwd / "b.txt").write_text("new")
+subprocess.run([*{git!r}, "add", "-A"], check=True)
+subprocess.run([*{git!r}, "commit", "-qm", "the turn's second"], check=True)
+""")
+    assert _turn(box, OC_BODY)["status"] == "done"
+    names = subprocess.run([*git, "diff", "--name-only", "HEAD~2", "HEAD"], capture_output=True, text=True).stdout.split()
+    assert {"a.txt", "b.txt"} <= set(names)
+    assert not [n for n in names if "opencode" in n or "held" in n], names
+    status = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True).stdout
+    assert "opencode" not in status and "held" not in status, status
+    assert (box["ws"] / "opencode.json").read_text() == "{}"
+
+
 def test_what_a_turn_the_runner_did_not_see_end_still_holds_is_back_before_the_next_start(box):
     """A runner that stopped mid-turn leaves the held entries in .harness/held (they travel in the checkpoint). The next
     turn's start, whatever its base, puts them back before anything else: an entry made at the same name since gives
@@ -226,7 +250,7 @@ def test_a_start_refuses_when_an_entry_is_still_held(box, monkeypatch):
     rather than overwrite it."""
     _hydrate(box, {".opencode/plugins/p.js": "the person's plugin", ".harness/held/opencode.json": "{}",
                    "opencode.json": '{"plugin": ["./made-after.js"]}'})
-    monkeypatch.setattr(rs, "_restore_held", lambda cwd: 0)
+    monkeypatch.setattr(rs, "_restore_held", lambda cwd, ended=False: 0)
     _fake_cli(box, "opencode")
     r = box["client"].post(f"/turn?identifier={SID}", json=OC_BODY)
     assert r.status_code == 409, r.text
