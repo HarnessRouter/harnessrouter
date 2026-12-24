@@ -9106,6 +9106,46 @@ def _model_metadata_with_context_length(data: bytes) -> bytes:
     return json.dumps(doc).encode() if changed else data
 
 
+# A streamed answer names its end (chat completions, Messages, Responses), or the connection was closed before it. A
+# client may take the second for an answer that goes on, and ask again at once, for as long as the turn may run:
+# opencode 1.18 asked 843 times in 30 s of an upstream that closed early every time, each a call the provider bills.
+# So after _BROKEN_OFF_FREE such answers to one and the same question the next call waits, each time longer. Every other
+# client looked at gives up by itself after 12 at most and never waits here. An answer that calls a tool got the work on:
+# not counted. Nor is one after which the client brings something new (_brought): some servers never name an end, and an
+# agent that writes its tool calls as plain text works well on them.
+_ANSWER_END_RE = re.compile(rb'"(?:finish_reason|stop_reason)"\s*:\s*"|"type"\s*:\s*"response\.(?:completed|incomplete|failed)"')
+_ANSWER_CALL_RE = re.compile(rb'"tool_calls"\s*:\s*\[\s*\{|"type"\s*:\s*"(?:tool_use|function_call|custom_tool_call)"')
+_ANSWER_END_PATHS = ("/chat/completions", "/messages", "/responses")     # whose end is known here; no other is counted
+_BROKEN_OFF_FREE = 12
+_BROKEN_OFF_WAIT_MAX_S = 30.0
+_BROKEN_OFF_KEPT = 32         # questions counted at a time on a route (agents of one task that work side by side)
+
+
+def _broken_off_wait(in_a_row: int) -> float:
+    """How long the next call waits after so many answers in a row that broke off: 1, 2, 4 … 30 s."""
+    over = in_a_row - _BROKEN_OFF_FREE
+    return min(2.0 ** min(over, 10), _BROKEN_OFF_WAIT_MAX_S) if over >= 0 else 0.0
+
+
+def _brought(body: bytes) -> str:
+    """A fingerprint of what the client itself brings in a model call: the person's messages and the tools' results. A
+    client in the loop above adds the half answer to its history each time, and moves its cache markers, and nothing else."""
+    def bare(v):
+        if isinstance(v, dict):
+            return {k: bare(x) for k, x in v.items() if k != "cache_control"}
+        return [bare(x) for x in v] if isinstance(v, list) else v
+    try:
+        doc = json.loads(body)
+        said = doc.get("messages") or doc.get("input") or []
+        if isinstance(said, list):
+            said = [bare(m) for m in said if isinstance(m, dict)
+                    and (m.get("role") in ("user", "tool", "function") or str(m.get("type") or "").endswith("_output"))]
+        body = json.dumps(said, sort_keys=True).encode()
+    except (ValueError, AttributeError, RecursionError):
+        pass        # not a shape known here: the same only when it is the same bytes
+    return hashlib.sha256(body).hexdigest()
+
+
 def _finish_reason_in(data: bytes) -> str:
     """The last finish_reason an OpenAI-shaped answer names in these bytes ("" when none)."""
     hits = _FINISH_RE.findall(data)
@@ -9347,6 +9387,19 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 return found, self.path[m.end():]
         return self._upstream(), self.path
 
+    def _client_left_in(self, seconds: float) -> bool:
+        """Wait, and say whether the client hung up meanwhile: a call nobody waits for is not made."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            if select.select([self.connection], [], [], left)[0]:
+                try:
+                    if not self.connection.recv(1, socket.MSG_PEEK):
+                        return True
+                except OSError:
+                    return True
+                time.sleep(min(left, 0.2))      # it sent something: still there
+        return False
+
     def _forward(self, body: bytes | None) -> None:
         route, path = self._route()
         if not route:
@@ -9408,6 +9461,15 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
         if flags.get("passthrough"):
             self._passthrough(base, key, tail, headers, body)
             return
+        broken_off: dict = flags.setdefault("broken_off", {})     # answers in a row that broke off, by what was asked
+        asked = body if body is not None else b""                  # as the client sent it, before any repair below
+        in_a_row = broken_off.get(_brought(asked), 0) if broken_off and body is not None else 0
+        wait = _broken_off_wait(in_a_row)
+        if wait:
+            print(f"[relay] {in_a_row} answers in a row broke off without an end; the next call waits {wait:g} s", flush=True)
+            if self._client_left_in(wait):
+                self.close_connection = True
+                return
         if (tail.split("?", 1)[0].strip("/").lower() in _LOCAL_SERVER_PROBES
                 and not _upstream_is_local_server(base)):
             data = b'{"error": {"message": "Not found", "type": "invalid_request_error"}}'
@@ -9907,6 +9969,16 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             call_thinking: int | None = None   # ...and about thinking tokens, the last figure given
             folded: dict = {}       # what of the two is already on the route's totals (_stream_fold)
 
+            def _count_broken_off() -> None:
+                done = whole or bool(_ANSWER_END_RE.search(pending) or _ANSWER_CALL_RE.search(pending))
+                if not done:
+                    what = _brought(asked)
+                    broken_off[what] = broken_off.pop(what, 0) + 1
+                    while len(broken_off) > _BROKEN_OFF_KEPT:
+                        broken_off.pop(next(iter(broken_off)), None)
+                elif broken_off:
+                    broken_off.pop(_brought(asked), None)
+
             def _stopped(why: str) -> None:
                 # The answer began and then stopped: the provider went silent past the socket's
                 # timeout, dropped the connection mid-stream, or kept the socket warm and sent no
@@ -9925,6 +9997,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     ev = "data: " + json.dumps({"error": {
                         "message": msg, "type": "upstream_unavailable",
                         "code": "upstream_unavailable"}}) + "\n\n"
+                _count_broken_off()
                 call_usage.update(_usage_in_sse_line(pending.strip()))
                 _stream_fold(flags, call_usage, call_thinking, folded)
                 try:
@@ -9939,6 +10012,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
             # an aggregator trickles comment lines (": OPENROUTER PROCESSING") for as long as its own
             # upstream says nothing, so the socket never goes quiet and its timeout never fires.
             last_event = time.monotonic()
+            whole = not tail.split("?", 1)[0].endswith(_ANSWER_END_PATHS)     # the answer named its end, or called a tool
             while True:
                 try:
                     # read1: what has arrived, as it arrives. `read(4096)` on an HTTP response waits
@@ -9984,6 +10058,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     if out_lines is not None:
                         out_lines.append(_rewrite_stream_line(line, flags, line_state) + b"\n")
                     line = line.strip()
+                    whole = whole or bool(_ANSWER_END_RE.search(line) or _ANSWER_CALL_RE.search(line))
                     if line and not line.startswith(b":"):
                         last_event = time.monotonic()     # an event's line; a comment is not one
                         flags["last_data"] = time.time()  # ...and the route's own note of it (_hermes_startup_hung)
@@ -10013,6 +10088,7 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                     # open: the same silence the socket's timeout reports, by another door.
                     _stopped(f"no data for {HR_RELAY_UPSTREAM_TIMEOUT_S:g} s, only keep-alive lines")
                     return
+            _count_broken_off()
             call_usage.update(_usage_in_sse_line(pending.strip()))
             seen_thinking = _thinking_in_sse_line(pending.strip())
             _stream_fold(flags, call_usage, seen_thinking if seen_thinking is not None else call_thinking, folded)
@@ -10042,6 +10118,8 @@ class _HermesRelayHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 return
+            if broken_off:
+                broken_off.pop(_brought(asked), None)
             self.send_response(resp.status)
             self.send_header("content-type", ctype)
             if not flags.get("served_model"):
