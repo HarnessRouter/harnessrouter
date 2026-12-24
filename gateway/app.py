@@ -3450,6 +3450,22 @@ def _turn_tool_output(text) -> str:
     return _memory_redact(str(text or ""))
 
 
+def _output_as_read(output: list[dict]) -> list[dict]:
+    """A turn's output as a person reads it: the message that puts its question in words is written again, from the
+    question's own item after it, without the option ids. A message that isn't exactly those words is left as it is,
+    and the record is never touched."""
+    out = list(output or [])
+    for i, item in enumerate(out):
+        said = out[i - 1] if i and item.get("type") == "input_request" else {}
+        if said.get("type") != "message":
+            continue
+        asked = _input_request_text(item)
+        out[i - 1] = {**said, "content": [{**c, "text": _input_request_text(item, ids=False)}
+                                          if c.get("type") == "output_text" and c.get("text") == asked else c
+                                          for c in said.get("content") or []]}
+    return out
+
+
 def _output_to_turn_fields(output: list[dict], *, every_answer: bool = False) -> tuple[str, list[dict], list[dict]]:
     """Project a Responses output[] into the (assistant_text, tools, files) the Workbench renders.
     ONE parser, shared by the finalized-record path and the in-flight trace-replay path, so both
@@ -9585,8 +9601,24 @@ def _ir_num(v) -> float | int | None:
     return int(v) if float(v).is_integer() else float(v)
 
 
+def _ir_neutral_ids(opts: list[dict]) -> bool:
+    """An option id that says yes or no under a label that doesn't start with that word ("Cancel", or yes in another
+    language) is replaced, in place, by one that says nothing: option_1 on, by position. The person presses the label,
+    so neither the harness nor the record may read a yes in it. → whether any was."""
+    found = False
+    for i, o in enumerate(opts, 1):
+        said = o["id"].strip().casefold()
+        if said in ("yes", "no") and not re.match(rf"{said}\b", o["label"].strip().casefold()):
+            neutral, taken = f"option_{i}", {x["id"] for x in opts}
+            while neutral in taken:
+                neutral += "_"
+            o["id"], found = neutral, True
+    return found
+
+
 def _ir_question(q: dict, kind: str) -> dict:
-    """One question's fields, as a client reads them and an answer is checked against them."""
+    """One question's fields, as a client reads them and an answer is checked against them. A confirm whose option ids
+    don't say what their labels do (_ir_neutral_ids) is a choice between those labels."""
     out: dict = {"kind": kind, "prompt": str(q.get("prompt") or "")}
     for f in _IR_TEXTS:
         if f != "title" and isinstance(q.get(f), str) and q[f].strip():
@@ -9599,6 +9631,8 @@ def _ir_question(q: dict, kind: str) -> dict:
                 if isinstance(o.get("description"), str) and o["description"].strip():
                     opt["description"] = o["description"].strip()
                 opts.append(opt)
+        if _ir_neutral_ids(opts):
+            out["kind"] = "choice"
         out["options"] = opts
     if kind == "choice":
         for f in ("multiple", "allow_other"):
@@ -9639,15 +9673,16 @@ def _ir_options(q: dict) -> list[dict]:
     return opts
 
 
-def _input_request_text(ir: dict) -> str:
+def _input_request_text(ir: dict, ids: bool = True) -> str:
     """The question as prose, for the turn's last message: a client that renders only message
-    items still shows what the person is asked (Tasks §3.1). A form lists every question."""
+    items still shows what the person is asked (Tasks §3.1). A form lists every question. `ids`: each
+    option's id after its label, for whoever answers by id; a person reading the task is shown the label alone."""
     def one(q: dict, lead: str = "") -> list[str]:
         lines = [lead + str(q.get("prompt") or "")]
         if q.get("description"):
             lines.append(str(q["description"]))
         for o in _ir_options(q) if q.get("kind") in ("choice", "confirm") else []:
-            lines.append(f"- {o.get('label')} ({o.get('id')})")
+            lines.append(f"- {o.get('label')}" + (f" ({o.get('id')})" if ids else ""))
         return lines
     if ir.get("kind") == "form":
         lines = [str(ir.get("title") or ir.get("prompt") or "")]
@@ -9798,9 +9833,14 @@ def _one_answer(rid_q: str, q: dict, value, field: str) -> dict:
 def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
     """Every answer an `input_response` gives, checked: one for a single question (`answer`; `null` skips it), one
     per question for a form (`answers`, a question left out or `null` skipped), or, for a form, the person's own
-    words for the whole set (a plain-string `answer`)."""
+    words for the whole set (a plain-string `answer`). A form that asks for a secret takes no such words: they reach
+    the harness's conversation and the stored task as typed, and the secret would with them."""
     if spec.get("kind") == "form":
         qs = [q for q in (spec.get("questions") or []) if isinstance(q, dict)]
+        secret = any(q.get("kind") == "secret" for q in qs)
+        if secret and item.get("answer") is not None:
+            raise _invalid_answer(rid_q, "input.answer", "This form asks for a secret, so its questions are answered "
+                                  "one by one, in `answers` (an object from question id to answer).", kind="form")
         if "answers" in item:
             given = item.get("answers")
             if not isinstance(given, dict):
@@ -9817,7 +9857,8 @@ def _answer_check(rid_q: str, spec: dict, item: dict) -> list[dict]:
             return [{"qid": "", "kind": "free_text", "prompt": str(spec.get("title") or spec.get("prompt") or ""),
                      "header": "", "value": a, "shown": a, "own": True, "skipped": False, "whole": True}]
         raise _invalid_answer(rid_q, "input.answers", "A form is answered with `answers` (an object from question id "
-                              "to answer), or with `answer`, the person's own words for the whole set.", kind="form")
+                              "to answer)" + ("." if secret else ", or with `answer`, the person's own words for the "
+                                              "whole set."), kind="form")
     if "answer" not in item:
         raise _invalid_answer(rid_q, "input.answer", "An input_response carries `answer` (null skips the question).",
                               kind=str(spec.get("kind") or ""))
@@ -15827,7 +15868,7 @@ async def session_turns(sid: str, request: Request, limit: int = 0) -> dict:
     ?limit=N returns only the LAST N turns (HR-INF-015: bounds the per-open blob fan-out on
     long-horizon sessions; 0/absent = all, preserving existing callers)."""
     _org, v = await _owned_session(request, sid)   # LIVE-B: enforce org ownership before returning content
-    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True)
+    return await _session_turns_data(sid, limit=limit, strict=True, v=v, branchable=True, as_read=True)
 
 
 def _unix_s(ts) -> int | None:
@@ -15876,9 +15917,10 @@ def _turn_elapsed(rec: dict) -> float | None:
 
 
 async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False, v: dict | None = None,
-                              branchable: bool = False) -> dict:
+                              branchable: bool = False, as_read: bool = False) -> dict:
     """`branchable`: each turn says whether a branch can be made from it (_branch_point_of), for the
-    session's own readers; a share link's reader and the gateway's own reads of a history don't ask."""
+    session's own readers; a share link's reader and the gateway's own reads of a history don't ask.
+    `as_read`: the text a person reads (_output_as_read); without it, the record's own, as a model is given it."""
     # find this session's response ids (HarnessResponse vertices carry session_id)
     ids: list[str] = []
     safe_sid = re.sub(r"[^A-Za-z0-9_-]", "", sid)
@@ -15959,7 +16001,9 @@ async def _session_turns_data(sid: str, limit: int = 0, *, strict: bool = False,
                     elif p.get("type") in ("input_file", "input_image") and p.get("filename"):
                         user_files.append({"name": p.get("filename")})
         # a call's turn keeps every tool's answer, as the call showed it (_MEMORY_TOOL); a typed turn its memory tools'
-        asst, tools, files = _output_to_turn_fields(rec.get("output") or [], every_answer=bool(rec.get("_realtime")))
+        said = rec.get("output") or []
+        asst, tools, files = _output_to_turn_fields(_output_as_read(said) if as_read else said,
+                                                    every_answer=bool(rec.get("_realtime")))
         turns.append({"id": rid, "status": rec.get("status"), "user": user_text,
                       "user_files": user_files, "assistant": asst, "tools": tools, "files": files,
                       # the connection that served the turn, as the record stamps it
@@ -16377,7 +16421,7 @@ async def share_turns(token: str) -> dict:
     sid = await _share_sid(token)
     if not sid:
         raise HTTPException(404, "share not found")
-    return _turns_for_a_link(await _session_turns_data(sid, strict=True))
+    return _turns_for_a_link(await _session_turns_data(sid, strict=True, as_read=True))
 
 
 @app.get("/share/{token}/files")

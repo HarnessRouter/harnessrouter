@@ -276,6 +276,17 @@ test('one tap answers a choice on the call, and the card waits for the call to t
   expect(Array.from(card()!.querySelectorAll('button')).every((b) => b.disabled)).toBe(true);
 });
 
+test('no letter key answers a yes or no on a call; a click does', async () => {
+  const ws = await onCall();
+  await say(ws, { type: 'realtime.input_request', item: { id: 'inreq_c', kind: 'confirm', prompt: 'Cancel the booking?' } });
+  for (const at of [card()!.querySelector('form')!, radio('Yes'), radio('No')]) for (const key of ['a', 'b', 'y', 'n']) {
+    await act(async () => { at.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  }
+  expect(answers(ws)).toEqual([]);
+  await act(async () => { radio('No').click(); });
+  expect(answers(ws)).toEqual([{ type: 'realtime.input_response', input_request_id: 'inreq_c', answer: 'no' }]);
+});
+
 test('a form is answered question by question and sent once, as answers; Skip is sent as null', async () => {
   const ws = await onCall();
   await say(ws, { type: 'realtime.input_request', item: FORM });
