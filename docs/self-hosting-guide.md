@@ -1188,6 +1188,14 @@ each app, what each needs from you, and the webhook addresses: [Harness Tag](har
 
 An *agent harness* is the runtime layer around a model; Codex, Claude Code, and Hermes are harnesses. In this repo's API you also create *harness* objects: a saved configuration whose `base` is one of those runtimes, plus a model, instructions, and limits. A *task* is one run of that configuration, a real conversation against a real POSIX workspace with bash and git, streamed back as it happens.
 
+**A workspace's own `AGENTS.md` stays.** The same goes for `CLAUDE.md`, `QWEN.md`, `GEMINI.md` and
+`JIUWENSWARM.md`. Before each turn the harness's instructions are written into the file the agent harness
+reads, above the text that is already there. Change that text between turns and the next turn uses it. What an
+agent writes there lasts as well, below the harness's instructions. If the text is over 64 KB, or has a line
+that makes this agent harness refuse the whole file, it's kept whole in a file beside it (`AGENTS.full.md`), and
+the instruction file says so. A file of that name that can't be read is moved to `AGENTS.aside.md`, and the reply
+tells you.
+
 HarnessRouter Community Edition implements UHP for both: an OpenAI **Responses-compatible** API for
 running turns, harness CRUD, sessions, streaming, cancellation, and idempotency. The console is
 a thin client over that API; anything the UI does, you can do from `curl`.
