@@ -698,12 +698,19 @@ def _ext_leftovers(box, base: str, manifest: str) -> None:
         "a.txt": "a\n"})
 
 
+def _started(box, base: str) -> None:
+    """The program itself ran: it writes this file at its first start."""
+    assert (box["ws"] / ".harness" / "home" / base / "installation_id").is_file(), f"{base[1:]} did not start"
+
+
 @pytest.mark.skipif(not os.environ.get("HR_TEST_GEMINI_BIN"), reason="HR_TEST_GEMINI_BIN names a gemini-cli binary")
-def test_gemini_starts_without_files_from_earlier_turns(box):
+def test_gemini_starts_without_files_from_earlier_turns(box, monkeypatch):
+    monkeypatch.setattr(rs, "_gemini_channel", lambda url: True)     # the turn's own address, not Google's
     _ext_leftovers(box, ".gemini", "gemini-extension.json")
     _wrapper(box, "gemini", os.environ["HR_TEST_GEMINI_BIN"])
     _turn(box, {"backend": "gemini", "provider": "google", "prompt": "say ok", "max_turns": 1, "timeout_seconds": 30,
                 "auth": {"api_key": "standin-not-a-key", "base_url": "http://127.0.0.1:9"}}, timeout=180)
+    _started(box, ".gemini")
     assert sorted(p.name for p in box["out"].iterdir()) == []
 
 
@@ -713,6 +720,7 @@ def test_qwen_starts_without_files_from_earlier_turns(box):
     _wrapper(box, "qwen", os.environ["HR_TEST_QWEN_BIN"])
     _turn(box, {"backend": "qwen", "provider": "openai-api", "prompt": "say ok", "max_turns": 1, "timeout_seconds": 30,
                 "auth": {"api_key": "standin-not-a-key", "base_url": "http://127.0.0.1:9/v1"}}, timeout=180)
+    _started(box, ".qwen")
     assert sorted(p.name for p in box["out"].iterdir()) == []
 
 
