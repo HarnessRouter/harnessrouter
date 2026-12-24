@@ -137,16 +137,17 @@ export function inputRequestOf(response: unknown): InputRequest | undefined {
   return item && item.id ? item : undefined;
 }
 /** A question as the gateway also writes it into the turn's last message, for a client that shows only text
- *  (gateway `_input_request_text`, Tasks 3.1): its title, each question, and each choice with its id. The card
- *  shows the question here, so the thread leaves that copy out (questionProseRemoved). */
-export function questionProse(ir: InputRequest): string {
+ *  (gateway `_input_request_text`, Tasks 3.1): its title, each question, and each choice, with its id as the
+ *  response has it and without in the task's own history (`ids` false). The card shows the question here, so the
+ *  thread leaves that copy out (questionProseRemoved). */
+export function questionProse(ir: InputRequest, ids = true): string {
   const one = (q: InputQuestion, lead = ''): string[] => {
     const lines = [lead + String(q.prompt ?? '')];
     if (q.description) lines.push(String(q.description));
     if (q.kind === 'choice' || q.kind === 'confirm') {
       const opts = q.options && q.options.length ? q.options
         : q.kind === 'confirm' ? [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] : [];
-      for (const o of opts) lines.push(`- ${o.label} (${o.id})`);
+      for (const o of opts) lines.push(ids ? `- ${o.label} (${o.id})` : `- ${o.label}`);
     }
     return lines;
   };
@@ -162,12 +163,12 @@ export function questionProse(ir: InputRequest): string {
  *  block (a block left empty goes). Only an exact copy is taken out: the agent's own words stay as written. */
 export function questionProseRemoved(blocks: Block[], ir: InputRequest | undefined): Block[] {
   if (!ir) return blocks;
-  const prose = questionProse(ir).trim();
   const i = blocks.map((b) => b.kind).lastIndexOf('text');
   const b = i >= 0 ? blocks[i] : undefined;
-  if (!prose || !b || b.kind !== 'text' || b.error) return blocks;
+  if (!b || b.kind !== 'text' || b.error) return blocks;
   const text = b.text.replace(/\s+$/, '');
-  if (!text.endsWith(prose)) return blocks;
+  const prose = [questionProse(ir).trim(), questionProse(ir, false).trim()].find((x) => x && text.endsWith(x));
+  if (!prose) return blocks;
   const kept = text.slice(0, text.length - prose.length).replace(/\s+$/, '');
   return kept ? [...blocks.slice(0, i), { ...b, text: kept }, ...blocks.slice(i + 1)] : [...blocks.slice(0, i), ...blocks.slice(i + 1)];
 }

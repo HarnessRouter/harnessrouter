@@ -1,7 +1,7 @@
 // A turn that ends on a question carries the question twice: as text in its last message (for a client that shows only
 // text) and as the input_request the card draws. The thread shows the card, so it leaves the text copy out, and only
 // that copy: the agent's own words before it stay.
-import { questionProse, questionProseRemoved, type Block, type InputRequest } from './conversation';
+import { msgsFromTurns, questionProse, questionProseRemoved, type Block, type InputRequest } from './conversation';
 
 const form: InputRequest = {
   id: 'ir_1', kind: 'form', prompt: 'A few details', title: 'A few details so I can plan your trip',
@@ -46,4 +46,13 @@ test('text that is not an exact copy, an error, or a turn with no question is le
   expect(questionProseRemoved(err, form)).toBe(err);
   const plain: Block[] = [{ kind: 'text', text: gatewayText }];
   expect(questionProseRemoved(plain, undefined)).toBe(plain);
+});
+
+test('a reopened task, whose history writes the choices without their ids, asks once too', () => {
+  const read = gatewayText.replace(/ \((just-me|friends|yes|no)\)/g, '');
+  expect(read).not.toBe(gatewayText);
+  expect(questionProse(form, false)).toBe(read);
+  const turn = { id: 'r1', status: 'incomplete', user: 'Plan it', assistant: 'First, a few things.\n\n' + read, tools: [], files: [], input_request: form };
+  const { msgs } = msgsFromTurns([turn] as unknown as Parameters<typeof msgsFromTurns>[0]);
+  expect(msgs[1]).toMatchObject({ role: 'assistant', blocks: [{ kind: 'text', text: 'First, a few things.' }] });
 });

@@ -2,6 +2,12 @@
 
 All notable changes to the Unified Harness Protocol.
 
+## 2026-12-24, clarification: a form that asks for a secret
+
+[Tasks §3.2.1](versions/2026-10-19/tasks.md#321-question-sets-and-richer-questions). A `form` with a `secret`
+question is answered with `answers` only. A plain-string `answer` to the whole set is refused `422`, and the
+request stays pending: those words go into the conversation, and a secret inside a form is kept out of it.
+
 ## Conformance suite 2026.10.19.post14 (2026-12-19)
 
 Two new checks, T-16 and T-17, on a server that reports `input_request_forms`:
