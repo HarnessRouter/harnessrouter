@@ -3,6 +3,7 @@
 The runner writes the harness's instructions into the file a base reads at the top of the workspace, before every turn. A
 file the person had there was replaced, and the agent never saw it. The file now holds both: the harness's instructions
 first, then the person's text, which the runner takes from the file and puts back as it is."""
+import contextlib
 import os
 import pathlib
 import sys
@@ -361,3 +362,157 @@ def test_the_person_is_told_once_in_the_reply(turn):  # noqa: F811
         turn("pi", "Rule A.")
         notes.append([e["text"] for e in list(server._turns.values())[-1]["events"] if e.get("subtype") == "notice"])
     assert len(notes[0]) == 1 and "AGENTS.aside.md" in notes[0][0] and notes[1] == []
+
+
+# ── a file of the workspace's own that a base reads instead of AGENTS.md ──
+INSTEAD = [(b, n) for b, names in server._OUTRANKING_DOCS.items() for n in names]
+
+
+@pytest.mark.parametrize("backend,name", INSTEAD)
+def test_a_file_read_instead_of_agents_md_holds_both(tmp_path, backend, name):
+    f = tmp_path / name
+    f.write_bytes(OWN.encode())
+    for rule in ("Rule A.", "Rule A.", "Rule B."):
+        server._write_agent_doc(str(tmp_path), backend, rule, [])
+        got = _read(f)
+        assert got.endswith(OWN) and got.count("Never touch") == 1 and got.index(rule) < got.index("# House rules")
+    assert "Rule A." not in got and [n for n in os.listdir(tmp_path) if n.upper().startswith(("AGENT", "HERMES", ".HERMES"))] == [name]
+
+
+@pytest.mark.parametrize("backend", sorted({"cline", "claude", *server._OUTRANKING_DOCS}))
+def test_only_the_base_that_reads_such_a_file_gets_it_written(tmp_path, backend):
+    names = {n for b, n in INSTEAD if b != backend and n.upper() != "AGENTS.MD"}
+    for n in names:
+        (tmp_path / n).write_text("theirs\n")
+    server._write_agent_doc(str(tmp_path), backend, "Rule A.", [])
+    assert all((tmp_path / n).read_text() == "theirs\n" for n in names)
+    assert "Rule A." in (tmp_path / ("CLAUDE.md" if backend == "claude" else "AGENTS.md")).read_text()
+
+
+def test_the_first_name_the_base_reads_is_the_one_written(tmp_path):
+    (tmp_path / "HERMES.md").write_text("second\n")
+    (tmp_path / ".hermes.md").write_text("first\n")
+    server._write_agent_doc(str(tmp_path), "hermes", "Rule A.", [])
+    assert "Rule A." in (tmp_path / ".hermes.md").read_text() and (tmp_path / "HERMES.md").read_text() == "second\n"
+    (tmp_path / ".hermes.md").unlink()
+    (tmp_path / ".hermes.md").mkdir()                              # Hermes looks for a file
+    server._write_agent_doc(str(tmp_path), "hermes", "Rule A.", [])
+    assert "Rule A." in (tmp_path / "HERMES.md").read_text()
+
+
+def test_such_a_file_coming_and_going_counts_as_a_change(tmp_path):
+    def told():
+        t = {}
+        server._write_agent_doc(str(tmp_path), "hermes", "Rule A.", [], told=t)
+        return t["own_changed"]
+    told()
+    assert told() is False
+    (tmp_path / "HERMES.md").write_text("House rule.\n")
+    assert [told(), told()] == [True, False]
+    (tmp_path / "HERMES.md").unlink()
+    assert [told(), told()] == [True, False]
+
+
+def test_hermes_takes_its_own_file_whole_too(tmp_path):
+    (tmp_path / "HERMES.md").write_text("x" * 30000)
+    server._write_agent_doc(str(tmp_path), "hermes", "Rule A.", [])
+    assert server._shared_doc_size(str(tmp_path), "hermes") == (tmp_path / "HERMES.md").stat().st_size > 30000
+
+
+def test_instructions_that_start_with_a_line_of_dashes_are_no_settings_block(tmp_path):
+    rule = "---\nRule A.\n---\nRule B.\n"
+    (tmp_path / "HERMES.md").write_text("House rule.\n")
+    for _ in range(3):
+        changed = server._write_agent_doc(str(tmp_path), "hermes", rule, [])
+        got = (tmp_path / "HERMES.md").read_text()
+        assert not got.lstrip().startswith("---") and got.count("Rule A.") == got.count("House rule.") == 1
+    assert changed is False
+
+
+@pytest.mark.parametrize("other", server._OMP_OUTRANKING)
+def test_omp_gets_the_instructions_from_its_home_beside_the_file_it_takes(tmp_path, other):
+    f, home = tmp_path / other, server._omp_home_doc(str(tmp_path))
+    server._write_agent_doc(str(tmp_path), "omp", "Rule A.", [])
+    assert "Rule A." in (tmp_path / "AGENTS.md").read_text() and not home.exists()
+    f.parent.mkdir()
+    f.write_text("House rule.\n")
+    server._write_agent_doc(str(tmp_path), "omp", "Rule B.", [])
+    assert "Rule B." in home.read_text() and f.read_text() == "House rule.\n"
+    f.unlink()
+    server._write_agent_doc(str(tmp_path), "omp", "Rule C.", [])
+    assert not home.exists() and "Rule C." in (tmp_path / "AGENTS.md").read_text()
+
+
+def test_the_files_omp_takes_before_agents_md_are_all_named():
+    assert set(server._OMP_OUTRANKING) == {".omp/AGENTS.md", ".claude/CLAUDE.md", ".agent/AGENTS.md", ".agents/AGENTS.md",
+                                           ".gemini/GEMINI.md", ".github/copilot-instructions.md"}
+
+
+def test_a_continued_turn_points_to_the_file_the_text_is_in(turn, monkeypatch):  # noqa: F811
+    said = []
+    real = server._instructions_changed_note
+    monkeypatch.setattr(server, "_instructions_changed_note", lambda name, text: said.append(text) or real(name, text))
+    turn("openhands", "Rule A.")
+    (turn.ws / "AGENT.md").write_text("House rule.\n")
+    turn("openhands", "Rule B.", resume="harness")
+    assert "Read it in AGENT.md in the workspace" in said[-1] and "House rule." not in said[-1]
+
+
+def _made(ws, backend, name, text):
+    """What a turn hands back after its agent wrote `name`."""
+    server._write_agent_doc(str(ws), backend, "Rule A.", [])
+    server._collected_at_turn_start(str(ws))
+    (ws / name).write_text(((ws / name).read_text() if (ws / name).exists() else "") + text)
+    (ws / "report.md").write_text(text)
+    out = {f["path"] for f in server._produced_visible(str(ws))}
+    server._produced_ack(str(ws))
+    assert "report.md" in out
+    return name in out
+
+
+def test_an_agent_md_made_on_another_base_is_handed_back(tmp_path):
+    assert _made(tmp_path, "claude", "AGENT.md", "one\n") and _made(tmp_path, "claude", "AGENT.md", "two\n")
+
+
+@pytest.mark.parametrize("backend,name", INSTEAD)
+def test_a_file_that_holds_the_harness_s_instructions_is_not_handed_back(tmp_path, backend, name):
+    (tmp_path / name).write_text("theirs\n")
+    assert not _made(tmp_path, backend, name, "one\n")
+
+
+def test_one_the_agent_makes_is_handed_back_until_the_instructions_are_in_it(tmp_path):
+    assert _made(tmp_path, "openhands", "AGENT.md", "one\n")
+    assert not _made(tmp_path, "openhands", "AGENT.md", "two\n")
+    (tmp_path / "AGENT.md").unlink()
+    assert _made(tmp_path, "claude", "AGENT.md", "three\n")
+
+
+@pytest.mark.parametrize("backend,name", [*INSTEAD, ("omp", ".claude/CLAUDE.md")])
+def test_such_a_file_is_looked_for_as_the_session(tmp_path, monkeypatch, backend, name):
+    """Which file a base reads is asked in a folder the session writes: never with more rights than it has itself."""
+    held, looked = [], []
+
+    @contextlib.contextmanager
+    def as_session(uid):
+        held.append(uid)
+        try:
+            yield
+        finally:
+            held.pop()
+
+    def seen(real):
+        def look(p, *a, **kw):
+            if str(p).startswith(str(tmp_path)):
+                looked.append(held[-1:])
+            return real(p, *a, **kw)
+        return look
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("OWN\n")
+    monkeypatch.setattr(server, "_session_uid", lambda ws: 20007)
+    monkeypatch.setattr(server, "_fs_as", as_session)
+    monkeypatch.setattr(server.os, "listdir", seen(os.listdir))
+    monkeypatch.setattr(server.os.path, "isfile", seen(os.path.isfile))
+    monkeypatch.setattr(server.os.path, "lexists", seen(os.path.lexists))
+    server._agent_doc_path(str(tmp_path), backend)
+    server._holds_our_doc(str(tmp_path), "HERMES.md")
+    assert len(looked) >= 2 and all(x == [20007] for x in looked)
