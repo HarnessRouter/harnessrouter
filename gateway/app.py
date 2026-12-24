@@ -18,6 +18,7 @@ import ast
 import asyncio
 import hmac
 import logging
+import itertools
 import json
 import posixpath
 import os
@@ -651,6 +652,23 @@ def _ws_tar_evict(sid: str) -> None:
         _WS_TAR_LOCKS.pop(sid, None)
 
 
+# sid -> which change of its workspace this process has seen last. What was read of the workspace before a change is
+# not kept for the readers after it (_ws_files, _ws_tar_download): a file deleted while the share page was being read
+# would be shown again until the cache ran out.
+_WS_CHANGED_AT: dict[str, int] = {}
+_ws_changes = itertools.count(1)
+
+
+def _ws_forget(sid: str) -> None:
+    """The session's workspace changed: drop its cached tar and file map, and what is being read for them now."""
+    _WS_CHANGED_AT.pop(sid, None)
+    while len(_WS_CHANGED_AT) >= 4096:
+        _WS_CHANGED_AT.pop(next(iter(_WS_CHANGED_AT)))
+    _WS_CHANGED_AT[sid] = next(_ws_changes)
+    _ws_tar_evict(sid)
+    _WS_FILES_CACHE.pop(sid, None)
+
+
 def _reap_spool_dir() -> None:
     """Best-effort sweep of _WS_TAR_DIR: remove spool files (>1h old) that are not live cache
     entries — covers ZIP temps whose BackgroundTask cleanup was skipped (replica kill mid-response)
@@ -776,8 +794,7 @@ def _bus_deliver(org: str, harness_id: str, member: str, sid: str, rid: str, ev)
     if isinstance(ev, dict) and ev.get("type") == "hr.ctrl.ws_invalidate":
         # control message: a checkpoint changed this session's workspace — EVERY replica must
         # drop its cached tar/files or it serves stale artifact bytes for the cache TTL.
-        _ws_tar_evict(sid)
-        _WS_FILES_CACHE.pop(sid, None)
+        _ws_forget(sid)
         return
     # buffer for mid-turn join: reset on turn start, accumulate this turn's events, and DROP it on a
     # terminal event. A completed turn loads via /v1/sessions/{sid}/turns; if we also replayed it from
@@ -3162,8 +3179,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
     point = None
     if not mid_turn:
         await _step_checkpoint_settle(sid)
-    _ws_tar_evict(sid)             # workspace changed — next file open refetches
-    _WS_FILES_CACHE.pop(sid, None)
+    _ws_forget(sid)                # workspace changed — next file open refetches
     _bus_publish("_ctrl", "_ctrl", "", sid, "", {"type": "hr.ctrl.ws_invalidate"})  # all replicas
     try:
         # Work-loss guard (HR-INF-015 review): if hydrate FAILED while a checkpoint existed, this
@@ -3196,6 +3212,7 @@ async def _checkpoint(sid: str, rec: dict, mid_turn: bool = False, *, response_i
             # blob write is acknowledged — else the next turn's probe "skips hydrate" against a
             # checkpoint that was never stored (silent workspace loss).
             if ok:
+                _ws_changed(sid)      # again: what was read while this was being saved is the workspace from before it
                 rec["ws_sha"] = ws_sha
                 await _vertex_upsert(sid, {"checkpoint_bytes": str(nbytes), "git_head": git_head,
                                            "ws_sha": ws_sha,
@@ -17076,6 +17093,12 @@ async def _workspace_tar(sid: str) -> tarfile.TarFile | None:
             path = await _ws_tar_download(sid)
             if path is None:
                 return None
+            if (_WS_TAR_CACHE.get(sid) or (0, ""))[1] != path:      # not kept: this reader's alone
+                try:
+                    return await asyncio.to_thread(_open_tar_or_none, path, sid)
+                finally:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
     return await asyncio.to_thread(_open_tar_or_none, path, sid)
 
 
@@ -17087,8 +17110,11 @@ def _open_tar_or_none(path: str, sid: str) -> tarfile.TarFile | None:
         return None
 
 
-async def _ws_tar_download(sid: str) -> str | None:
-    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller."""
+async def _ws_tar_download(sid: str, tries: int = 3) -> str | None:
+    """Stream the checkpoint blob to a disk file and insert it into the cache. Lock held by caller. One that changed
+    while it was fetched is fetched again, `tries` times in all; the last is answered but not kept (_workspace_tar
+    removes its file), so a workspace that changes all the time still gets its reader an answer."""
+    change = _WS_CHANGED_AT.get(sid)
     fd, path = tempfile.mkstemp(suffix=".tgz", dir=_WS_TAR_DIR)
     nbytes = 0
     try:
@@ -17128,6 +17154,14 @@ async def _ws_tar_download(sid: str) -> str | None:
         except OSError:
             pass
         return None
+    if _WS_CHANGED_AT.get(sid) != change:      # it changed while this was fetched: this may be the one from before
+        if tries <= 1:
+            return path
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return await _ws_tar_download(sid, tries - 1)
     while len(_WS_TAR_CACHE) >= _WS_TAR_MAX:   # bounded: evict oldest (unlinks its file)
         _ws_tar_evict(min(_WS_TAR_CACHE, key=lambda k: _WS_TAR_CACHE[k][0]))
     _ws_tar_evict(sid)   # replace any rival entry without leaking its file
@@ -17171,6 +17205,7 @@ async def _ws_files(sid: str) -> dict[str, bytes] | None:
     hit = _WS_FILES_CACHE.get(sid)
     if hit and time.time() - hit[0] < _WS_FILES_TTL:
         return hit[1]
+    change = _WS_CHANGED_AT.get(sid)
     tf = await _workspace_tar(sid)
     since = await _app_writes_since(sid, tf)
     if tf is None and not since:
@@ -17200,6 +17235,8 @@ async def _ws_files(sid: str) -> dict[str, bytes] | None:
                 continue
             out[path] = f.read()
             total += m.size
+    if _WS_CHANGED_AT.get(sid) != change:      # it changed while this was read: right for this reader, not for the next
+        return out
     while len(_WS_FILES_CACHE) >= _WS_FILES_MAX:
         _WS_FILES_CACHE.pop(min(_WS_FILES_CACHE, key=lambda k: _WS_FILES_CACHE[k][0]), None)
     _WS_FILES_CACHE[sid] = (time.time(), out)
@@ -17877,8 +17914,7 @@ def _ws_unrecorded(op: str) -> None:
 def _ws_changed(sid: str) -> None:
     """What _checkpoint does after the workspace changes: drop this session's cached tarball and
     file map here and on every replica, so the listing reads the change."""
-    _ws_tar_evict(sid)
-    _WS_FILES_CACHE.pop(sid, None)
+    _ws_forget(sid)
     _bus_publish("_ctrl", "_ctrl", "", sid, "", {"type": "hr.ctrl.ws_invalidate"})
 
 
@@ -17920,7 +17956,9 @@ async def move_session_file(sid: str, path: str, body: WorkspaceMove, request: R
         _ws_changed(sid)
         state = await _capture_state_or_none(sid)
         await _carry_captures(sid, member, dest, state)
-        if not await _put_tombstone(sid, member, state):
+        recorded = await _put_tombstone(sid, member, state)
+        _ws_changed(sid)                       # again: a read since then may have found the copies of the old name
+        if not recorded:
             _ws_unrecorded("move")
     return {"session_id": sid, "path": member, "to": dest, "moved": True}
 
@@ -17947,7 +17985,9 @@ async def delete_session_file(sid: str, path: str, request: Request) -> dict:
                 return {"session_id": sid, "path": member, "deleted": True}
         _ws_outcome(outcome, member)
         _ws_changed(sid)
-        if not await _put_tombstone(sid, member, await _capture_state_or_none(sid)):
+        recorded = await _put_tombstone(sid, member, await _capture_state_or_none(sid))
+        _ws_changed(sid)                       # again: a read since then may have found the app's copy still there
+        if not recorded:
             _ws_unrecorded("delete")
     return {"session_id": sid, "path": member, "deleted": True}
 
