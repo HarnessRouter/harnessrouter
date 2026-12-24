@@ -23,7 +23,7 @@ run = asyncio.run
     (lambda: memory_reme.ReMe("http://vendor.test"), ("_rows",)),
     (lambda: memory_graphiti.Graphiti("http://vendor.test"), ("_everything",)),
     (lambda: memory_mem0.Mem0("key"), ("_call",)),
-    (lambda: memory_mem0.Mem0Server("key", "http://vendor.test"), ("_entities", "_all")),
+    (lambda: memory_mem0.Mem0Server("key", "http://vendor.test"), ("_entities", "_listing")),
 ], ids=("hindsight", "reme", "graphiti", "mem0-cloud", "mem0-server"))
 def test_a_bad_cursor_reaches_no_provider_call(monkeypatch, make, calls):
     provider = make()

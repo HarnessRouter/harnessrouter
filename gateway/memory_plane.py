@@ -1593,6 +1593,7 @@ async def graph(org: str, memory: dict, principals: list[str], *, around: str = 
             for r in page.get("records") or []:
                 if not is_probe(r):
                     recs[(mid, str(r["id"]))] = r
+            degraded += [d for d in page.get("degraded") or [] if d not in degraded]      # a listing its provider cut is said here too
             cursor = page.get("next") or ""
             if not cursor:
                 break
