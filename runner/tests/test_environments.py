@@ -652,6 +652,83 @@ def test_a_build_that_stopped_without_recording_its_end_reads_as_failed(store, m
     assert E.versions("henv_s")[0]["status"] == "building"
 
 
+class _Between:
+    """A build record that something happens to right after read number `after`: a build ending or
+    starting between two of a reader's looks, which on a clock is one run in many."""
+    def __init__(self, monkeypatch, env_id, rec, happens, after=1):
+        self.rec, self.reads, self.running = rec, 0, False
+
+        def read(eid, n):
+            assert (eid, n) == (env_id, 1)
+            self.reads += 1
+            seen = self.rec
+            if self.reads == after:
+                happens(self)
+            return seen
+        monkeypatch.setattr(E, "build_record", read)
+        monkeypatch.setattr(E, "_build_running", lambda eid, n: self.running)
+
+
+BUILDING = {"version": 1, "status": "building", "started_at": 100, "finished_at": None, "error": "", "stage": "copying files"}
+READY = {**BUILDING, "status": "ready", "finished_at": 105, "stage": ""}
+
+
+def _both_reads(env_id):
+    """The build's own read and the versions' row for it: they must say the same."""
+    return [lambda: E.r_build_status(env_id, 1), lambda: E.versions(env_id)[0]]
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["build", "versions"])
+def test_a_build_that_ends_between_the_looks_at_its_record_and_its_thread_reads_as_its_end(store, monkeypatch, which):
+    """The read held a record that said building, found no thread, and answered failed though the
+    build was ready and its record said so."""
+    E.version_dir("henv_r", 1).mkdir(parents=True)
+
+    def ends(b):
+        b.rec, b.running = READY, False
+    b = _Between(monkeypatch, "henv_r", BUILDING, ends)
+    b.running = True
+    assert _both_reads("henv_r")[which]()["status"] == "ready"
+    b.rec = BUILDING                                                # nothing moves any more: it stopped
+    assert _both_reads("henv_r")[which]()["status"] == "failed"
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["build", "versions"])
+@pytest.mark.parametrize("wrote", [False, True], ids=["before its first write", "after its first write"])
+@pytest.mark.parametrize("after", [1, 2])
+def test_a_build_that_starts_between_the_looks_is_never_called_failed(store, monkeypatch, which, wrote, after):
+    """Over the record a stopped build of the same version left: the new build is running."""
+    E.version_dir("henv_q", 1).mkdir(parents=True)
+
+    def starts(b):
+        b.running = True
+        if wrote:
+            b.rec = {**BUILDING, "started_at": 200}
+    _Between(monkeypatch, "henv_q", BUILDING, starts, after)
+    assert _both_reads("henv_q")[which]()["status"] == "building"
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["build", "versions"])
+def test_a_build_that_starts_and_ends_between_the_looks_reads_as_its_end(store, monkeypatch, which):
+    """Whether a stopped build's record was there before it or none at all, which was answered as no such build."""
+    E.version_dir("henv_p", 1).mkdir(parents=True)
+    for before in (BUILDING, None):
+        _Between(monkeypatch, "henv_p", before, lambda b: setattr(b, "rec", READY))
+        assert _both_reads("henv_p")[which]()["status"] == "ready"
+
+
+def test_a_build_that_has_started_and_written_nothing_yet_is_building_not_missing(store, monkeypatch):
+    with pytest.raises(HTTPException) as e:
+        E.r_build_status("henv_g", 1)
+    assert e.value.status_code == 404 and e.value.detail == "no such build"
+    E.version_dir("henv_g", 1).mkdir(parents=True)
+    assert E.versions("henv_g")[0]["status"] == "unknown"           # a version's folder with no record and no build
+    monkeypatch.setattr(E, "_build_running", lambda env_id, n: True)
+    rec = E.r_build_status("henv_g", 1)
+    assert (rec["version"], rec["status"], rec["stage"]) == (1, "building", "starting")
+    assert E.versions("henv_g")[0]["status"] == "building"
+
+
 def test_the_turn_gets_the_path_the_variables_and_the_instructions(store):
     E.write_file("henv_t", "requirements.txt", b"")
     E.write_file("henv_t", "package.json", json.dumps({"name": "p", "version": "1.0.0", "private": True}).encode())
