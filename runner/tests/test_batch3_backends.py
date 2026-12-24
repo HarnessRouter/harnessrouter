@@ -77,8 +77,7 @@ def test_skills_land_where_each_loader_looks():
         "mimo": ".harness/skills",                        # named in mimo.json's skills.paths
         "jcode": ".harness/home/.jcode/skills",            # jcode's global root
         "opensquilla": ".harness/opensquilla/skills",      # its managed root = $OPENSQUILLA_STATE_DIR/skills
-        "nanobot": "workspace/skills",                     # the ONE path its loader reads, inside
-                                                           # the nested workspace (see _NANOBOT_WS)
+        "nanobot": ".harness/nanobot/home/skills",         # the ONE path its loader reads, in its own folder
     }
     for backend, rel in want.items():
         d = _ws()
@@ -496,7 +495,7 @@ def test_nanobot_job_puts_the_session_store_inside_the_checkpointed_tree():
     # because nanobot refuses a session store that sits inside the workspace the agent can write
     # ("session storage must be outside the agent workspace"). Measured against the real package:
     # with workspace == the session directory every turn dies before the first model call.
-    assert job["workspace"] == str(pathlib.Path(d) / "workspace")
+    assert job["workspace"] == str(pathlib.Path(d) / ".harness/nanobot/home")
     assert pathlib.Path(job["workspace"]).is_dir()
     sessions = pathlib.Path(job["config_path"]).parent / "sessions"
     assert not sessions.resolve().is_relative_to(pathlib.Path(job["workspace"]).resolve())
@@ -789,7 +788,7 @@ def test_nanobot_hides_its_own_machinery_from_the_produced_files_list():
     # user 25 files — the three built-in skill bundles, the instruction file and nanobot's own
     # workspace id — and all eight nanobot pairs FAILED their first scenario, because the file cards
     # pushed the answer out of the transcript the judge reads. Re-measured after the fix: 0 files.
-    d, env = _ws(), {}
+    d, env = _nested(), {}               # in a session that nests; elsewhere its folder is under .harness
     _build_nanobot("openai-api", Auth(api_key="k", base_url=UP), "gpt-5.4", "hi", d, env)
     ex = pathlib.Path(d, ".git", "info", "exclude")
     assert ex.is_file(), "/produced is git status, so git's own exclude is the door"

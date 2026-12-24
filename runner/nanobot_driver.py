@@ -123,7 +123,7 @@ async def _run(job: dict) -> int:
     result_sent = False
 
     # The project is the session's root, where the person's files are; nanobot's own folder (skills, memory) is a directory
-    # in it (runner/server.py, _NANOBOT_WS). Its shell, its file tools and AGENTS.md follow the project, and so does this
+    # in it (runner/server.py, _nanobot_home). Its shell, its file tools and AGENTS.md follow the project, and so does this
     # process, so a tool that takes a relative path writes where the user collects.
     project = str(job.get("project") or job["workspace"])
     os.chdir(project)

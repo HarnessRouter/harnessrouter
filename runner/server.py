@@ -1437,6 +1437,8 @@ _STATE_KEEP = (
     "fast-agent/sessions",                                    # fast-agent: sessions/<id>/session.json and history
     *_sqlite_files("docker-agent/sessions.db"),               # docker-agent: --session-db
     "nanobot/sessions",                                       # nanobot: sessions/<workspace id>/<key>.jsonl
+    "nanobot/home/.nanobot/workspace-id",                     # the id its sessions are under
+    "nanobot/home/memory",                                    # its notes for later turns
     *_sqlite_files("zeroclaw/data/sessions/acp-sessions.db"),  # zeroclaw: ACP session/resume
     *_sqlite_files("opensquilla/sessions.sqlite"),            # opensquilla: --session-db-path
     "jiuwenswarm/agent/sessions",                             # jiuwenswarm: run.session_id -> agent/sessions/<id>/
@@ -2176,11 +2178,9 @@ CHECKPOINT_EXCLUDE = [*(f"./{c}" for c in _REBUILT_CACHES),
                       # `configure provider` inside a task writes both.
                       "./.harness/opensquilla/.env",
                       "./.harness/opensquilla/secrets.toml",
-                      # nanobot's config.json carries providers.<n>.api_key literally — it has no
-                      # env-name indirection — so the file the driver writes per turn holds the
-                      # turn's relay placeholder and must never ride a checkpoint tarball. Its
-                      # SESSIONS live in the same directory and MUST travel, so the exclusion is
-                      # the file, not the directory.
+                      # nanobot's config.json names the variable that holds the turn's placeholder, never a key, but
+                      # its MCP servers' env and headers are in it as they are. Written every turn. The SESSIONS
+                      # live in the same directory and MUST travel, so the exclusion is the file, not the directory.
                       "./.harness/nanobot/config.json",
                       # zeroclaw's config.toml carries no provider key (it is an environment
                       # override), but its [[mcp.servers]] entries carry a server's env and headers
@@ -2583,9 +2583,6 @@ def _safe_join(cwd: str, rel: str) -> pathlib.Path | None:
 _AGENT_SUBDIR_MARKER = pathlib.Path(".harness", "agent-subdir")
 
 
-_AT_ROOT = "."            # the marker of a session whose agent works at the session root
-
-
 def _agent_subdir_set(ws: str, sub: str) -> None:
     try:
         m = pathlib.Path(ws) / _AGENT_SUBDIR_MARKER
@@ -2625,11 +2622,13 @@ def _nanobot_nested(cwd: str) -> bool:
         mode = (pathlib.Path(cwd) / _AGENT_SUBDIR_MARKER).read_text().strip()
     except OSError:
         mode = ""
-    if mode == _AT_ROOT:
-        return False
-    if mode == _NANOBOT_WS:
-        return _visible_root(cwd) != cwd
-    return os.path.isdir(os.path.join(cwd, _NANOBOT_WS, ".nanobot"))      # a turn from before the marker
+    return mode == _NANOBOT_WS and _visible_root(cwd) != cwd       # nothing else says so: a project can have that folder
+
+
+def _nanobot_home(cwd: str) -> str:
+    """nanobot's own folder (skills, memory, its id), relative to the session: under .harness, so that a project's own
+    `workspace/` stays the project's. In a session whose files are in `workspace/` it is that folder, as it was."""
+    return _NANOBOT_WS if _nanobot_nested(cwd) else _NANOBOT_HOME
 
 
 def _tracked(ws: str, name: str) -> bool:
@@ -3033,16 +3032,10 @@ def _write_skills(cwd: str, skills: list[dict], backend: str = "claude") -> list
         rootrels = [".harness/opensquilla/skills"]
         entryroot = ".harness/opensquilla/skills"
     elif backend == "nanobot":
-        # <workspace>/skills/<name>/SKILL.md. This is the ONE path nanobot's loader reads for a
-        # skill that is not bundled with the package: SkillsLoader fixes `workspace_skills =
-        # workspace / "skills"` in its constructor and takes no override, and the workspace has to
-        # be the session directory or the agent's files land outside what the user collects.
-        # So unlike every other backend above, this bundle IS in the workspace and IS reported
-        # among produced files. Excluding "skills/" globally would hide a user's own folder of
-        # that name on twenty other bases, which is worse; a skill that never loads is worse
-        # still. Written down here rather than quietly: see the PR body's follow-up.
-        rootrels = [f"{_NANOBOT_WS}/skills"]
-        entryroot = f"{_NANOBOT_WS}/skills"
+        # <its own folder>/skills/<name>/SKILL.md: the ONE path nanobot's loader reads for a skill that is not bundled
+        # with the package (SkillsLoader fixes `workspace_skills = workspace / "skills"` and takes no override).
+        rootrels = [f"{_nanobot_home(cwd)}/skills"]
+        entryroot = rootrels[0]
     elif backend == "fast-agent":
         # .harness/fast-agent/skills/<name>/SKILL.md — a directory of our own, named on the
         # command line with --skills, which is the one place this framework takes skills from
@@ -15865,9 +15858,9 @@ def _build_opensquilla(provider: str, auth: Auth, model: str, prompt: str, cwd: 
 # seeds eight files and a second git repository into the workspace).
 NANOBOT_PROVIDERS = {"anthropic", "openai", "azure", "openrouter", "tokenrouter", "openai-api"}
 NANOBOT_PYTHON = os.environ.get("HR_NANOBOT_PYTHON", "/data/agent-tools/nanobot-venv/bin/python")
-# nanobot's own folder (its skills, memory and workspace id) is a SUBDIRECTORY of the session. The project it works on is
-# the session root, which its driver names apart (job["project"]), so the person's files and their repository stay where
-# they are. A session from before that has its files in the subdirectory and goes on there (_nanobot_nested).
+# nanobot's own folder (its skills, memory and workspace id) is _NANOBOT_HOME. The project it works on is the session root,
+# which its driver names apart (job["project"]), so the person's files and their repository stay where they are. A session
+# from before that has its files in _NANOBOT_WS, nanobot's own things among them, and goes on there (_nanobot_nested).
 #
 # Its session store refuses to live inside the workspace the agent has file tools over:
 # JsonlSessionStore raises "session storage must be outside the agent workspace" when the sessions
@@ -15879,6 +15872,7 @@ NANOBOT_PYTHON = os.environ.get("HR_NANOBOT_PYTHON", "/data/agent-tools/nanobot-
 # the workspace one level down. Found by running the real argv against the real package; a test
 # over the driver's own fake could not have seen it.
 _NANOBOT_WS = "workspace"
+_NANOBOT_HOME = ".harness/nanobot/home"
 NANOBOT_DRIVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nanobot_driver.py")
 # The variable config.json names and the driver's process holds. It is also what makes rule 2
 # answerable on this backend: _relay_served_model finds the relay route by the placeholder bearer
@@ -16059,21 +16053,20 @@ def _build_nanobot(provider: str, auth: Auth, model: str, prompt: str, cwd: str,
         auth = auth.model_copy(update={"base_url": relay_base, "api_key": relay_tok})
     env[_NANOBOT_KEY_ENV] = auth.api_key or ""
     cfg_dir = pathlib.Path(cwd, ".harness", "nanobot")
-    work = pathlib.Path(cwd, _NANOBOT_WS)
     nested = _nanobot_nested(cwd)
+    work = pathlib.Path(cwd, _nanobot_home(cwd))
     work.mkdir(parents=True, exist_ok=True)
-    _agent_subdir_set(cwd, _NANOBOT_WS if nested else _AT_ROOT)
     if nested:
         # the session's file root is one level up from the agent's cwd; see _visible_root
         _adopt_into(cwd, _NANOBOT_WS)
-    # nanobot's own machinery inside the agent's workspace. MEASURED on the Vercel column
-    # (2026-10-06): without this a turn that wrote NOTHING handed the user 25 files — the three
-    # built-in skill bundles, the instruction file and nanobot's workspace id — and all eight
-    # nanobot pairs FAILED their first scenario, because the file cards pushed the answer out of
-    # the transcript the judge reads. Re-measured after: the same turn produces 0.
-    _git_exclude(cwd, [f"{_NANOBOT_WS}/.nanobot/", f"{_NANOBOT_WS}/skills/",
-                       f"{_NANOBOT_WS}/memory/", f"{_NANOBOT_WS}/AGENTS.md"],
-                 "nanobot's own machinery, never the task's output")
+        # nanobot's own machinery inside the agent's workspace. MEASURED on the Vercel column
+        # (2026-10-06): without this a turn that wrote NOTHING handed the user 25 files — the three
+        # built-in skill bundles, the instruction file and nanobot's workspace id — and all eight
+        # nanobot pairs FAILED their first scenario, because the file cards pushed the answer out of
+        # the transcript the judge reads. Re-measured after: the same turn produces 0.
+        _git_exclude(cwd, [f"{_NANOBOT_WS}/.nanobot/", f"{_NANOBOT_WS}/skills/",
+                           f"{_NANOBOT_WS}/memory/", f"{_NANOBOT_WS}/AGENTS.md"],
+                     "nanobot's own machinery, never the task's output")
     cfg_path = _nanobot_config(auth, model, cfg_dir, str(work), mcp_servers, max_turns, env, caller_keys)
     # The session key IS the harness's session id when there is one. The driver always passes a key,
     # so _nanobot_session_present asks the store rather than reading argv.
@@ -22220,10 +22213,11 @@ async def _hydrate_branch(request: Request, identifier: str) -> dict:
                 # Regenerate public file-root metadata; never import the source's .harness state.
                 # The files are where the source had them: in nanobot's folder only when it nested.
                 nested = source_notes[str(_AGENT_SUBDIR_MARKER)] == _NANOBOT_WS
-                _agent_subdir_set(ws, _NANOBOT_WS if nested else _AT_ROOT)
-                _git_exclude(ws, [f"{_NANOBOT_WS}/.nanobot/", f"{_NANOBOT_WS}/skills/",
-                                  f"{_NANOBOT_WS}/memory/", f"{_NANOBOT_WS}/AGENTS.md"],
-                             "nanobot's own machinery, never the task's output")
+                if nested:
+                    _agent_subdir_set(ws, _NANOBOT_WS)
+                    _git_exclude(ws, [f"{_NANOBOT_WS}/.nanobot/", f"{_NANOBOT_WS}/skills/",
+                                      f"{_NANOBOT_WS}/memory/", f"{_NANOBOT_WS}/AGENTS.md"],
+                                 "nanobot's own machinery, never the task's output")
         _ws_marker_set(identifier, branch_sha)
         if _ws_marker_get(identifier) != branch_sha:
             raise OSError("branch marker could not be saved")
