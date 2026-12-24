@@ -9720,9 +9720,10 @@ async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, cl
     move: it must happen once across replicas, so it is the control store's compare-and-swap
     that decides it, and a store that cannot decide refuses the answer (503) rather than running
     the turn twice. A void or an expiry is a report of what already happened, and goes on.
-    → True; for a claim False when the request was moved before, None when its response is deleted: no turn may start."""
+    → True; False when the request was moved before; for a claim None when its response is deleted: no turn may start."""
     pend = dict(rec.get("_pending_input") or {})
     gone = None if claim else True
+    ok = True
     # The record is held and looked at inside, as every other write of an ended one: what a delete removed, before this
     # or while it waited, is not brought back. A record that isn't there was removed. One that can't be read is written
     # all the same, and looked at again, as is a write that outlasted its hold.
@@ -9758,7 +9759,7 @@ async def _input_request_settle(org: str, rid: str, rec: dict, state: str, *, cl
         if over is None:
             over = await _resp_index_follow(rid, rec, anew=True) is None
     if not over:
-        return True
+        return ok
     if claim or state == "pending":
         await _input_claim_back(org, rid, {**pend, "state": "pending"})
     return gone
@@ -15637,6 +15638,7 @@ async def create_response(body: CreateResponseBody, request: Request):
     extra_secret: list[str] = []
     voided: list[str] = []
     claimed: tuple[str, dict] | None = None
+    passed: tuple[str, dict] | None = None  # the response whose question this turn passed over
     resume_claim: str | None = None         # the response whose resume this turn claimed (§3.3)
     # A later task passes the question over however it names the session (§3.2), so what a task
     # chains on is the session's newest response when it names no response of its own.
@@ -15722,7 +15724,8 @@ async def create_response(body: CreateResponseBody, request: Request):
                 user_text = f"{line}\n\n{user_text}" if user_text else line
                 input_items = [kept, *input_items]
             elif isinstance(_pend, dict) and _pend.get("state") == "pending":
-                await _input_request_settle(org, _chained, _prev, "voided")
+                if await _input_request_settle(org, _chained, _prev, "voided"):
+                    passed = (_chained, _prev)
                 voided = [str(_pend.get("id") or "")]
         if backend == realtime_plane.KIND and not branching:
             prompt = await _realtime_typed_turn(sid, prompt)
@@ -15731,9 +15734,9 @@ async def create_response(body: CreateResponseBody, request: Request):
         if idem_key and idem_sha_v is not None:
             with contextlib.suppress(Exception):
                 await control_store.idem_release(org, idem_sha_v, resp_id)
-        if claimed is not None:
+        if (back := claimed or passed) is not None:
             with contextlib.suppress(Exception):
-                await _input_request_settle(org, claimed[0], claimed[1], "pending")
+                await _input_request_settle(org, back[0], back[1], "pending")
         raise
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
@@ -15871,11 +15874,11 @@ async def create_response(body: CreateResponseBody, request: Request):
                 await control_store.idem_release(org, idem_sha_v, resp_id)
             except Exception:  # noqa: BLE001
                 pass
-        if claimed is not None:
-            # Nothing ran: the question the answer claimed is pending again, so the client's retry
-            # is not refused as already answered.
+        if (back := claimed or passed) is not None:
+            # Nothing ran: the question the answer claimed, or a message passed over, is pending again,
+            # so the client's retry is not refused as already answered.
             with contextlib.suppress(Exception):
-                await _input_request_settle(org, claimed[0], claimed[1], "pending")
+                await _input_request_settle(org, back[0], back[1], "pending")
         if resume_claim is not None:
             await _resume_release(org, resume_claim)      # nothing ran: the retry may resume it
         raise

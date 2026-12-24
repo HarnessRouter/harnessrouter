@@ -652,3 +652,60 @@ def test_a_key_given_back_under_a_reservation_is_reserved_again(monkeypatch, tmp
         assert (await control_store.idem_get(ORG, "k"))["resp_id"] == "resp_next"
         assert (await control_store.idem_reserve(ORG, "k", "resp_third", "h", 60))["resp_id"] == "resp_next"
     asyncio.run(go())
+
+
+# ── a question a message passes over, when the message is then refused ───────────────────────────
+
+def _says(api, s, key: str = "", **more):  # noqa: F811
+    """A plain message on the task that asks."""
+    r = api.post("/v1/responses", headers={"Idempotency-Key": key} if key else {}, json={
+        "input": "never mind", "metadata": {"harness_id": s.hid}, "previous_response_id": s.first["id"], **more})
+    return r.status_code, r.json()
+
+
+def test_a_message_refused_beside_a_live_call_leaves_the_question_asking(api, seen, held, monkeypatch):  # noqa: F811
+    asyncio.run(gw.BACKING.graph.upsert("Harness", seen.hid, {"base": gw.realtime_plane.KIND}))
+    real, was = gw._realtime_typed_turn, []
+
+    async def typed(sid, prompt):
+        was.append(seen.claims.get(seen.first["id"]))
+        await gw.BACKING.graph.upsert("HarnessSession", sid, {"rt_call": "rtc_1"})
+        return await real(sid, prompt)
+
+    async def call(_v):
+        return True
+    monkeypatch.setattr(gw.REALTIME, "live_call", call)
+    monkeypatch.setattr(gw, "_realtime_typed_turn", typed)
+    status, said = _says(api, seen, "one", model=gw.realtime_plane.MODEL)
+    assert status == 409 and said["error"]["code"] == "session_busy" and was == ["voided"]
+    assert _asks(seen) and not held and len(seen.turns.calls) == 1
+
+
+def test_a_message_whose_turn_cannot_be_made_leaves_the_question_asking(api, seen, held, monkeypatch):  # noqa: F811
+    make, was = gw._RespTranslator, []
+
+    def broke(*_a, **_k):
+        was.append(seen.claims.get(seen.first["id"]))
+        raise gw.uhp_error(503, "server_error", "not now")
+    monkeypatch.setattr(gw, "_RespTranslator", broke)
+    assert _says(api, seen, "one")[0] == 503 and was == ["voided"]
+    assert _asks(seen) and not held and len(seen.turns.calls) == 1
+    monkeypatch.setattr(gw, "_RespTranslator", make)
+    assert _answer(api, seen, "two") == (200, None) and len(seen.turns.calls) == 2
+
+
+def test_a_message_that_runs_passes_the_question_over(api, seen, held):  # noqa: F811
+    status, said = _says(api, seen, "one")
+    assert status == 200 and said["metadata"]["voided_input_requests"] == [seen.first["output"][-1]["id"]]
+    assert not _asks(seen) and seen.claims[seen.first["id"]] == "voided"
+    assert _answer(api, seen, "two")[0] == 409 and len(seen.turns.calls) == 2
+
+
+def test_a_refused_message_opens_no_question_that_was_answered(api, seen, held, monkeypatch):  # noqa: F811
+    """Answered elsewhere since it was read as open: that answer stands."""
+    seen.claims[seen.first["id"]] = "answered"
+
+    def broke(*_a, **_k):
+        raise gw.uhp_error(503, "server_error", "not now")
+    monkeypatch.setattr(gw, "_RespTranslator", broke)
+    assert _says(api, seen)[0] == 503 and seen.claims[seen.first["id"]] == "answered"
