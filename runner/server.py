@@ -87,7 +87,7 @@ import yaml
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import environments   # the read-only project layer a turn may name (runner/environments.py)
@@ -22261,9 +22261,27 @@ def get_file(path: str, identifier: str = "") -> Response:
             raise HTTPException(404, "file not found")
         media = mimetypes.guess_type(str(dest))[0] or "application/octet-stream"
         try:
-            return Response(content=dest.read_bytes(), media_type=media)
+            f = open(dest, "rb")
         except OSError:
             raise HTTPException(404, "file not found")
+    size = os.fstat(f.fileno()).st_size
+    return StreamingResponse(_file_pieces(f, size), media_type=media, headers={"content-length": str(size)})
+
+
+_FILE_PIECE = 1024 * 1024
+
+
+def _file_pieces(f, size: int):
+    """An open file's first `size` bytes, a piece at a time: a film is hundreds of MB, and this process shares its
+    memory with the turn. A file that got shorter ends the answer early, which the reader sees by the length it was
+    told; one that grew is sent as long as it was."""
+    with f:
+        while size > 0:
+            piece = f.read(min(_FILE_PIECE, size))
+            if not piece:
+                return
+            size -= len(piece)
+            yield piece
 
 
 _DIR_NOFOLLOW = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

@@ -80,8 +80,8 @@ def test_the_file_route_reads_as_the_session(ws, monkeypatch):
 
 def test_an_unreadable_file_is_not_found_rather_than_an_error(ws, monkeypatch):
     p = ws / "report.txt"; p.write_text("hello")
-    real = pathlib.Path.read_bytes
-    monkeypatch.setattr(pathlib.Path, "read_bytes", lambda self: (_ for _ in ()).throw(PermissionError()) if self.name == "report.txt" else real(self))
+    monkeypatch.setattr(server, "open", lambda *a, **k: (_ for _ in ()).throw(PermissionError()) if str(a[0]).endswith("report.txt") else open(*a, **k),
+                        raising=False)
     c = TestClient(server.app, raise_server_exceptions=False)
     assert c.get("/file", params={"identifier": ws.name, "path": "report.txt"}).status_code == 404
 
