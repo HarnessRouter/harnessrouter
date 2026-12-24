@@ -460,6 +460,8 @@
 #hrui .set-split .lg-dz>.ly-n.lg-up{min-width:0}
 #hrui .set-split .lg-dz>.ly-n.lg-up small{white-space:normal;overflow-wrap:anywhere}
 /* the rail lists the layers down to 861 px; the design's older 900 px rule would draw its chips too */
+/* the row of layers scrolls sideways to the screen's edges: it starts where the page's words do, and ends clear of the fade at its right */
+@media (max-width:860px){#hrui .set-split .ly-chips{padding:2px 28px 4px 16px}}
 @media (min-width:861px){#hrui .set-split .ly-chips{display:none}}
 @media (max-width:860px){
   #hrui .set-split .lg-rows>.lg-dz{display:none}
