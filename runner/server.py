@@ -882,7 +882,7 @@ def _git_exclude(ws: str, patterns: list[str], why: str) -> None:
 
 
 def _tree_owners(root: str) -> set[int]:
-    """Every uid that owns something in `root`, itself included. No link is followed."""
+    """Every uid that owns something in `root`, itself included; below it, no link is followed."""
     owners = {os.stat(root).st_uid}
     for _dirpath, dirnames, filenames, dirfd in os.fwalk(root, follow_symlinks=False):
         for name in dirnames + filenames:

@@ -210,7 +210,8 @@ def test_two_steps_at_once_give_the_uid_once(box, how, path):
 def test_a_folder_that_is_gone_is_not_made(box, how, path):
     """/checkpoint answers no archive: the gateway keeps its last good one on any answer that isn't a success."""
     r = _call(box, how, path)
-    assert (r.status_code, r.json()) == GONE[path]
+    assert r.status_code == GONE[path][0], r.text
+    assert r.json() == GONE[path][1]
     assert box.isolated == box.started == [] and not os.path.lexists(box.ws)
 
 
@@ -227,6 +228,18 @@ def test_without_the_wall_the_routes_are_as_before(box, monkeypatch, how, path):
     monkeypatch.setattr(server, "_SESSION_UIDS", False)
     assert _call(box, how, path).status_code == 200      # a folder that isn't there yet is made
     assert box.isolated == [] and box.ws.is_dir() and {u for _, u in box.started} == {None}
+
+
+def test_a_file_with_a_second_name_elsewhere_is_not_given_away(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "own.txt").write_text("own")
+    (tmp_path / "elsewhere.txt").write_text("other")
+    os.link(tmp_path / "elsewhere.txt", ws / "linked.txt")
+    given = []
+    monkeypatch.setattr(server.os, "chown", lambda name, *a, **k: given.append(name))
+    server._own_tree(str(ws), 20001, server._tree_owners(str(ws)))
+    assert given == ["own.txt"]
 
 
 # ── file work by uid ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -302,8 +315,9 @@ def _old_folder(ws, text):
 
 
 async def _ask(*calls):
-    """The calls at once, on one event loop."""
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://runner") as c:
+    """The calls at once, on one event loop. An error the runner doesn't catch is a 500, as a client sees it."""
+    transport = httpx.ASGITransport(app=server.app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://runner") as c:
         return await asyncio.gather(*(c.request(how, path, params={"identifier": sid}) for how, path, sid in calls))
 
 
@@ -354,6 +368,29 @@ def test_real_an_old_folders_checkpoint_is_complete_and_its_files_are_the_sessio
 
 
 @real_users
+def test_real_a_file_with_a_second_name_elsewhere_keeps_its_owner(real, capsys):
+    """Such a file is not the folder's alone. One the session can't read is left out of the checkpoint and named."""
+    ws = real / "root" / IDENT
+    _old_folder(ws, "old")
+    for name, mode in (("closed.txt", 0o600), ("open.txt", 0o644)):
+        (real / name).write_text(f"{name}\n")
+        os.chmod(real / name, mode)
+        os.chown(real / name, 1000, 1000)
+        os.link(real / name, ws / name)
+    before = _contents(ws)
+    r, = asyncio.run(_ask(("GET", "/checkpoint", IDENT)))
+    del before["closed.txt"]
+    assert _contents(_unpacked(real, r, "linked")) == before and "open.txt" in before
+    said = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[checkpoint] WARNING")]
+    assert len(said) == 1 and "1 path(s)" in said[0] and said[0].endswith(": ./closed.txt"), said
+    uid = server._session_uid(str(ws))
+    for name in ("closed.txt", "open.txt"):
+        assert (real / name).stat().st_uid == (ws / name).stat().st_uid == 1000
+        (ws / name).unlink()
+    assert _owners(ws) == {uid}
+
+
+@real_users
 def test_real_two_sessions_at_once_get_a_uid_each(real):
     for sid in ("a", "b"):
         _old_folder(real / "root" / sid, sid)
@@ -373,4 +410,5 @@ def test_real_two_sessions_at_once_get_a_uid_each(real):
 @pytest.mark.parametrize("how,path", ROUTES)
 def test_real_a_folder_that_is_gone_is_not_made(real, how, path):
     r, = asyncio.run(_ask((how.upper(), path, IDENT)))
-    assert (r.status_code, r.json()) == GONE[path] and list((real / "root").iterdir()) == []
+    assert r.status_code == GONE[path][0], r.text
+    assert r.json() == GONE[path][1] and list((real / "root").iterdir()) == []
