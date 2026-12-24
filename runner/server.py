@@ -14274,9 +14274,14 @@ def _gemini_to_claude(obj: dict, state: dict) -> list[dict]:
             {"type": "tool_result", "tool_use_id": tuid,
              "is_error": obj.get("status") == "error", "content": content}]}}]
     if t == "error":
-        return []   # non-fatal by contract; the fatal path always emits its own `result` too
+        # non-fatal by contract; the fatal path always emits its own `result` too. Its words are kept: a result can
+        # say only `status: "error"`, and then the reason is what this event said
+        state["_gemini_error"] = str(obj.get("message") or "")
+        return []
     if t == "result":
         err = obj.get("error") if isinstance(obj.get("error"), dict) else None
+        if not err and obj.get("status") == "error":
+            err = {"message": state.get("_gemini_error")}
         msg = err.get("message") if err else None
         stats = obj.get("stats") if isinstance(obj.get("stats"), dict) else {}
         # The stats are keyed by the model the CLI actually called (convertToStreamStats, 0.58.0),
@@ -21300,6 +21305,41 @@ def _start_error(what: str, e: Exception) -> str:
     return (str(e) if isinstance(e, NoSessionUser) else f"{what}: {e}")[:500]
 
 
+_NO_ANSWER = "The agent ended without an answer. Send the message again."
+
+
+def _did_nothing(rec: dict, state: dict, cwd: str) -> bool:
+    """Whether a turn that ended well left nothing at all: no words, no tool call, no file. An agent whose model answers
+    with nothing ends like that, exit 0 and all. A turn that worked and ended without a word did something.
+
+    A spoken turn may rightly have no text (realtime). What cannot be read is not called nothing."""
+    if rec.get("backend") == "realtime" or str(state.get("final") or "").strip():
+        return False
+    for ev in list(rec["events"]):
+        if ev.get("type") == "system" and ev.get("subtype") == "compact_boundary":
+            return False                    # the conversation was shortened, as asked (/compact)
+        blocks = (ev.get("message") or {}).get("content") if ev.get("type") in ("assistant", "user") else None
+        for b in blocks if isinstance(blocks, list) else []:
+            if isinstance(b, dict) and (b.get("type") in ("tool_use", "tool_result")
+                                        or (ev["type"] == "assistant" and str(b.get("text") or "").strip())):
+                return False
+    try:
+        # A git that fails answers nothing on stdout, which reads as no change. Asked first, by exit code: the list
+        # below does not say when it could not read. Every turn starts with the ref (_collected_at_turn_start).
+        git = [_git(cwd, "status", "--porcelain", "-z"), _git(cwd, "rev-parse", "-q", "--verify", _COLLECTED_REF)]
+        # written since the CLI started: what the runner itself put there for the turn is older
+        if any(f["mtime"] >= state["started"] for f in _produced_list(cwd)):
+            return False
+        git.append(_git(cwd, "diff", "--name-only", "-z", "--diff-filter=D", _COLLECTED_REF))   # the list has no deletions
+        if any(g.returncode for g in git):
+            print("[turn] what the turn changed could not be read: git did not answer", flush=True)
+            return False
+        return not any(_produced_keep("", p) for p in git[-1].stdout.split("\0") if p)
+    except Exception as e:  # noqa: BLE001
+        print(f"[turn] what the turn changed could not be read: {type(e).__name__}", flush=True)
+        return False
+
+
 def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize, model: str,
                    timeout_seconds: int | None = None, partial: bool = False,
                    max_turns: int | None = None, prompt: str = "",
@@ -21512,6 +21552,14 @@ def _run_turn_proc(turn_id: str, cmd: list[str], env: dict, cwd: str, normalize,
     rec["status"] = ("cancelled" if rec.get("cancelled")
                      else "timeout" if rec.get("capped")
                      else _status_from_result(result_ev, rc))
+    if rec["status"] == "done" and _did_nothing(rec, state, cwd):
+        # `reason` tells the gateway not to run the turn again on another connection
+        ended = {"subtype": "error", "is_error": True, "result": _NO_ANSWER, "reason": "no_answer"}
+        if result_ev is None:
+            result_ev = {"type": "result", **({"usage": _running_usage(state)} if _running_usage(state) else {})}
+            _settle(result_ev)
+        result_ev.update(ended)             # its usage stays: the calls were made
+        rec["status"], rec["result"] = "failed", _NO_ANSWER
     rec["reason"] = str((result_ev or {}).get("reason") or "")
     # The handoff a run ended on (systemone: the state it refused or escalated on), or None; it
     # rides the status body beside the reason so the gateway can report it without the trace.
