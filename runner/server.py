@@ -3570,11 +3570,17 @@ def _outranking_doc(cwd: str, backend: str) -> str:
     names = _OUTRANKING_DOCS.get(backend)
     if not names:
         return ""
-    try:
-        there = set(os.listdir(cwd))
-    except OSError:
-        return ""
-    return next((n for n in names if n in there and os.path.isfile(os.path.join(cwd, n))), "")
+    with _fs_as(_session_uid(cwd)):          # looked at as the session, as the file is then written
+        try:
+            there = set(os.listdir(cwd))
+        except OSError:
+            return ""
+        return next((n for n in names if n in there and os.path.isfile(os.path.join(cwd, n))), "")
+
+
+def _omp_outranked(cwd: str) -> bool:
+    with _fs_as(_session_uid(cwd)):
+        return any(os.path.isfile(os.path.join(cwd, n)) for n in _OMP_OUTRANKING)
 
 
 def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
@@ -3618,7 +3624,7 @@ def _agent_doc_path(cwd: str, backend: str) -> pathlib.Path:
         # vibe's user-level instructions, $VIBE_HOME/AGENTS.md, which it reads in any folder. In the workspace it reads none
         # (_build_vibe).
         return _vibe_home(cwd) / "AGENTS.md"
-    if backend == "omp" and any(os.path.isfile(os.path.join(cwd, n)) for n in _OMP_OUTRANKING):
+    if backend == "omp" and _omp_outranked(cwd):
         return _omp_home_doc(cwd)
     return pathlib.Path(cwd) / (_outranking_doc(cwd, backend) or (
         # goose reads AGENTS.md natively and first: its default context-file list is
@@ -22433,7 +22439,10 @@ def _collected_at_turn_start(ws: str) -> None:
 def _holds_our_doc(ws: str, path: str) -> bool:
     """Whether this is a project's own HERMES.md, AGENT.md, ... with the harness's instructions written into it (_OUTRANKING_DOCS).
     By the runner's record, not by name: on a base that reads no such file, or one the agent made just now, it is a file like any other."""
-    return any(path in names for names in _OUTRANKING_DOCS.values()) and os.path.lexists(_doc_record_path(ws, path))
+    if not any(path in names for names in _OUTRANKING_DOCS.values()):
+        return False
+    with _fs_as(_session_uid(ws)):
+        return os.path.lexists(_doc_record_path(ws, path))
 
 
 def _produced_keep(status: str, path: str) -> bool:

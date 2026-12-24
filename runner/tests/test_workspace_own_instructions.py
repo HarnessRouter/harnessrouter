@@ -3,6 +3,7 @@
 The runner writes the harness's instructions into the file a base reads at the top of the workspace, before every turn. A
 file the person had there was replaced, and the agent never saw it. The file now holds both: the harness's instructions
 first, then the person's text, which the runner takes from the file and puts back as it is."""
+import contextlib
 import os
 import pathlib
 import sys
@@ -484,3 +485,34 @@ def test_one_the_agent_makes_is_handed_back_until_the_instructions_are_in_it(tmp
     assert not _made(tmp_path, "openhands", "AGENT.md", "two\n")
     (tmp_path / "AGENT.md").unlink()
     assert _made(tmp_path, "claude", "AGENT.md", "three\n")
+
+
+@pytest.mark.parametrize("backend,name", [*INSTEAD, ("omp", ".claude/CLAUDE.md")])
+def test_such_a_file_is_looked_for_as_the_session(tmp_path, monkeypatch, backend, name):
+    """Which file a base reads is asked in a folder the session writes: never with more rights than it has itself."""
+    held, looked = [], []
+
+    @contextlib.contextmanager
+    def as_session(uid):
+        held.append(uid)
+        try:
+            yield
+        finally:
+            held.pop()
+
+    def seen(real):
+        def look(p, *a, **kw):
+            if str(p).startswith(str(tmp_path)):
+                looked.append(held[-1:])
+            return real(p, *a, **kw)
+        return look
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text("OWN\n")
+    monkeypatch.setattr(server, "_session_uid", lambda ws: 20007)
+    monkeypatch.setattr(server, "_fs_as", as_session)
+    monkeypatch.setattr(server.os, "listdir", seen(os.listdir))
+    monkeypatch.setattr(server.os.path, "isfile", seen(os.path.isfile))
+    monkeypatch.setattr(server.os.path, "lexists", seen(os.path.lexists))
+    server._agent_doc_path(str(tmp_path), backend)
+    server._holds_our_doc(str(tmp_path), "HERMES.md")
+    assert len(looked) >= 2 and all(x == [20007] for x in looked)
