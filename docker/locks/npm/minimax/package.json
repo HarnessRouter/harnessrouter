@@ -4,6 +4,7 @@
     "@minimax-ai/code": "https://github.com/MiniMax-AI/minimax-code/releases/download/v0.5.4/minimax-code-0.5.4.tar.gz"
   },
   "overrides": {
+    "axios": "1.22.0",
     "ws": "8.23.1"
   }
 }
