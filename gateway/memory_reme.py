@@ -114,9 +114,36 @@ def _not_done(route: str, d: dict) -> None:
     print(f"[memories] reme did not do a {route}: {_why_not(d)}", flush=True)
 
 
-def _done(route: str, d: dict, told: str) -> dict:
-    """ReMe's answer when it did the work; otherwise its reason is logged and the person is told so."""
+class _Broken(Exception):
+    """One record among many that ReMe can't read: left out and counted, never the end of the others."""
+
+    def __init__(self, why: str):
+        super().__init__(why)
+        self.why = why
+
+
+async def _each(read):
+    """One read among many: its answer, or the _Broken it ended in. ReMe not answering at all still raises."""
+    try:
+        return await read
+    except _Broken as e:
+        return e
+    except (ValueError, TypeError, KeyError, AttributeError) as e:       # a file that doesn't read as a record
+        return _Broken(type(e).__name__)
+
+
+def _left_out(what: str, broken: list, of: int) -> None:
+    """One line for an answer that leaves records out: how many and why, never which words."""
+    print(f"[memories] reme could not read {len(broken)} of {of} records for {what}: "
+          f"{'; '.join(dict.fromkeys(b.why for b in broken))[:200]}", flush=True)
+
+
+def _done(route: str, d: dict, told: str | None) -> dict:
+    """ReMe's answer when it did the work; otherwise its reason is logged and the person is told so. `told` None: the read
+    is one among many, and its caller counts it (_each)."""
     if not d.get("success"):
+        if told is None:
+            raise _Broken(_why_not(d))
         _not_done(route, d)
         raise mp.MemoryError(503, "memory_unavailable", told)
     return d
@@ -292,7 +319,7 @@ class ReMe(mp.Provider):
                 text = text[end + 4:]
         return text.split(LINKS, 1)[0].strip()
 
-    async def _read(self, path: str, told: str = NOT_READ) -> dict | None:
+    async def _read(self, path: str, told: str | None = NOT_READ) -> dict | None:
         """One record, None when it isn't there (or was erased while it was read). A read that failed is an error in the words
         of `told`, never taken for a record that isn't there or for the record's own words."""
         st = await self._call("stat", {"path": path})
@@ -533,26 +560,37 @@ class ReMe(mp.Provider):
             out.append({**v, "status": "superseded", "time": {**v["time"], "invalidated_at": until}})
         return [*out, head]
 
-    async def _rows(self, mid: str, include_all: bool = False, degraded: list[str] | None = None) -> list[dict]:
-        """Every record, newest first. A listing that may have stopped short is said in `degraded`."""
-        rows = []
+    async def _rows(self, mid: str, include_all: bool, degraded: list[str], unread: list[str], what: str = "a list") -> list[dict]:
+        """Every record, newest first. A listing that may have stopped short is said in `degraded`. A record that can't be
+        read is left out, said in `degraded` and its file's name added to `unread`; when none can be read, an error."""
+        rows, broken = [], []
         listed, cut = await self._listed(mid)
-        if degraded is not None and cut:
+        if cut:
             degraded.append(f"reme:capped_at_{len(listed)}_files")
-        for p in listed:
-            if f"/{HISTORY}/" in p:
-                continue
-            x = await self._read(p)
-            if x and (include_all or x["status"] == "active"):
+        files = [p for p in listed if f"/{HISTORY}/" not in p]
+        for p in files:
+            x = await _each(self._read(p, None))
+            if isinstance(x, _Broken):
+                broken.append(x)
+                unread.append(p.rsplit("/", 1)[-1][:-3])
+            elif x and (include_all or x["status"] == "active"):
                 rows.append(x)
+        if broken:
+            _left_out(what, broken, len(files))
+            if len(broken) == len(files):
+                raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+            degraded.append(f"read:unread:{len(broken)}")
         rows.sort(key=lambda x: str(x["time"]["written_at"] or ""), reverse=True)
         return rows
 
     async def prime(self, mid, budget):
-        cut: list[str] = []
-        rows = [x for x in await self._rows(mid, degraded=cut) if x["attributes"].get("standing") is True]
-        out = mp.within_budget(rows, budget)
-        return {**out, "truncated": out["truncated"] or bool(cut)}        # more may be kept past the listing
+        said: list[str] = []
+        unread: list[str] = []
+        read = await self._rows(mid, True, said, unread, "a task's standing instructions")
+        out = mp.within_budget([x for x in read if x["status"] == "active" and x["attributes"].get("standing") is True], budget)
+        cut = any(d.startswith("reme:capped_at_") for d in said)          # more may be kept past the listing
+        return {**out, "truncated": out["truncated"] or cut,
+                **({"partial": {"read": len(read), "of": len(read) + len(unread), "unread": len(unread)}} if unread else {})}
 
     async def list(self, mid, req):
         if req.get("as_of"):
@@ -560,10 +598,11 @@ class ReMe(mp.Provider):
         at = mp.cursor_at(req)
         types = [t for t in (req.get("types") or []) if t]
         degraded: list[str] = []
-        rows = [x for x in await self._rows(mid, req.get("include") == "all", degraded) if not types or x["type"] in types]
+        unread: list[str] = []
+        rows = [x for x in await self._rows(mid, req.get("include") == "all", degraded, unread) if not types or x["type"] in types]
         size = int(req.get("limit") or 50)
         return {"records": rows[at:at + size], "next": str(at + size) if at + size < len(rows) else None,
-                **({"degraded": degraded} if degraded else {})}
+                **({"unread": mp.unread_of(unread)} if unread else {}), **({"degraded": degraded} if degraded else {})}
 
     async def recall(self, mid, req):
         degraded: list[str] = []
@@ -579,7 +618,7 @@ class ReMe(mp.Provider):
         def keep(x: dict) -> bool:
             return x["status"] == "active" and (not types or x["type"] in types) and all(mp.matches(x, f) for f in later)
         if not query and not text:
-            rows = [x for x in await self._rows(mid, degraded=degraded) if keep(x)]
+            rows = [x for x in await self._rows(mid, False, degraded, []) if keep(x)]
             return {"results": [{"record": x, "memory_id": mid, "score": 1.0, "why": ["filters"]} for x in rows[:limit]], "degraded": degraded, "abstain": False}
         asked = f"{query} {text}".strip()
         d = _done("search", await self._call("search", {"query": asked, "limit": max(limit * 5, SEARCH_WIDTH)}), NOT_READ)
@@ -590,14 +629,17 @@ class ReMe(mp.Provider):
         if query and not n.get("vector") and (n.get("keyword") or not self.by_meaning):
             degraded.append("query:searched_as_words")
         prefix = self._dir(mid) + "/"
-        results, seen = [], set()
+        results, seen, broken, tried = [], set(), [], 0
         for hit in meta.get("results") or []:
             p = str(hit.get("path") or "")
             if not p.startswith(prefix) or f"/{HISTORY}/" in p or p in seen:
                 continue                     # another memory's file: the server's search has no folder scope
             seen.add(p)
-            x = await self._read(p)
-            if x and keep(x):
+            x = await _each(self._read(p, None))
+            tried += 1
+            if isinstance(x, _Broken):
+                broken.append(x)
+            elif x and keep(x):
                 scores = hit.get("scores") or {}
                 results.append({"record": x, "memory_id": mid, "score": scores.get("score"),
                                 "why": [w for w, on in (("text", scores.get("keyword")), ("query", scores.get("vector")), ("filters", later)) if on] or ["text"]})
@@ -607,12 +649,20 @@ class ReMe(mp.Provider):
         for at, p in self._recent.get(mid, []):
             if now - at >= RECENT_S or p in seen:
                 continue
-            x = await self._read(p)
-            if x and keep(x) and words:
+            x = await _each(self._read(p, None))
+            tried += 1
+            if isinstance(x, _Broken):
+                broken.append(x)
+            elif x and keep(x) and words:
                 said = mp.record_words(x).lower()
                 hits = sum(1 for w in words if w in said)
                 if hits:
                     seen.add(p)
                     results.append({"record": x, "memory_id": mid, "score": hits / len(words), "why": ["text"]})
+        if broken:
+            _left_out("a search", broken, tried)
+            if len(broken) == tried:
+                raise mp.MemoryError(503, "memory_unavailable", NOT_READ)
+            degraded.append(f"read:unread:{len(broken)}")
         results.sort(key=lambda r: -(r.get("score") or 0))
         return {"results": results[:limit], "degraded": degraded, "abstain": False}

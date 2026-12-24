@@ -283,7 +283,7 @@ def test_a_read_that_failed_is_an_error_never_a_record_or_nothing(on, read, rout
     s.refuse[(route, "")] = [no(BROKEN)]
     refused(READS[read](p, rid), reme.NOT_READ)
     out = capsys.readouterr().out
-    assert f"reme did not do a {route}: load failed, EIO" in out and SECRET not in out
+    assert "load failed, EIO" in out and out.count("[memories] ") == 1 and SECRET not in out
     assert run(READS[read](p, rid))
 
 
@@ -310,4 +310,185 @@ def test_a_record_erased_while_it_was_read_is_left_out(on, route, gone):
     s, p = on
     rid, other = made(p, standing=True), made(p, "stays", standing=True)
     s.refuse[(route, rid)] = [gone]
-    assert [r["id"] for r in run(p.prime(MID, 5000))["records"]] == [other]
+    got = run(p.prime(MID, 5000))
+    assert [r["id"] for r in got["records"]] == [other] and "partial" not in got, "it isn't there: not one that couldn't be read"
+
+
+# ── one record that can't be read is left out and said; it never costs the others ─────────────────────
+def three(p, s, route="load", bad=1, answer=BROKEN):
+    ids = [made(p, f"old words {i}", standing=True) for i in range(3)]
+    for rid in ids[:bad]:
+        s.refuse[(route, rid)] = [no(answer) for _ in range(9)]
+    return ids
+
+
+def one_line(capsys, what, n=1, of=3):
+    out = [x for x in capsys.readouterr().out.splitlines() if x.startswith("[memories] ")]
+    assert out == [f"[memories] reme could not read {n} of {of} records for {what}: load failed, EIO"]
+
+
+@pytest.mark.parametrize("route", ["stat", "load"])
+def test_a_tasks_standing_instructions_come_without_the_broken_one(on, capsys, route):
+    s, p = on
+    ids = three(p, s, route)
+    got = run(p.prime(MID, 5000))
+    assert {r["id"] for r in got["records"]} == set(ids[1:]) and got["partial"] == {"read": 2, "of": 3, "unread": 1}
+    one_line(capsys, "a task's standing instructions")
+
+
+def test_a_broken_record_beside_ones_known_not_to_stand_is_partial(on):
+    s, p = on
+    rid = made(p, standing=True)
+    made(p, "not standing")
+    run(p.prime(MID, 5000))                                                   # the second one is known now
+    s.refuse[("stat", rid)] = [no(BROKEN)]
+    got = run(p.prime(MID, 5000))
+    assert got["records"] == [] and got["partial"] == {"read": 1, "of": 2, "unread": 1}
+
+
+def test_a_list_and_a_search_come_without_the_broken_one(on, capsys):
+    s, p = on
+    ids = three(p, s)
+    got = run(p.list(MID, {}))
+    assert {r["id"] for r in got["records"]} == set(ids[1:]) and got["unread"] == {"count": 1, "record_ids": [ids[0]]} and got["degraded"] == ["read:unread:1"]
+    one_line(capsys, "a list")
+    for req, what in (({"query": "old words"}, "a search"), ({}, "a list")):
+        got = run(p.recall(MID, req))
+        assert {r["record"]["id"] for r in got["results"]} == set(ids[1:]) and "read:unread:1" in got["degraded"]
+        one_line(capsys, what)
+
+
+def test_a_broken_record_just_written_costs_the_search_only_itself(on, capsys):
+    s, p = on
+    ids = three(p, s)
+    s.do_search = lambda b: {"success": True, "metadata": {"results": []}}     # none indexed yet
+    got = run(p.recall(MID, {"query": "old words"}))
+    assert {r["record"]["id"] for r in got["results"]} == set(ids[1:]) and "read:unread:1" in got["degraded"]
+    one_line(capsys, "a search")
+
+
+@pytest.mark.parametrize("read", ["prime", "list", "recall"])
+def test_when_none_can_be_read_it_is_an_error(on, read, capsys):
+    s, p = on
+    three(p, s, bad=3)
+    refused(READS[read](p, None), reme.NOT_READ)
+    one_line(capsys, {"prime": "a task's standing instructions", "list": "a list", "recall": "a search"}[read], 3)
+
+
+def test_reme_not_answering_is_an_error_though_others_were_read(on):
+    s, p = on
+    ids = three(p, s, bad=0)
+    real = p._call
+
+    async def call(route, body=None, timeout=1):
+        if route == "load" and ids[0] in body["path"]:
+            raise reme.ReMeUnavailable("ConnectError")
+        return await real(route, body, timeout)
+    p._call = call
+    for read in ("prime", "list", "recall"):
+        with pytest.raises(reme.ReMeUnavailable):
+            run(READS[read](p, None))
+
+
+def test_a_file_that_does_not_read_as_a_record_is_a_broken_one(on):
+    s, p = on
+    ids = three(p, s, bad=0)
+    at = next(k for k in s.files if ids[0] in k)
+    s.files[at] = s.files[at].replace("hr_version: 1", 'hr_version: "x"')
+    got = run(p.list(MID, {}))
+    assert got["unread"]["record_ids"] == [ids[0]] and len(got["records"]) == 2
+
+
+def test_the_broken_one_can_be_erased_and_its_own_read_says_so(on):
+    s, p = on
+    ids = three(p, s)
+    refused(p.get(MID, ids[0]), reme.NOT_READ)
+    assert run(p.erase(MID, [ids[0]]))["erased"] == [ids[0]]
+    got = run(p.list(MID, {}))
+    assert len(got["records"]) == 2 and "unread" not in got and "degraded" not in got
+
+
+def test_a_write_that_closes_others_is_refused_when_one_cannot_be_read(on):
+    s, p = on
+    three(p, s)
+    before = dict(s.files)
+    fact = {"type": "fact", "content": text("lives in Lyon"), "attributes": {"holds": "one", "predicate": "lives in", "value": "Lyon"},
+            "references": [{"rel": "subject", "record_id": "hrec_" + "9" * 32}]}
+    with pytest.raises(mp.MemoryError) as e:
+        run(mp.remember(p, MID, fact, ME))
+    assert e.value.status == 503 and "Nothing was kept" in e.value.message and s.files == before
+
+
+def test_the_plane_and_the_agent_are_told(on, monkeypatch):
+    import memory_tools as et
+    s, p = on
+    three(p, s)
+
+    async def provider_of(m):
+        return p
+    monkeypatch.setattr(mp, "provider_of", provider_of)
+    got = run(mp.prime("org.a", [{"id": MID}, {"id": MID}], 5000))
+    assert got["partial"] == {"read": 4, "of": 6, "unread": 2}
+
+    class Seam:
+        def __init__(self, part):
+            self.part = part
+
+        async def entries(self):
+            return [{"memory": {"id": MID, "name": "Team"}, "write": True, "default": True}]
+
+        async def prime(self, mid, budget):
+            return {"records": [], "tokens": 0, "truncated": False, "partial": self.part}
+
+        async def offers(self):
+            return {"standing": True}
+    lost = "1 of the records kept here couldn't be read"
+    assert lost in run(et.doc_section(Seam({"read": 2, "of": 3, "unread": 1})))[0]
+    assert "couldn't be read" not in run(et.doc_section(Seam(None)))[0]
+
+
+@pytest.mark.parametrize("bad,words", [(1, "One record couldn't be read."), (2, "2 records couldn't be read."), (0, None)])
+def test_the_list_route_names_the_ones_it_could_not_read(on, monkeypatch, bad, words):
+    import memory_routes as routes
+    s, p = on
+    ids = three(p, s, bad=bad)
+
+    async def who(request):
+        return "org.a", "m1", "ws", ["member.m1"]
+
+    async def need(org, mid, pr, priv):
+        return {"id": mid}, ["read"]
+
+    async def provider_of(m):
+        return p
+
+    async def out(org, mid, records, pr):
+        return records
+
+    async def neighbours(org, m, pr):
+        return {}
+    monkeypatch.setattr(routes, "_who", who)
+    monkeypatch.setattr(routes, "_records_out", out)
+    for n, f in (("need", need), ("provider_of", provider_of), ("neighbours", neighbours)):
+        monkeypatch.setattr(routes.mp, n, f)
+    got = run(routes.list_records(MID, None, type="", as_of="", include="active", limit=50, cursor=""))
+    assert len(got["data"]) == 3 - bad
+    if not bad:
+        assert "unread" not in got and "degraded" not in got
+        return
+    assert sorted(got["unread"]["record_ids"]) == sorted(ids[:bad]) and got["unread"]["message"].startswith(words)
+
+
+def test_a_file_someone_else_put_there_is_counted_never_named(on):
+    import memory_routes as routes
+    s, p = on
+    ids = three(p, s)
+    for name in (SECRET, "hrec_" + "g" * 32, "hrec_" + "1" * 33):
+        s.files[f"digest/{MID}/{name}.md"] = '---\nname: "x"\n---\n'
+        s.refuse[("load", f"/{name}.md")] = [no(BROKEN)]
+    got = run(p.list(MID, {}))
+    assert got["unread"] == {"count": 4, "record_ids": [ids[0]]} and got["degraded"] == ["read:unread:4"] and SECRET not in json.dumps(got)
+    words = [routes._unread_said({"count": n, "record_ids": ids[:k]}) for n, k in ((1, 0), (1, 1), (3, 3), (3, 0), (3, 1))]
+    assert words == ["One record couldn't be read.", "One record couldn't be read. It can be erased by its id.",
+                     "3 records couldn't be read. They can be erased by their ids.", "3 records couldn't be read.",
+                     "3 records couldn't be read. 1 of them can be erased by id."]
