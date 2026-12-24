@@ -19,6 +19,15 @@ def _prompt_argv_library(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(server, "PROMPT_ARGV_SO", str(stand_in))
 
 
+@pytest.fixture(autouse=True)
+def _workspace_root(monkeypatch, tmp_path_factory):
+    """The folder the workspaces of a test are under: its own temporary one, never the machine's /workspace. A turn's
+    folder has to be under it (server._turn_cwd). A test that sets another root sets it after this."""
+    server = sys.modules.get("server")
+    if server is not None and "WORKSPACE_ROOT" in vars(server):
+        monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path_factory.getbasetemp()))
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """HR_NO_SKIPPED_TESTS=1 (scripts/test-real-programs.sh): a skipped test fails, so a program that was not

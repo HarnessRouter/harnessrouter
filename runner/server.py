@@ -273,9 +273,27 @@ def _ws(identifier: str = "") -> str:
     if _SANDBOX_PER_SESSION:
         return WORKSPACE_ROOT
     sid = _SID_SAFE.sub("_", (identifier or "").strip())[:120] or "_default"
-    if sid in (".", ".."):   # the safe set takes dots, and these two name the root and its parent, not a session
+    path = os.path.abspath(os.path.join(WORKSPACE_ROOT, sid))
+    # The safe set takes dots: "." and ".." name the root and its parent, not a session.
+    if not path.startswith(os.path.join(os.path.abspath(WORKSPACE_ROOT), "")):
         raise HTTPException(400, "invalid session identifier")
-    return os.path.join(WORKSPACE_ROOT, sid)
+    return path
+
+
+def _turn_cwd(named: str | None, identifier: str) -> str:
+    """The folder a turn works in: the session's own, or, without the write-wall, another one under WORKSPACE_ROOT that the
+    caller names."""
+    ws = _ws(identifier)
+    if not named or os.path.realpath(named) == os.path.realpath(ws):
+        return ws
+    if _SESSION_UIDS:
+        # Behind the wall the directory decides which uid a turn runs as; a caller-chosen one
+        # would be a turn in another session's identity.
+        raise HTTPException(400, "cwd is decided by the session identifier")
+    path = os.path.abspath(named)
+    if not path.startswith(os.path.join(os.path.abspath(WORKSPACE_ROOT), "")):
+        raise HTTPException(400, "cwd is not in the workspace")
+    return path
 def _session_uid(ws: str) -> int | None:
     """The uid this session's processes run as, or None when the write-wall is off or the
     directory has not been isolated yet. The directory's owner IS the record: nothing to keep in
@@ -1214,6 +1232,15 @@ def _move_entry(src: str, dst: str) -> None:
         os.chmod(dst, stat.S_IMODE(st.st_mode))
 
 
+def _held_as(cwd: str):
+    """_fs_as for the held files: behind the write-wall, a folder without a session's uid is refused rather than changed as
+    the runner's own user."""
+    uid = _session_uid(cwd)
+    if uid is None and _SESSION_UIDS:
+        raise RuntimeError("the folder has no session's uid")
+    return _fs_as(uid)
+
+
 def _held_git(cwd: str, *args: str, paths=None) -> str:
     """One git call about held files in the task's repository; `paths` go in on stdin, quoted as git prints them."""
     r = _git(cwd, "-c", "core.quotePath=true", *args, env={"GIT_LITERAL_PATHSPECS": "1"},
@@ -1263,7 +1290,7 @@ def _held_unchanged(cwd: str, path: str, entry: str) -> bool:
     _tag, mode, oid, _stage = entry.split(" ")
     if mode not in _HELD_MODES:
         return False                               # a link or a repository of its own
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         file = _held_plain(cwd, _held_path(path))
         if file is None:
             return False
@@ -1322,7 +1349,7 @@ def _held_note_open(cwd: str, flags: int, name: str = _HELD_TRACKED) -> int | No
 def _held_note_write(cwd: str, note: str) -> None:
     """Add `note` to the one in the holding directory: one still there is what the last restore could not finish."""
     data = note.encode()
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         fd = _held_note_open(cwd, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
         if fd is None:
             raise RuntimeError("the note is not a file")
@@ -1335,7 +1362,7 @@ def _held_note_write(cwd: str, note: str) -> None:
 def _held_note_read(cwd: str) -> tuple[str, dict[str, tuple[bool, str]], set[str], float] | None:
     """The note: the commit, each file's (unchanged, entry), the paths the hold marked, and when it was written. None when
     there is none, or none of ours."""
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         fd = _held_note_open(cwd, os.O_RDONLY)
         if fd is None:
             return None
@@ -1359,7 +1386,11 @@ def _held_note_read(cwd: str) -> tuple[str, dict[str, tuple[bool, str]], set[str
 def _held_head_reset(cwd: str, head: str) -> bool:
     """Whether the branch was set back or forth with `git reset` since `head`, which leaves the files of the workspace as
     they are. True as well when the repository's own log does not go back that far."""
-    for line in _held_git(cwd, "log", "-g", "--no-show-signature", "--format=%H %gs", "HEAD", "--").splitlines():
+    r = _git(cwd, "log", "-g", "--no-show-signature", "--format=%H %gs", "HEAD", "--", raw=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
+    # The log keeps a commit's message in the commit's own encoding.
+    for line in r.stdout.decode(errors="replace").split("\n"):
         oid, _, what = line.partition(" ")
         if oid == head:
             return False
@@ -1401,7 +1432,7 @@ def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) ->
     if gone and _held_head_reset(cwd, head):
         gone = []
     for path in gone:
-        with _fs_as(_session_uid(cwd)):
+        with _held_as(cwd):
             at = aside(_held_path(path))
             file = at and _held_plain(held, at[1])
             if not file:
@@ -1417,7 +1448,7 @@ def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) ->
         if not same or entries[0][2:] == was[2:] or mode not in _HELD_MODES:
             continue
         rel = _held_path(path)
-        with _fs_as(_session_uid(cwd)):
+        with _held_as(cwd):
             at, there = aside(rel), _held_plain(cwd, rel)
             if not at or not there:
                 continue
@@ -1431,7 +1462,7 @@ def _held_follow_git(cwd: str, head: str, files: dict[str, tuple[bool, str]]) ->
             if r.returncode:
                 raise RuntimeError(r.stderr.decode(errors="replace").strip()[:160])
             data = r.stdout
-        with _fs_as(_session_uid(cwd)):
+        with _held_as(cwd):
             dst = os.path.join(held, at[1])
             folder = held
             for part in at[1].split("/")[:-1]:
@@ -1463,7 +1494,7 @@ def _held_made_remove(cwd: str) -> None:
     it and nothing else is in it. Only on the runner's note, and only while the file is the very one: regular, empty and not
     written since. One that is in the repository by now stays."""
     env = ".qwen/.env"
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         fd = _held_note_open(cwd, os.O_RDONLY, _HELD_MADE)
         if fd is None:
             return
@@ -1476,14 +1507,14 @@ def _held_made_remove(cwd: str) -> None:
         # An archive keeps the time of a file in whole seconds.
         same = st is not None and st.st_size == 0 and st.st_mtime_ns in (made, made // second * second)
         same = same and not _held_index(cwd, [env])
-        with _fs_as(_session_uid(cwd)):
+        with _held_as(cwd):
             if same:
                 os.unlink(file)
             folder = os.path.join(cwd, ".qwen")
             if note[1] == b"folder" and os.path.lexists(folder) and stat.S_ISDIR(os.lstat(folder).st_mode) \
                     and not os.listdir(folder):
                 os.rmdir(folder)
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_MADE))
 
 
@@ -1494,7 +1525,7 @@ def _held_unmark(cwd: str, marked: set[str], since: float, ended: float) -> None
     lock = os.path.join(cwd, ".git", "index.lock")
 
     def lock_id():
-        with _fs_as(_session_uid(cwd)):
+        with _held_as(cwd):
             st = os.lstat(lock) if os.path.lexists(lock) else None
         return st and (st.st_ino, st.st_mtime_ns, st.st_size, stat.S_ISREG(st.st_mode))
     first, left = lock_id(), []
@@ -1510,7 +1541,7 @@ def _held_unmark(cwd: str, marked: set[str], since: float, ended: float) -> None
                 raise RuntimeError(f"{len(left)} file(s) still marked: {e}") from e
         time.sleep(_HELD_WAIT)
         if i == _HELD_TRIES - 1 and first and first[3] and since <= first[1] / 1e9 <= ended and lock_id() == first:
-            with _fs_as(_session_uid(cwd)):
+            with _held_as(cwd):
                 os.unlink(lock)
             print("[held] a lock an ended turn left on the repository's index removed", flush=True)
 
@@ -1536,7 +1567,7 @@ def _restore_held(cwd: str, ended: float = 0.0) -> int:
     if note:
         try:
             _held_unmark(cwd, note[2], note[3], ended)
-            with _fs_as(_session_uid(cwd)):
+            with _held_as(cwd):
                 _remove_entry(os.path.join(cwd, HARNESS_STATE, _HELD_DIR, _HELD_TRACKED))
         except Exception as e:  # noqa: BLE001 (the entries are back; the note stays for the next restore)
             print(f"[held] marks_left: {type(e).__name__}: {str(e)[:200]}", flush=True)
@@ -1555,7 +1586,7 @@ def _restore_held_entries(cwd: str) -> int:
     """The held entries, moved back to their names. Returns how many."""
     harness = os.path.join(cwd, HARNESS_STATE)
     held = os.path.join(harness, _HELD_DIR)
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         try:
             if not stat.S_ISDIR(os.lstat(harness).st_mode):
                 return 0                   # a link: never walked (_rebuild_home makes it a directory at the next start)
@@ -1591,7 +1622,7 @@ def _hold_project_config(cwd: str, backend: str) -> int:
     names = _HELD_PER_BASE.get(backend, ())
     if not names:
         return 0
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         present = []
         for name in names:
             folder = name.split("/")[0]
@@ -1615,7 +1646,7 @@ def _hold_project_config(cwd: str, backend: str) -> int:
                 _held_git(cwd, "update-index", "--skip-worktree", "--stdin", paths=marked)
     except Exception as e:  # noqa: BLE001 (a repository git can't read now is no reason to refuse the turn)
         print(f"[held] git not told of the entries: {type(e).__name__}: {str(e)[:160]}", flush=True)
-    with _fs_as(_session_uid(cwd)):
+    with _held_as(cwd):
         for name in present:
             dst = os.path.join(held, name.replace("/", ":"))
             if os.path.lexists(dst):        # _restore_held ran first: one still here was not put back
@@ -23609,7 +23640,7 @@ def turn(req: TurnReq, identifier: str = "") -> dict:
         started = not out.get("deduplicated")
         return out
     except OSError as e:
-        if not _session_tree_refused(e, req.cwd or _ws(identifier)):
+        if not _session_tree_refused(e, _turn_cwd(req.cwd, identifier)):
             raise
         print(f"[turn] {identifier}: the session's tree refused a write: {type(e).__name__} {e.filename}", flush=True)
         # A verdict, not a 500: the gateway waits a 5xx out over minutes, and no wait changes this.
@@ -23649,11 +23680,7 @@ def _start_turn(req: TurnReq, identifier: str = "") -> dict:
     spec = BACKENDS.get(backend)
     if not spec:
         raise HTTPException(400, f"unknown backend '{backend}' (one of {sorted(BACKENDS)})")
-    cwd = req.cwd or _ws(identifier)
-    if _SESSION_UIDS and req.cwd and os.path.realpath(req.cwd) != os.path.realpath(_ws(identifier)):
-        # Behind the wall the directory decides which uid a turn runs as; a caller-chosen one
-        # would be a turn in another session's identity.
-        raise HTTPException(400, "cwd is decided by the session identifier")
+    cwd = _turn_cwd(req.cwd, identifier)
     os.makedirs(cwd, exist_ok=True)
     # An older runner wrote a Vertex service account into the workspace for claude; whatever base this
     # turn runs, the agent must not find it there.

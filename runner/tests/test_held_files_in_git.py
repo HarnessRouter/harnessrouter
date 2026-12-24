@@ -1,6 +1,7 @@
 """A project's own configuration files stay in its repository while a task runs: what _hold_project_config sets aside is
 marked in the index, so status does not list it as deleted and a commit keeps it, and _restore_held takes back exactly the
 marks the hold set. Real git, every held name of every base."""
+import contextlib
 import os
 import pathlib
 import re
@@ -603,3 +604,112 @@ def test_when_git_cannot_say_the_next_restore_removes_it(bare):
     (bare / ".git/index").write_bytes(index)
     rs._restore_held(str(bare))
     assert not (bare / ".qwen").exists()
+
+
+def test_a_commit_message_in_another_encoding_hides_no_removal(two, capsys):
+    """The repository's log keeps a commit's message as it was written, and that need not be UTF-8."""
+    (two.parent / "message").write_bytes(b"caf\xe9")
+    turn(two, ("commit", "-q", "--allow-empty", "-F", str(two.parent / "message")), ("checkout", "-q", "other"))
+    assert "go back as they were" not in capsys.readouterr().out
+    assert git(two, "status", "--porcelain") == ""
+    assert not (two / "opencode.jsonc").exists(), "a file the other side removed came back"
+
+
+# ── the runner's own changes are made as the session ──────────────────────────────────────────────────────────────────
+
+HELD_CHANGES = ("open", "unlink", "rmdir", "mkdir", "rename", "replace", "chmod", "utime")
+
+
+def _inside_and_outside(monkeypatch, ws):
+    """Every change the runner itself makes under the workspace, by whether the thread had the session's identity."""
+    depth, seen = [0], {True: [], False: []}
+    real_as = rs._fs_as
+
+    @contextlib.contextmanager
+    def fs_as(uid):
+        assert uid == 20123
+        depth[0] += 1
+        try:
+            with real_as(None):
+                yield
+        finally:
+            depth[0] -= 1
+
+    def watch(name, real):
+        def call(path, *a, **k):
+            if name != "open" or (a and a[0] & (os.O_WRONLY | os.O_RDWR)):
+                if str(ws) in str(path):
+                    seen[depth[0] > 0].append(f"{name} {os.path.relpath(str(path), ws)}")
+            return real(path, *a, **k)
+        return call
+    monkeypatch.setattr(rs, "_SESSION_UIDS", True)
+    monkeypatch.setattr(rs, "_session_uid", lambda _ws: 20123)
+    monkeypatch.setattr(rs, "_in_session", lambda argv, _ws, _env=None: list(argv))
+    monkeypatch.setattr(rs, "_fs_as", fs_as)
+    for name in HELD_CHANGES:
+        monkeypatch.setattr(os, name, watch(name, getattr(os, name)))
+    return seen
+
+
+def test_every_change_to_held_files_is_made_as_the_session(two, monkeypatch):
+    ws = two
+    seen = _inside_and_outside(monkeypatch, ws)
+    for backend in rs._HELD_PER_BASE:
+        rs._hold_project_config(str(ws), backend)
+        git(ws, "checkout", "-q", "other")
+        rs._restore_held(str(ws))
+        rs._hold_project_config(str(ws), backend)
+        git(ws, "checkout", "-q", "main")
+        rs._restore_held(str(ws))
+    done = {s.split(" ")[0] for s in seen[True]}
+    assert {"open", "unlink", "rmdir", "chmod", "replace"} <= done, done
+    assert seen[False] == []
+
+
+@pytest.mark.parametrize("step", [
+    lambda ws: rs._hold_project_config(ws, "opencode"), rs._restore_held_entries, rs._held_made_remove,
+    rs._held_note_read, lambda ws: rs._held_note_write(ws, "head \n"), rs._restore_held])
+def test_behind_the_wall_a_folder_without_a_session_s_user_is_left_alone(ws, monkeypatch, step):
+    rs._hold_project_config(str(ws), "opencode")
+    before = sorted(str(p) for p in ws.rglob("*") if ".git" not in p.parts)
+    monkeypatch.setattr(rs, "_SESSION_UIDS", True)         # the folder's owner is this process, not a session's uid
+    with pytest.raises(RuntimeError, match="no session's uid"):
+        step(str(ws))
+    assert sorted(str(p) for p in ws.rglob("*") if ".git" not in p.parts) == before
+
+
+def test_when_the_switch_did_not_happen_nothing_is_written(tmp_path, monkeypatch):
+    """The system answers with the identity that holds now; when that is still the runner's, the block never runs."""
+    class Same:
+        setfsuid = staticmethod(lambda uid: 0)
+        setfsgid = staticmethod(lambda gid: 0)
+    monkeypatch.setattr(rs, "_LIBC", Same)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    f = tmp_path / "f"
+    f.write_text("as it was")
+    with pytest.raises(RuntimeError, match="filesystem identity"):
+        with rs._fs_as(20123):
+            rs._held_write(str(f), b"new", 0o644)
+    assert f.read_text() == "as it was" and [p.name for p in tmp_path.iterdir()] == ["f"]
+
+
+# ── the folder a turn works in ──────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("sid,name", [("-rf", "-rf"), ("a/../../b", "a_.._.._b"), ("a\nb", "a_b"), ("...", "..."),
+                                      ("", "_default"), ("ä b", "__b")])
+def test_an_odd_identifier_names_one_folder_under_the_root(tmp_path, monkeypatch, sid, name):
+    monkeypatch.setattr(rs, "WORKSPACE_ROOT", str(tmp_path))
+    assert rs._ws(sid) == str(tmp_path / name)
+
+
+def test_a_turn_s_folder_is_under_the_root(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(rs, "WORKSPACE_ROOT", str(root))
+    monkeypatch.setattr(rs, "_SESSION_UIDS", False)
+    assert rs._turn_cwd(None, "s") == rs._turn_cwd(str(root / "s"), "s") == str(root / "s")
+    assert rs._turn_cwd(str(root / "other"), "s") == str(root / "other")
+    for named in (tmp_path / "elsewhere", root / ".." / "elsewhere", tmp_path / "root-beside", root):
+        with pytest.raises(rs.HTTPException) as e:
+            rs._turn_cwd(str(named), "s")
+        assert e.value.status_code == 400
