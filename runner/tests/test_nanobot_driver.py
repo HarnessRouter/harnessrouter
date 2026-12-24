@@ -16,6 +16,7 @@ What each test pins is one thing that would otherwise be wrong SILENTLY:
 import asyncio
 import dataclasses
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -96,7 +97,15 @@ class _Sessions:
         return s
 
 class _Loop:
-    def __init__(self): self.sessions = _Sessions()
+    def __init__(self): self.sessions = _Sessions(); self.workspace_scopes = _Scopes(POLICY["workspace"])
+
+# nanobot/security/workspace_access.py on 0.3.5: a frozen resolver the loop and its prompt share.
+@dataclasses.dataclass(frozen=True)
+class _Scopes:
+    default_workspace: object
+    def for_turn(self, *, channel, message_metadata, session_metadata):
+        POLICY["project"] = str(self.default_workspace)
+        return types.SimpleNamespace(project_path=POLICY.get("elsewhere") or self.default_workspace)
 
 POLICY = {{}}
 
@@ -272,3 +281,39 @@ _m._Sessions.get_or_create = lambda self, key: _Stuck()
     out = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip().startswith("{")]
     assert out[-1]["is_error"] is True
     assert "tool policy" in out[-1]["result"]
+
+
+def _project(job_extra, more=""):
+    d = tempfile.mkdtemp()
+    home = pathlib.Path(d, "workspace")
+    home.mkdir()
+    (pathlib.Path(d) / "sitecustomize.py").write_text(_fake_nanobot_source(
+        [{"_kind": "run.completed", "content": "ok"}]) + f"""
+import atexit, json, os
+{more}
+atexit.register(lambda: sys.stderr.write("AT=" + json.dumps([os.getcwd(), POLICY.get("project"), POLICY.get("workspace")])))
+""")
+    job = {"config_path": f"{d}/config.json", "workspace": str(home), "model": "m", "prompt": "hi", "session_key": "k",
+           **{k: v.format(d=d) for k, v in job_extra.items()}}
+    p = subprocess.run([sys.executable, str(DRIVER), json.dumps(job)], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "PYTHONPATH": d})
+    return p, os.path.realpath(d)
+
+
+def test_the_turn_works_in_the_project_and_keeps_nanobots_own_folder():
+    p, d = _project({"project": "{d}"})
+    cwd, project, home = json.loads(p.stderr.split("AT=")[1])
+    assert p.returncode == 0 and cwd == os.path.realpath(project) == d
+    assert os.path.realpath(home) == os.path.join(d, "workspace")
+
+
+def test_a_session_that_nests_works_in_nanobots_own_folder():
+    for extra in ({}, {"project": "{d}/workspace"}):
+        p, d = _project(extra)
+        cwd, project, _home = json.loads(p.stderr.split("AT=")[1])
+        assert p.returncode == 0 and cwd == os.path.join(d, "workspace") and project is None
+
+
+def test_a_project_that_does_not_take_fails_the_turn():
+    p, _d = _project({"project": "{d}"}, 'POLICY["elsewhere"] = "/"')
+    assert p.returncode != 0 and "did not take the project folder" in p.stderr + p.stdout

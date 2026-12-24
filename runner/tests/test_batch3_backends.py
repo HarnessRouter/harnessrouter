@@ -502,8 +502,8 @@ def test_nanobot_job_puts_the_session_store_inside_the_checkpointed_tree():
     assert not sessions.resolve().is_relative_to(pathlib.Path(job["workspace"]).resolve())
     # …and still inside the session directory, which is what the checkpoint tars.
     assert sessions.resolve().is_relative_to(pathlib.Path(d).resolve())
-    # The instruction file and the skills follow the workspace, or they are written and never read.
-    assert _agent_doc_path(d, "nanobot") == pathlib.Path(d) / "workspace" / "AGENTS.md"
+    # The project is the session root, and nanobot reads AGENTS.md from the project.
+    assert job["project"] == d and _agent_doc_path(d, "nanobot") == pathlib.Path(d) / "AGENTS.md"
 
 
 def test_nanobot_config_names_the_key_and_offers_no_fallback_model():
@@ -837,6 +837,14 @@ def _nano(d, prompt="hi"):
     _build_nanobot("openai-api", Auth(api_key="k", base_url=UP), "gpt-5.4", prompt, d, {})
 
 
+def _nested():
+    """A session from when each turn moved the files into nanobot's own folder: it goes on that way."""
+    d = _ws()
+    pathlib.Path(d, "workspace").mkdir()
+    __import__("server")._agent_subdir_set(d, "workspace")
+    return d
+
+
 def test_the_visible_root_is_the_session_dir_for_a_flat_base():
     d, env = _ws(), {}
     _build_mimo("openai-api", Auth(api_key="k", base_url=UP), "gpt-5.4", "hi", d, env)
@@ -845,26 +853,28 @@ def test_the_visible_root_is_the_session_dir_for_a_flat_base():
                                                         __import__("server")._produced_list(d)}
 
 
-def test_the_visible_root_is_the_agent_workspace_for_nanobot():
-    d = _ws()
+def test_the_visible_root_is_the_agent_workspace_where_a_session_nests():
+    d = _nested()
     _nano(d)
     assert _visible_root(d) == str(pathlib.Path(d, "workspace"))
 
 
-def test_a_file_the_user_wrote_before_the_first_turn_reaches_the_agent():
+@pytest.mark.parametrize("nests", [False, True])
+def test_a_file_the_user_wrote_before_the_first_turn_reaches_the_agent(nests):
     # the PUT route and attachments both land at the session root; they run before any backend is
-    # built, so they cannot know a base nests. The turn adopts them.
-    d = _ws()
+    # built, so they cannot know a session nests. There the turn adopts them; anywhere else the agent works at the root.
+    d = _nested() if nests else _ws()
     pathlib.Path(d, "deck.json").write_text('{"slides": 1}')
     _write_input_files(d, [{"filename": "notes.txt", "content_b64": "aGVsbG8="}])
     _nano(d)
-    assert pathlib.Path(d, "workspace", "deck.json").read_text() == '{"slides": 1}'
-    assert pathlib.Path(d, "workspace", "notes.txt").read_bytes() == b"hello"
-    assert not pathlib.Path(d, "deck.json").exists()
+    at = pathlib.Path(_visible_root(d))
+    assert (at / "deck.json").read_text() == '{"slides": 1}'
+    assert (at / "notes.txt").read_bytes() == b"hello"
+    assert pathlib.Path(d, "deck.json").exists() is not nests
 
 
 def test_adoption_leaves_the_runners_own_entries_at_the_root():
-    d = _ws()
+    d = _nested()
     _nano(d)                                 # makes .harness/nanobot and workspace/
     pathlib.Path(d, "tmp").mkdir(exist_ok=True)
     _nano(d)
@@ -874,7 +884,7 @@ def test_adoption_leaves_the_runners_own_entries_at_the_root():
 
 
 def test_adoption_never_overwrites_what_the_agent_already_has():
-    d = _ws()
+    d = _nested()
     _nano(d)
     pathlib.Path(d, "workspace", "report.md").write_text("the agent's")
     pathlib.Path(d, "report.md").write_text("the uploader's")
@@ -885,7 +895,7 @@ def test_adoption_never_overwrites_what_the_agent_already_has():
 def test_a_produced_file_is_named_the_way_the_agent_named_it():
     # a card reading "workspace/report.md" names a directory the user never typed and no other base
     # shows. The prefix comes off where the cards and their download both resolve.
-    d = _ws()
+    d = _nested()
     _nano(d)
     pathlib.Path(d, "workspace", "report.md").write_text("done")
     import server
