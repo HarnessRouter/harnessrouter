@@ -15581,66 +15581,96 @@ async def create_response(body: CreateResponseBody, request: Request):
         with contextlib.suppress(Exception):
             _newest = str((await _session_turns_data(sid)).get("last_response_id") or "")
     _chained = None if branching else body.previous_response_id or _newest
-    if _chained:
-        _prev = await _resp_get(_chained)
-        _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
-        if resume_item is not None:
-            # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
-            # resumable, and one a later task already resumed or passed over is not either (the
-            # session's newest response is no longer it). Read first as the sweep would leave it, so
-            # a turn cut by a restart that no read has settled yet still reads interrupted.
-            if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
-                with contextlib.suppress(Exception):
-                    _prev = await _reconcile_response(_chained, _prev) or _prev
-            if not _is_interrupted(_prev):
-                raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
-                                "is nothing to resume.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
-            if _newest and _newest != body.previous_response_id:
-                raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
-                                "response over.", "previous_response_id",
-                                {"previous_response_id": body.previous_response_id, "state": "passed_over"})
-            note = (resume_item.get("note") or "").strip() or None
-            line = _resume_prompt(_prev, note)
-            prompt = line
-            user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
-            input_items = [{"type": "resume", **({"note": note} if note else {})}]
-        elif answer is not None:
-            if _newest and _newest != body.previous_response_id:
-                # a later task already ran: the question it passed over is no longer pending
-                raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
-                                "input.input_request_id",
-                                {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
-            acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
-            claimed = (body.previous_response_id, _prev or {})
-            secret_env: str | dict | None = None
-            kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
-            if acc["kind"] == "secret" and acc.get("answer") is not None:
-                secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
-                extra_env[secret_env] = str(acc["answer"])
-                extra_secret.append(secret_env)
-                kept["answer"] = "[redacted]"
-            elif acc["kind"] == "form":
-                # a secret inside a form (#944) reaches the harness the same way, one variable per question
-                envs = {}
-                for a in acc.get("answers") or []:
-                    if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
-                        envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
-                        extra_env[envs[a["qid"]]] = str(a["value"])
-                        extra_secret.append(envs[a["qid"]])
-                if envs:
-                    secret_env = envs
-                    kept["answers"] = {k: ("[redacted]" if k in envs else v)
-                                       for k, v in (answer.get("answers") or {}).items()}
-            line = _answer_prompt(acc, secret_env)
-            prompt = f"{line}\n\n{prompt}" if prompt else line
-            user_text = f"{line}\n\n{user_text}" if user_text else line
-            input_items = [kept, *input_items]
-        elif isinstance(_pend, dict) and _pend.get("state") == "pending":
-            await _input_request_settle(org, _chained, _prev, "voided")
-            voided = [str(_pend.get("id") or "")]
-    if backend == realtime_plane.KIND and not branching:
-        prompt = await _realtime_typed_turn(sid, prompt)
+    resp_id = _rid("resp")
+    created_at = time.time()
+    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
+    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
+    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
+    # 503) if the store errors. If the request later raises before entering execution, the guard
+    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
+    # Before the question is read: an answer whose key can't be had, or is another request's, claims
+    # nothing and passes nothing over.
+    if idem_key and idem_sha_v is not None:
+        try:
+            existing = await control_store.idem_reserve(org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL))
+        except Exception as e:  # noqa: BLE001
+            with contextlib.suppress(Exception):         # it may have landed with its answer lost
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+            raise HTTPException(503, "idempotency store unavailable; retry") from e
+        if existing is not None:
+            if str(existing.get("req_hash") or "") not in ("", idem_rhash or ""):
+                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
+            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
+    try:
+        if _chained:
+            _prev = await _resp_get(_chained)
+            _pend = (_prev or {}).get("_pending_input") if isinstance(_prev, dict) else None
+            if resume_item is not None:
+                # Tasks §3.3: single-use and explicit. A response the server did not cut short is not
+                # resumable, and one a later task already resumed or passed over is not either (the
+                # session's newest response is no longer it). Read first as the sweep would leave it, so
+                # a turn cut by a restart that no read has settled yet still reads interrupted.
+                if (isinstance(_prev, dict) and str(_prev.get("status") or "") in _TURN_LIVE):
+                    with contextlib.suppress(Exception):
+                        _prev = await _reconcile_response(_chained, _prev) or _prev
+                if not _is_interrupted(_prev):
+                    raise uhp_error(409, "resume_not_pending", "That response was not interrupted, so there "
+                                    "is nothing to resume.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "not_interrupted"})
+                if _newest and _newest != body.previous_response_id:
+                    raise uhp_error(409, "resume_not_pending", "A later task already resumed or passed that "
+                                    "response over.", "previous_response_id",
+                                    {"previous_response_id": body.previous_response_id, "state": "passed_over"})
+                note = (resume_item.get("note") or "").strip() or None
+                line = _resume_prompt(_prev, note)
+                prompt = line
+                user_text = "Resume the interrupted turn." + (f" {note}" if note else "")
+                input_items = [{"type": "resume", **({"note": note} if note else {})}]
+            elif answer is not None:
+                if _newest and _newest != body.previous_response_id:
+                    # a later task already ran: the question it passed over is no longer pending
+                    raise uhp_error(409, "input_not_pending", "A later task passed that input request over.",
+                                    "input.input_request_id",
+                                    {"input_request_id": str(answer.get("input_request_id") or ""), "state": "voided"})
+                acc = await _input_response_accept(org, body.previous_response_id, _prev, answer)
+                claimed = (body.previous_response_id, _prev or {})
+                secret_env: str | dict | None = None
+                kept = dict(answer)       # the answer as the stored input keeps it: never a secret's value
+                if acc["kind"] == "secret" and acc.get("answer") is not None:
+                    secret_env = "HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", acc["id"]).upper()
+                    extra_env[secret_env] = str(acc["answer"])
+                    extra_secret.append(secret_env)
+                    kept["answer"] = "[redacted]"
+                elif acc["kind"] == "form":
+                    # a secret inside a form (#944) reaches the harness the same way, one variable per question
+                    envs = {}
+                    for a in acc.get("answers") or []:
+                        if a.get("kind") == "secret" and not a.get("skipped") and a.get("qid"):
+                            envs[a["qid"]] = ("HR_INPUT_" + re.sub(r"[^A-Za-z0-9]", "_", f'{acc["id"]}_{a["qid"]}').upper())
+                            extra_env[envs[a["qid"]]] = str(a["value"])
+                            extra_secret.append(envs[a["qid"]])
+                    if envs:
+                        secret_env = envs
+                        kept["answers"] = {k: ("[redacted]" if k in envs else v)
+                                           for k, v in (answer.get("answers") or {}).items()}
+                line = _answer_prompt(acc, secret_env)
+                prompt = f"{line}\n\n{prompt}" if prompt else line
+                user_text = f"{line}\n\n{user_text}" if user_text else line
+                input_items = [kept, *input_items]
+            elif isinstance(_pend, dict) and _pend.get("state") == "pending":
+                await _input_request_settle(org, _chained, _prev, "voided")
+                voided = [str(_pend.get("id") or "")]
+        if backend == realtime_plane.KIND and not branching:
+            prompt = await _realtime_typed_turn(sid, prompt)
+    except BaseException:
+        # Refused here, or cut: nothing ran, so the key is free again and the question still asks.
+        if idem_key and idem_sha_v is not None:
+            with contextlib.suppress(Exception):
+                await control_store.idem_release(org, idem_sha_v, resp_id)
+        if claimed is not None:
+            with contextlib.suppress(Exception):
+                await _input_request_settle(org, claimed[0], claimed[1], "pending")
+        raise
     # Bill the harness OWNER's org (resolved above), not the caller's — stamp it on the in-process
     # session trace so trace-finalize meters usage against the same org the gate admitted. The turn
     # executes + finalizes on THIS replica, so this in-process stamp is authoritative for metering;
@@ -15649,22 +15679,6 @@ async def create_response(body: CreateResponseBody, request: Request):
     _bt = _session_trace.get(sid)
     if _bt is not None:
         _bt["billing_org"] = funding_org
-    resp_id = _rid("resp")
-    created_at = time.time()
-    # Authoritative idempotency reservation (HR-INF-011): AFTER validation, BEFORE the turn
-    # executes. One atomic create_item wins; a 409 means a concurrent/earlier request already
-    # reserved this key → replay its response instead of running twice. Fail CLOSED (retryable
-    # 503) if the store errors. If the request later raises before entering execution, the guard
-    # further down RELEASES this reservation so a retry can re-run (no 'poisoned' key).
-    if idem_key and idem_sha_v is not None:
-        try:
-            existing = await control_store.idem_reserve(org, idem_sha_v, resp_id, idem_rhash or "", int(_IDEM_TTL))
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(503, "idempotency store unavailable; retry") from e
-        if existing is not None:
-            if str(existing.get("req_hash") or "") not in ("", idem_rhash or ""):
-                raise HTTPException(409, "Idempotency-Key reused with a different request payload")
-            return await _idem_replay(str(existing.get("resp_id") or ""), bool(body.stream))
     if resume_item is not None:
         # The resume is claimed here, once: after the idempotency reservation, so a retry that carries
         # the same key replays the first result instead of meeting its own claim, and before anything

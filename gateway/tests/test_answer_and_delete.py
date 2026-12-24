@@ -308,3 +308,151 @@ def test_any_other_settle_of_a_deleted_response_goes_on(seen, how, state):
         await GOES[how](seen.first)
         assert await gw._input_request_settle(ORG, seen.first["id"], rec, state) is True
     asyncio.run(go())
+
+
+# ── the answer's Idempotency-Key ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def held(seen, monkeypatch):
+    """The keys as the control store holds them: key -> the response it was reserved for, and its request."""
+    kept: dict = {}
+
+    async def reserve(_org, sha, resp_id, req_hash, _ttl):
+        if sha in kept:
+            return kept[sha]
+        kept[sha] = {"resp_id": resp_id, "req_hash": req_hash}
+        return None
+
+    async def get(_org, sha):
+        return kept.get(sha)
+
+    async def release(_org, sha, resp_id):
+        if (kept.get(sha) or {}).get("resp_id") == resp_id:
+            del kept[sha]
+    for name, f in (("idem_reserve", reserve), ("idem_get", get), ("idem_release", release)):
+        monkeypatch.setattr(control_store, name, f)
+    return kept
+
+
+def _asks(s) -> bool:
+    rid = s.first["id"]
+    stored = json.loads(asyncio.run(_kept(s.first))[0])["_pending_input"]["state"]
+    return stored == "pending" and s.claims.get(rid, "pending") == "pending"
+
+
+@pytest.mark.parametrize("landed", [True, False])
+def test_an_answer_whose_key_cannot_be_kept_can_be_sent_again(api, seen, held, monkeypatch, landed):  # noqa: F811
+    """landed: the key was kept, and only the store's word of it was lost."""
+    real = control_store.idem_reserve
+
+    async def down(*a):
+        if landed:
+            await real(*a)
+        raise RuntimeError("down")
+    monkeypatch.setattr(control_store, "idem_reserve", down)
+    assert _answer(api, seen, "one")[0] == 503
+    assert _asks(seen) and not seen.claims and not held and len(seen.turns.calls) == 1
+    monkeypatch.setattr(control_store, "idem_reserve", real)
+    assert _answer(api, seen, "one") == (200, None) and len(seen.turns.calls) == 2
+
+
+@pytest.mark.parametrize("late", [True, False])
+@pytest.mark.parametrize("sends", ["the answer", "something else"])
+def test_a_key_of_another_request_leaves_the_question_asking(api, seen, held, monkeypatch, sends, late):  # noqa: F811
+    """late: the other request takes the key after this one looked."""
+    held[gw._idem_sha("one")] = {"resp_id": "resp_other", "req_hash": "another"}
+    if late:
+        async def nothing(*_a):
+            return None
+        monkeypatch.setattr(control_store, "idem_get", nothing)
+    if sends == "the answer":
+        assert _answer(api, seen, "one")[0] == 409
+    else:
+        assert api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json={
+            "input": "never mind", "metadata": {"harness_id": seen.hid},
+            "previous_response_id": seen.first["id"]}).status_code == 409
+    assert _asks(seen) and not seen.claims and len(seen.turns.calls) == 1
+    assert held[gw._idem_sha("one")]["resp_id"] == "resp_other"
+    assert _answer(api, seen, "two") == (200, None) and len(seen.turns.calls) == 2
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_the_same_answer_with_the_same_key_is_told_the_first_one_s_result(api, seen, held, monkeypatch, late):  # noqa: F811
+    """late: it looked before the first took the key, and is still told that one's result."""
+    def send():
+        return api.post("/v1/responses", headers={"Idempotency-Key": "one"}, json={
+            "input": [{"type": "input_response", "input_request_id": seen.first["output"][-1]["id"], "answer": "zh"}],
+            "metadata": {"harness_id": seen.hid}, "previous_response_id": seen.first["id"]})
+    first = send()
+    if late:
+        async def nothing(*_a):
+            return None
+        monkeypatch.setattr(control_store, "idem_get", nothing)
+    again = send()
+    assert first.status_code == again.status_code == 200 and first.json()["id"] == again.json()["id"]
+    assert again.json()["status"] == "completed" and len(seen.turns.calls) == 2
+
+
+def test_an_answer_refused_after_its_key_was_kept_gives_the_key_back(api, seen, held, monkeypatch):  # noqa: F811
+    """Before the question is claimed, and after it: then the question is given back with the key."""
+    real, once = gw._answer_prompt, []
+
+    def broke(*_a, **_k):
+        once.append(dict(held))
+        raise gw.uhp_error(503, "server_error", "not now")
+    monkeypatch.setattr(gw, "_answer_prompt", broke)
+    assert _answer(api, seen, "one")[0] == 503
+    assert once[0] and not held and _asks(seen) and seen.claims and len(seen.turns.calls) == 1
+    monkeypatch.setattr(gw, "_answer_prompt", real)
+    asked_id, seen.first["output"][-1]["id"] = seen.first["output"][-1]["id"], "inreq_other"
+    assert _answer(api, seen, "one")[0] == 409 and not held
+    seen.first["output"][-1]["id"] = asked_id
+    assert _answer(api, seen, "one") == (200, None) and len(seen.turns.calls) == 2
+
+
+@pytest.mark.parametrize("claim", ["cannot be decided", "is another's"])
+def test_an_answer_whose_claim_fails_gives_its_key_back(api, seen, held, monkeypatch, claim):  # noqa: F811
+    """The key is kept, then the question can't be claimed: the same key is a new request again, never the replay of a
+    turn that did not run."""
+    real, kept = control_store.resp_claim_input, []
+
+    async def fails(*_a):
+        kept.append(dict(held))
+        if claim == "cannot be decided":
+            raise RuntimeError("down")
+        return False
+    monkeypatch.setattr(control_store, "resp_claim_input", fails)
+    status, _err = _answer(api, seen, "one")
+    assert status == (503 if claim == "cannot be decided" else 409)
+    assert kept[0] and not held and _asks(seen) and len(seen.turns.calls) == 1
+    monkeypatch.setattr(control_store, "resp_claim_input", real)
+    assert _answer(api, seen, "one") == (200, None) and len(seen.turns.calls) == 2
+
+
+def test_a_typed_turn_beside_a_live_call_gives_its_key_back(api, seen, held, monkeypatch):  # noqa: F811
+    """Refused while the call lives, and the same request again once it has ended is a new one."""
+    asyncio.run(gw.BACKING.graph.upsert("Harness", seen.hid, {"base": gw.realtime_plane.KIND}))
+    real, kept, live = gw._realtime_typed_turn, [], []
+
+    async def call(_v):
+        kept.append(dict(held))
+        return True
+
+    async def typed(sid, prompt):
+        await gw.BACKING.graph.upsert("HarnessSession", sid, {"rt_call": "rtc_1"})
+        live.append(sid)
+        return await real(sid, prompt)
+    monkeypatch.setattr(gw.REALTIME, "live_call", call)
+    monkeypatch.setattr(gw, "_realtime_typed_turn", typed)
+
+    def send():
+        return api.post("/v1/responses", headers={"Idempotency-Key": "typed"}, json={
+            "input": "and the second one?", "metadata": {"harness_id": seen.hid}})
+    r = send()
+    assert r.status_code == 409 and r.json()["error"]["code"] == "session_busy", r.text
+    assert live and kept[0] and not held and len(seen.turns.calls) == 1
+
+    async def ended(_v):
+        return False
+    monkeypatch.setattr(gw.REALTIME, "live_call", ended)
+    assert send().status_code == 200 and len(seen.turns.calls) == 2 and held
