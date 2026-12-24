@@ -473,7 +473,8 @@ async def forget_episode(group: str, uid: str, b: EpisodeForget) -> dict:
 
 # Which server this is, for the gateway: it asks before a change that deletes, and refuses one on an older server than it
 # counts on (memory_graphiti.SERVER). Raise both when a delete here comes to do something the gateway relies on.
-#   2: removing an episode never takes a saved record with it (keep_stated), and a 404 says it is not there and nothing else (one)
+#   2: removing an episode never takes a saved record with it and never leaves its words in a summary (before_removal), and a
+#      404 says it is not there and nothing else (one)
 SERVER = 2
 NAMED = {EntityNode: "node", EntityEdge: "edge", EpisodicNode: "episode"}
 
@@ -566,23 +567,32 @@ async def del_node(group: str, uid: str) -> dict:
     return {"deleted": uid}
 
 
-async def keep_stated(g: Graphiti, uid: str) -> None:
-    """A node HarnessRouter wrote itself (attribute hr_stated) is a record, not something an episode taught. Graphiti
+async def before_removal(g: Graphiti, uid: str) -> None:
+    """What has to happen to the entities an episode mentions before Graphiti removes it. All of it comes first, so a
+    removal that stops half way still has its episode and asking again does the rest. An error here ends the call.
+
+    A node HarnessRouter wrote itself (attribute hr_stated) is a record, not something an episode taught. Graphiti
     reads a copy of each record as an episode, and its extraction can link the record's own node to that copy
     (MENTIONS). remove_episode deletes a node that only the removed episode mentions and rewrites the summary of one
     that stays, so replacing a record's copy (a revision) or dropping it (forget) deleted the record. The links from
     this episode to stated nodes are cut first: the record keeps itself and its words, and what the episode taught
-    goes as before. An error here ends the call: going on without the cut would delete the records."""
+    goes as before.
+
+    Every other one loses its summary. remove_episode has a model write a new one, from the episodes that are left, only
+    after the episode is gone, and when that fails it keeps the old one, with the removed episode's words, and says
+    nothing. Emptied here, the worst a failure leaves is an entity with no summary."""
     for n in await get_mentioned_nodes(g.driver, [await one(g, EpisodicNode, uid)]):
         if (n.attributes or {}).get("hr_stated") == "1":
             await g.driver.execute_query("MATCH (e:Episodic {uuid: $ep})-[r:MENTIONS]->(n:Entity {uuid: $n}) DELETE r",
                                          ep=uid, n=n.uuid)
+        else:
+            await g.driver.execute_query("MATCH (n:Entity {uuid: $n}) SET n.summary = ''", n=n.uuid)
 
 
 @app.delete("/groups/{group}/episodes/{uid}", dependencies=[Depends(auth)])
 async def del_episode(group: str, uid: str) -> dict:
     g = await ready(group)
-    await keep_stated(g, uid)
+    await before_removal(g, uid)
     await g.remove_episode(uid)
     return {"deleted": uid}
 

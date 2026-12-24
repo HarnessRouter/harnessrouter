@@ -186,3 +186,16 @@ def test_words_not_taken_to_be_read_are_logged_with_a_count_and_none_of_them(on,
 def test_words_taken_to_be_read_are_not_logged(on, capsys):
     _revise(on()[1])
     assert "took no copy" not in capsys.readouterr().out
+
+
+def test_a_copy_left_of_a_record_that_is_already_gone_goes_when_its_erase_is_asked_for_again(monkeypatch):
+    """An erase that stopped after its record was gone, with a copy read meanwhile."""
+    class Gone(Server):
+        def __call__(self, req):
+            return httpx.Response(404, json={}) if req.url.path == NODE else super().__call__(req)
+    s = Gone()
+    monkeypatch.setattr(mg, "transport", httpx.MockTransport(s))
+    g = mg.Graphiti("http://graphiti.test")
+    assert run(g.erase(MID, [mg.NODE + U])) == {"erased": [mg.NODE + U], "unreachable": []}
+    assert list(s.eps) == ["ep-other"]
+    assert run(g.erase(MID, [mg.NODE + U])) == {"erased": [], "unreachable": []}        # nothing was left

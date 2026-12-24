@@ -227,8 +227,8 @@ def test_our_server_cuts_a_stated_records_links_before_it_removes_an_episode():
     tree = ast.parse(src)
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)}
     body = ast.get_source_segment(src, fns["del_episode"])
-    assert body.index("keep_stated(g, uid)") < body.index("remove_episode(uid)")
-    keep = ast.get_source_segment(src, fns["keep_stated"])
+    assert body.index("before_removal(g, uid)") < body.index("remove_episode(uid)")
+    keep = ast.get_source_segment(src, fns["before_removal"])
     assert "hr_stated" in keep and "MENTIONS" in keep and "DELETE r" in keep
     # which server it is, where the gateway asks, and what a gateway from before that was answered reads
     consts = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) for t in n.targets}
@@ -259,4 +259,4 @@ def test_our_server_never_extracts_into_one_of_our_fields_and_keeps_only_records
     tree = ast.parse(src)
     fns = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     assert 'fname.lower().startswith("hr_")' in ast.get_source_segment(src, fns["models_of"])   # a schema stored before
-    assert '.get("hr_stated") == "1"' in ast.get_source_segment(src, fns["keep_stated"])
+    assert '.get("hr_stated") == "1"' in ast.get_source_segment(src, fns["before_removal"])

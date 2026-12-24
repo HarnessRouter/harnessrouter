@@ -324,14 +324,18 @@ class Graphiti(mp.Provider):
                 n = None
         return OLDER if n is not None and n < SERVER else ""
 
-    async def _drop_copies(self, mid: str, node: str) -> None:
+    async def _drop_copies(self, mid: str, node: str) -> int:
         """What Graphiti read from a record leaves with its copies. The record itself stays: the server cuts its links to
-        them first (keep_stated), which is why every caller has asked `_may_delete` before its first delete."""
+        them first (before_removal), which is why every caller has asked `_may_delete` before its first delete. -> how many
+        copies there were."""
+        n = 0
         for ep, rid in (await self._copies(mid, episodes=await self._episodes(mid, every=True))).items():
             if rid == NODE + node:
                 await self._call("DELETE", f"/groups/{mid}/episodes/{ep}")
+                n += 1
         self._copies_at.pop(mid, None)
         self._eps_at.pop(mid, None)
+        return n
 
     async def _settled(self, mid: str, left: str, until: float, code: str = "memory_unavailable") -> None:
         """Waits until the memory's background readings (queued and being read) are done, until `until`; still reading
@@ -525,7 +529,8 @@ class Graphiti(mp.Provider):
             await self._may_delete()
         for rid in rids:
             cur = await self.get(mid, rid)
-            if not cur:
+            # an erase that stopped after its record was gone can have left a copy read meanwhile, with the record's words
+            if not cur and not (rid.startswith(NODE) and await self._drop_copies(mid, rid[len(NODE):])):
                 continue
             if rid.startswith(EDGE):
                 r = await self._call("DELETE", f"/groups/{mid}/edges/{rid[len(EDGE):]}")
