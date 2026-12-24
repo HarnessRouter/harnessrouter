@@ -3343,7 +3343,32 @@ async def _vertex_upsert(sid: str, props: dict) -> None:
 async def _vertex_get(sid: str) -> dict | None:
     """Read a HarnessSession vertex as a flat dict. This is the durable, replica-independent
     session state — any gateway replica can serve it."""
-    return await BACKING.graph.get(sid)
+    v = await BACKING.graph.get(sid)
+    if v and v.get("ws_app_write_at"):
+        _app_write_seen(sid, v["ws_app_write_at"])
+    return v
+
+
+# sid -> when an app last wrote a file into the session's live workspace (ws_app_write_at on its record), noted
+# whenever the record is read. Every route that serves workspace files reads that record first, so a session no app
+# ever wrote into is known here for nothing: its captures are not looked up (_app_writes_since).
+_APP_WRITE_AT: dict[str, float] = {}
+
+
+def _app_write_seen(sid: str, at) -> None:
+    _APP_WRITE_AT.pop(sid, None)
+    while len(_APP_WRITE_AT) >= 4096:       # the oldest: the next read of its record notes it again
+        _APP_WRITE_AT.pop(next(iter(_APP_WRITE_AT)))
+    _APP_WRITE_AT[sid] = float(at)
+
+
+async def _app_write_stamp(sid: str) -> None:
+    """Before an app's write into a live workspace: its record says when. A write that then fails leaves a stamp that
+    finds no capture. The hosted backing writes into the archive, so nothing has to be laid over it."""
+    if isinstance(BACKING.workspace, backing.RunnerWorkspaceFiles):
+        at = time.time()
+        await _vertex_upsert(sid, {"ws_app_write_at": str(at)})
+        _app_write_seen(sid, at)
 
 
 # ── reconcile orphaned "running" sessions ───────────────────────────────────────
@@ -17115,17 +17140,20 @@ async def _app_writes_since(sid: str, tf: tarfile.TarFile | None, state=None,
     `.git` entry is from that moment. One taken while a turn ran commits nothing and is stamped on the session
     instead (ws_mid_turn_at). A write from before that moment is already in the archive, or the agent has changed
     or removed the file since, so it is left alone."""
-    if state is None:
-        stamps = {}
-        state = await _capture_state(sid, stamps)
-    wrote = {n: cid for n, (cid, from_app) in state[0].items() if from_app}
-    if not wrote:
-        return {}
     since, sub, pats = 0.0, "", ()
     if tf is not None:
         sub, pats = _ws_rules(tf)
         since = max((float(m.mtime) for m in tf.getmembers() if m.name.removeprefix("./").startswith(".git/")),
                     default=0.0)
+    if state is None:
+        if _APP_WRITE_AT.get(sid, 0.0) <= since:
+            return {}                  # no app ever wrote here, or its last write is in the archive: no store read
+        stamps = {}
+        state = await _capture_state(sid, stamps)
+    wrote = {n: cid for n, (cid, from_app) in state[0].items() if from_app}
+    if not wrote:
+        return {}
+    if tf is not None:
         since = max(since, float((await _vertex_get(sid) or {}).get("ws_mid_turn_at") or 0))
     return {n: cid for n, cid in wrote.items()
             if (stamps or {}).get(n, 0.0) > since and _ws_view(_ws_member(n, sub), sub, pats) == n}
@@ -17450,6 +17478,8 @@ async def session_workspace_files(sid: str, request: Request, changed: bool = Fa
         # response captured (at most RESP_MAX_FILES), which is what this list can name.
         return {"session_id": sid, "changed": True, "count": len(files), "produced": max(produced_n, len(files)), "files": files}
     tf = await _workspace_tar(sid)
+    if tf is None and sid not in _APP_WRITE_AT:
+        raise HTTPException(404, "no workspace for this session yet — run a task first")
     stamps: dict[str, float] = {}
     sizes: dict[str, int] = {}
     state = await _capture_state(sid, stamps, sizes)
@@ -17742,6 +17772,7 @@ async def write_session_file(sid: str, path: str, body: WorkspaceWrite, request:
 
     async with _ws_change_lock(sid):
         await _ws_busy_now(sid)
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, path, data)
         if ok:
             _ws_changed(sid)
@@ -20560,6 +20591,7 @@ async def _media_project(sid: str, scene: dict | None = None) -> None:
         if not (doc.get("elements") or doc.get("timeline", {}).get("shots")):
             _media_project_due.discard(sid)
             return                       # nothing to project yet; don't create an empty artifact
+        await _app_write_stamp(sid)
         ok = await BACKING.workspace.write(sid, _MEDIA_SCENE_FILE,
                                            json.dumps(doc, indent=2).encode())
         if ok:
